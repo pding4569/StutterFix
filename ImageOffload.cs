@@ -355,7 +355,9 @@ namespace StutterFix
         static int sharedPolls;
         static bool CounterPressure()
         {
-            sharedPolls = SystemMonitor.SharedGameMB > 1024 ? sharedPolls + 1 : 0;
+            // 1GB fired on Windflower (103 images) and its later refills added 15 small hitches at 210~230 s for no gain;
+            // PLUM MEGAMIX spills 10.9GB.
+            sharedPolls = SystemMonitor.SharedGameMB > 3072 ? sharedPolls + 1 : 0;
             return sharedPolls >= 3;   // polled once a second
         }
         // Offerable: used up for good, or (ahead mode) not needed for at least two horizons.
@@ -559,7 +561,9 @@ namespace StutterFix
                 // Act only when usage crosses the budget during the song after having been under it. A map that is over budget
                 // from loading alone gets cleaned up by Windows itself (measured on PLUM: offering there only cost speed).
                 budgetArmed |= ImageOffloadPolicy.Under(dxgi.Usage, dxgi.Budget);
-                budgetAllows |= force || (budgetArmed || Ahead_) && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget)
+                // Ahead mode only on a real spill to system memory: DXGI usage over budget at load alone fired on Windflower
+                // (shared 12MB) and its later refills cost 15 small hitches.
+                budgetAllows |= force || budgetArmed && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget)
                     || Ahead_ && CounterPressure(); // latches for this round
                 dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
                 float since = Time.unscaledTime - censusEnded;
