@@ -175,6 +175,9 @@ namespace StutterFix
         // 매 프레임 (OnUpdate)
         internal static void Tick()
         {
+#if AUTOTEST
+            TexUseProbe.Sample();
+#endif
             if (steps == null)
             {
                 if (modDir == null) return;
@@ -219,6 +222,7 @@ namespace StutterFix
 
         // UMM 창이 열려 있으면 그리는 비용 때문에 FPS 가 조금 낮게 나온다(사용자 관찰, 2026-09-27). 시작할 때와 재생마다 닫는다.
         static readonly List<SpriteRenderer> mpbTexSet = new List<SpriteRenderer>();
+        internal static bool Vanilla;
         static readonly List<UnityEngine.Object> vramHeld = new List<UnityEngine.Object>();
         static readonly List<KeyValuePair<SpriteRenderer, Texture>> texSwapped = new List<KeyValuePair<SpriteRenderer, Texture>>();
         static readonly Dictionary<Texture, Texture2D> texCopies = new Dictionary<Texture, Texture2D>();
@@ -336,7 +340,7 @@ namespace StutterFix
                         // waitsongpos <곡 초> [최대 대기 초=400]: 곡 시계가 그 값에 닿을 때까지 (창을 판마다 같은 곡 시각에 맞춘다)
                         if (waitSec == 0f) { var sp2 = arg.Split(' '); waitTarget = double.Parse(sp2[0], System.Globalization.CultureInfo.InvariantCulture); waitSec = sp2.Length > 1 ? float.Parse(sp2[1], System.Globalization.CultureInfo.InvariantCulture) : 400f; }
                         var c2 = scrConductor.instance;
-                        if (c2 != null && Hitch.Playing && c2.songposition_minusi >= waitTarget) return true;
+                        if (c2 != null && (Hitch.Playing || (Vanilla && c2.hasSongStarted)) && c2.songposition_minusi >= waitTarget) return true;
                         if (now - stepStart >= waitSec) throw new Exception("곡 시계가 " + waitTarget + "초에 닿지 않음"
                             + " (현재=" + (c2 == null ? "없음" : c2.songposition_minusi.ToString("F3", System.Globalization.CultureInfo.InvariantCulture))
                             + ", playing=" + Hitch.Playing + ", GC=" + GcControl.Enabled + ", 상태=" + GcControl.LastScene + ")");
@@ -1454,7 +1458,7 @@ namespace StutterFix
                 case "canvaslist": Log("[canvaslist] " + EngineCensus.CanvasList()); return true;
                 case "canvasoff": Log("[canvasoff] " + EngineCensus.CanvasOff(arg)); return true;
                 case "canvasmove": Log("[canvasmove] " + EngineCensus.CanvasMove(arg)); return true;
-                case "vram": Log(string.Format("[vram] total={0:F0}MB gameDedicated={1:F0}MB gameShared={2:F0}MB", SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB, SystemMonitor.SharedGameMB)); return true;
+                case "vram": Log(string.Format("[vram] total={0:F0}MB gameDedicated={1:F0}MB gameShared={2:F0}MB frame={3} realtime={4:F3} screen={5}x{6} song={7:F2}", SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB, SystemMonitor.SharedGameMB, Time.frameCount, Time.realtimeSinceStartupAsDouble, Screen.width, Screen.height, scrConductor.instance != null ? scrConductor.instance.songposition_minusi : 0)); return true;
                 case "texwarm":   // 보이는 장식 텍스처를 작은 RT 로 Blit(진단: VRAM 밖 텍스처가 다시 올라오는지). arg: blit|copy
                     {
                         var seen = new HashSet<Texture>(); var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -1606,6 +1610,26 @@ namespace StutterFix
                             + " || top: " + string.Join(" | ", byName.OrderByDescending(kv => kv.Value[0]).Take(12).Select(kv => kv.Value[0] + "x " + kv.Key)));
                         return true;
                     }
+#if AUTOTEST
+                case "vanilla":   // 모드의 모든 기능·패치를 내린 기준 측정. 이 실행 끝(quit)까지 되돌리지 않는다.
+                    Vanilla = true; Main.UninstallForBaseline(); Log("[vanilla] mod features uninstalled"); return true;
+#endif
+#if AUTOTEST
+                case "texuse":   // texuse begin | end <파일> | free <최소 창> <파일> | prio <최소 창> <파일> (스트리밍 상한 시험; free 는 그림이 달라질 수 있음)
+                    {
+                        var q = arg.Trim().Split(new[] { ' ' }, 2);
+                        string res;
+                        if (q[0] == "begin") res = TexUseProbe.Begin();
+                        else if (q[0] == "end") res = TexUseProbe.End(q[1]);
+                        else if (q[0] == "free" || q[0] == "prio")
+                        {
+                            var r2 = q[1].Split(new[] { ' ' }, 2); int w = int.Parse(r2[0]);
+                            res = q[0] == "free" ? TexUseProbe.Free(r2[1], w) : TexUseProbe.Prio(r2[1], w);
+                        }
+                        else throw new Exception("texuse begin|end|free|prio");
+                        Log("[texuse] " + res); return true;
+                    }
+#endif
                 case "decofx":   // 필터(CameraFilterPack)가 켜진 장식: UpdateShader 가 매 프레임 Blit+필터를 돈다
                     {
                         var byType = new Dictionary<string, int>(); int total = 0, visible = 0, meshOn = 0; long texels = 0;

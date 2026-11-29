@@ -1020,6 +1020,10 @@ ParticleTextWatch.Install(harmony);
 
 
 
+#if AUTOTEST
+        internal static void UninstallForBaseline() { UninstallAll(); SystemMonitor.Keep = true; SystemMonitor.Start(); }
+#endif
+
         private static void UninstallAll()
 
         {
@@ -1414,6 +1418,10 @@ if (Edition.AutoTest && AutoTest.ReloadNow) { AutoTest.ReloadNow = false; Reques
 
 
 
+            #if AUTOTEST
+            // 자동 시험의 'vanilla'(모드 해제 기준 측정): 해제돼 있어도 시험 단계만 계속 진행한다
+            if (!installed && AutoTest.Vanilla) { AutoTest.Tick(); return; }
+#endif
             if (!installed) return;   // 꺼져 있으면 아무 일도 하지 않는다
 
 
