@@ -58,7 +58,7 @@ namespace StutterFix
         static TextureManager holder;
         static volatile bool enabled;
         internal static bool RecordingEnabled => enabled;
-        static bool roundFailed, force, verify, prepared, restoring, unsupportedReported, budgetAllows, gpuBlocked;
+        static bool roundFailed, force, verify, prepared, restoring, unsupportedReported, budgetAllows, gpuBlocked, budgetArmed;
         static float nextPoll;
         static double lastSong = double.NegativeInfinity;
         static long reclaimed, discarded, reloaded, safety, verified, different, sourceFallbacks;
@@ -113,7 +113,8 @@ namespace StutterFix
                 Hook(typeof(ffxMoveDecorationsPlus), "StartEffect", nameof(BeforeMove), args: new[] { typeof(scrPlanet) });
                 Hook(typeof(FastMove), "ImageBlock", nameof(BeforeFastMove));
                 Hook(typeof(LazySprite), "Defer", nameof(BeforeDeferred));
-                Hook(typeof(scrVisualDecoration), "UpdateShader", nameof(BeforeShader));
+                // No UpdateShader hook: it runs for every visible decoration every frame (about 5% on Windflower), and it only
+                // reads the texture already bound to the sprite renderer, which the census never offers. Setters are guarded above.
                 // Restore before any alternate renderer starts reading/copying source
                 // textures, including research activation during an existing round.
                 Hook(typeof(DecoBake), "PrepareGpuLive", nameof(BeforeGpuOwner));
@@ -195,7 +196,7 @@ namespace StutterFix
                 holder = scnGame.instance?.imgHolder;
                 if (holder == null) return;
                 plan++;
-                roundFailed = false; prepared = false; force = false; budgetAllows = false; gpuBlocked = false; lastSong = double.NegativeInfinity;
+                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
                 foreach (var kv in holder.customSprites)
                 {
@@ -301,7 +302,6 @@ namespace StutterFix
             if (fx.imageFilenameUsed && images != null && images.customSprites.TryGetValue(fx.targetImageFilename ?? "", out var sprite)) Ensure(sprite?.texture);
         }
         static void BeforeDeferred(TextureManager.CustomSprite __1) => Ensure(__1?.texture);
-        static void BeforeShader(scrVisualDecoration __instance) { if (__instance.spriteRenderer?.sprite) Ensure(__instance.spriteRenderer.sprite.texture); }
         static void BeforeDispose(object __instance)
         {
             if (quitting) return;
@@ -518,7 +518,10 @@ namespace StutterFix
                 if (any == null) return;
                 if (dxgi == null) dxgi = new ImageOffloadDxgi();
                 dxgi.Poll();
-                budgetAllows |= force || ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // pressure latches for this round
+                // Act only when usage crosses the budget during the song after having been under it. A map that is over budget
+                // from loading alone gets cleaned up by Windows itself (measured on PLUM: offering there only cost speed).
+                budgetArmed |= ImageOffloadPolicy.Under(dxgi.Usage, dxgi.Budget);
+                budgetAllows |= force || budgetArmed && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // latches for this round
                 dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
                 float since = Time.unscaledTime - censusEnded;
                 if (budgetAllows && scan == null && queue.Count == 0 && since >= 5
@@ -759,7 +762,7 @@ namespace StutterFix
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " armed=" + budgetArmed + " active=" + budgetAllows + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
         internal static string Command(string command)
         {

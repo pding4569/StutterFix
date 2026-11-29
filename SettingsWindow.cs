@@ -1634,8 +1634,8 @@ namespace StutterFix
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
             GUILayout.Space(4);
-            P(T("장식 이미지가 수천 장인 맵은 그래픽 메모리(VRAM)가 넘쳐 GPU 가 크게 느려집니다. 긴 변이 기준보다 큰 이미지를 줄여 불러옵니다. 장식의 화면 크기는 그대로이고 선명도만 낮아집니다. <b>자동</b>은 처음에는 원본 그대로 불러오고, 플레이 중 그래픽 메모리가 가득 차서 끊긴 맵만 기억해 두었다가 다음에 불러올 때 큰 이미지부터 한 단계씩(3072 → 2048 → 1536 → 1024) 줄입니다. 끊기지 않는 맵은 화질을 건드리지 않습니다. 다음에 여는 맵부터 적용됩니다.",
-                "Levels with thousands of decoration images can overflow video memory (VRAM) and slow the GPU badly. Images larger than the limit are loaded smaller. Decorations keep their on-screen size; only sharpness drops. <b>Auto</b> loads images at full size first. If a level stutters because VRAM is full, it remembers that level and caps large images one step lower (3072 → 2048 → 1536 → 1024) the next time it loads. Levels that run fine keep full quality. Applies to the next level you open."), sDim);
+            P(T("장식 이미지가 수천 장인 맵은 그래픽 메모리(VRAM)가 넘쳐 GPU 가 크게 느려집니다. 긴 변이 기준보다 큰 이미지를 줄여 불러옵니다. 장식의 화면 크기는 그대로이고 선명도만 낮아집니다. <b>자동</b>은 처음에는 원본 그대로 불러오고, 플레이 중 그래픽 메모리가 가득 차서 끊긴 맵만 기억해 두었다가 다음에 불러올 때 큰 이미지부터 한 단계씩(3072 → 2048) 줄입니다. 끊기지 않는 맵은 화질을 건드리지 않습니다. 다음에 여는 맵부터 적용됩니다.",
+                "Levels with thousands of decoration images can overflow video memory (VRAM) and slow the GPU badly. Images larger than the limit are loaded smaller. Decorations keep their on-screen size; only sharpness drops. <b>Auto</b> loads images at full size first. If a level stutters because VRAM is full, it remembers that level and caps large images one step lower (3072 → 2048) the next time it loads. Levels that run fine keep full quality. Applies to the next level you open."), sDim);
             GUILayout.Space(10);
             int cap = c.ImageMaxSide == ImagePrefetch.Auto ? 1 : c.ImageMaxSide >= 4096 ? 2 : c.ImageMaxSide > 0 ? 3 : 0;
             if (Segment("imgcap", ref cap, new[] { T("끔", "Off"), T("자동", "Auto"), T("긴 변 4096", "4096 px"), T("긴 변 2048", "2048 px") }))

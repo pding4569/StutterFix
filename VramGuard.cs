@@ -13,11 +13,13 @@ namespace StutterFix
     // 그래픽카드는 한꺼번에 화면에 쓰이는 이미지만 VRAM 에 올려 두기 때문에, 중요한 것은 전체 양이 아니라 그 순간의 양이다.
     //
     // 그래서 지금은 처음에는 원본으로 불러오고, 플레이/편집 중에 "VRAM 90% 이상 + GPU 가 멈춘 45ms 넘는 끊김"이
-    // 두 번 나오면 그 맵을 한 단계 낮춰 기억한다 (원본 -> 3072 -> 2048 -> 1536 -> 1024). 다음에 불러올 때 그 한도로 줄인다.
+    // 두 번 나오면 그 맵을 한 단계 낮춰 기억한다 (원본 -> 3072 -> 2048). 다음에 불러올 때 그 한도로 줄인다.
+    // 2026-11-29: 1536/1024 단계는 뺐다(화질이 눈에 띄게 떨어짐, 사용자). 더 낮은 한도는 저사양 설정(LowImageCap)에서만.
     // 알림으로 알려 주고, 설정 창에서 기억한 맵을 지울 수 있다.
     internal static class VramGuard
     {
-        private static readonly int[] steps = { 0, 3072, 2048, 1536, 1024 };
+        private static readonly int[] steps = { 0, 3072, 2048 };
+        internal const int Floor = 2048;
         internal static string Level = "";
         internal static int CurrentCap;
         private static int events;
@@ -27,7 +29,7 @@ namespace StutterFix
         {
             for (int i = 0; i < steps.Length - 1; i++) if (steps[i] == cap) return steps[i + 1];
             if (cap > 3072) return 3072;
-            return cap;   // 1024 가 마지막
+            return cap;   // 2048 이 마지막 (기억된 예전 1536/1024 는 CapFor 에서 2048 로 올린다)
         }
 
         // ── 기억 (Settings.VramCaps: "경로\t한도" 줄들) ─────────────────────
@@ -56,7 +58,7 @@ namespace StutterFix
         internal static int CapFor(string level)
         {
             int v;
-            return !string.IsNullOrEmpty(level) && Load().TryGetValue(level, out v) ? v : 0;
+            return !string.IsNullOrEmpty(level) && Load().TryGetValue(level, out v) ? (v > 0 && v < Floor ? Floor : v) : 0;
         }
 
         internal static int Remembered { get { return Load().Count; } }

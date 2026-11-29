@@ -355,12 +355,13 @@ namespace StutterFix
         // 크기는 파일 머리(PNG IHDR, JPG SOF)만 읽는다.
         internal const int PredictSide = 3072;
         internal static float PredictRatio = 1.25f;
-        // 3072 로 줄여도 이미지 전체가 비어 있는 VRAM 의 몇 배를 넘으면 한 단계 더 (2048, 1536, 1024 까지).
+        // 3072 로 줄여도 이미지 전체가 비어 있는 VRAM 의 몇 배를 넘으면 한 단계 더 (2048 까지).
+        // 2026-11-29: 1536/1024 까지 내리면 화질이 눈에 띄게 떨어졌다(사용자). VRAM 이 곡 중에 넘치는 맵은 다 쓴 이미지 맡기기(ImageOffload)가 맡는다.
         // 2026-10-04 ALPHA WYSI EX(이미지 1520장, 원본 약 100GB): 3072 에서 전체가 비어 있는 VRAM 의 7.7배 -> 190~193초에 그리기·GPU 대기로
         // 31~42ms 프레임이 이어졌고, 2048(3.6배)에서는 같은 구간이 17ms 로 끊김 0 (sf_ab 2쌍: FPS 214 -> 281, 곡 중 최악 42 -> 17ms).
         // 원본으로 잘 돌던 CICADA3302 는 2.2배였다. 그래서 5배를 넘을 때만 더 내린다.
         internal static float PredictDeepRatio = 5f;
-        private static readonly int[] DeepSides = { 2048, 1536, 1024 };
+        private static readonly int[] DeepSides = { 2048 };
         private static int Predict(scnGame g, string dir, out string why)
         {
             why = "";

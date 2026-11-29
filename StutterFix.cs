@@ -1595,6 +1595,13 @@ BlendProbe.Tick();
             if (Config.ShowOverlay) { Config.ShowOverlay = false; Config.OverlayMode = 1; }   // 예전 "모니터 켜짐" 은 아이콘으로
 
             if (Config.ImageAutoVer < 1) { if (Config.ImageMaxSide == 0) Config.ImageMaxSide = ImagePrefetch.Auto; Config.ImageAutoVer = 1; }   // 1.2.2: 기본을 자동으로
+            // 설정 창에 없는 한도(예: 1536)가 남아 있으면 창에는 "2048" 로 보이면서 실제로는 더 흐리게 줄였다(2026-11-29 사용자 설정에서 발견,
+            // 측정 판이 남긴 값으로 보임). 창에서 고를 수 있는 값이 아니면 자동으로 되돌린다.
+            if (Config.ImageAutoVer < 2)
+            {
+                if (Config.ImageMaxSide > 0 && Config.ImageMaxSide != 4096 && Config.ImageMaxSide != 2048) Config.ImageMaxSide = ImagePrefetch.Auto;
+                Config.ImageAutoVer = 2;
+            }
 
             ApplyToggles();
 
