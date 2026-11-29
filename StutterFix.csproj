@@ -44,6 +44,11 @@
     <Compile Include="DirectRenderer.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="DrProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="StutterFix.cs" />
+    <Compile Include="ImageOffload.cs" />
+    <Compile Include="ImageOffloadDxgi.cs" />
+    <Compile Include="ImageOffloadPolicy.cs" />
+    <Compile Include="ImageOffloadPngReplay.cs" />
+    <Compile Include="ImageOffloadRecord.cs" />
     <Compile Include="HitMeterShaderAlpha.cs" />
     <Compile Include="HitMeterAlphaProbe.cs" />
     <EmbeddedResource Include="tools/hitmeter-alpha/hitmeteralpha.bundle" LogicalName="StutterFix.hitmeteralpha" Condition="Exists('tools/hitmeter-alpha/hitmeteralpha.bundle')" />

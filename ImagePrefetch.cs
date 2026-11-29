@@ -36,6 +36,7 @@ namespace StutterFix
         private class Item
         {
             public string Path;
+            public ImageOffloadRecord Offload;
             public int Index;
             public int State;          // 0 대기, 1 푸는 중, 2 끝, 3 못 함(원래 방식), 4 가져감
             public int Width, Height, Format;
@@ -603,7 +604,7 @@ namespace StutterFix
                 // 좋지만, 장식이 많거나 미리 압축하는 맵은 메인 스레드도 바쁘다(Arche: 기다림 0.3~0.4초). 6코어 6스레드(i5-9400F)에서
                 // 코어 수(6개)로 늘리자 메인 스레드의 넣기가 1.9초 -> 3.6~3.9초, 전체 17.5 -> 18.7~19.6초로 느려졌다(낮은 우선순위여도
                 // 유니티의 렌더·잡 스레드와 코어를 나눠 쓴다). 그래서 코어 하나는 비워 두고, 스레드가 많은 CPU 는 최대 8개까지 쓴다.
-                int n = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
+                int n = OffloadWorkerCount;
                 PngDecoder.ResetStats(); SfNative.ResetStats(); TurboJpeg.ResetStats(); jpgSeen = 0;
                 PngDecoder.DownscaleVerifyAll = Edition.Dev && File.Exists(Path.Combine(Main.Entry.Path, "downscale-verify.txt"));   // 개발자용: 줄인 이미지 전부를 C# 과 비교
                 maxTexture = SystemInfo.maxTextureSize;   // 유니티는 이보다 큰 이미지를 못 올린다(JPG 는 원래 방식으로 넘겨 같은 오류가 나게 한다)
@@ -744,22 +745,27 @@ namespace StutterFix
                     }catch{it.DiskKey=null;}
                 }
                 int w = 0, h = 0, f = 0, ow = 0, oh = 0; IntPtr px = IntPtr.Zero; long size = 0; bool ok = false, extra = false, jpg = false; float factor = 1f;
+                long offloadLength = 0, offloadTicks = 0;
+                bool recordOffload = ImageOffload.RecordingEnabled && !TexCompress.Planned;
+                bool decodeExtra = ExtraFormats;
+                int decodeSide = sideNow;
                 try
                 {
+                    if (recordOffload) { var info = new FileInfo(it.Path); offloadLength = info.Length; offloadTicks = info.LastWriteTimeUtc.Ticks; }
                     int len = ReadInto(it.Path, ref fileBuf);
                     if (TurboJpeg.IsJpg(fileBuf, len))
                     {
                         jpg = true; f = PngDecoder.FormatRGB24;   // 유니티도 JPG 는 RGB24 로 만든다
                         ok = TurboJpeg.TryDecode(fileBuf, len, maxTexture, out w, out h, out px, out size);
                     }
-                    else ok = len > 0 && PngDecoder.TryDecode(fileBuf, len, ExtraFormats, sideNow, out w, out h, out f, out px, out size, out extra, out factor, out ow, out oh);
+                    else ok = len > 0 && PngDecoder.TryDecode(fileBuf, len, decodeExtra, decodeSide, out w, out h, out f, out px, out size, out extra, out factor, out ow, out oh);
                     long before = (jpg ? (long)w * h : (long)ow * oh) * 4;   // GPU 에는 한 픽셀 4바이트로 올라간다 (PNG 는 해독하며 줄였을 수 있어 원래 크기로)
                     if (ok && factor < 1f)   // 해독하며 줄임
                     {
                         Interlocked.Increment(ref shrunkCount);
                         Interlocked.Add(ref savedBytes, before - (long)w * h * 4);
                     }
-                    else if (ok && sideNow > 0 && PngDecoder.Downscale(ref px, ref w, ref h, f, ref size, sideNow, out factor))
+                    else if (ok && decodeSide > 0 && PngDecoder.Downscale(ref px, ref w, ref h, f, ref size, decodeSide, out factor))
                     {
                         Interlocked.Increment(ref shrunkCount);
                         Interlocked.Add(ref savedBytes, before - (long)w * h * 4);
@@ -770,6 +776,12 @@ namespace StutterFix
                 // 압축할 예정이면(PACL2 손실 압축, 저사양 옵션) 압축 결과 자리를 잡고 줄 묶음 압축 거리로 내놓는다(푼 것은 바로 넘긴다).
                 // 유니티 압축처럼 알파 있는 형식은 DXT5, RGB24 는 DXT1. 크기가 4의 배수가 아니면 PACL2 도 압축하지 않는다(IL 확인).
                 bool compress = ok && TexCompress.Planned && w % 4 == 0 && h % 4 == 0 && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24);
+                if (recordOffload && ImageOffload.RecordingEnabled && ok && !compress && !jpg && f == PngDecoder.FormatRGBA32
+                    && it.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { it.Offload = ImageOffloadRecord.Capture(it.Path, offloadLength, offloadTicks, px, checked((int)size), w, h, decodeSide, decodeExtra); }
+                    catch { it.Offload = null; } // Missing provenance excludes only offloading.
+                }
                 bool d5 = f != PngDecoder.FormatRGB24;
                 long bsize = compress ? DxtEncoder.BlocksSize(w, h, d5) : 0;
                 IntPtr blocks = IntPtr.Zero;
@@ -914,6 +926,8 @@ namespace StutterFix
 
         // 이번 LoadTexture 의 maxSideSize (-1 이 아니면 게임이 LoadImage 뒤에 ShrinkImage 로 픽셀을 다시 읽으므로 압축 결과를 바로 넣지 않는다)
         private static int loadMaxSide = -1;
+
+        internal static int OffloadWorkerCount => Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
         public static void LoadTexturePrefix(int maxSideSize) { loadMaxSide = maxSideSize; if (running) loadT0 = Stopwatch.GetTimestamp(); }
 
         // 맵 열기 나눠 보기: 장식 만들기(CreateDecoration) 전체와 그 안의 텍스처 불러오기(LoadTexture) 시간 (불러오기 중에만, 장식마다 두 번 시각 읽기)
@@ -970,6 +984,10 @@ namespace StutterFix
                 {
                     tex.Reinitialize(it.Width, it.Height, (TextureFormat)it.Format, false);
                     tex.LoadRawTextureData(it.Pixels, (int)it.Size);
+                    // Only a known final upload qualifies. Game ShrinkImage/Compress
+                    // paths and the direct DXT path deliberately have no provenance.
+                    if (ImageOffload.RecordingEnabled && !TexCompress.Planned && loadMaxSide == -1 && it.Offload != null)
+                        ImageOffload.RecordUpload(tex, it.Offload);
                     // 미리 압축한 것은 압축 순간(PACL2 의 Compress, 또는 저사양 옵션의 Apply)에 넣도록 맡긴다
                     if (it.Blocks != IntPtr.Zero && it.BlocksReady) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
                 }

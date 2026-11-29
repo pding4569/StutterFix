@@ -1610,6 +1610,9 @@ namespace StutterFix
                 T("장식 이미지가 많은 맵을 열 때 CPU 여러 코어로 이미지를 동시에 불러옵니다.",
                   "Decodes decoration images on several CPU cores at once when a level opens."),
                 T("예: 67초 → 38초", "e.g. 67s → 38s"));
+            ch |= Option("imageoffload", ref c.ImageOffload, T("다 쓴 이미지를 윈도우에 맡기기", "Offer finished images to Windows"),
+                T("켜면 VRAM 이 모자라는 맵에서 다 쓴 그림을 윈도우에 맡깁니다. 다시 할 때 잠깐 기다릴 수 있습니다. 안전하게 복원할 수 있는 PNG 에만 적용됩니다. 편집기에서는 적용하지 않으며 GPU 장식 처리를 꺼야 합니다. 다음 재생 준비부터 적용됩니다.",
+                  "Offers finished images to Windows when VRAM is over budget. Restarting may take a moment. Applies only to PNG images with verified exact recovery. Requires GPU decoration processing off and applies outside the editor, from the next play preparation."), null);
             ch |= Option("unload", ref c.SkipAssetUnload, T("불필요한 정리 건너뛰기", "Skip asset unload"),
                 T("편집으로 돌아올 때 게임이 하는 짧은 정리 작업을 건너뛰어 멈춤을 줄입니다. 맵을 새로 열 때의 정리는 이전 맵 메모리를 풀기 위해 그대로 둡니다.",
                   "Skips a short cleanup the game runs when returning to the editor. The cleanup when opening a new level is kept so the previous level's memory is freed."), null);

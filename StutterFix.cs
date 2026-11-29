@@ -532,6 +532,7 @@ UiProf.Install(harmony);
                 Dormancy.Install(harmony);
 
                 ImagePrefetch.Install(harmony);
+                ImageOffload.Configure(Config.ImageOffload && !Resilience.SafeMode);
 
 #if DEV || AUTOTEST
 
@@ -1000,6 +1001,7 @@ ParticleTextWatch.Install(harmony);
             "StutterFix", "StutterFix.GcControl", "StutterFix.AllocScan", "StutterFix.SlowScan", "StutterFix.Profiler",
 
             "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak",
+            "StutterFix.ImageOffload",
 
         };
 
@@ -1027,6 +1029,10 @@ ParticleTextWatch.Install(harmony);
         private static void UninstallAll()
 
         {
+
+            // Restore before the shared best-effort cleanup or any Harmony removal.
+            // A failed native reclaim must keep its use guards installed.
+            ImageOffload.Shutdown();
 
             if (!installed) return;
 
@@ -2042,6 +2048,7 @@ BlendProbe.Tick();
             global::StutterFix.HitSoundBatch.Enabled = E("HitSoundBatch", Config.HitSoundBatch);
 
             ImagePrefetch.Enabled = E("ImagePrefetch", Config.ImagePrefetch);
+            if (installed) ImageOffload.Configure(Config.ImageOffload && !Resilience.SafeMode);
 
             ShaderWarm.Enabled = E("ShaderWarm", Config.ShaderWarm);
 
@@ -2509,6 +2516,7 @@ BlendProbe.Tick();
         public bool SkipSameText = true;
 
         public bool ImagePrefetch = true;
+        public bool ImageOffload = false;
 
         public bool ShaderWarm = true;
 
