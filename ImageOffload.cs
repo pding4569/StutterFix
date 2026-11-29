@@ -26,6 +26,9 @@ namespace StutterFix
             internal Texture2D Texture;
             internal string Key, Path, Excluded;
             internal double Last;
+            internal double First = double.PositiveInfinity;   // earliest song time the image is needed again after a restart
+            internal bool SeenBound;                            // bound at the last census: recheck rarely
+            internal int Plan;                                  // plan that last described this texture
             internal int Width, Height;
             internal IntPtr Resource;
             internal IntPtr NativeTexture;
@@ -33,6 +36,9 @@ namespace StutterFix
             internal ImageOffloadRecord Record;
 #if AUTOTEST
             internal byte[] VerifyHash;
+            internal void VerifyHash_Clear() => VerifyHash = null;
+#else
+            internal void VerifyHash_Clear() { }
 #endif
         }
         sealed class Replay : IDisposable
@@ -66,6 +72,21 @@ namespace StutterFix
         static IEnumerator<Texture> scan;
         static HashSet<Texture> scanBound;
         static int waitingTime, boundCount, liveOffers, rewinds, sceneChanges;
+        static readonly IntPtr[] batch = new IntPtr[100];
+        // Reclaimed textures whose content Windows discarded. They keep their lease record and are refilled before any use
+        // (guards call Ensure) or ahead of time in the background. Survives plan changes; only disposal removes entries.
+        static readonly Dictionary<Texture2D, Entry> dirty = new Dictionary<Texture2D, Entry>();
+        static readonly List<Entry> dirtyOrder = new List<Entry>();
+        static bool dirtyOrderStale;
+        static readonly List<(Entry entry, Task<Replay> task)> inFlight = new List<(Entry, Task<Replay>)>();
+        static float censusEnded = -1000;
+        static long backgroundFills, syncFills, startFills;
+        static double startFillMs;
+        const double StartWindow = 15;   // images needed in the first seconds are refilled before a restart continues
+        const double Ahead = 30;         // everything else comes back this long (song time) before its first use
+        const int SongWorkers = 3;
+        static int plan;
+        static float nextAhead;
         static string reason = "off";
 
         internal static void Configure(bool value)
@@ -73,7 +94,7 @@ namespace StutterFix
             if (value == enabled) return;
             if (!value) { Shutdown(); return; }
             if (unsupportedReported) return;
-            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11
+            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 || !SfNative.Ready
                 || (SystemInfo.copyTextureSupport & CopyTextureSupport.Basic) == 0)
             { unsupportedReported = true; reason = "D3D11/readback/copy unavailable"; Lg.I("[offload] " + reason); return; }
             try
@@ -105,17 +126,22 @@ namespace StutterFix
                 Hook(typeof(TextureManager.CustomSprite), "Dispose", nameof(BeforeDispose));
                 Hook(typeof(TextureManager.CustomTexture), "Dispose", nameof(BeforeDispose));
                 foreach (var pair in new[] {
-                    (typeof(scrController), "Restart"), (typeof(scrController), "ResetCustomLevel"),
-                    (typeof(scrController), "QuitToMainMenu"), (typeof(scrController), "OnApplicationQuit"),
+                    (typeof(scrController), "QuitToMainMenu"),
                     (typeof(scrController), "LoadCustomLevel"),
-                    (typeof(scnGame), "ResetScene"), (typeof(scnGame), "OnDestroy"),
-                    (typeof(scnGame), "UpdateDecorationObjects"), (typeof(scnGame), "ApplyEventsToFloors"),
-                    (typeof(scnEditor), "SwitchToEditMode"), (typeof(scnEditor), "Play"),
+                    (typeof(scnGame), "OnDestroy"),
                     (typeof(scnEditor), "OpenLevel"), (typeof(scnEditor), "QuitToMenu"),
                     })
                     foreach (var m in pair.Item1.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(x => x.Name == pair.Item2))
                         Patch(m, nameof(OnBoundary));
                 Hook(typeof(scrVfxPlus), "ScrubToTime", nameof(OnScrub));
+                foreach (var pair in new[] { (typeof(scnGame), "UpdateDecorationObjects"), (typeof(scnGame), "ApplyEventsToFloors"),
+                    (typeof(scnEditor), "SwitchToEditMode"), (typeof(scnEditor), "Play") })
+                    foreach (var m in pair.Item1.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(x => x.Name == pair.Item2))
+                        Patch(m, nameof(OnReplan));
+                Hook(typeof(scrController), "OnApplicationQuit", nameof(OnQuit));
+                foreach (var pair in new[] { (typeof(scrController), "Restart"), (typeof(scrController), "ResetCustomLevel"), (typeof(scnGame), "ResetScene") })
+                    foreach (var m in pair.Item1.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(x => x.Name == pair.Item2))
+                        Patch(m, nameof(OnRestart));
                 // At least these mandatory paths must exist; do not silently install a partial guard set.
                 foreach (var pair in new[] { (typeof(scrController), "Restart"), (typeof(scrController), "ResetCustomLevel"),
                     (typeof(scrController), "QuitToMainMenu"), (typeof(scrController), "OnApplicationQuit"),
@@ -155,9 +181,9 @@ namespace StutterFix
         static void BeforeGpuOwner()
         {
             if (!enabled) return;
-            RestoreAll(); CancelPending();
+            RestoreAll(true); CancelPending();   // another renderer reads source textures outside the guards
         }
-        static void BeforePrepare() { RestoreAll(); ClearPlan(); }
+        static void BeforePrepare() { CancelPending(); ClearPlan(); }
         static void Exclude(Entry entry, string why) { if (entry.Excluded == null) entry.Excluded = why; }
         static string ImageKey(ffxPlusBase fx) => fx is ffxMoveDecorationsPlus move && move.imageFilenameUsed ? move.targetImageFilename
             : fx is ffxCustomBackgroundPlus bg ? bg.filePath : null;
@@ -168,17 +194,19 @@ namespace StutterFix
             {
                 holder = scnGame.instance?.imgHolder;
                 if (holder == null) return;
+                plan++;
                 roundFailed = false; prepared = false; force = false; budgetAllows = false; gpuBlocked = false; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
                 foreach (var kv in holder.customSprites)
                 {
                     var t = kv.Value?.texture; if (!t) continue;
-                    if (!entries.TryGetValue(t, out var e)) entries.Add(t, e = new Entry { Texture = t, Key = kv.Key, Width = t.width, Height = t.height });
-                    else Exclude(e, "aliased-key");
+                    if (!entries.TryGetValue(t, out var e)) entries.Add(t, e = new Entry { Texture = t, Key = kv.Key, Width = t.width, Height = t.height, Plan = plan });
+                    else if (e.Plan == plan) Exclude(e, "aliased-key");
+                    else { e.Plan = plan; e.Key = kv.Key; e.Excluded = null; e.Last = 0; e.First = double.PositiveInfinity; e.SeenBound = false; }
                     records.TryGetValue(t, out e.Record); e.Path = e.Record?.Path;
                     if (t.format != TextureFormat.RGBA32 || t.mipmapCount != 1 || t.isReadable) Exclude(e, "format-mip-readable");
                     if (e.Path == null || !e.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) Exclude(e, "no-PNG-provenance");
-                    if (e.Excluded == null) e.NativeTexture = t.GetNativeTexturePtr();
+                    if (e.Excluded == null && e.NativeTexture == IntPtr.Zero) e.NativeTexture = t.GetNativeTexturePtr();
                 }
                 var scheduled = new HashSet<ffxPlusBase>(scrVfxPlus.instance.effects);
                 var particleTags = new Dictionary<string, bool>();
@@ -191,6 +219,7 @@ namespace StutterFix
                     // Negative offsets can delay dispatch. Keep the later of the
                     // nominal start and the actual queue threshold conservatively.
                     e.Last = Math.Max(e.Last, Math.Max(fx.startTime, fx.startTime - fx.startEffectOffset));
+                    e.First = Math.Min(e.First, Math.Min(fx.startTime, fx.startTime - fx.startEffectOffset));
                     if (double.IsNaN(e.Last) || double.IsInfinity(e.Last)) Exclude(e, "invalid-time");
                     if (fx.sourceLevelEvent == null) Exclude(e, "no-source-event");
                     if (fx.sourceLevelEvent != null && !sourceEvents.Add(fx.sourceLevelEvent)) Exclude(e, "repeat");
@@ -214,6 +243,10 @@ namespace StutterFix
                     if (!holder.customSprites.TryGetValue(key, out var sprite) || !sprite.texture || !entries.TryGetValue(sprite.texture, out var e)) continue;
                     if (ev.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag)) Exclude(e, "unordered-tag-conditional-manual");
                 }
+                foreach (var d in Resources.FindObjectsOfTypeAll<scrDecoration>())
+                    if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<string>("decorationImage", out var first) && holder.customSprites.TryGetValue(first ?? "", out var fs)
+                        && fs.texture && entries.TryGetValue(fs.texture, out var fe)) fe.First = 0;
+                censusEnded = -1000; nextAhead = 0;
                 foreach (var p in Resources.FindObjectsOfTypeAll<scrParticleDecoration>())
                 {
                     var ev = p.sourceLevelEvent;
@@ -235,6 +268,8 @@ namespace StutterFix
                     foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
                 excluded.Clear();
                 foreach (var e in entries.Values) if (e.Excluded != null) { excluded.TryGetValue(e.Excluded, out int n); excluded[e.Excluded] = n + 1; }
+                // An offer kept from the previous run whose image this plan cannot reason about comes back now.
+                foreach (var e in entries.Values.Where(e => e.Excluded != null && e.Texture).ToArray()) Ensure(e.Texture);
                 // Enumeration/allocation belongs to map preparation, never song Tick.
                 sprites = Resources.FindObjectsOfTypeAll<SpriteRenderer>(); masks = Resources.FindObjectsOfTypeAll<SpriteMask>();
                 materials = Resources.FindObjectsOfTypeAll<Material>(); renderers = Resources.FindObjectsOfTypeAll<Renderer>();
@@ -257,7 +292,7 @@ namespace StutterFix
             if (__0 is TextureManager.CustomSprite cs) Ensure(cs.texture);
             else if (__0 is Sprite sprite) Ensure(sprite.texture);
         }
-        static void BeforeSetup(MethodBase __originalMethod) { Count(__originalMethod); Boundary(); }
+        static void BeforeSetup(MethodBase __originalMethod) { Count(__originalMethod); if (prepared) Replan(); }
         static void BeforeMove(ffxMoveDecorationsPlus __instance) => GuardMove(__instance);
         static void BeforeFastMove(ffxMoveDecorationsPlus __0) => GuardMove(__0);
         static void GuardMove(ffxMoveDecorationsPlus fx)
@@ -269,26 +304,153 @@ namespace StutterFix
         static void BeforeShader(scrVisualDecoration __instance) { if (__instance.spriteRenderer?.sprite) Ensure(__instance.spriteRenderer.sprite.texture); }
         static void BeforeDispose(object __instance)
         {
+            if (quitting) return;
             Texture2D texture = (__instance as TextureManager.CustomSprite)?.texture ?? (__instance as TextureManager.CustomTexture)?.texture;
-            if (texture && entries.TryGetValue(texture, out var entry)) Restore(entry, false);
-            if (texture) records.Remove(texture);
+            if (texture && entries.TryGetValue(texture, out var entry) && entry.Offered) { Reclaim(entry); entry.VerifyHash_Clear(); entry.Offered = false; liveOffers--; ImageOffloadDxgi.Drop(entry.Resource); entry.Resource = IntPtr.Zero; }
+            if (texture) { dirty.Remove(texture); dirtyOrderStale = true; records.Remove(texture); }
         }
-        static void Boundary() { RestoreAll(); prepared = false; CancelPending(); }
+        static void Boundary() { RestoreAll(); prepared = false; CancelPending(); }    // map unload
+        static void Replan() { prepared = false; CancelPending(); }                     // same map, new schedule
         static readonly Dictionary<string, long> boundaryCalls = new Dictionary<string, long>();
         static void Count(MethodBase m)
         { if (m == null) return; string k = m.DeclaringType.Name + "." + m.Name; boundaryCalls.TryGetValue(k, out long n); boundaryCalls[k] = n + 1; }
         static void OnBoundary(MethodBase __originalMethod) { Count(__originalMethod); Boundary(); }
-        static void OnScrub(MethodBase __originalMethod) { Count(__originalMethod); RestoreAll(); CancelPending(); lastSong = double.NegativeInfinity; }
+        static void OnReplan(MethodBase __originalMethod) { Count(__originalMethod); Replan(); }
+        static void OnScrub(MethodBase __originalMethod) { Count(__originalMethod); CancelPending(); lastSong = double.NegativeInfinity; }
         static void SceneChanged(UnityEngine.SceneManagement.Scene a, UnityEngine.SceneManagement.Scene b) { sceneChanges++; Boundary(); }
-        static void Quitting() => RestoreAll();
+        static bool quitting;
+        static void Quitting() => quitting = true;
+        static void OnQuit() => quitting = true;
+        static void OnRestart(MethodBase __originalMethod)
+        {
+            Count(__originalMethod); Replan(); lastSong = double.NegativeInfinity;
+            ReclaimDue(StartWindow, 0);  // one render-thread round trip
+            FillDirty(StartWindow);   // parallel decode, before the decorations are set up again one by one
+        }
+        // Needed again: first use inside the window and not already past its last use (those stay offered).
+        static bool Upcoming(Entry e, double before, double song) => e.First <= before && !ImageOffloadPolicy.Due(e.Last, song);
+        // Take back every offered image needed before the given song time; discarded ones become dirty.
+        static void ReclaimDue(double before, double song)
+        {
+            if (liveOffers == 0 || restoring || quitting || entries == null) return;
+            var due = entries.Values.Where(e => e.Offered && Upcoming(e, before, song) && e.Texture).ToArray();
+            if (due.Length == 0) return;
+            Reclaim(due);
+            foreach (var e in due) if (e.NeedsUpload) MarkDirty(e); else FinishRestore(e);
+        }
         static void Ensure(Texture2D texture)
         {
             if (restoring || !texture) return;
             // A setter can run after its renderer's scan slice. Retain that
             // binding until the next complete scan, including before first Offer.
             scanBound?.Add(texture);
+            if (dirty.TryGetValue(texture, out var pending)) { syncFills++; FillNow(pending); return; }
             if (!entries.TryGetValue(texture, out var e) || !e.Offered) return;
             safety++; Restore(e, true);
+        }
+        static void MarkDirty(Entry e)
+        {
+            dirty[e.Texture] = e; dirtyOrderStale = true;
+            e.Offered = false; liveOffers--; ImageOffloadDxgi.Drop(e.Resource); e.Resource = IntPtr.Zero;
+        }
+        static void FillNow(Entry e)
+        {
+            var watch = Stopwatch.StartNew();
+            bool wasRestoring = restoring; restoring = true;
+            try
+            {
+                int at = inFlight.FindIndex(x => x.entry == e);
+                var task = at >= 0 ? inFlight[at].task : Task.Run(() => Read(e));
+                if (at >= 0) inFlight.RemoveAt(at);
+                using (var replay = task.GetAwaiter().GetResult()) Refill(e, replay);
+                Filled(e);
+            }
+            finally { restoring = wasRestoring; reloadMs += watch.Elapsed.TotalMilliseconds; }
+        }
+        static void Filled(Entry e) { VerifyRestored(e); dirty.Remove(e.Texture); dirtyOrderStale = true; }
+        // Parallel refill of every discarded image first needed before the given song time.
+        static void FillDirty(double before)
+        {
+            if (dirty.Count == 0 || restoring) return;
+            var jobs = dirty.Values.Where(e => e.First <= before && e.Texture).ToArray();
+            if (jobs.Length == 0) return;
+            var watch = Stopwatch.StartNew();
+            bool wasRestoring = restoring; restoring = true;
+            try
+            {
+                foreach (var e in jobs)
+                {
+                    int at = inFlight.FindIndex(x => x.entry == e);
+                    if (at >= 0) { using (inFlight[at].task.GetAwaiter().GetResult()) { } inFlight.RemoveAt(at); }
+                }
+                // Bounded worker count and at most 2*N queued payloads: do not
+                // materialize every discarded image (many GB) at once.
+                int workerCount = Math.Min(ImagePrefetch.OffloadWorkerCount, jobs.Length);
+                using (var ready = new BlockingCollection<(Entry entry, Replay replay)>(workerCount * 2))
+                using (var cancel = new CancellationTokenSource())
+                {
+                    int index = -1;
+                    var workers = new Task[workerCount];
+                    for (int i = 0; i < workers.Length; i++) workers[i] = Task.Run(() =>
+                    {
+                        try
+                        {
+                            while (!cancel.IsCancellationRequested)
+                            {
+                                int n = Interlocked.Increment(ref index); if (n >= jobs.Length) break;
+                                var replay = Read(jobs[n]);
+                                try { ready.Add((jobs[n], replay), cancel.Token); }
+                                catch { replay.Dispose(); throw; }
+                            }
+                        }
+                        catch (OperationCanceledException) { }
+                    });
+                    try
+                    {
+                        for (int n = 0; n < jobs.Length; n++)
+                        { var item = ready.Take(); using (item.replay) Refill(item.entry, item.replay); Filled(item.entry); startFills++; }
+                    }
+                    finally
+                    {
+                        cancel.Cancel(); Task.WaitAll(workers);
+                        while (ready.TryTake(out var item)) item.replay.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                restoring = wasRestoring; startFillMs += watch.Elapsed.TotalMilliseconds; reloadMs += watch.Elapsed.TotalMilliseconds;
+                Lg.I("[offload] filled " + jobs.Length + " ms=" + watch.Elapsed.TotalMilliseconds.ToString("F1") + " dirtyLeft=" + dirty.Count);
+            }
+        }
+        // Background refill, soonest needed first: decode on workers, upload at most about 2 ms per frame.
+        internal static void Pump()
+        {
+            if (!enabled || restoring || quitting || liveOffers == 0 && dirty.Count == 0 && inFlight.Count == 0) return;
+            try
+            {
+                var cond = scrConductor.instance;
+                double song = prepared && cond && cond.hasSongStarted ? cond.songposition_minusi : 0, horizon = song + Ahead;
+                if (prepared && liveOffers > 0 && Time.unscaledTime >= nextAhead) { nextAhead = Time.unscaledTime + 1; ReclaimDue(horizon, song); }
+                if (dirtyOrderStale) { dirtyOrder.Clear(); dirtyOrder.AddRange(dirty.Values.Where(e => e.Texture).OrderByDescending(e => e.First)); dirtyOrderStale = false; }
+                for (int i = dirtyOrder.Count - 1; i >= 0 && inFlight.Count < SongWorkers; i--)
+                {
+                    var e = dirtyOrder[i]; if (!(e.First <= horizon)) break; if (!Upcoming(e, horizon, song)) continue; dirtyOrder.RemoveAt(i);
+                    if (!dirty.ContainsKey(e.Texture) || inFlight.Any(x => x.entry == e)) continue;
+                    inFlight.Add((e, Task.Run(() => Read(e))));
+                }
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < inFlight.Count; i++)
+                {
+                    if (!inFlight[i].task.IsCompleted) continue;
+                    var item = inFlight[i]; inFlight.RemoveAt(i--);
+                    bool wasRestoring = restoring; restoring = true;
+                    try { using (var replay = item.task.Result) { if (item.entry.Texture && dirty.ContainsKey(item.entry.Texture)) { Refill(item.entry, replay); Filled(item.entry); backgroundFills++; } } }
+                    finally { restoring = wasRestoring; }
+                    if ((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency > 2) break;
+                }
+            }
+            catch (Exception e) { Fail(e); }
         }
         static IEnumerable<Texture> BoundTextures()
         {
@@ -342,22 +504,25 @@ namespace StutterFix
             var cond = scrConductor.instance; var ctrl = scrController.instance;
             if (!cond || !ctrl || !cond.hasSongStarted || ctrl.paused || !ctrl.gameworld
                 || ctrl.currentState != States.PlayerControl || scnEditor.instance != null) return;
-            if (GpuOwns) { RestoreAll(); gpuBlocked = true; return; }
+            if (GpuOwns) { RestoreAll(true); gpuBlocked = true; return; }
             gpuBlocked = false;
             double song = cond.songposition_minusi;
             // The song clock steps back by a few milliseconds between frames during normal playback.
             // Only a real rewind brings the offers back; the last-use plan stays valid either way.
-            if (song < lastSong - 1) { rewinds++; RestoreAll(); CancelPending(); lastSong = song; return; }
+            if (song < lastSong - 1) { rewinds++; CancelPending(); lastSong = song; return; }
             if (song > lastSong) lastSong = song;
             if (Time.unscaledTime >= nextPoll)
             {
                 nextPoll = Time.unscaledTime + 1;
                 var any = entries.Values.FirstOrDefault(e => e.Excluded == null && e.Texture);
                 if (any == null) return;
-                if (dxgi == null) dxgi = new ImageOffloadDxgi(any.NativeTexture);
-                var memory = dxgi.Budget(); // once/second; pressure latches for this round
-                budgetAllows |= force || ImageOffloadPolicy.Pressure(memory.Usage, memory.Budget);
-                if (budgetAllows && scan == null && queue.Count == 0)
+                if (dxgi == null) dxgi = new ImageOffloadDxgi();
+                dxgi.Poll();
+                budgetAllows |= force || ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // pressure latches for this round
+                dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
+                float since = Time.unscaledTime - censusEnded;
+                if (budgetAllows && scan == null && queue.Count == 0 && since >= 5
+                    && entries.Values.Any(e => e.Excluded == null && !e.Offered && (since >= 30 || !e.SeenBound) && ImageOffloadPolicy.Due(e.Last, song)))
                 {
                     scanBound = new HashSet<Texture>();
                     scan = BoundTextures().GetEnumerator();
@@ -379,9 +544,12 @@ namespace StutterFix
                         {
                             if (e.Excluded != null || e.Offered || !e.Texture) continue;
                             if (!ImageOffloadPolicy.Due(e.Last, song)) { waitingTime++; continue; }
-                            if (scanBound.Contains(e.Texture)) { boundCount++; continue; }
+                            e.SeenBound = scanBound.Contains(e.Texture);
+                            if (e.SeenBound) { boundCount++; continue; }
+                            if (dirty.ContainsKey(e.Texture)) continue;
                             queue.Enqueue(e);
                         }
+                        censusEnded = Time.unscaledTime;
                         break;
                     }
                     if (scan.Current) scanBound.Add(scan.Current);
@@ -389,10 +557,11 @@ namespace StutterFix
                 scanMaxMs = Math.Max(scanMaxMs, (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
                 if (scan != null) return;
             }
+            int batched = 0;
             for (int count = 0; count < 100 && queue.Count > 0; count++)
             {
                 var e = queue.Dequeue();
-                if (!e.Texture || e.Offered || e.Excluded != null || scanBound.Contains(e.Texture)) continue;
+                if (!e.Texture || e.Offered || e.Excluded != null || scanBound.Contains(e.Texture) || dirty.ContainsKey(e.Texture)) continue;
                 if (!ImageOffloadPolicy.Due(e.Last, song)) continue;
                 if (!DescriptorMatches(e)) { Reject(e, "texture-replaced"); continue; }
 #if AUTOTEST
@@ -403,11 +572,12 @@ namespace StutterFix
                     e.VerifyHash = Digest(read.GetData<byte>());
                 }
 #endif
-                e.Resource = dxgi.Resource(e.NativeTexture);
+                e.Resource = ImageOffloadDxgi.Resource(e.NativeTexture);
                 e.Reclaimed = e.NeedsUpload = false;
                 e.Offered = true; liveOffers++; // retain the lease even if the native call fails
-                dxgi.Offer(e.Resource);
+                batch[batched++] = e.Resource;
             }
+            if (batched > 0) dxgi.Offer(batch, batched);
         }
         static Replay Read(Entry e)
         {
@@ -441,25 +611,26 @@ namespace StutterFix
         {
             queue?.Clear(); scan?.Dispose(); scan = null; scanBound = null;
         }
-        static void Reclaim(Entry e)
+        static void Reclaim(Entry e) { if (e.Offered && !e.Reclaimed) Reclaim(new[] { e }); }
+        // One render-thread round trip for the whole set.
+        static void Reclaim(Entry[] set)
         {
-            if (!e.Offered || e.Reclaimed) return;
-            e.NeedsUpload = dxgi.Reclaim(e.Resource);
-            e.Reclaimed = true; reclaimed++;
-            if (e.NeedsUpload) discarded++;
+            var open = set.Where(e => e.Offered && !e.Reclaimed).ToArray();
+            if (open.Length == 0) return;
+            var lost = dxgi.Reclaim(open.Select(e => e.Resource).ToArray());
+            for (int i = 0; i < open.Length; i++)
+            {
+                open[i].NeedsUpload = lost[i]; open[i].Reclaimed = true; reclaimed++;
+                if (lost[i]) discarded++;
+            }
         }
         static void Restore(Entry e, bool refill)
         {
             if (!e.Offered) return;
             Reclaim(e);
-            if (e.NeedsUpload && refill)
-            {
-                var watch = Stopwatch.StartNew();
-                bool wasRestoring = restoring; restoring = true;
-                try { using (var replay = Task.Run(() => Read(e)).GetAwaiter().GetResult()) Refill(e, replay); }
-                finally { restoring = wasRestoring; reloadMs += watch.Elapsed.TotalMilliseconds; }
-            }
-            FinishRestore(e, refill);
+            if (!e.NeedsUpload) { FinishRestore(e); return; }
+            MarkDirty(e);
+            if (refill) FillNow(e);
         }
         static void Refill(Entry e, Replay replay)
         {
@@ -471,10 +642,15 @@ namespace StutterFix
                 LoadChangedFile(e); e.NeedsUpload = false; reloaded++;
             }
         }
-        static void FinishRestore(Entry e, bool refill)
+        static void FinishRestore(Entry e)
+        {
+            VerifyRestored(e);
+            e.Offered = false; liveOffers--; ImageOffloadDxgi.Drop(e.Resource); e.Resource = IntPtr.Zero;
+        }
+        static void VerifyRestored(Entry e)
         {
 #if AUTOTEST
-            if (refill && e.VerifyHash != null)
+            if (e.VerifyHash != null)
             {
                 var request = AsyncGPUReadback.Request(e.Texture, 0); request.WaitForCompletion(); verified++;
                 if (request.hasError || !Equal(e.VerifyHash, Digest(request.GetData<byte>())))
@@ -482,7 +658,6 @@ namespace StutterFix
             }
             e.VerifyHash = null;
 #endif
-            e.Offered = false; liveOffers--; ImageOffloadDxgi.Drop(e.Resource); e.Resource = IntPtr.Zero;
         }
         static void LoadChangedFile(Entry e)
         {
@@ -530,9 +705,11 @@ namespace StutterFix
             try { temp.LoadRawTextureData(pixels.Pixels, pixels.Length); temp.Apply(false, true); Graphics.CopyTexture(temp, e.Texture); }
             finally { UnityEngine.Object.Destroy(temp); }
         }
-        internal static void RestoreAll()
+        // fill: also refill every discarded image now (needed when the guards go away or another renderer takes over).
+        internal static void RestoreAll(bool fill = false)
         {
-            if (entries == null || restoring) return;
+            if (entries == null || restoring || quitting) return;
+            if (fill) { RestoreAll(); FillDirty(double.PositiveInfinity); return; }
             // Setup runs once per decoration at load: nothing outstanding means nothing to scan.
             if (liveOffers == 0) { CancelPending(); return; }
             var watch = Stopwatch.StartNew();
@@ -541,47 +718,8 @@ namespace StutterFix
             {
                 CancelPending();
                 var offered = entries.Values.Where(e => e.Offered).ToArray(); offeredCount = offered.Length;
-                foreach (var e in offered) Reclaim(e);
-                var jobs = offered.Where(e => e.NeedsUpload).ToArray();
-                if (jobs.Length > 0)
-                {
-                    long reloadStart = Stopwatch.GetTimestamp();
-                    // Bounded worker count and at most 2*N queued payloads: do not
-                    // materialize every discarded image (many GB) at once.
-                    int workerCount = Math.Min(ImagePrefetch.OffloadWorkerCount, jobs.Length);
-                    using (var ready = new BlockingCollection<(Entry entry, Replay replay)>(workerCount * 2))
-                    using (var cancel = new CancellationTokenSource())
-                    {
-                        int index = -1;
-                        var workers = new Task[workerCount];
-                        for (int i = 0; i < workers.Length; i++) workers[i] = Task.Run(() =>
-                        {
-                            try
-                            {
-                                while (!cancel.IsCancellationRequested)
-                                {
-                                    int n = Interlocked.Increment(ref index); if (n >= jobs.Length) break;
-                                    var replay = Read(jobs[n]);
-                                    try { ready.Add((jobs[n], replay), cancel.Token); }
-                                    catch { replay.Dispose(); throw; }
-                                }
-                            }
-                            catch (OperationCanceledException) { }
-                        });
-                        try
-                        {
-                            for (int n = 0; n < jobs.Length; n++)
-                            { var item = ready.Take(); using (item.replay) Refill(item.entry, item.replay); }
-                        }
-                        finally
-                        {
-                            cancel.Cancel(); Task.WaitAll(workers);
-                            while (ready.TryTake(out var item)) item.replay.Dispose();
-                            reloadMs += (Stopwatch.GetTimestamp() - reloadStart) * 1000.0 / Stopwatch.Frequency;
-                        }
-                    }
-                }
-                foreach (var e in offered) FinishRestore(e, true);
+                Reclaim(offered);
+                foreach (var e in offered) if (e.NeedsUpload) MarkDirty(e); else FinishRestore(e);
             }
             finally
             {
@@ -589,20 +727,23 @@ namespace StutterFix
                 if (offeredCount > 0) Lg.I("[offload] restore totalMs=" + restoreMs.ToString("F1") + " workers=" + ImagePrefetch.OffloadWorkerCount + " " + Status());
             }
         }
+        // Entries that still hold an offer or discarded content stay: the guards need them.
         static void ClearPlan()
         {
-            if (entries != null && entries.Values.Any(e => e.Offered)) throw new InvalidOperationException("outstanding offload lease");
-            entries?.Clear(); excluded?.Clear(); holder = null; prepared = budgetAllows = false;
+            if (entries != null)
+                foreach (var key in entries.Where(kv => !kv.Value.Offered && !dirty.ContainsKey(kv.Key)).Select(kv => kv.Key).ToArray())
+                    entries.Remove(key);
+            excluded?.Clear(); holder = null; prepared = budgetAllows = false;
         }
         static void Fail(Exception ex)
         {
             roundFailed = true; reason = ex.Message; Lg.I("[offload] round disabled: " + reason);
-            RestoreAll();
+            RestoreAll();   // guards stay installed, so discarded images are still refilled before use
         }
         internal static void Shutdown()
         {
             if (!enabled && hooks == null) return;
-            RestoreAll(); ClearPlan();
+            RestoreAll(true); ClearPlan(); entries?.Clear();
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
             hooks?.UnpatchAll(Owner); hooks = null; enabled = false;
@@ -613,7 +754,7 @@ namespace StutterFix
         internal static string Status() => "OFFLOAD enabled=" + enabled + " prepared=" + prepared + " failed=" + roundFailed
             + " offered=" + (entries?.Values.Count(e => e.Offered) ?? 0) + " MB=" + ((entries?.Values.Where(e => e.Offered).Sum(e => (long)e.Width * e.Height * 4) ?? 0) >> 20)
             + " reclaimed=" + reclaimed + " discarded=" + discarded + " reloaded=" + reloaded + " reloadMs=" + reloadMs.ToString("F1")
-            + " safety=" + safety + " verified=" + verified + " different=" + different + " sourceFallback=" + sourceFallbacks
+            + " safety=" + safety + " dirty=" + dirty.Count + " startFills=" + startFills + " startFillMs=" + startFillMs.ToString("F1") + " backgroundFills=" + backgroundFills + " syncFills=" + syncFills + " verified=" + verified + " different=" + different + " sourceFallback=" + sourceFallbacks
             + " restoreMs=" + restoreMs.ToString("F1") + " sourceMB=0"
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
@@ -625,9 +766,9 @@ namespace StutterFix
             switch (command.Trim())
             {
                 case "on": Main.Config.ImageOffload = true; Configure(true); break;
-                case "off": RestoreAll(); Main.Config.ImageOffload = false; Configure(false); break;
+                case "off": Main.Config.ImageOffload = false; Configure(false); break;
                 case "force": force = true; nextPoll = 0; break;
-                case "restore": RestoreAll(); force = false; prepared = false; break;
+                case "restore": RestoreAll(true); force = false; prepared = false; break;
                 case "verify": verify = true; break;
                 case "status": break;
                 default: throw new ArgumentException("offload on|off|status|force|restore|verify");
@@ -639,5 +780,6 @@ namespace StutterFix
     internal sealed class ImageOffloadRunner : MonoBehaviour
     {
         IEnumerator Start() { while (true) { yield return new WaitForEndOfFrame(); ImageOffload.Tick(); } }
+        void Update() { ImageOffload.Pump(); }
     }
 }

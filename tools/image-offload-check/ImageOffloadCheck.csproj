@@ -2,9 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><EnableDefaultCompileItems>false</EnableDefaultCompileItems><NoWarn>CS0162;CS0649</NoWarn></PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="DxgiFixture.cs" />
     <Compile Include="../../ImageOffloadPolicy.cs" />
-    <Compile Include="../../ImageOffloadDxgi.cs" />
     <Compile Include="../../ImageOffloadPngReplay.cs" />
     <Compile Include="../../ImageOffloadRecord.cs" />
     <Compile Include="../../PngDecoder.cs" />

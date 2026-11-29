@@ -49,7 +49,7 @@ static class Program
         Check(NativeInflate.Ready && SfNative.Ready, "workspace native decoder loads");
         Check(ImageOffloadPngReplay.Decode(encoded, true, 64, 64, 48).SequenceEqual(managed), "native full decode matches managed");
         Check(ImageOffloadPngReplay.Decode(encoded, true, 16, 16, 12).SequenceEqual(small), "native streamed shrink matches managed");
-        DxgiFixture.Run();
+        // DXGI calls moved to native render-thread events; checked in game.
         Console.WriteLine("PASS " + checks + " checks; native PNG replay and mock COM only; no Unity/game execution");
     }
     static byte[] Png(int w, int h, int bpp, out byte[] bottomUp)

@@ -1,51 +1,135 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
+using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace StutterFix
 {
-    // Own COM references independently of diagnostic DxgiPriority (which is not in Player).
+    // Offer / reclaim / budget run as plugin events on Unity's render thread (native/sfnative/offer.cpp):
+    // DXGI device calls from another thread than the one using the immediate context are invalid and crashed the driver.
     internal sealed class ImageOffloadDxgi : IDisposable
     {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Job
+        {
+            public int Op, Count, Priority, Hr, Done, Pad;
+            public IntPtr Resources, Discarded;
+            public ulong Usage, Budget;
+        }
+        const int DoneOffset = 16, HrOffset = 12;
+
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] static extern IntPtr sf_offer_event();
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Query(IntPtr p, ref Guid iid, out IntPtr result);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint Release(IntPtr p);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void GetDevice(IntPtr p, out IntPtr device);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetAdapter(IntPtr p, out IntPtr adapter);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int BudgetFn(IntPtr p, uint node, int group, out Memory info);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int OfferFn(IntPtr p, uint count, [In] IntPtr[] resources, int priority);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ReclaimFn(IntPtr p, uint count, [In] IntPtr[] resources, [Out] int[] discarded);
-        [StructLayout(LayoutKind.Sequential)] internal struct Memory { public ulong Budget, Usage, Available, Reservation; }
         static T Fn<T>(IntPtr p, int slot) => Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(p), slot * IntPtr.Size));
-        static IntPtr Q(IntPtr p, string id)
+
+        readonly IntPtr callback;
+        readonly CommandBuffer commands = new CommandBuffer { name = "StutterFix.ImageOffload" };
+        readonly List<IntPtr> pending = new List<IntPtr>();   // offer jobs not yet seen as done
+        IntPtr budgetJob, budgetResource;
+        internal ulong Usage, Budget;
+
+        internal ImageOffloadDxgi()
         {
-            if (p == IntPtr.Zero) throw new ArgumentException("null native texture/device");
-            var guid = new Guid(id); int hr = Fn<Query>(p, 0)(p, ref guid, out var result);
-            Check(hr); if (result == IntPtr.Zero) throw new InvalidOperationException("null DXGI interface"); return result;
+            callback = sf_offer_event();
+            if (callback == IntPtr.Zero) throw new InvalidOperationException("sf_offer_event unavailable");
         }
-        internal static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
-        internal static void Drop(IntPtr p) { if (p != IntPtr.Zero) Fn<Release>(p, 2)(p); }
-        IntPtr device, adapter;
-        internal ImageOffloadDxgi(IntPtr texture)
+
+        // QueryInterface and Release are safe from any thread.
+        internal static IntPtr Resource(IntPtr texture)
         {
             if (texture == IntPtr.Zero) throw new ArgumentException("null native texture");
-            IntPtr d3d = IntPtr.Zero, dxgi = IntPtr.Zero, ad = IntPtr.Zero;
-            try
-            {
-                Fn<GetDevice>(texture, 3)(texture, out d3d);
-                dxgi = Q(d3d, "54ec77fa-1377-44e6-8c32-88fd5f44c84c");
-                device = Q(dxgi, "05008617-fbfd-4051-a790-144884b4f6a9");
-                Check(Fn<GetAdapter>(dxgi, 7)(dxgi, out ad));
-                adapter = Q(ad, "645967a4-1392-4310-a798-8053ce3e93fd");
-            }
-            catch { Dispose(); throw; }
-            finally { Drop(ad); Drop(dxgi); Drop(d3d); }
+            var guid = new Guid("035f3ab4-482e-4e50-b41f-8a7f8bd8960b");
+            int hr = Fn<Query>(texture, 0)(texture, ref guid, out var result);
+            Check(hr);
+            if (result == IntPtr.Zero) throw new InvalidOperationException("null DXGI resource");
+            return result;
         }
-        internal Memory Budget() { Check(Fn<BudgetFn>(adapter, 14)(adapter, 0, 0, out var info)); return info; }
-        internal IntPtr Resource(IntPtr texture) => Q(texture, "035f3ab4-482e-4e50-b41f-8a7f8bd8960b");
-        internal void Offer(IntPtr resource) => Check(Fn<OfferFn>(device, 14)(device, 1, new[] { resource }, 2));
-        internal bool Reclaim(IntPtr resource)
+        internal static void Drop(IntPtr p) { if (p != IntPtr.Zero) Fn<Release>(p, 2)(p); }
+        internal static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+
+        IntPtr Create(int op, IntPtr[] resources, int count)
         {
-            var discarded = new int[1]; Check(Fn<ReclaimFn>(device, 15)(device, 1, new[] { resource }, discarded)); return discarded[0] != 0;
+            int header = Marshal.SizeOf<Job>();
+            var block = Marshal.AllocHGlobal(header + count * IntPtr.Size + count * 4);
+            var job = new Job { Op = op, Count = count, Priority = 2, Resources = block + header, Discarded = block + header + count * IntPtr.Size };
+            Marshal.StructureToPtr(job, block, false);
+            Marshal.Copy(resources, 0, job.Resources, count);
+            for (int i = 0; i < count; i++) Marshal.WriteInt32(job.Discarded, i * 4, 0);
+            return block;
         }
-        public void Dispose() { Drop(adapter); adapter = IntPtr.Zero; Drop(device); device = IntPtr.Zero; }
+        void Issue(IntPtr job)
+        {
+            commands.Clear();
+            commands.IssuePluginEventAndData(callback, 0, job);
+            Graphics.ExecuteCommandBuffer(commands);
+        }
+        static bool IsDone(IntPtr job) => Marshal.ReadInt32(job, DoneOffset) != 0;
+        void Wait(IntPtr job)
+        {
+            if (IsDone(job)) return;
+            GL.Flush();
+            var watch = Stopwatch.StartNew();
+            while (!IsDone(job))
+            {
+                if (watch.Elapsed.TotalSeconds > 10) throw new TimeoutException("render thread did not run the offload job");
+                if (watch.ElapsedMilliseconds < 2) Thread.SpinWait(200); else Thread.Sleep(1);
+            }
+        }
+        static void CheckAndFree(IntPtr job)
+        {
+            int hr = Marshal.ReadInt32(job, HrOffset);
+            Marshal.FreeHGlobal(job);
+            Check(hr);
+        }
+
+        // Fire and forget; completed jobs are collected by Poll. The caller keeps its resource references until reclaimed.
+        internal void Offer(IntPtr[] resources, int count)
+        {
+            var job = Create(1, resources, count);
+            pending.Add(job);
+            Issue(job);
+        }
+        internal void Poll()
+        {
+            while (pending.Count > 0 && IsDone(pending[0])) { var job = pending[0]; pending.RemoveAt(0); CheckAndFree(job); }
+            if (budgetJob != IntPtr.Zero && IsDone(budgetJob))
+            {
+                var job = budgetJob; budgetJob = IntPtr.Zero; Drop(budgetResource); budgetResource = IntPtr.Zero;
+                var value = Marshal.PtrToStructure<Job>(job);
+                if (value.Hr >= 0) { Usage = value.Usage; Budget = value.Budget; }
+                CheckAndFree(job);
+            }
+        }
+        internal void RequestBudget(IntPtr texture)
+        {
+            if (budgetJob != IntPtr.Zero) return;
+            budgetResource = Resource(texture);
+            budgetJob = Create(3, new[] { budgetResource }, 1);
+            Issue(budgetJob);
+        }
+        // Blocks until the render thread has reclaimed everything; the result says which contents were discarded.
+        internal bool[] Reclaim(IntPtr[] resources)
+        {
+            var discarded = new bool[resources.Length];
+            if (resources.Length == 0) return discarded;
+            var job = Create(2, resources, resources.Length);
+            Issue(job);
+            Wait(job);   // on timeout the job memory is leaked on purpose: the event may still run
+            var at = Marshal.PtrToStructure<Job>(job).Discarded;
+            for (int i = 0; i < resources.Length; i++) discarded[i] = Marshal.ReadInt32(at, i * 4) != 0;
+            CheckAndFree(job);
+            Poll();
+            return discarded;
+        }
+        public void Dispose()
+        {
+            try { if (pending.Count > 0) Wait(pending[pending.Count - 1]); if (budgetJob != IntPtr.Zero) Wait(budgetJob); Poll(); }
+            catch (Exception e) { Lg.I("[offload] dispose: " + e.Message); }
+            commands.Release();
+        }
     }
 }
