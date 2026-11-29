@@ -15,6 +15,8 @@ namespace StutterFix
         static readonly HashSet<Texture> seen = new HashSet<Texture>();
         static readonly Dictionary<int, HashSet<Texture>> windows = new Dictionary<int, HashSet<Texture>>();
         static int frames;
+        // filtered decorations draw a mesh while their sprite renderer is disabled; the game still reads the sprite texture
+        static readonly Dictionary<Renderer, SpriteRenderer> meshSource = new Dictionary<Renderer, SpriteRenderer>();
 
         static bool MapImage(Texture t)
         {
@@ -58,11 +60,55 @@ namespace StutterFix
         internal static string Begin()
         {
             renderers = UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            block = new MaterialPropertyBlock(); seen.Clear(); windows.Clear(); frames = 0;
+            block = new MaterialPropertyBlock(); seen.Clear(); windows.Clear(); frames = 0; meshSource.Clear();
+            foreach (var vd in UnityEngine.Object.FindObjectsByType<scrVisualDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (vd.meshRenderer && vd.spriteRenderer) meshSource[vd.meshRenderer] = vd.spriteRenderer;
             return "TEXUSE begin renderers=" + renderers.Length + " loaded " + AllLoaded();
+        }
+        // auto mode: every 10 s of song time log video memory and, with a record file, destroy images last used before the previous window
+        static bool auto;
+        static Dictionary<string, int> autoLast;
+        static List<KeyValuePair<Texture2D, string>> autoTextures;
+        static int autoWindow;
+        static long autoDestroyed, autoDestroyedBytes;
+        internal static string Auto(string path)
+        {
+            auto = true; autoWindow = 0; autoDestroyed = autoDestroyedBytes = 0; autoLast = null; autoTextures = null;
+            if (path != "-")
+            {
+                autoLast = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var line in File.ReadAllLines(path))
+                { int tab = line.IndexOf('	'); autoLast[line.Substring(tab + 1)] = int.Parse(line.Substring(0, tab)); }
+                autoTextures = new List<KeyValuePair<Texture2D, string>>();
+                foreach (var t in Resources.FindObjectsOfTypeAll<Texture2D>()) if (MapImage(t)) autoTextures.Add(new KeyValuePair<Texture2D, string>(t, Key(t)));
+            }
+            return "TEXUSE auto " + (autoLast == null ? "observe" : "free keys=" + autoLast.Count + " textures=" + autoTextures.Count) + " loaded " + AllLoaded();
+        }
+        static void AutoTick(float song)
+        {
+            int w = (int)(song / 10) * 10;
+            if (w <= autoWindow) return;
+            autoWindow = w;
+            int n = 0; long bytes = 0; double ms = 0;
+            if (autoLast != null)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = autoTextures.Count - 1; i >= 0; i--)
+                {
+                    var t = autoTextures[i].Key;
+                    if (autoLast.TryGetValue(autoTextures[i].Value, out int last) && last >= w - 10) continue;
+                    if (t) { n++; bytes += Bytes(t); UnityEngine.Object.Destroy(t); }
+                    autoTextures.RemoveAt(i);
+                }
+                ms = sw.Elapsed.TotalMilliseconds;
+            }
+            autoDestroyed += n; autoDestroyedBytes += bytes;
+            Lg.I(string.Format("[texuse] auto w={0} destroyed n={1} MB={2} total n={3} MB={4} ms={5:F2} vramTotal={6:F0} dedicated={7:F0} shared={8:F0}",
+                w, n, bytes >> 20, autoDestroyed, autoDestroyedBytes >> 20, ms, SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB, SystemMonitor.SharedGameMB));
         }
         internal static void Sample()
         {
+            if (auto) { var ac = scrConductor.instance; if (ac != null && ac.hasSongStarted) AutoTick((float)ac.songposition_minusi); }
             if (renderers == null) return;
             var c = scrConductor.instance; if (c == null) return;
             frames++;
@@ -70,7 +116,11 @@ namespace StutterFix
             if (!windows.TryGetValue(w, out var set)) windows[w] = set = new HashSet<Texture>();
             foreach (var r in renderers)
             {
+                if (r && r is SpriteMask mask && mask.gameObject.activeInHierarchy && mask.sprite)
+                { var mt = mask.sprite.texture; if (mt && MapImage(mt)) { seen.Add(mt); set.Add(mt); } }
                 if (!r || !r.isVisible) continue;
+                if (meshSource.TryGetValue(r, out var src) && src && src.sprite)
+                { var st = src.sprite.texture; if (st && MapImage(st)) { seen.Add(st); set.Add(st); } }
                 Texture t = r is SpriteRenderer sr ? (sr.sprite ? sr.sprite.texture : null) : (r.sharedMaterial && r.sharedMaterial.HasProperty("_MainTex") ? r.sharedMaterial.mainTexture : null);
                 if (t && MapImage(t)) { seen.Add(t); set.Add(t); }
                 if (r.HasPropertyBlock())
