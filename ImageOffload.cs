@@ -329,6 +329,9 @@ namespace StutterFix
         }
         // Needed again: first use inside the window and not already past its last use (those stay offered).
         static bool Upcoming(Entry e, double before, double song) => e.First <= before && !ImageOffloadPolicy.Due(e.Last, song);
+        static bool Ahead_ => Main.Config != null && Main.Config.ImageOffloadAhead;
+        // Offerable: used up for good, or (ahead mode) not needed for at least two horizons.
+        static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || Ahead_ && e.First > song + 2 * Ahead;
         // Take back every offered image needed before the given song time; discarded ones become dirty.
         static void ReclaimDue(double before, double song)
         {
@@ -521,11 +524,11 @@ namespace StutterFix
                 // Act only when usage crosses the budget during the song after having been under it. A map that is over budget
                 // from loading alone gets cleaned up by Windows itself (measured on PLUM: offering there only cost speed).
                 budgetArmed |= ImageOffloadPolicy.Under(dxgi.Usage, dxgi.Budget);
-                budgetAllows |= force || budgetArmed && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // latches for this round
+                budgetAllows |= force || (budgetArmed || Ahead_) && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // latches for this round
                 dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
                 float since = Time.unscaledTime - censusEnded;
                 if (budgetAllows && scan == null && queue.Count == 0 && since >= 5
-                    && entries.Values.Any(e => e.Excluded == null && !e.Offered && (since >= 30 || !e.SeenBound) && ImageOffloadPolicy.Due(e.Last, song)))
+                    && entries.Values.Any(e => e.Excluded == null && !e.Offered && (since >= 30 || !e.SeenBound) && Offerable(e, song)))
                 {
                     scanBound = new HashSet<Texture>();
                     scan = BoundTextures().GetEnumerator();
@@ -546,7 +549,7 @@ namespace StutterFix
                         foreach (var e in entries.Values)
                         {
                             if (e.Excluded != null || e.Offered || !e.Texture) continue;
-                            if (!ImageOffloadPolicy.Due(e.Last, song)) { waitingTime++; continue; }
+                            if (!Offerable(e, song)) { waitingTime++; continue; }
                             e.SeenBound = scanBound.Contains(e.Texture);
                             if (e.SeenBound) { boundCount++; continue; }
                             if (dirty.ContainsKey(e.Texture)) continue;
@@ -565,7 +568,7 @@ namespace StutterFix
             {
                 var e = queue.Dequeue();
                 if (!e.Texture || e.Offered || e.Excluded != null || scanBound.Contains(e.Texture) || dirty.ContainsKey(e.Texture)) continue;
-                if (!ImageOffloadPolicy.Due(e.Last, song)) continue;
+                if (!Offerable(e, song)) continue;
                 if (!DescriptorMatches(e)) { Reject(e, "texture-replaced"); continue; }
 #if AUTOTEST
                 if (verify)
@@ -762,7 +765,7 @@ namespace StutterFix
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " armed=" + budgetArmed + " active=" + budgetAllows + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
         internal static string Command(string command)
         {

@@ -2524,6 +2524,7 @@ BlendProbe.Tick();
 
         public bool ImagePrefetch = true;
         public bool ImageOffload = false;
+        public bool ImageOffloadAhead = false;   // 실험: 한동안(60초 넘게) 안 쓸 그림도 맡기고 쓰기 30초 전에 돌려받음, 맵을 열 때부터 한도를 넘는 맵에도
 
         public bool ShaderWarm = true;
 
