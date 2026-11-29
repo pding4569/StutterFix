@@ -36,6 +36,8 @@ namespace StutterFix
             internal ImageOffloadRecord Record;
 #if AUTOTEST
             internal byte[] VerifyHash;
+            internal ulong VerifyXx;
+            internal string Refilled = "kept";
             internal void VerifyHash_Clear() => VerifyHash = null;
 #else
             internal void VerifyHash_Clear() { }
@@ -89,10 +91,20 @@ namespace StutterFix
         static float nextAhead;
         static string reason = "off";
 
+        // Turning the setting off stops new offers. Outstanding offers and discarded images are brought back lazily
+        // (guards before use, background refill) and the hooks go away once nothing is left: refilling everything at once
+        // took 98 s on PLUM MEGAMIX (2,637 discarded images). Unloading the mod (Shutdown) still restores synchronously.
+        static bool draining;
         internal static void Configure(bool value)
         {
+            if (value && draining) { draining = false; Lg.I("[offload] resumed"); return; }
             if (value == enabled) return;
-            if (!value) { Shutdown(); return; }
+            if (!value)
+            {
+                if (liveOffers > 0 || dirty.Count > 0 || inFlight.Count > 0)
+                { draining = true; CancelPending(); Lg.I("[offload] draining: offered=" + liveOffers + " dirty=" + dirty.Count); return; }
+                Shutdown(); return;
+            }
             if (unsupportedReported) return;
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 || !SfNative.Ready
                 || (SystemInfo.copyTextureSupport & CopyTextureSupport.Basic) == 0)
@@ -190,7 +202,7 @@ namespace StutterFix
             : fx is ffxCustomBackgroundPlus bg ? bg.filePath : null;
         static void Prepared(List<scrFloor> __0)
         {
-            if (!enabled || __0 == null) return;
+            if (!enabled || draining || __0 == null) return;
             try
             {
                 holder = scnGame.instance?.imgHolder;
@@ -330,7 +342,12 @@ namespace StutterFix
         // Needed again: first use inside the window and not already past its last use (those stay offered).
         static bool Upcoming(Entry e, double before, double song) => e.First <= before && !ImageOffloadPolicy.Due(e.Last, song);
         static bool Ahead_ => Main.Config != null && Main.Config.ImageOffloadAhead;
-        internal static bool NeedsMonitor => enabled && Ahead_;
+#if AUTOTEST
+        static long VerifySkipped => verifySkipped;
+#else
+        static long VerifySkipped => 0;
+#endif
+        internal static bool NeedsMonitor => enabled && !draining && Ahead_;
         // DXGI CurrentUsage can stay under Budget while the process holds gigabytes in system memory
         // (PLUM MEGAMIX at 2048: DXGI 5.3/7.2GB, counters dedicated 7.5GB + shared 10.9GB, PCIe 9GB/s, 3~22 s at 50~120 FPS).
         // The ahead mode therefore also reads the per-process GPU memory counters.
@@ -422,7 +439,12 @@ namespace StutterFix
                     try
                     {
                         for (int n = 0; n < jobs.Length; n++)
-                        { var item = ready.Take(); using (item.replay) Refill(item.entry, item.replay); Filled(item.entry); startFills++; }
+                        {
+                            var item = ready.Take(); using (item.replay) Refill(item.entry, item.replay); Filled(item.entry); startFills++;
+                            // Thousands of copies in one frame otherwise keep their GPU staging alive until the frame ends
+                            // (PLUM MEGAMIX restore: system out of memory).
+                            if ((n & 15) == 15) GL.Flush();
+                        }
                     }
                     finally
                     {
@@ -440,6 +462,7 @@ namespace StutterFix
         // Background refill, soonest needed first: decode on workers, upload at most about 2 ms per frame.
         internal static void Pump()
         {
+            if (draining && !restoring && liveOffers == 0 && dirty.Count == 0 && inFlight.Count == 0) { Lg.I("[offload] drained"); Shutdown(); return; }
             if (!enabled || restoring || quitting || liveOffers == 0 && dirty.Count == 0 && inFlight.Count == 0) return;
             try
             {
@@ -515,6 +538,7 @@ namespace StutterFix
         }
         static void TickCore()
         {
+            if (draining) return;
             var cond = scrConductor.instance; var ctrl = scrController.instance;
             if (!cond || !ctrl || !cond.hasSongStarted || ctrl.paused || !ctrl.gameworld
                 || ctrl.currentState != States.PlayerControl || scnEditor.instance != null) return;
@@ -587,7 +611,7 @@ namespace StutterFix
                 {
                     var read = AsyncGPUReadback.Request(e.Texture, 0); read.WaitForCompletion();
                     if (read.hasError) throw new InvalidDataException("verify capture failed");
-                    e.VerifyHash = Digest(read.GetData<byte>());
+                    e.VerifyHash = Digest(read.GetData<byte>()); e.VerifyXx = Xx(read.GetData<byte>());
                 }
 #endif
                 e.Resource = ImageOffloadDxgi.Resource(e.NativeTexture);
@@ -620,6 +644,9 @@ namespace StutterFix
                 return sha.ComputeHash(stream);
         }
         static bool Equal(byte[] a, byte[] b) => a != null && b != null && a.SequenceEqual(b);
+        static int verifyFrame = -1, verifyInFrame; static long verifySkipped;
+        static unsafe ulong Xx(Unity.Collections.NativeArray<byte> data)
+            => ImageOffloadHash.Compute((IntPtr)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(data), data.Length);
 #endif
         static bool DescriptorMatches(Entry e) => e.Texture && e.Texture.width == e.Width && e.Texture.height == e.Height
             && e.Texture.format == TextureFormat.RGBA32 && e.Texture.mipmapCount == 1 && !e.Texture.isReadable;
@@ -653,11 +680,19 @@ namespace StutterFix
         static void Refill(Entry e, Replay replay)
         {
             if (replay.Error == null)
-            { Upload(e, replay.Pixels); e.NeedsUpload = false; reloaded++; }
+            {
+                Upload(e, replay.Pixels); e.NeedsUpload = false; reloaded++;
+#if AUTOTEST
+                e.Refilled = "replay";
+#endif
+            }
             else
             {
                 sourceFallbacks++; Lg.I("[offload] original loader " + e.Key + ": " + replay.Error.Message);
                 LoadChangedFile(e); e.NeedsUpload = false; reloaded++;
+#if AUTOTEST
+                e.Refilled = "game-loader";
+#endif
             }
         }
         static void FinishRestore(Entry e)
@@ -668,13 +703,24 @@ namespace StutterFix
         static void VerifyRestored(Entry e)
         {
 #if AUTOTEST
+            // Readback buffers live until the frame ends: check at most 64 per frame (bulk restores refill thousands at once).
+            if (e.VerifyHash != null && Time.frameCount != verifyFrame) { verifyFrame = Time.frameCount; verifyInFrame = 0; }
+            if (e.VerifyHash != null && ++verifyInFrame > 64) { verifySkipped++; e.VerifyHash = null; }
             if (e.VerifyHash != null)
             {
                 var request = AsyncGPUReadback.Request(e.Texture, 0); request.WaitForCompletion(); verified++;
                 if (request.hasError || !Equal(e.VerifyHash, Digest(request.GetData<byte>())))
-                { different++; throw new InvalidDataException("verify GPU bytes differ (including intentional file updates)"); }
+                {
+                    different++;
+                    // Keep going so one run lists every mismatch. record = hash taken at upload, atOffer/now = GPU bytes.
+                    ulong now = request.hasError ? 0 : Xx(request.GetData<byte>());
+                    Lg.I("[offload] VERIFY DIFF key=" + e.Key + " size=" + e.Width + "x" + e.Height + " fmt=" + e.Texture.graphicsFormat
+                        + " refilled=" + e.Refilled + " record=" + (e.Record != null ? e.Record.Hash.ToString("x16") : "none")
+                        + " atOffer=" + e.VerifyXx.ToString("x16") + " now=" + now.ToString("x16") + " side=" + (e.Record?.Side ?? -2) + " extra=" + (e.Record?.ExtraFormats ?? false)
+                        + " first=" + e.First.ToString("F1") + " last=" + e.Last.ToString("F1"));
+                }
             }
-            e.VerifyHash = null;
+            e.VerifyHash = null; e.Refilled = "kept";
 #endif
         }
         static void LoadChangedFile(Entry e)
@@ -713,15 +759,24 @@ namespace StutterFix
                 // guards below. Keep the old Unity object alive until map teardown.
                 replacements[e.Texture] = replacement;
             }
-            finally { if (fresh) { records.Remove(fresh); UnityEngine.Object.Destroy(fresh); } }
+            finally { if (fresh) { records.Remove(fresh); UnityEngine.Object.DestroyImmediate(fresh); } }
         }
         static readonly Dictionary<Texture2D, TextureManager.CustomSprite> replacements = new Dictionary<Texture2D, TextureManager.CustomSprite>();
         static void Upload(Entry e, ImageOffloadPngReplay.Payload pixels)
         {
             if (!DescriptorMatches(e)) throw new InvalidOperationException("texture changed while offered");
             var temp = new Texture2D(e.Width, e.Height, e.Texture.graphicsFormat, TextureCreationFlags.None);
-            try { temp.LoadRawTextureData(pixels.Pixels, pixels.Length); temp.Apply(false, true); Graphics.CopyTexture(temp, e.Texture); }
-            finally { UnityEngine.Object.Destroy(temp); }
+            try
+            {
+                temp.LoadRawTextureData(pixels.Pixels, pixels.Length); temp.Apply(false, true);
+                // CopyTexture only logs when a native texture is missing; never leave discarded content behind silently.
+                if (temp.GetNativeTexturePtr() == IntPtr.Zero || e.Texture.GetNativeTexturePtr() == IntPtr.Zero)
+                    throw new InvalidOperationException("refill texture could not be created");
+                Graphics.CopyTexture(temp, e.Texture);
+            }
+            // Destroy is deferred to the end of the frame: a restart or restore refills hundreds of images in one frame,
+            // and the pending temporaries ran PLUM MEGAMIX out of memory (D3D E_OUTOFMEMORY, then a crash).
+            finally { UnityEngine.Object.DestroyImmediate(temp); }
         }
         // fill: also refill every discarded image now (needed when the guards go away or another renderer takes over).
         internal static void RestoreAll(bool fill = false)
@@ -764,7 +819,7 @@ namespace StutterFix
             RestoreAll(true); ClearPlan(); entries?.Clear();
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
-            hooks?.UnpatchAll(Owner); hooks = null; enabled = false;
+            hooks?.UnpatchAll(Owner); hooks = null; enabled = false; draining = false;
             force = verify = false;
             if (runner) UnityEngine.Object.Destroy(runner.gameObject); runner = null;
             dxgi?.Dispose(); dxgi = null; records?.Clear(); replacements.Clear();
@@ -772,12 +827,12 @@ namespace StutterFix
         internal static string Status() => "OFFLOAD enabled=" + enabled + " prepared=" + prepared + " failed=" + roundFailed
             + " offered=" + (entries?.Values.Count(e => e.Offered) ?? 0) + " MB=" + ((entries?.Values.Where(e => e.Offered).Sum(e => (long)e.Width * e.Height * 4) ?? 0) >> 20)
             + " reclaimed=" + reclaimed + " discarded=" + discarded + " reloaded=" + reloaded + " reloadMs=" + reloadMs.ToString("F1")
-            + " safety=" + safety + " dirty=" + dirty.Count + " startFills=" + startFills + " startFillMs=" + startFillMs.ToString("F1") + " backgroundFills=" + backgroundFills + " syncFills=" + syncFills + " verified=" + verified + " different=" + different + " sourceFallback=" + sourceFallbacks
+            + " safety=" + safety + " dirty=" + dirty.Count + " startFills=" + startFills + " startFillMs=" + startFillMs.ToString("F1") + " backgroundFills=" + backgroundFills + " syncFills=" + syncFills + " verified=" + verified + " different=" + different + " verifySkipped=" + VerifySkipped + " sourceFallback=" + sourceFallbacks
             + " restoreMs=" + restoreMs.ToString("F1") + " sourceMB=0"
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
         internal static string Command(string command)
         {
