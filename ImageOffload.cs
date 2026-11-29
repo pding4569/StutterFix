@@ -196,7 +196,7 @@ namespace StutterFix
                 holder = scnGame.instance?.imgHolder;
                 if (holder == null) return;
                 plan++;
-                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; lastSong = double.NegativeInfinity;
+                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = 0; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
                 foreach (var kv in holder.customSprites)
                 {
@@ -330,6 +330,17 @@ namespace StutterFix
         // Needed again: first use inside the window and not already past its last use (those stay offered).
         static bool Upcoming(Entry e, double before, double song) => e.First <= before && !ImageOffloadPolicy.Due(e.Last, song);
         static bool Ahead_ => Main.Config != null && Main.Config.ImageOffloadAhead;
+        internal static bool NeedsMonitor => enabled && Ahead_;
+        // DXGI CurrentUsage can stay under Budget while the process holds gigabytes in system memory
+        // (PLUM MEGAMIX at 2048: DXGI 5.3/7.2GB, counters dedicated 7.5GB + shared 10.9GB, PCIe 9GB/s, 3~22 s at 50~120 FPS).
+        // The ahead mode therefore also reads the per-process GPU memory counters.
+        // Only real spill counts: a full dedicated segment alone (Windflower at 2048: 7.4/7.9GB, 21MB shared) ran fine.
+        static int sharedPolls;
+        static bool CounterPressure()
+        {
+            sharedPolls = SystemMonitor.SharedGameMB > 1024 ? sharedPolls + 1 : 0;
+            return sharedPolls >= 3;   // polled once a second
+        }
         // Offerable: used up for good, or (ahead mode) not needed for at least two horizons.
         static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || Ahead_ && e.First > song + 2 * Ahead;
         // Take back every offered image needed before the given song time; discarded ones become dirty.
@@ -524,7 +535,8 @@ namespace StutterFix
                 // Act only when usage crosses the budget during the song after having been under it. A map that is over budget
                 // from loading alone gets cleaned up by Windows itself (measured on PLUM: offering there only cost speed).
                 budgetArmed |= ImageOffloadPolicy.Under(dxgi.Usage, dxgi.Budget);
-                budgetAllows |= force || (budgetArmed || Ahead_) && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget); // latches for this round
+                budgetAllows |= force || (budgetArmed || Ahead_) && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget)
+                    || Ahead_ && CounterPressure(); // latches for this round
                 dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
                 float since = Time.unscaledTime - censusEnded;
                 if (budgetAllows && scan == null && queue.Count == 0 && since >= 5
@@ -765,7 +777,7 @@ namespace StutterFix
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
         internal static string Command(string command)
         {
