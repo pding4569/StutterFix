@@ -106,8 +106,75 @@ namespace StutterFix
             Lg.I(string.Format("[texuse] auto w={0} destroyed n={1} MB={2} total n={3} MB={4} ms={5:F2} vramTotal={6:F0} dedicated={7:F0} shared={8:F0}",
                 w, n, bytes >> 20, autoDestroyed, autoDestroyedBytes >> 20, ms, SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB, SystemMonitor.SharedGameMB));
         }
+        // residency: where each map image and render texture currently lives, for all of them and for those drawn this frame
+        static Texture2D[] resTex; static IntPtr[] resPtr; static Renderer[] resRenderers;
+        static float resInterval; static float resNext;
+        static readonly float[] frameMs = new float[120]; static int frameAt;
+        internal static string ResidencyInit()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var list = new List<Texture2D>();
+            foreach (var t in Resources.FindObjectsOfTypeAll<Texture2D>()) if (MapImage(t)) list.Add(t);
+            resTex = list.ToArray(); resPtr = new IntPtr[resTex.Length];
+            for (int i = 0; i < resTex.Length; i++) resPtr[i] = resTex[i].GetNativeTexturePtr();
+            resRenderers = UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            meshSource.Clear();
+            foreach (var vd in UnityEngine.Object.FindObjectsByType<scrVisualDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (vd.meshRenderer && vd.spriteRenderer) meshSource[vd.meshRenderer] = vd.spriteRenderer;
+            return "TEXRES init textures=" + resTex.Length + " renderers=" + resRenderers.Length + " ms=" + sw.Elapsed.TotalMilliseconds.ToString("F0");
+        }
+        internal static string ResidencyAuto(float seconds) { resInterval = seconds; resNext = float.NegativeInfinity; return "TEXRES auto " + seconds; }
+        static string Tally(IEnumerable<int> indices, int[] status, List<long> bytes)
+        {
+            var n = new int[4]; var b = new long[4];
+            foreach (var i in indices) { int s = status[i] >= 1 && status[i] <= 3 ? status[i] : 0; n[s]++; b[s] += bytes[i]; }
+            return "vram=" + n[1] + "/" + (b[1] >> 20) + "MB shared=" + n[2] + "/" + (b[2] >> 20) + "MB disk=" + n[3] + "/" + (b[3] >> 20) + "MB" + (n[0] > 0 ? " unknown=" + n[0] : "");
+        }
+        internal static string ResidencyNow()
+        {
+            if (resTex == null) return "TEXRES not initialised";
+            var ptrList = new List<IntPtr>(); var bytes = new List<long>(); var index = new Dictionary<Texture, int>();
+            for (int i = 0; i < resTex.Length; i++)
+                if (resTex[i]) { index[resTex[i]] = ptrList.Count; ptrList.Add(resPtr[i]); bytes.Add(Bytes(resTex[i])); }
+            int mapCount = ptrList.Count; var rtNames = new List<string>();
+            foreach (var rt in Resources.FindObjectsOfTypeAll<RenderTexture>())
+            {
+                if (!rt || !rt.IsCreated()) continue;
+                var p = rt.GetNativeTexturePtr(); if (p == IntPtr.Zero) continue;
+                ptrList.Add(p); bytes.Add((long)rt.width * rt.height * 4); rtNames.Add(rt.width + "x" + rt.height + ":" + rt.name);
+            }
+            var ptrs = ptrList.ToArray(); var status = new int[ptrs.Length];
+            int hr = DxgiPriority.Residency(ptrs, status);
+            var drawn = new HashSet<int>();
+            void Mark(Texture t) { if (t && index.TryGetValue(t, out var k)) drawn.Add(k); }
+            var mpb = new MaterialPropertyBlock();
+            foreach (var r in resRenderers)
+            {
+                if (!r || !r.isVisible) continue;
+                if (r is SpriteRenderer sr) { if (sr.sprite) Mark(sr.sprite.texture); }
+                else if (r.sharedMaterial && r.sharedMaterial.HasProperty("_MainTex")) Mark(r.sharedMaterial.mainTexture);
+                if (meshSource.TryGetValue(r, out var src) && src && src.sprite) Mark(src.sprite.texture);
+                if (r.HasPropertyBlock()) { r.GetPropertyBlock(mpb); Mark(mpb.GetTexture("_MainTex")); }
+            }
+            var all = new List<int>(); for (int i = 0; i < mapCount; i++) all.Add(i);
+            var rts = new List<int>(); var offRt = new List<string>();
+            for (int i = mapCount; i < ptrs.Length; i++) { rts.Add(i); if (status[i] != 1) offRt.Add(rtNames[i - mapCount] + "=" + status[i]); }
+            float sum = 0; int m = 0; foreach (var f in frameMs) if (f > 0) { sum += f; m++; }
+            var c = scrConductor.instance;
+            return "TEXRES song=" + (c != null ? c.songposition_minusi : 0).ToString("F1") + " frameMs=" + (m > 0 ? sum / m : 0).ToString("F2") + " hr=" + hr
+                + " | drawn " + Tally(drawn, status, bytes) + " | all " + Tally(all, status, bytes) + " | rt " + Tally(rts, status, bytes)
+                + (offRt.Count > 0 ? " offRt=" + string.Join(";", offRt) : "") + " | " + (ptrs.Length > 0 ? DxgiPriority.Budget(ptrs[0]) : "")
+                + " | counters dedicated=" + SystemMonitor.VramGameMB.ToString("F0") + " shared=" + SystemMonitor.SharedGameMB.ToString("F0");
+        }
         internal static void Sample()
         {
+            frameMs[frameAt++ % frameMs.Length] = Time.unscaledDeltaTime * 1000f;
+            if (resInterval > 0)
+            {
+                var rc = scrConductor.instance;
+                if (rc != null && rc.hasSongStarted && rc.songposition_minusi >= resNext)
+                { resNext = (float)rc.songposition_minusi + resInterval; Lg.I("[texres] " + ResidencyNow()); }
+            }
             if (auto) { var ac = scrConductor.instance; if (ac != null && ac.hasSongStarted) AutoTick((float)ac.songposition_minusi); }
             if (renderers == null) return;
             var c = scrConductor.instance; if (c == null) return;

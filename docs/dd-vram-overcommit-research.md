@@ -94,10 +94,35 @@
 - PLUM 은 10초마다 약 3GB 를 쓰지만, 해제하지 않아도 70초부터 게임 공유 사용량이 약 11MB(윈도우가 알아서 치움) → 효과 없음. 18ms 프레임 대부분은 곡 5~9초(두 판 모두, 시작 때 공유 5GB)이며 해제로 없어지지 않았다.
 - 효과가 확인된 것은 12맵 중 DD 하나. 나머지 9맵은 틀지 않음(이미지가 VRAM 에 들어가 해제로 달라질 것이 없다고 판단, 비교용 Windflower 로 확인).
 
+## 원인 확정: 왜 DD 만 효과가 있나 (2026-11-29, `texres` + `watch_pcie.py`)
+
+잰 것: 윈도우가 게임에 허용한 VRAM 한도와 사용량(IDXGIAdapter3::QueryVideoMemoryInfo), 게임 전용/공유 상주량(성능 카운터),
+GPU 의 PCIe 수신량·VRAM 버스 사용률(nvidia-smi dmon, 게임 밖), 최근 120프레임 평균 시간.
+텍스처별 `IDXGIDevice::QueryResourceResidency` 는 시스템 RAM 에 6.5GB 가 있어도 전부 VRAM 이라 답하고, 느릴 때와 빠를 때 답이 같아 쓰지 않는다.
+
+한도(예산)는 세 판 모두 7,181MB.
+
+| DD 해제 끔: 곡 초 | 프레임 ms | 사용량 MB | 공유(시스템 RAM) MB | 프레임당 PCIe 수신 MB |
+|---|---|---|---|---|
+| 170~340 | 2~3 | 760~3,400 | 약 20 | 0.5~1.0 |
+| 350 | 2.2 | 6,061 | 17 | |
+| 354 (한도 넘음) | 2.25 | 7,116 | 1,062 | 6 (350~360) |
+| 366 | 5.0 | 10,222 | 4,286 | 24 (360~370) |
+| 400 | 16.2 | 10,883 | 4,990 | 127~161 (390~410) |
+- 느린 구간: PCIe 8~9GB/s(이 PC 통로의 한계 수준), VRAM 버스 사용률 3~8%(평소 15~40%) = GPU 가 시스템 RAM 의 텍스처를 기다림.
+- 해제 켬: 사용량 최고 약 4.8GB(한도 아래), 공유 약 17MB, 프레임 2.0~2.3ms, 프레임당 PCIe 0.7~1.8MB.
+- PLUM(처음 150초): 시작 때만 사용량 7.9GB, 40초부터 0.4~1.1GB(윈도우가 안 쓰는 것을 뺌), 공유 12MB, 프레임당 PCIe 0.4~0.9MB → 고칠 것이 없다. 곡 전체 끔/켬 비교에서도 공유 약 12MB·차이 없음.
+- DD 140~150초의 작은 느림(5ms, PCIe 25MB/프레임)은 해제 판에도 남는다: 그때 한도를 넘긴 것은 아직 안 쓴 이미지라 치울 수 없다.
+
+결론: 느려지는 조건은 "지금 그리는 이미지가 시스템 RAM 에 놓이는 것"이고, DD 는 연속 그림이 새 이미지를 계속 만지는 동안
+다 쓴 이미지가 사용량에 남아 한도를 넘기 때문이다. 사용량이 한도를 넘지 않는 맵에서는 해제로 달라질 것이 없다.
+윈도우가 언제 안 쓰는 것을 빼는지(DD 165초, PLUM 30~40초)는 확인하지 못했다.
+→ 제품에서는 사용량이 한도에 가까워질 때만 다 쓴 것부터 해제하는 조건을 쓸 수 있다.
+
 ## (11-25 당시) 선택지
 1. VramGuard(자동 큰 이미지 줄이기)의 판단에 "게임 공유 사용량" 또는 DXGI 예산(QueryVideoMemoryInfo)을 넣어 이런 맵을 더 줄임 → 확실하지만 그림이 흐려짐(DD 는 이미 긴 변 1536, 다음 단계 1024).
 2. 바이트 동일 복사본 바꿔 끼우기를 새로 보이는 텍스처마다 자동으로 → 그림은 같지만 드라이버 동작에 기대는 방법, 복사본 생성 비용·검증 필요.
 3. 곡 시간표로 곧 쓸 텍스처만 GPU 에 두는 스트리밍 → 정석이지만 큰 작업, 불러오기 끊김 위험.
 
 ## 진단 명령 (개발자용·자동 시험)
-`vanilla`(모드 전체 해제 후 시험 계속), `texuse begin|end <파일>|free <창> <파일>|prio <창> <파일>`, `vram`, `texcensus`, `texwarm blit|copy`, `vrampoke <MB>`, `vramhold <MB> [tex|rt]|free`, `texswap on|off|offkeep|free`, `texprio on|normal`, `mpbtex on|add|off`, `decofx`, `hidegroup decomesh|tex:<이름>` (hidegroup 결과에 카메라 직교 크기).
+`vanilla`(모드 전체 해제 후 시험 계속), `texres init|auto <초>|now`(바깥 기록은 `E:\StutterFixWork\watch_pcie.py`), `texuse begin|end <파일>|free <창> <파일>|prio <창> <파일>`, `vram`, `texcensus`, `texwarm blit|copy`, `vrampoke <MB>`, `vramhold <MB> [tex|rt]|free`, `texswap on|off|offkeep|free`, `texprio on|normal`, `mpbtex on|add|off`, `decofx`, `hidegroup decomesh|tex:<이름>` (hidegroup 결과에 카메라 직교 크기).

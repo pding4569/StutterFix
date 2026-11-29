@@ -1631,6 +1631,16 @@ namespace StutterFix
                         Log("[texuse] " + res); return true;
                     }
 #endif
+#if AUTOTEST
+                case "texres":   // texres init | auto <초> | now : 맵 이미지·렌더 텍스처가 지금 놓인 곳(VRAM/시스템/디스크)
+                    {
+                        var q = arg.Trim().Split(' ');
+                        string tr = q[0] == "init" ? TexUseProbe.ResidencyInit()
+                            : q[0] == "auto" ? TexUseProbe.ResidencyAuto(float.Parse(q[1], System.Globalization.CultureInfo.InvariantCulture))
+                            : q[0] == "now" ? TexUseProbe.ResidencyNow() : throw new Exception("texres init|auto|now");
+                        Log("[texres] " + tr); return true;
+                    }
+#endif
                 case "decofx":   // 필터(CameraFilterPack)가 켜진 장식: UpdateShader 가 매 프레임 Blit+필터를 돈다
                     {
                         var byType = new Dictionary<string, int>(); int total = 0, visible = 0, meshOn = 0; long texels = 0;
