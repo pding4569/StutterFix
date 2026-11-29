@@ -1622,10 +1622,11 @@ namespace StutterFix
                         if (q[0] == "begin") res = TexUseProbe.Begin();
                         else if (q[0] == "end") res = TexUseProbe.End(q[1]);
                         else if (q[0] == "auto") res = TexUseProbe.Auto(q[1]);
-                        else if (q[0] == "free" || q[0] == "prio")
+                        else if (q[0] == "reclaim") res = TexUseProbe.Reclaim();
+                        else if (q[0] == "free" || q[0] == "prio" || q[0] == "offer" || q[0] == "offercheck")
                         {
                             var r2 = q[1].Split(new[] { ' ' }, 2); int w = int.Parse(r2[0]);
-                            res = q[0] == "free" ? TexUseProbe.Free(r2[1], w) : TexUseProbe.Prio(r2[1], w);
+                            res = q[0] == "free" ? TexUseProbe.Free(r2[1], w) : q[0] == "offer" || q[0] == "offercheck" ? TexUseProbe.Offer(r2[1], w, q[0] == "offercheck") : TexUseProbe.Prio(r2[1], w);
                         }
                         else throw new Exception("texuse begin|end|free|prio|auto");
                         Log("[texuse] " + res); return true;

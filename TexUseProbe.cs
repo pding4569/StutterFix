@@ -166,6 +166,55 @@ namespace StutterFix
                 + (offRt.Count > 0 ? " offRt=" + string.Join(";", offRt) : "") + " | " + (ptrs.Length > 0 ? DxgiPriority.Budget(ptrs[0]) : "")
                 + " | counters dedicated=" + SystemMonitor.VramGameMB.ToString("F0") + " shared=" + SystemMonitor.SharedGameMB.ToString("F0");
         }
+        // Offer instead of destroy: content survives unless Windows needs the memory.
+        static readonly List<Texture2D> offered = new List<Texture2D>(); static readonly List<IntPtr> offeredPtr = new List<IntPtr>();
+        static readonly Dictionary<Texture2D, ulong> offeredHash = new Dictionary<Texture2D, ulong>();
+        static ulong Hash(Texture2D t)
+        {
+            var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var prev = RenderTexture.active; Graphics.Blit(t, rt); RenderTexture.active = rt;
+            var copy = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false, true);
+            copy.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0, false);
+            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+            var data = copy.GetRawTextureData<uint>(); ulong h = 1469598103934665603UL;
+            for (int i = 0; i < data.Length; i++) h = (h ^ data[i]) * 1099511628211UL;
+            UnityEngine.Object.Destroy(copy); return h;
+        }
+        internal static string Offer(string path, int minWindow, bool check)
+        {
+            var keep = Needed(path, minWindow);
+            var set = new HashSet<Texture2D>(offered);
+            var victims = new List<Texture2D>();
+            foreach (var t in Resources.FindObjectsOfTypeAll<Texture2D>()) if (MapImage(t) && !keep.Contains(Key(t)) && !set.Contains(t)) victims.Add(t);
+            // content check for every 64th texture (read back before offering)
+            int hashed = 0;
+            for (int i = 0; check && i < victims.Count; i += 64) { offeredHash[victims[i]] = Hash(victims[i]); hashed++; }
+            var ptrs = new IntPtr[victims.Count]; var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < victims.Count; i++) ptrs[i] = victims[i].GetNativeTexturePtr();
+            double ptrMs = sw.Elapsed.TotalMilliseconds; sw.Restart();
+            int hr = DxgiPriority.Offer(ptrs, 2);
+            double offerMs = sw.Elapsed.TotalMilliseconds;
+            if (hr == 0) { offered.AddRange(victims); offeredPtr.AddRange(ptrs); }
+            return "TEXUSE offer window=" + minWindow + " " + Sum(victims) + " total=" + offered.Count + " hr=0x" + hr.ToString("X8")
+                + " hashed=" + hashed + " ptrMs=" + ptrMs.ToString("F1") + " offerMs=" + offerMs.ToString("F1");
+        }
+        internal static string Reclaim()
+        {
+            var ptrs = offeredPtr.ToArray(); var discarded = new int[ptrs.Length];
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int hr = DxgiPriority.Reclaim(ptrs, discarded);
+            double ms = sw.Elapsed.TotalMilliseconds;
+            int lost = 0; foreach (var d in discarded) if (d != 0) lost++;
+            int same = 0, differ = 0, lostHashed = 0;
+            for (int i = 0; i < offered.Count; i++)
+            {
+                if (!offeredHash.TryGetValue(offered[i], out var h)) continue;
+                if (discarded[i] != 0) { lostHashed++; continue; }
+                if (Hash(offered[i]) == h) same++; else differ++;
+            }
+            int n = offered.Count; offered.Clear(); offeredPtr.Clear(); offeredHash.Clear();
+            return "TEXUSE reclaim n=" + n + " hr=0x" + hr.ToString("X8") + " discarded=" + lost + " checked same=" + same + " differ=" + differ + " discardedChecked=" + lostHashed + " ms=" + ms.ToString("F1");
+        }
         internal static void Sample()
         {
             frameMs[frameAt++ % frameMs.Length] = Time.unscaledDeltaTime * 1000f;

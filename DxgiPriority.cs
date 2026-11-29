@@ -18,6 +18,10 @@ namespace StutterFix
         static Guid iidDxgiResource = new Guid("035f3ab4-482e-4e50-b41f-8a7f8bd8960b");
         static Guid iidDxgiDevice = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
         static Guid iidDxgiAdapter3 = new Guid("645967a4-1392-4310-a798-8053ce3e93fd");
+        static Guid iidDxgiDevice2 = new Guid("05008617-fbfd-4051-a790-144884b4f6a9");
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int OfferFn(IntPtr self, uint count, [In] IntPtr[] resources, int priority);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ReclaimFn(IntPtr self, uint count, [In] IntPtr[] resources, [Out] int[] discarded);
+        static IntPtr dxgiDevice2;
         static IntPtr dxgiDevice, adapter3;   // kept for the lifetime of the test process
         static QueryResidencyFn residency;
         static QueryVideoMemoryInfoFn memory;
@@ -50,6 +54,43 @@ namespace StutterFix
             dxgiDevice = dev; adapter3 = ad3;
             residency = Fn<QueryResidencyFn>(dev, 9);                              // IDXGIDevice::QueryResourceResidency
             memory = Fn<QueryVideoMemoryInfoFn>(ad3, 14);                          // IDXGIAdapter3::QueryVideoMemoryInfo
+        }
+
+        static IntPtr[] Resources(IntPtr[] textures)
+        {
+            var list = new IntPtr[textures.Length];
+            for (int i = 0; i < textures.Length; i++)
+            {
+                int hr = Fn<QueryInterfaceFn>(textures[i], 0)(textures[i], ref iidDxgiResource, out list[i]);
+                if (hr != 0) throw new InvalidOperationException("IDXGIResource hr=0x" + hr.ToString("X8"));
+            }
+            return list;
+        }
+        static void ReleaseAll(IntPtr[] objects) { foreach (var o in objects) Fn<ReleaseFn>(o, 2)(o); }
+        static void Init2(IntPtr texture)
+        {
+            Init(texture);
+            if (dxgiDevice2 != IntPtr.Zero) return;
+            int hr = Fn<QueryInterfaceFn>(dxgiDevice, 0)(dxgiDevice, ref iidDxgiDevice2, out dxgiDevice2);
+            if (hr != 0) throw new InvalidOperationException("IDXGIDevice2 hr=0x" + hr.ToString("X8"));
+        }
+        // IDXGIDevice2::OfferResources / ReclaimResources. An offered resource must not be used until reclaimed.
+        // priority: 1 low, 2 normal, 3 high (which gets discarded first)
+        internal static int Offer(IntPtr[] textures, int priority)
+        {
+            if (textures.Length == 0) return 0;
+            Init2(textures[0]);
+            var r = Resources(textures);
+            try { return Fn<OfferFn>(dxgiDevice2, 14)(dxgiDevice2, (uint)r.Length, r, priority); }
+            finally { ReleaseAll(r); }
+        }
+        internal static int Reclaim(IntPtr[] textures, int[] discarded)
+        {
+            if (textures.Length == 0) return 0;
+            Init2(textures[0]);
+            var r = Resources(textures);
+            try { return Fn<ReclaimFn>(dxgiDevice2, 15)(dxgiDevice2, (uint)r.Length, r, discarded); }
+            finally { ReleaseAll(r); }
         }
 
         // DXGI_RESIDENCY: 1 video memory, 2 shared (system) memory, 3 evicted to disk
