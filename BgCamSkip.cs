@@ -20,6 +20,15 @@ namespace StutterFix
     internal static class BgCamSkip
     {
         internal static bool Enabled;
+        internal static bool WideHook;
+        // 시험: M 이 아무것도 안 그리고 입력이 S 의 배경색 한 가지뿐일 때, 다시 표본만 뜨는 필터(흐림·왜곡)는 결과도 그 한 가지 색이다.
+        // 그런 필터만 걸린 M 은 건너뛴다(화면 비교로 확인한 이름만).
+        internal static bool UniformFilters = true;
+        internal static readonly HashSet<string> UniformSafe = new HashSet<string> {
+            "CameraFilterPack_Blur_Radial", "CameraFilterPack_Blur_Radial_Fast", "CameraFilterPack_Blur_Movie",
+            "CameraFilterPack_Blur_Focus", "CameraFilterPack_Blur_GaussianBlur", "CameraFilterPack_Blur_Blurry",
+            "CameraFilterPack_Distortion_Flag", "CameraFilterPack_Distortion_FishEye", "CameraFilterPack_Distortion_Dream2" };
+        static bool uniformIn;   // 시험: M 에 화면 필터가 있어도 S 를 건너뛰고 지우기를 M 앞에 붙임
         internal static long Frames, SkipS, SkipM, CleanS, CleanM;
         internal static string LastBlock = "";
         static readonly Dictionary<string, long> BlockS = new Dictionary<string, long>(), BlockM = new Dictionary<string, long>();
@@ -29,24 +38,36 @@ namespace StutterFix
         struct BgCamSkipStep { }
         static bool loopInstalled;
         static scrCamera owner;
-        static Camera S, M, C, cbCam;
+        static Camera S, M, C, clearOn;
         static bool sOff, mOff;
-        static CommandBuffer cb;
-        const CameraEvent Ev = CameraEvent.BeforeForwardOpaque;
+        // 건너뛴 카메라의 지우기는 다음으로 그리는 카메라의 onPreCull 에서 camRT 에 바로 한다(원래 카메라가 하던 그 자리).
+        // 명령 버퍼(BeforeForwardOpaque)는 화면 필터가 있는 카메라에서 중간 텍스처를 지워 버려 안 된다
+        // (7777 45초, BGcam 의 Blur_Movie 가 예외로 출력을 안 쓰는 프레임: 190픽셀 다름).
+        static bool pClearColor, pClearDepth, preCullHooked;
+        static Color pColor;
+        static int pFrame = -1;
         static readonly List<Renderer> l10 = new List<Renderer>(), l11 = new List<Renderer>(), flash = new List<Renderer>();
         static VideoPlayer[] videos = new VideoPlayer[0];
         static bool scanWanted = true;
         static readonly List<MonoBehaviour> comps = new List<MonoBehaviour>();
+        // 카메라마다 OnRenderImage 류를 가진 컴포넌트만 기억한다(30프레임마다 다시 읽음). 매 프레임은 켜짐만 본다.
+        static readonly List<MonoBehaviour> hooksS = new List<MonoBehaviour>(), hooksM = new List<MonoBehaviour>();
+        static int hooksFrame = -999, countS = -1, countM = -1;
+        static readonly Dictionary<Shader, bool> spriteDefault = new Dictionary<Shader, bool>();
         static readonly Dictionary<Type, bool> hookTypes = new Dictionary<Type, bool>();
         static readonly int SpritesDefault = Shader.PropertyToID("_Color");
 
         internal static void SetEnabled(bool on)
         {
             Enabled = on;
-            if (on) InstallLoop(); else Release();
+            if (on) { InstallLoop(); if (!preCullHooked) { Camera.onPreCull += PreCull; preCullHooked = true; } } else Release();
         }
 
-        internal static void Shutdown() { Enabled = false; Release(); RemoveLoop(); owner = null; }
+        internal static void Shutdown()
+        {
+            Enabled = false; Release(); RemoveLoop(); owner = null;
+            if (preCullHooked) { Camera.onPreCull -= PreCull; preCullHooked = false; }
+        }
 
         // 맵을 연 뒤(장식이 다 만들어진 다음) 다시 찾게 한다
         internal static void Rescan() { scanWanted = true; }
@@ -54,7 +75,7 @@ namespace StutterFix
         internal static string State()
         {
             return "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
-                + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " cb=" + (cbCam ? cbCam.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
+                + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " clearOn=" + (clearOn ? clearOn.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
         }
 
         static void InstallLoop()
@@ -98,13 +119,17 @@ namespace StutterFix
             if (sOff && S) S.enabled = true;
             if (mOff && M) M.enabled = true;
             sOff = mOff = false;
-            DetachCb();
+            clearOn = null; pFrame = -1;
         }
 
-        static void DetachCb()
+        static void PreCull(Camera cam)
         {
-            if (cb != null && cbCam) cbCam.RemoveCommandBuffer(Ev, cb);
-            cbCam = null;
+            if (cam != clearOn || pFrame != Time.frameCount) return;
+            pFrame = -1;
+            var prev = RenderTexture.active;
+            RenderTexture.active = cam.targetTexture;
+            GL.Clear(pClearDepth, pClearColor, pColor);
+            RenderTexture.active = prev;
         }
 
         static void Scan()
@@ -134,22 +159,28 @@ namespace StutterFix
         {
             if (!Enabled) return;
             var sc = scrCamera.instance;
-            if (sc != owner) { Release(); owner = sc; scanWanted = true; }
+            if (sc != owner) { Release(); owner = sc; scanWanted = true; hooksFrame = -999; }
             if (!sc) return;
             S = sc.Bgcamstatic; M = sc.BGcam; C = sc.camobj;
             if (scanWanted) Scan();
             Frames++;
+            // 컴포넌트가 더해지거나 빠지면 바로, 아니면 30프레임마다 다시 읽는다
+            int cs = S ? S.gameObject.GetComponentCount() : 0, cm = M ? M.gameObject.GetComponentCount() : 0;
+            if (cs != countS || cm != countM || Time.frameCount - hooksFrame >= 30 || Time.frameCount < hooksFrame)
+            { hooksFrame = Time.frameCount; countS = cs; countM = cm; ReadHooks(S, hooksS); ReadHooks(M, hooksM); }
 
             bool skipS = false, skipM = false;
             string block = Common(sc);
             if (block == null)
             {
-                string bs = CamBlock(S, l11, 11), bm = CamBlock(M, l10, 10);
+                string bs = CamBlock(S, l11, 11);
+                uniformIn = UniformFilters && bs == null && S.clearFlags == CameraClearFlags.SolidColor;
+                string bm = CamBlock(M, l10, 10);
                 skipS = bs == null && (S.clearFlags == CameraClearFlags.SolidColor || S.clearFlags == CameraClearFlags.Depth || S.clearFlags == CameraClearFlags.Nothing);
                 skipM = bm == null && (M.clearFlags == CameraClearFlags.Depth || M.clearFlags == CameraClearFlags.Nothing);
-                // S 만 건너뛰면 S 의 지우기를 M 이 이어서 해야 하는데, M 에 화면 필터가 있으면 M 은 임시 텍스처에 그리므로 안 된다
-                // (명령 버퍼·동영상도 지우기보다 먼저 그릴 수 있어 안 된다). M 이 그리는 이유가 렌더러·번쩍임·마스크일 때만.
-                if (skipS && !skipM && !(bm.StartsWith("renderer") || bm == "flash" || bm == "mask")) skipS = false;
+                // M 이 화면 필터·명령 버퍼·동영상과 함께 그리면 S 는 그대로 둔다. M 의 onPreCull 에서 camRT 를 지워도
+                // 필터가 쓰는 임시 텍스처 재사용 순서가 달라져 픽셀이 달라졌다(7777 140초, AAA_SuperComputer: 2픽셀, 최대 27).
+                if (skipS && !skipM && !(bm.StartsWith("renderer") || bm == "flash" || bm == "disabled" || bm == "inactive")) skipS = false;
                 if (bs != null) BlockS[Key(bs)] = (BlockS.TryGetValue(Key(bs), out var n1) ? n1 : 0) + 1;
                 if (bm != null) BlockM[Key(bm)] = (BlockM.TryGetValue(Key(bm), out var n2) ? n2 : 0) + 1;
                 block = bs != null ? "S:" + bs : bm != null ? "M:" + bm : null;
@@ -163,7 +194,9 @@ namespace StutterFix
             {
                 if (S.clearFlags == CameraClearFlags.SolidColor) { clearColor = true; clearDepth = true; color = S.backgroundColor; }
                 else if (S.clearFlags == CameraClearFlags.Depth) clearDepth = true;
-                target = skipM ? C : M;
+                // M 이 이번 프레임에 그리지 않으면(우리가 끔·게임이 끔) 그 다음 카메라 C 에서 지운다
+                bool mRenders = !skipM && (M.enabled || mOff) && M.gameObject.activeInHierarchy;
+                target = mRenders ? M : C;
             }
             if (skipM)
             {
@@ -172,14 +205,7 @@ namespace StutterFix
             }
             if (!clearColor && !clearDepth) target = null;
 
-            if (target != cbCam) DetachCb();
-            if (target)
-            {
-                if (cb == null) cb = new CommandBuffer { name = "StutterFix.BgCamSkip" };
-                cb.Clear();
-                cb.ClearRenderTarget(clearDepth, clearColor, color);
-                if (cbCam != target) { target.AddCommandBuffer(Ev, cb); cbCam = target; }
-            }
+            clearOn = target; pClearColor = clearColor; pClearDepth = clearDepth; pColor = color; pFrame = target ? Time.frameCount : -1;
 
             SetCam(S, skipS, ref sOff);
             SetCam(M, skipM, ref mOff);
@@ -210,13 +236,13 @@ namespace StutterFix
             if (!(cam.enabled || (cam == S ? sOff : mOff))) return "disabled";
             if (!cam.gameObject.activeInHierarchy) return "inactive";
             if (cam.rect != new Rect(0f, 0f, 1f, 1f)) return "rect";
-            if (cam.commandBufferCount > (cbCam == cam ? 1 : 0)) return "cmdbuf";
+            if (cam.commandBufferCount > 0) return "cmdbuf";
             if (cam.cullingMask != 1 << layer) return "mask";
-            cam.GetComponents(comps);
-            for (int i = 0; i < comps.Count; i++)
+            var hooks = cam == S ? hooksS : hooksM;
+            for (int i = 0; i < hooks.Count; i++)
             {
-                var mb = comps[i];
-                if (mb && mb.enabled && HasHook(mb.GetType())) return "hook " + mb.GetType().Name;
+                var mb = hooks[i];
+                if (mb && mb.enabled && !(cam == M && uniformIn && UniformSafe.Contains(mb.GetType().Name))) return "hook " + mb.GetType().Name;
             }
             for (int i = 0; i < layerList.Count; i++) if (Live(layerList[i], layer)) return "renderer " + layerList[i].name;
             for (int i = 0; i < flash.Count; i++) if (Live(flash[i], layer)) return "flash";
@@ -228,6 +254,24 @@ namespace StutterFix
             return null;
         }
 
+        static void ReadHooks(Camera cam, List<MonoBehaviour> into)
+        {
+            into.Clear();
+            if (!cam) return;
+            cam.GetComponents(comps);
+            for (int i = 0; i < comps.Count; i++) if (comps[i] && HasHook(comps[i].GetType())) into.Add(comps[i]);
+        }
+
+        static bool IsSpritesDefault(Material m)
+        {
+            if (!m) return false;
+            var sh = m.shader;
+            if (!sh) return false;
+            bool v;
+            if (!spriteDefault.TryGetValue(sh, out v)) { v = sh.name == "Sprites/Default"; spriteDefault[sh] = v; }
+            return v;
+        }
+
         static bool Live(Renderer r, int layer)
         {
             if (!r || !r.enabled || r.forceRenderingOff || r.gameObject.layer != layer || !r.gameObject.activeInHierarchy) return false;
@@ -237,7 +281,7 @@ namespace StutterFix
                 if (!sr.sprite) return false;
                 var m = sr.sharedMaterial;
                 // 알파 0 스프라이트(Sprites/Default)는 화면에 아무것도 더하지 않는다
-                if (sr.color.a <= 0f && m && m.shader && m.shader.name == "Sprites/Default") return false;
+                if (sr.color.a <= 0f && IsSpritesDefault(m)) return false;
                 return true;
             }
             // 번쩍임 사각형: 재질 알파 0 이면 FlashSkip 과 같은 규칙으로 안 보임

@@ -1455,6 +1455,7 @@ namespace StutterFix
                 case "bgcam":
                     // bgcam on|off|state: 배경 카메라 건너뛰기 켜고 끄기(설정은 안 바꿈)
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
+                    else if (arg == "wide") BgCamSkip.WideHook = true; else if (arg == "narrow") BgCamSkip.WideHook = false; else if (arg == "uniform") BgCamSkip.UniformFilters = true; else if (arg == "nouniform") BgCamSkip.UniformFilters = false;
                     Log("[bgcam] " + BgCamSkip.State()); return true;
                 case "heapmark":
                     {
