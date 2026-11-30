@@ -78,6 +78,57 @@ namespace StutterFix
             HitSoundGuardReady = true;
             HitSoundGuardState = "inactive";
         }
+        // Quartz 3.0.0-alpha-5 (2026-11-30 자동 업데이트): 최적화의 '장식 병렬 불러오기'(ParallelDecorationLoading, 기본 켬)가 맵을 열기 전에
+        // 장식 이미지를 UnityWebRequest 로 원본 크기·밉맵 전체로 먼저 불러와 게임의 이미지 칸에 넣는다. 그러면 이 모드의 이미지 미리 풀기가
+        // 0장이 되어 큰 이미지 줄이기·깨진 이미지 건너뛰기·다 쓴 이미지 맡기기가 모두 빠진다.
+        // PLUM MEGAMIX(긴 변 2048): 맵 열기 29.8 -> 54.3초, 535 -> 502 FPS, 끊김 1 -> 92번, 게임 메모리 21.7GB 까지.
+        // 이 모드의 이미지 미리 풀기가 켜져 있을 때만 Quartz 의 ShouldPreload 를 false 로 돌린다(그 설정 파일과 다른 기능은 그대로).
+        internal const string QuartzPreloadId = "StutterFix.QuartzPreload";
+        private static readonly HashSet<MethodBase> preloadGuarded = new HashSet<MethodBase>();
+        private static volatile bool assemblyLoaded;
+        private static bool assemblyHook;
+        internal static int QuartzPreloadsYielded;
+        internal static bool QuartzPreloadGuarded => preloadGuarded.Count > 0;
+        internal static void InstallQuartzPreloadGuard()
+        {
+            if (!assemblyHook) { AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad; assemblyHook = true; }
+            assemblyLoaded = true;
+            PumpQuartzPreloadGuard();
+        }
+        private static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args) { assemblyLoaded = true; }
+        // 매 프레임 불리지만 새 어셈블리가 들어온 다음 한 번만 찾는다 (Quartz 는 런타임 DLL 을 따로, 업데이트 뒤 다시 불러온다).
+        internal static void PumpQuartzPreloadGuard()
+        {
+            if (!assemblyLoaded) return;
+            assemblyLoaded = false;
+            try
+            {
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type t;
+                    try { t = asm.GetType("Quartz.Features.Optimizer.DecorationPreloader", false); } catch { continue; }
+                    if (t == null) continue;
+                    var m = AccessTools.Method(t, "ShouldPreload", new[] { typeof(string) });
+                    if (m == null || m.ReturnType != typeof(bool) || preloadGuarded.Contains(m)) continue;
+                    new Harmony(QuartzPreloadId).Patch(m, prefix: new HarmonyMethod(typeof(Compat), nameof(ShouldPreloadPrefix)));
+                    preloadGuarded.Add(m);
+                    Lg.I("[다른 모드] Quartz 장식 이미지 미리 불러오기: 이 모드의 이미지 미리 풀기가 켜져 있으면 이 모드가 맡음 (" + asm.GetName().Name + ")");
+                }
+            }
+            catch (Exception ex) { Lg.I("[다른 모드] Quartz 장식 미리 불러오기 확인 실패: " + ex.Message); }
+        }
+        private static bool ShouldPreloadPrefix(ref bool __result)
+        {
+            if (!ImagePrefetch.Enabled) return true;
+            __result = false; QuartzPreloadsYielded++;
+            return false;
+        }
+        internal static void UninstallQuartzPreloadGuard()   // 패치 자체는 Main.Unload 의 HarmonyIds 로 풀린다
+        {
+            if (assemblyHook) { AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad; assemblyHook = false; }
+            preloadGuarded.Clear();
+        }
+
         private static float nextRead = -100f;
         private static DateTime optTime;
 
@@ -171,6 +222,9 @@ namespace StutterFix
                 n.Add(SettingsWindow.T("Quartz '손실 텍스처 압축': 이미지를 한 장씩 메인 스레드에서 불러와 압축하고 이 모드의 이미지 미리 풀기도 건너뜁니다. 끄고 저사양 페이지의 '이미지 압축해서 불러오기' 를 쓰는 것을 권합니다.",
                     "Quartz 'Lossy texture compression' loads and compresses images one at a time on the main thread and bypasses this mod's parallel loading. Turn it off and use 'Compress images on load' on the Low-end page instead."));
             if (!Quartz || !QuartzOptimizer) return n;
+            if (QuartzPreloadGuarded && c.ImagePrefetch)
+                n.Add(SettingsWindow.T("장식 이미지 불러오기: Quartz '장식 병렬 불러오기' 대신 이 모드의 이미지 미리 풀기가 맡습니다(큰 이미지 줄이기·깨진 이미지 건너뛰기를 위해).",
+                    "Decoration image loading: this mod's parallel image loading handles it instead of Quartz 'Parallel decoration loading' (for large-image downscaling and broken-image handling)."));
             if (QSmoothGC && c.GcPause)
                 n.Add(SettingsWindow.T("메모리 정리: Quartz '부드러운 GC' 와 같은 일을 합니다. 둘 다 켜 두어도 문제는 없지만, Quartz 쪽은 실패·재시작마다 정리해서 재시작이 느려질 수 있습니다. Quartz 쪽을 끄는 것을 권합니다 (이 모드는 쌓인 양이 적으면 건너뜁니다).",
                     "Memory cleanup: same job as Quartz 'Smooth GC'. Both on is safe, but Quartz cleans on every fail/restart, which can slow restarts. Turning Quartz's off is recommended (this mod skips when little has built up)."));

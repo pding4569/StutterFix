@@ -611,7 +611,7 @@ namespace StutterFix
                     workers[i] = new Thread(Work) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
                     workers[i].Start();
                 }
-                Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + ")");
+                Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + (Compat.QuartzPreloadsYielded > 0 ? ", Quartz 미리 불러오기 대신 " + Compat.QuartzPreloadsYielded + "번" : "") + ")");
             }
             catch (Exception ex) { Lg.E("[이미지] 시작 실패: " + ex.Message); Stop(); }
         }

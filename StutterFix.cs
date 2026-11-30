@@ -258,6 +258,7 @@ UiProf.Install(harmony);
                 TightLate.Install(harmony);
                 Dormancy.Install(harmony);
                 ImagePrefetch.Install(harmony);
+                Compat.InstallQuartzPreloadGuard();
 #if DEV || AUTOTEST
                 DecoDiag.Install(harmony);
 #endif
@@ -481,7 +482,7 @@ ParticleTextWatch.Install(harmony);
         private static readonly string[] HarmonyIds =
         {
             "StutterFix", "StutterFix.GcControl", "StutterFix.AllocScan", "StutterFix.SlowScan", "StutterFix.Profiler",
-            "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak",
+            "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak", Compat.QuartzPreloadId,
         };
 
         private static bool Unload(UnityModManager.ModEntry modEntry)
@@ -586,6 +587,7 @@ Try(RenderCallbackScan.Shutdown);
             foreach (var id in HarmonyIds)
                 Try(() => new Harmony(id).UnpatchAll(id));
 
+            Try(Compat.UninstallQuartzPreloadGuard);
             Try(TightLate.Uninstall);
             Try(PosFast.Uninstall);
             Try(ColorFast.Uninstall);
@@ -635,6 +637,7 @@ Try(RenderCallbackScan.Shutdown);
 
         private static void OnUpdateBody(UnityModManager.ModEntry modEntry, float dt)
         {
+            Compat.PumpQuartzPreloadGuard();
             // Ctrl+F5: 게임을 켠 채로 새 DLL을 불러온다. 옛 코드는 여기서 바로 빠져나가야 한다.
             if (Edition.Dev && !SettingsWindow.EditingText && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && Input.GetKeyDown(KeyCode.F5))
             {
