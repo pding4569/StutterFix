@@ -102,7 +102,14 @@ namespace StutterFix
                 long heap0 = GC.GetTotalMemory(false) / 1048576;
 #endif
                 long heapBeforePrep = GC.GetTotalMemory(false) >> 20;
-                DecoBake.PreparePlayer(__0);
+                // 맵 내용으로 정해지는 거절(G2)은 같은 맵·같은 이미지 한도에서 다시 해도 같다. HELLO 2026·Windflower 는 텍스처 배열을
+                // 다 만든 뒤 마지막 검사(직접 텍스처 81 > 한도 48)에서 거절돼 다시 하기마다 1.5초 + 0.6초 프레임이 생겼다.
+                string failKey = scnEditor.instance != null ? null : ADOBase.levelPath + "|" + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : 0)
+                    + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height;
+                if (failKey != null && failKey == lastFailKey) throw new InvalidOperationException(lastFailReason + " (같은 맵 다시: 준비 건너뜀)");
+                try { DecoBake.PreparePlayer(__0); }
+                catch (Exception pe) when (failKey != null && pe.Message.Contains("G2:")) { lastFailKey = failKey; lastFailReason = pe.Message; throw; }
+                lastFailKey = null;
 #if AUTOTEST
                 {
                     long heap1 = GC.GetTotalMemory(false) / 1048576;
@@ -129,6 +136,7 @@ namespace StutterFix
             finally { Preparing = false; }
         }
 
+        static string lastFailKey, lastFailReason;
         static AccessTools.FieldRef<scrController, States> stateRef;
         static States CurrentState(scrController c)
         {
@@ -214,6 +222,7 @@ namespace StutterFix
         }
         internal static void Shutdown()
         {
+            lastFailKey = null;
 #if AUTOTEST
             DecoBake.ResetMapUploadExperiment();
 #endif
