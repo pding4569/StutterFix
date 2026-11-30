@@ -173,11 +173,13 @@ namespace StutterFix
         }
 
         // 매 프레임 (OnUpdate)
+        static long heapMarkH; static float heapMarkT; static int heapMarkF, heapMarkGc;
         internal static void Tick()
         {
 #if AUTOTEST
             TexUseProbe.Sample();
 #endif
+            { var ct = CamCensus.Poll(); if (ct != null) Log(ct); }
             if (steps == null)
             {
                 if (modDir == null) return;
@@ -1448,6 +1450,21 @@ namespace StutterFix
                 case "hitboxq": if (arg.Trim() == "verify") HitboxQuery.Verify = true; Log("[hitboxq] skipped_empty_list=" + HitboxQuery.Skipped + " skipped_inactive=" + HitboxQuery.SkippedInactive + " queried=" + HitboxQuery.Queried + " verify=" + HitboxQuery.Verify + " checks=" + HitboxQuery.VerifyChecks + " mismatch=" + HitboxQuery.VerifyMismatch + " why_nulllist=" + HitboxQuery.WhyNullList + " big=" + HitboxQuery.WhyBig + " nulldeco=" + HitboxQuery.WhyNullDeco + " active=" + HitboxQuery.WhyActive + " last=" + HitboxQuery.LastActive + " hbcount=" + Dormancy.HitboxCount + " dorm=" + Dormancy.Enabled + " listener_skipped=" + HitboxQuery.ListenerSkipped); return true;
                 case "audiooff": Log("[audiooff] " + EngineCensus.AudioOff(arg)); return true;
                 case "enginecensus": Log("[enginecensus] " + EngineCensus.Run()); return true;
+                case "camcensus": Log("[camcensus] " + CamCensus.Run(arg)); return true;
+                case "camoff": Log("[camoff] " + CamCensus.Off(arg)); return true;
+                case "bgcam":
+                    // bgcam on|off|state: 배경 카메라 건너뛰기 켜고 끄기(설정은 안 바꿈)
+                    if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
+                    Log("[bgcam] " + BgCamSkip.State()); return true;
+                case "heapmark":
+                    {
+                        // 곡 중에는 GC 가 멈춰 있어 힙 증가 = 할당량. 두 번 찍으면 초당 할당이 나온다.
+                        long h = GC.GetTotalMemory(false); float t = Time.realtimeSinceStartup; int f = Time.frameCount;
+                        string rate = heapMarkT > 0 ? " rate=" + ((h - heapMarkH) / 1048576.0 / (t - heapMarkT)).ToString("F2") + "MB/s perFrame=" + ((h - heapMarkH) / (double)Math.Max(1, f - heapMarkF)).ToString("F0") + "B gcs=" + (GC.CollectionCount(0) - heapMarkGc) : "";
+                        Log("[heapmark] heap=" + (h >> 20) + "MB" + rate);
+                        heapMarkH = h; heapMarkT = t; heapMarkF = f; heapMarkGc = GC.CollectionCount(0);
+                        return true;
+                    }
                 case "meterinfo": Log("[meterinfo] " + EngineCensus.MeterInfo()); return true;
                 case "meternoalpha": HitMeterFade.ProbeNoAlpha = arg.Trim() == "on"; Log("[meternoalpha] " + HitMeterFade.ProbeNoAlpha); return true;
                 case "meteralpha": Log("[meteralpha] " + HitMeterShaderAlpha.Command(arg)); return true;

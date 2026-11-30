@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEngine;
+using UnityEngine.LowLevel;
+using UnityEngine.Rendering;
+using UnityEngine.Video;
+using Object = UnityEngine.Object;
+
+namespace StutterFix
+{
+    // 빈 배경 카메라 건너뛰기.
+    // 게임 화면은 세 카메라가 같은 camRT 에 차례로 그린다: Bgcamstatic(층 11, 배경색 지우기) → BGcam(층 10, 깊이 지우기) → camobj(나머지, 안 지움).
+    // 대부분의 맵에서 층 10·11 에 그려지는 렌더러가 없다(사용자 지정 배경 그림 없음, 번쩍임 알파 0). 그래도 두 카메라는 매 프레임
+    // 컬링·렌더 준비를 해서 메인 스레드 0.03~0.05ms 씩 쓴다(2026-12-01 camcensus, 7개 맵). 일시정지 화면 ABAB 상한: HELLO +3.8%, 7777 +3.6%, Lost +3.9%.
+    // 그릴 것이 없는 프레임에는 카메라를 끄고, 카메라가 하던 지우기(배경색/깊이)만 다음 카메라의 BeforeForwardOpaque 명령으로 똑같이 한다.
+    // 건너뛰지 않는 경우: 그 층에 그려질 수 있는 렌더러가 켜져 있음, 카메라에 화면 필터·OnPreRender 류 스크립트·명령 버퍼가 있음,
+    // 동영상 배경이 그 카메라에 그림, 사용자 지정 FPS(카메라를 손으로 Render), 대상 텍스처가 다름, Skybox 지우기, 화면 일부(rect).
+    // 층 10·11 렌더러 후보는 장면이 바뀔 때와 맵을 연 뒤 찾는다(게임에서 곡 중에 이 층으로 오는 것은 번쩍임 사각형뿐이라 그것은 따로 늘 본다).
+    internal static class BgCamSkip
+    {
+        internal static bool Enabled;
+        internal static long Frames, SkipS, SkipM, CleanS, CleanM;
+        internal static string LastBlock = "";
+        static readonly Dictionary<string, long> BlockS = new Dictionary<string, long>(), BlockM = new Dictionary<string, long>();
+        static string Key(string b) { return b.Length > 40 ? b.Substring(0, 40) : b; }
+        static string Top(Dictionary<string, long> d) { var l = new List<KeyValuePair<string, long>>(d); l.Sort((a, b) => b.Value.CompareTo(a.Value)); var sb = new System.Text.StringBuilder(); for (int i = 0; i < l.Count && i < 5; i++) sb.Append(l[i].Key).Append('=').Append(l[i].Value).Append(' '); return sb.ToString(); }
+
+        struct BgCamSkipStep { }
+        static bool loopInstalled;
+        static scrCamera owner;
+        static Camera S, M, C, cbCam;
+        static bool sOff, mOff;
+        static CommandBuffer cb;
+        const CameraEvent Ev = CameraEvent.BeforeForwardOpaque;
+        static readonly List<Renderer> l10 = new List<Renderer>(), l11 = new List<Renderer>(), flash = new List<Renderer>();
+        static VideoPlayer[] videos = new VideoPlayer[0];
+        static bool scanWanted = true;
+        static readonly List<MonoBehaviour> comps = new List<MonoBehaviour>();
+        static readonly Dictionary<Type, bool> hookTypes = new Dictionary<Type, bool>();
+        static readonly int SpritesDefault = Shader.PropertyToID("_Color");
+
+        internal static void SetEnabled(bool on)
+        {
+            Enabled = on;
+            if (on) InstallLoop(); else Release();
+        }
+
+        internal static void Shutdown() { Enabled = false; Release(); RemoveLoop(); owner = null; }
+
+        // 맵을 연 뒤(장식이 다 만들어진 다음) 다시 찾게 한다
+        internal static void Rescan() { scanWanted = true; }
+
+        internal static string State()
+        {
+            return "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
+                + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " cb=" + (cbCam ? cbCam.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
+        }
+
+        static void InstallLoop()
+        {
+            if (loopInstalled) return;
+            var root = PlayerLoop.GetCurrentPlayerLoop();
+            var subs = root.subSystemList;
+            for (int i = 0; i < subs.Length; i++)
+            {
+                if (subs[i].type != typeof(UnityEngine.PlayerLoop.PostLateUpdate)) continue;
+                var list = new List<PlayerLoopSystem>(subs[i].subSystemList ?? new PlayerLoopSystem[0]);
+                list.Insert(0, new PlayerLoopSystem { type = typeof(BgCamSkipStep), updateDelegate = Step });
+                subs[i].subSystemList = list.ToArray();
+                root.subSystemList = subs;
+                PlayerLoop.SetPlayerLoop(root);
+                loopInstalled = true;
+                return;
+            }
+        }
+
+        static void RemoveLoop()
+        {
+            if (!loopInstalled) return;
+            var root = PlayerLoop.GetCurrentPlayerLoop();
+            var subs = root.subSystemList;
+            for (int i = 0; i < subs.Length; i++)
+            {
+                if (subs[i].type != typeof(UnityEngine.PlayerLoop.PostLateUpdate) || subs[i].subSystemList == null) continue;
+                var list = new List<PlayerLoopSystem>(subs[i].subSystemList);
+                list.RemoveAll(s => s.type == typeof(BgCamSkipStep));
+                subs[i].subSystemList = list.ToArray();
+            }
+            root.subSystemList = subs;
+            PlayerLoop.SetPlayerLoop(root);
+            loopInstalled = false;
+        }
+
+        // 우리가 끈 카메라만 다시 켜고 명령 버퍼를 뗀다
+        static void Release()
+        {
+            if (sOff && S) S.enabled = true;
+            if (mOff && M) M.enabled = true;
+            sOff = mOff = false;
+            DetachCb();
+        }
+
+        static void DetachCb()
+        {
+            if (cb != null && cbCam) cbCam.RemoveCommandBuffer(Ev, cb);
+            cbCam = null;
+        }
+
+        static void Scan()
+        {
+            scanWanted = false;
+            l10.Clear(); l11.Clear(); flash.Clear();
+            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                int layer = r.gameObject.layer;
+                if (layer == 10) l10.Add(r); else if (layer == 11) l11.Add(r);
+            }
+            if (owner)
+            {
+                if (owner.flashPlusRendererBg) flash.Add(owner.flashPlusRendererBg);
+                if (owner.flashPlusRendererFg) flash.Add(owner.flashPlusRendererFg);
+            }
+            videos = Object.FindObjectsByType<VideoPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        }
+
+        static void Step()
+        {
+            try { StepCore(); }
+            catch (Exception e) { LastBlock = "error " + e.GetType().Name; Release(); Enabled = false; Lg.I("[배경 카메라] 오류로 끔: " + e); }
+        }
+
+        static void StepCore()
+        {
+            if (!Enabled) return;
+            var sc = scrCamera.instance;
+            if (sc != owner) { Release(); owner = sc; scanWanted = true; }
+            if (!sc) return;
+            S = sc.Bgcamstatic; M = sc.BGcam; C = sc.camobj;
+            if (scanWanted) Scan();
+            Frames++;
+
+            bool skipS = false, skipM = false;
+            string block = Common(sc);
+            if (block == null)
+            {
+                string bs = CamBlock(S, l11, 11), bm = CamBlock(M, l10, 10);
+                skipS = bs == null && (S.clearFlags == CameraClearFlags.SolidColor || S.clearFlags == CameraClearFlags.Depth || S.clearFlags == CameraClearFlags.Nothing);
+                skipM = bm == null && (M.clearFlags == CameraClearFlags.Depth || M.clearFlags == CameraClearFlags.Nothing);
+                // S 만 건너뛰면 S 의 지우기를 M 이 이어서 해야 하는데, M 에 화면 필터가 있으면 M 은 임시 텍스처에 그리므로 안 된다
+                // (명령 버퍼·동영상도 지우기보다 먼저 그릴 수 있어 안 된다). M 이 그리는 이유가 렌더러·번쩍임·마스크일 때만.
+                if (skipS && !skipM && !(bm.StartsWith("renderer") || bm == "flash" || bm == "mask")) skipS = false;
+                if (bs != null) BlockS[Key(bs)] = (BlockS.TryGetValue(Key(bs), out var n1) ? n1 : 0) + 1;
+                if (bm != null) BlockM[Key(bm)] = (BlockM.TryGetValue(Key(bm), out var n2) ? n2 : 0) + 1;
+                block = bs != null ? "S:" + bs : bm != null ? "M:" + bm : null;
+            }
+            LastBlock = block ?? "";
+
+            // 지우기 명령: S 를 건너뛰면 S 의 지우기, M 을 건너뛰면 M 의 깊이 지우기. 다음으로 그리는 카메라 앞에 붙인다.
+            Camera target = null;
+            bool clearColor = false, clearDepth = false; Color color = Color.clear;
+            if (skipS)
+            {
+                if (S.clearFlags == CameraClearFlags.SolidColor) { clearColor = true; clearDepth = true; color = S.backgroundColor; }
+                else if (S.clearFlags == CameraClearFlags.Depth) clearDepth = true;
+                target = skipM ? C : M;
+            }
+            if (skipM)
+            {
+                if (M.clearFlags == CameraClearFlags.Depth) clearDepth = true;
+                target = C;
+            }
+            if (!clearColor && !clearDepth) target = null;
+
+            if (target != cbCam) DetachCb();
+            if (target)
+            {
+                if (cb == null) cb = new CommandBuffer { name = "StutterFix.BgCamSkip" };
+                cb.Clear();
+                cb.ClearRenderTarget(clearDepth, clearColor, color);
+                if (cbCam != target) { target.AddCommandBuffer(Ev, cb); cbCam = target; }
+            }
+
+            SetCam(S, skipS, ref sOff);
+            SetCam(M, skipM, ref mOff);
+            if (skipS) SkipS++;
+            if (skipM) SkipM++;
+        }
+
+        static void SetCam(Camera cam, bool skip, ref bool off)
+        {
+            if (skip) { if (cam.enabled) { cam.enabled = false; off = true; } }
+            else if (off) { cam.enabled = true; off = false; }
+        }
+
+        static string Common(scrCamera sc)
+        {
+            if (!S || !M || !C) return "nocam";
+            if (sc.enableCustomFPS) return "customfps";
+            var rt = C.targetTexture;
+            if (!rt || S.targetTexture != rt || M.targetTexture != rt) return "target";
+            if (!(S.depth < M.depth && M.depth < C.depth)) return "order";
+            if (!C.enabled || !C.gameObject.activeInHierarchy) return "main-off";
+            return null;
+        }
+
+        // 이 카메라를 건너뛸 수 없는 이유(없으면 null)
+        static string CamBlock(Camera cam, List<Renderer> layerList, int layer)
+        {
+            if (!(cam.enabled || (cam == S ? sOff : mOff))) return "disabled";
+            if (!cam.gameObject.activeInHierarchy) return "inactive";
+            if (cam.rect != new Rect(0f, 0f, 1f, 1f)) return "rect";
+            if (cam.commandBufferCount > (cbCam == cam ? 1 : 0)) return "cmdbuf";
+            if (cam.cullingMask != 1 << layer) return "mask";
+            cam.GetComponents(comps);
+            for (int i = 0; i < comps.Count; i++)
+            {
+                var mb = comps[i];
+                if (mb && mb.enabled && HasHook(mb.GetType())) return "hook " + mb.GetType().Name;
+            }
+            for (int i = 0; i < layerList.Count; i++) if (Live(layerList[i], layer)) return "renderer " + layerList[i].name;
+            for (int i = 0; i < flash.Count; i++) if (Live(flash[i], layer)) return "flash";
+            for (int i = 0; i < videos.Length; i++)
+            {
+                var v = videos[i];
+                if (v && v.isActiveAndEnabled && (v.renderMode == VideoRenderMode.CameraFarPlane || v.renderMode == VideoRenderMode.CameraNearPlane) && v.targetCamera == cam) return "video";
+            }
+            return null;
+        }
+
+        static bool Live(Renderer r, int layer)
+        {
+            if (!r || !r.enabled || r.forceRenderingOff || r.gameObject.layer != layer || !r.gameObject.activeInHierarchy) return false;
+            var sr = r as SpriteRenderer;
+            if (sr != null)
+            {
+                if (!sr.sprite) return false;
+                var m = sr.sharedMaterial;
+                // 알파 0 스프라이트(Sprites/Default)는 화면에 아무것도 더하지 않는다
+                if (sr.color.a <= 0f && m && m.shader && m.shader.name == "Sprites/Default") return false;
+                return true;
+            }
+            // 번쩍임 사각형: 재질 알파 0 이면 FlashSkip 과 같은 규칙으로 안 보임
+            if (flash.Contains(r))
+            {
+                var m = r.sharedMaterial;
+                if (m && m.HasProperty(SpritesDefault) && m.color.a <= 0f) return false;
+            }
+            return true;
+        }
+
+        static bool HasHook(Type t)
+        {
+            bool v;
+            if (hookTypes.TryGetValue(t, out v)) return v;
+            const BindingFlags f = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            v = false;
+            for (var tt = t; tt != null && tt != typeof(MonoBehaviour); tt = tt.BaseType)
+                foreach (var n in new[] { "OnRenderImage", "OnPreRender", "OnPostRender", "OnPreCull", "OnRenderObject", "OnWillRenderObject" })
+                    if (tt.GetMethod(n, f | BindingFlags.DeclaredOnly) != null) { v = true; break; }
+            hookTypes[t] = v;
+            return v;
+        }
+    }
+}

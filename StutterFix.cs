@@ -1072,6 +1072,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(TileCost.Shutdown);
             Try(TileRender.Shutdown);
+            Try(CamCensus.Unhook);
 
             Try(DecoGpu.Stop);
 
@@ -1085,6 +1086,7 @@ ParticleTextWatch.Install(harmony);
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
             Try(FlashSkip.Shutdown);
+            Try(BgCamSkip.Shutdown);
             Try(MouseSkip.Shutdown);
             Try(GpuPriority.Restore);
 
@@ -2077,6 +2079,7 @@ BlendProbe.Tick();
             DecoDetach.Enabled = E("GpuDecoDetach", Config.GpuDecoDetach);
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
+            BgCamSkip.SetEnabled(E("BgCamSkip", Config.BgCamSkip));
             MouseSkip.Enabled = E("MouseEventsSkip", Config.MouseEventsSkip);
 
             ThumbCam.Enabled = InvisibleSkip.Enabled; ThumbCam.Apply();
@@ -2537,6 +2540,7 @@ BlendProbe.Tick();
         public bool HitboxQuerySkip = true;  // 7세대부터 기본 켬. 히트박스 장식이 없을 때 공의 히트박스 물리 질의 건너뛰기(결과 같음)
         public bool PlayTurbo = false;        // 곡 중에만: 일시정지 공 카메라 끄기, 입력 없을 때 UI 이벤트·마우스 처리 건너뛰기, 장식 LateUpdate 같은 값 건너뛰기 등(turbo lite)
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
+        public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoDetach = true;     // GPU 장식이 켜져 있는 동안 장식 루트를 관리자에서 뗀다(Transform 계층 훑기 줄임, Arche 메인 -0.2~0.3ms). DecoDetach.cs
         public bool DecoDetachCpu = true;     // GPU 장식이 꺼진 맵에서 장식이 3,000개 넘으면 장식 루트를 관리자에서 뗀다(Windflower +4.5%, Exit +3.0%, 비트 동일 검증). DecoDetach.cs
