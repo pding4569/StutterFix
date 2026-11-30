@@ -83,7 +83,7 @@ namespace StutterFix
             if (!Edition.Dev || !Enabled)
             {
                 if (playing && !wasPlaying) SongStarted();
-                if (!playing && wasPlaying) SongEnded();
+                if (!playing && wasPlaying) { SongEnded(); StoppedAt = Time.realtimeSinceStartup; }
                 wasPlaying = playing;
                 EffectScan.ResetFrame();
                 ModCost.ResetFrame();
@@ -101,7 +101,7 @@ namespace StutterFix
             int collects = GC.CollectionCount(0);
 
             if (playing && !wasPlaying) Begin(heap);
-            if (!playing && wasPlaying) Report();
+            if (!playing && wasPlaying) { Report(); StoppedAt = Time.realtimeSinceStartup; }
             wasPlaying = playing;
 
             if (playing)
@@ -301,7 +301,11 @@ BlendProbe.Report();
             catch { }
         }
 
-        internal static bool Playing { get { return wasPlaying; } }   // 실시간 모니터가 곡 단위 통계를 낼 때 쓴다
+        internal static bool Playing { get { return wasPlaying; } }
+        // 곡이 끝난 뒤 3초: 결과 화면·다시 하기 전환 프레임에 모드의 한 번짜리 일(업데이트 확인, 겹침 기록)을 얹지 않는다.
+        // PLUM MEGAMIX 곡 끝 41·30ms 프레임에 Updater.Check(웹 요청)와 LogSharedPatches 첫 호출이 게임 결과 화면과 겹쳤다.
+        internal static float StoppedAt = -100f;
+        internal static bool Settled { get { return !wasPlaying && Time.realtimeSinceStartup - StoppedAt > 3f; } }   // 실시간 모니터가 곡 단위 통계를 낼 때 쓴다
 
         internal static void Report()
         {

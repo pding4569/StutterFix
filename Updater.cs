@@ -42,7 +42,7 @@ namespace StutterFix
         internal static void Tick()
         {
             if (installState >= 2) InstallDone();
-            if (Main.Config == null || Hitch.Playing) return;   // 곡 중에는 결과 처리도 새 요청도 하지 않는다
+            if (Main.Config == null || !Hitch.Settled) return;   // 곡 중·곡 끝 3초에는 결과 처리도 새 요청도 하지 않는다
             if (req != null) { if (req.isDone) Finish(); return; }
             if (Busy || Installed || !Main.Config.CheckUpdates) return;
             float now = Time.realtimeSinceStartup;
