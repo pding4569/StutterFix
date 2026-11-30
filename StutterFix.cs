@@ -532,6 +532,7 @@ UiProf.Install(harmony);
                 Dormancy.Install(harmony);
 
                 ImagePrefetch.Install(harmony);
+                Compat.InstallQuartzPreloadGuard();
                 ImageOffload.Configure(Config.ImageOffload && !Resilience.SafeMode);
 
 #if DEV || AUTOTEST
@@ -1001,7 +1002,7 @@ ParticleTextWatch.Install(harmony);
             "StutterFix", "StutterFix.GcControl", "StutterFix.AllocScan", "StutterFix.SlowScan", "StutterFix.Profiler",
 
             "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak",
-            "StutterFix.ImageOffload",
+            "StutterFix.ImageOffload", Compat.QuartzPreloadId,
 
         };
 
@@ -1299,6 +1300,7 @@ Try(RenderCallbackScan.Shutdown);
 
 
 
+            Try(Compat.UninstallQuartzPreloadGuard);
             Try(TightLate.Uninstall);
 
             Try(PosFast.Uninstall);
@@ -1397,7 +1399,7 @@ Try(RenderCallbackScan.Shutdown);
 
         {
             DecoDetach.Pump();
-            LazySprite.DrainStep(); HitSoundBatch.LateResolve();
+            LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard();
 
 
             // Ctrl+F5: 게임을 켠 채로 새 DLL을 불러온다. 옛 코드는 여기서 바로 빠져나가야 한다.

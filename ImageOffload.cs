@@ -208,7 +208,7 @@ namespace StutterFix
                 holder = scnGame.instance?.imgHolder;
                 if (holder == null) return;
                 plan++;
-                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = 0; lastSong = double.NegativeInfinity;
+                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = 0; loggedActive = loggedCensus = loggedOffers = false; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
                 foreach (var kv in holder.customSprites)
                 {
@@ -565,6 +565,11 @@ namespace StutterFix
                 // (shared 12MB) and its later refills cost 15 small hitches.
                 budgetAllows |= force || budgetArmed && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget)
                     || Ahead_ && CounterPressure(); // latches for this round
+                if (budgetAllows && !loggedActive)
+                {
+                    loggedActive = true; censusStartFrame = Time.frameCount;
+                    Lg.I("[offload] active song=" + song.ToString("F2") + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " usageMB=" + (dxgi.Usage >> 20) + " budgetMB=" + (dxgi.Budget >> 20));
+                }
                 dxgi.RequestBudget(any.NativeTexture); // once/second; read at the next poll
                 float since = Time.unscaledTime - censusEnded;
                 if (budgetAllows && scan == null && queue.Count == 0 && since >= 5
@@ -596,6 +601,11 @@ namespace StutterFix
                             queue.Enqueue(e);
                         }
                         censusEnded = Time.unscaledTime;
+                        if (!loggedCensus)
+                        {
+                            loggedCensus = true;
+                            Lg.I("[offload] census song=" + song.ToString("F2") + " frames=" + (Time.frameCount - censusStartFrame) + " queued=" + queue.Count + " bound=" + boundCount + " waiting=" + waitingTime);
+                        }
                         break;
                     }
                     if (scan.Current) scanBound.Add(scan.Current);
@@ -624,7 +634,10 @@ namespace StutterFix
                 batch[batched++] = e.Resource;
             }
             if (batched > 0) dxgi.Offer(batch, batched);
+            if (batched > 0 && queue.Count == 0 && !loggedOffers)
+            { loggedOffers = true; Lg.I("[offload] offered song=" + song.ToString("F2") + " live=" + liveOffers); }
         }
+        static bool loggedActive, loggedCensus, loggedOffers; static int censusStartFrame;
         static Replay Read(Entry e)
         {
             ImageOffloadPngReplay.Payload pixels = null;
@@ -838,8 +851,42 @@ namespace StutterFix
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
             + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
+        // offload warm <song s> copy|prio|none: images first needed before that time and not offered.
+        // Reports DXGI residency (1 video, 2 shared, 3 evicted) before/after. Diagnostic only.
+        static string Warm(double sec, string mode)
+        {
+            var list = entries.Values.Where(e => e.Texture && !e.Offered && e.First <= sec).ToList();
+            var ptr = list.Select(e => e.Texture.GetNativeTexturePtr()).ToArray();
+            string Res()
+            {
+                var st = new int[ptr.Length]; if (ptr.Length > 0) DxgiPriority.Residency(ptr, st);
+                long[] mb = new long[4]; int[] n = new int[4];
+                for (int i = 0; i < st.Length; i++) { int k = st[i] >= 1 && st[i] <= 3 ? st[i] : 0; n[k]++; mb[k] += (long)list[i].Width * list[i].Height * 4; }
+                return "video " + n[1] + "/" + (mb[1] >> 20) + "MB shared " + n[2] + "/" + (mb[2] >> 20) + "MB evicted " + n[3] + "/" + (mb[3] >> 20) + "MB other " + n[0];
+            }
+            string before = Res();
+            var sw = Stopwatch.StartNew(); int done = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var t = list[i].Texture;
+                if (mode == "copy")
+                {
+                    if (!SystemInfo.IsFormatSupported(t.graphicsFormat, UnityEngine.Experimental.Rendering.FormatUsage.Sample)) continue;
+                    var tmp = new Texture2D(t.width, t.height, t.graphicsFormat, UnityEngine.Experimental.Rendering.TextureCreationFlags.None);
+                    if (tmp.GetNativeTexturePtr() == IntPtr.Zero) { DestroyImmediate(tmp); continue; }
+                    Graphics.CopyTexture(t, 0, 0, tmp, 0, 0); DestroyImmediate(tmp);
+                    if ((++done & 15) == 0) GL.Flush();
+                }
+                else if (mode == "prio") { DxgiPriority.Set(ptr[i], 0xC8000000u); done++; }
+            }
+            GL.Flush();
+            return "WARM sec=" + sec + " mode=" + mode + " images=" + list.Count + " done=" + done + " ms=" + sw.Elapsed.TotalMilliseconds.ToString("F0") + " before[" + before + "] after[" + Res() + "]";
+        }
+        static void DestroyImmediate(UnityEngine.Object o) => UnityEngine.Object.DestroyImmediate(o);
         internal static string Command(string command)
         {
+            var words = command.Trim().Split(' ');
+            if (words[0] == "warm") return Warm(double.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture), words.Length > 2 ? words[2] : "none");
             switch (command.Trim())
             {
                 case "on": Main.Config.ImageOffload = true; Configure(true); break;
