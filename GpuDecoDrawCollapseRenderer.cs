@@ -373,6 +373,15 @@ namespace StutterFix
             var direct=textures.Values.Where(t=>!smallIds.Contains(t.GetInstanceID()) && !exactIds.Contains(t.GetInstanceID()))
                 .OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)
                 .Take(DrawCollapsePolicy.DirectBindings).ToArray();
+#if AUTOTEST || GPUDECO
+            {
+                // Same coverage rule as RememberGpuImageCollapseAddresses, decided from the plan before any array is allocated:
+                // HELLO 2026/Windflower dropped 33 textures for the VRAM budget and only failed after ~1.2GB of arrays (1.5 s).
+                var planned=new HashSet<int>(smallIds);planned.UnionWith(exactIds);
+                var directIds=new HashSet<int>(direct.Select(t=>t.GetInstanceID()));planned.UnionWith(directIds);
+                PrecheckGpuImageCollapseCoverage(planned,directIds);
+            }
+#endif
             int arrays=0;
             var exactPlans=new Dictionary<Texture2D[],ImageArrayLeasePlan>();
             foreach(var g in exactGroups)exactPlans[g]=PlanImageArray(g,source);

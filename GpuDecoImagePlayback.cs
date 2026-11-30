@@ -81,6 +81,25 @@ namespace StutterFix
                 +" selected_quad_variants="+retained+" skipped_quad_variants="+skipped
                 +" registered="+textures.Count+" initial_physical_textures_retained=True performance=False");
         }
+        static void PrecheckGpuImageCollapseCoverage(HashSet<int> planned,HashSet<int> directIds)
+        {
+            if(!gpuImageCandidate||!gpuImageOwn||gpuImageCollapseRegisteredTextures==null||gpuImageCollapseVariants==null)return;
+            int missing=0,directRequired=0,variantMissing=0;
+            foreach(var pair in gpuImageCollapseRegisteredTextures)
+            {
+                bool has=planned.Contains(pair.Key);
+                if(has?directIds.Contains(pair.Key):CollapseSize(pair.Value)==0)directRequired++;
+                if(!has)missing++;
+            }
+            for(int i=0;i<gpuImageVariants.Length;i++)
+                if(gpuImageCollapseVariants[i]&&gpuImageVariants[i].Status==GpuDecoImageVariant.Kind.ReadyQuad
+                    &&!planned.Contains(gpuImageVariants[i].TextureId))variantMissing++;
+            bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.DirectBindings;
+            GpuLog("GPUIMG_DIAG mode=collapsecoverage_precheck registered="+gpuImageCollapseRegisteredTextures.Count+" planned="+planned.Count
+                +" missing="+missing+" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.DirectBindings
+                +" variant_entries_missing="+variantMissing+" valid="+valid+" performance=False");
+            RequireLive(valid,"image collapse texture coverage incomplete; inspect GPUIMG_DIAG and change texture-bank preparation before retry");
+        }
         static void RememberGpuImageCollapseAddresses(Dictionary<int,Vector4> addresses)
         {
             gpuImageCollapseAddresses=null;gpuImageCollapseAddressOwner=null;
