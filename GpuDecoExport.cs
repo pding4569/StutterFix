@@ -1286,6 +1286,8 @@ namespace StutterFix
                             auxiliaryOwners.Add(auxiliary.GetInstanceID(), index);
                 }
                 var masterRows = new List<GpuLiveRow>();
+                // 장면에 정렬 그룹이 하나도 없으면(꺼진 것 포함) 렌더러마다 부모를 거슬러 찾는 GetComponentInParent 는 늘 null 이다.
+                bool anySortingGroup = UnityEngine.Object.FindObjectsByType<SortingGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length > 0;
                 foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
                 {
                     // Merged runs must also respect currently hidden barriers:
@@ -1295,7 +1297,7 @@ namespace StutterFix
                     int candIdx;
                     bool isOwned = candidateByRenderer.TryGetValue(r.GetInstanceID(), out candIdx) && r.gameObject.activeInHierarchy;
                     if (!isOwned && r.forceRenderingOff && !(gpuRenderMergePrepare || gpuCollapsePrepare)) continue;
-                    if (r.GetComponentInParent<SortingGroup>()) continue;
+                    if (anySortingGroup && r.GetComponentInParent<SortingGroup>()) continue;
                     var materials = r.sharedMaterials;
                     if (materials == null || materials.Length == 0) continue;
                     for (int slot = 0; slot < materials.Length; slot++)

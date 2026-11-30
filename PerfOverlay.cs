@@ -238,6 +238,7 @@ namespace StutterFix
             bool on = Mode > 0;
             show = Mathf.MoveTowards(show, on ? 1f : 0f, dt / (on ? 0.3f : 0.18f));
             open = Mathf.MoveTowards(open, Mode == 1 && iconOpen ? 1f : 0f, dt / 0.22f);
+            SystemMonitor.EngineWanted = on;
             if (on) { SystemMonitor.Start(); CaptureTiming(); }
             else if (VramGuard.Watching) CaptureTiming();   // 모니터를 꺼 둬도 VRAM 부족 끊김을 가리려면 GPU 시간이 필요하다
             else if (show <= 0f) { if (!SystemMonitor.Keep) SystemMonitor.Stop(); UiInputBlock.Clear(this); }

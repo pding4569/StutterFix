@@ -24,6 +24,9 @@ namespace StutterFix
         private static Thread thread;
         private static volatile bool running;
         internal static volatile bool Keep;   // 모니터를 숨겨도 계속 읽는다 (큰 이미지 줄이기 자동이 VRAM 을 볼 때)
+        // GPU 사용률(GPU Engine(*))은 시스템의 모든 엔진 인스턴스를 훑어 비싸다. 화면에 보일 때만 읽는다.
+        // 맡기기 Ahead·이미지 한도는 메모리 카운터만 쓴다(2026-11-30: Ahead 켬, 맡긴 것 0인 맵에서 HELLO -1.5%, Arche -1.3%, 7777 -0.9%).
+        internal static volatile bool EngineWanted;
 
         internal static void Start()
         {
@@ -81,15 +84,18 @@ namespace StutterFix
                     // GPU / VRAM (PDH). 사용률은 두 번 읽은 차이라 첫 값은 버린다.
                     if (gpuOk && pdh.Collect())
                     {
-                        double total3d = 0, game3d = 0;
-                        pdh.ForEach(pdh.Engine, (name, v) =>
+                        if (EngineWanted && pdh.CollectEngine())
                         {
-                            if (name.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) < 0) return;
-                            total3d += v;
-                            if (name.StartsWith(tag, StringComparison.Ordinal)) game3d += v;
-                        });
-                        Gpu3D = Clamp100(total3d);
-                        GpuGame = Clamp100(game3d);
+                            double total3d = 0, game3d = 0;
+                            pdh.ForEach(pdh.Engine, (name, v) =>
+                            {
+                                if (name.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) < 0) return;
+                                total3d += v;
+                                if (name.StartsWith(tag, StringComparison.Ordinal)) game3d += v;
+                            });
+                            Gpu3D = Clamp100(total3d);
+                            GpuGame = Clamp100(game3d);
+                        }
 
                         double adapter = 0;
                         pdh.ForEach(pdh.AdapterDedicated, (name, v) => { if (v > adapter) adapter = v; });
@@ -115,7 +121,7 @@ namespace StutterFix
         // ── PDH (성능 카운터) ──────────────────────────────────────────
         internal class Pdh
         {
-            private IntPtr query;
+            private IntPtr query, engineQuery;
             internal IntPtr Engine, AdapterDedicated, ProcDedicated, ProcShared;
             private IntPtr buffer = IntPtr.Zero;
             private uint bufferSize;
@@ -126,17 +132,28 @@ namespace StutterFix
                 try
                 {
                     if (PdhOpenQuery(null, IntPtr.Zero, out query) != 0) return false;
-                    PdhAddEnglishCounter(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out Engine);
                     PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out AdapterDedicated);
                     PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out ProcDedicated);
                     PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Shared Usage", IntPtr.Zero, out ProcShared);
                     PdhCollectQueryData(query);
-                    return Engine != IntPtr.Zero;
+                    return ProcShared != IntPtr.Zero;
                 }
                 catch { return false; }   // pdh.dll 이 없거나 카운터가 없는 환경
             }
 
             internal bool Collect() { return query != IntPtr.Zero && PdhCollectQueryData(query) == 0; }
+            // 사용률은 두 번 읽은 차이라 처음 연 직후 값은 버린다(다음 번부터 쓴다).
+            internal bool CollectEngine()
+            {
+                if (engineQuery == IntPtr.Zero)
+                {
+                    if (PdhOpenQuery(null, IntPtr.Zero, out engineQuery) != 0) { engineQuery = IntPtr.Zero; return false; }
+                    PdhAddEnglishCounter(engineQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out Engine);
+                    PdhCollectQueryData(engineQuery);
+                    return false;
+                }
+                return PdhCollectQueryData(engineQuery) == 0;
+            }
 
             // 카운터의 인스턴스마다 (이름, 값)을 넘긴다
             internal void ForEach(IntPtr counter, Action<string, double> each)
@@ -168,7 +185,8 @@ namespace StutterFix
             internal void Close()
             {
                 try { if (query != IntPtr.Zero) PdhCloseQuery(query); } catch { }
-                query = IntPtr.Zero;
+                try { if (engineQuery != IntPtr.Zero) PdhCloseQuery(engineQuery); } catch { }
+                query = engineQuery = IntPtr.Zero; Engine = IntPtr.Zero;
                 if (buffer != IntPtr.Zero) { Marshal.FreeHGlobal(buffer); buffer = IntPtr.Zero; bufferSize = 0; }
             }
         }
