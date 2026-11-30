@@ -206,3 +206,16 @@ GPU 의 PCIe 수신량·VRAM 버스 사용률(nvidia-smi dmon, 게임 밖), 최�
 - 맡긴 것 0인 맵의 약 1% 손해 = Ahead 가 켜는 성능 카운터 감시의 `GPU Engine(*)` 사용률 수집. 사용률은 모니터가 보일 때만 읽게 고침(snap-io22):
   끔/켬 2쌍 HELLO 353.8/353.0·353.6/352.7(-0.2·-0.3%), Arche 675.7/673.2·673.7/671.6(-0.4·-0.3%). 고치기 전 -1.6%·-1.3%.
 - PLUM 3072: 0~40초 615→511 FPS(18ms 넘는 프레임 25→62), 280~520초 다시 채우기 구간 -7~-13%, 440초대 끊김 60→3. 2048 에서는 516→530~535 로 이득이었다. 이미지 한도에 따라 갈림.
+
+## Windflower 168.8초·289초 반복 끊김 = VRAM 가득 찬 채 새 렌더 텍스처 (2026-12-01, PerfView ThreadTime)
+
+- 관리자 에이전트로 곡 160~182초, 279~301초를 기록(`trace wf168/wf289 22`), `tools/etwstall` 로 봄.
+- 168.8초(45ms): 메인 스레드 `WaitForPendingPresent` 42ms. 렌더 스레드는 NVIDIA Present 안에서 GPU 를 기다리며 Sleep 반복.
+  같은 때 System 의 VidMm 작업 스레드가 게임 렌더 스레드의 `DxgkMapGpuVirtualAddress`(새 자원 만들기)로 깨어나
+  `PageInOneAllocation → EvictTemporaryAllocations → TransferToSystem/EvictResource`, 시스템 메모리 쪽 페이지 잠금·0 채우기로 약 50ms.
+  그 순간 화면 필터가 새로 켜지고(FishEye, Blur_Focus, Color_Contrast, BlurHole, Dream2, WideScreenHorizontal) RenderTexture 10→12개.
+- 289초(76ms): 같은 모양(VidMm PageInOneAllocation + 내보내기). BGMovingCam 에 필터 3개가 처음 붙는 때.
+- 맵 연 뒤 VRAM 7,470~7,630/7,949MB(게임 7.2~7.4GB). 첫 열기는 자동 3072, 열고 나서 `VramGuard.AfterOpen` 이 다음부터 2048 로 기억.
+- 이미지 한도 ABBA(곡 전체, dropscan, 자동 시험): 3072 401/402 FPS, 끊김 173.2초(모니터 곡 시각, 실제 168.8초) 39·49ms + 293.4초(실제 289초) 85·77ms /
+  2048 407/406 FPS(+1.3%), 168.8초 없음, 289초 35·41ms. VRAM 합계는 거의 같다(7,557·7,624MB) → 합계보다 내보낼 큰 그림의 크기가 멈춤 길이를 좌우하는 것으로 보임(추정).
+- 결론: 사용자 PC 에서는 두 번째 열기부터 2048 이라 289초 35~41ms 만 남는다. 첫 열기 예측(원본 합계/빈 VRAM)은 DD(1.95배, 연 뒤 83%)와 WF(1.27배, 95%)를 못 가른다 → 바꾸지 않음.
