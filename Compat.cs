@@ -111,6 +111,13 @@ namespace StutterFix
                 {
                     Type t;
                     try { t = asm.GetType("Quartz.Features.Optimizer.DecorationPreloader", false); } catch { continue; }
+                    try
+                    {
+                        var xb = asm.GetType("Quartz.Features.Interop.XPerfectBridge", false);
+                        var getter = xb?.GetProperty("Installed", BindingFlags.Static | BindingFlags.Public)?.GetGetMethod();
+                        if (getter != null && getter.ReturnType == typeof(bool)) xperfectInstalled = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), getter);
+                    }
+                    catch { }
                     if (t == null) continue;
                     var m = AccessTools.Method(t, "ShouldPreload", new[] { typeof(string) });
                     if (m == null || m.ReturnType != typeof(bool) || preloadGuarded.Contains(m)) continue;
@@ -127,8 +134,20 @@ namespace StutterFix
             __result = false; QuartzPreloadsYielded++;
             return false;
         }
+        // Quartz 판정 글자(HideJudgements)는 XPerfectBridge 를 묻는다. XPerfect 모드가 없으면 '설치 안 됨' 으로 남아, 어셈블리가 새로
+        // 로드될 때마다 모든 어셈블리 이름(GetName, CodeBase)을 다시 훑는다. 그 첫 훑기가 곡의 첫 판정 글자 프레임에서 일어났다
+        // (PLUM MEGAMIX 곡 1.5초 89~115ms 프레임 중 약 36ms). 곡 밖에서 1초에 한 번 읽기 전용 Installed 를 불러 미리 훑게 한다.
+        private static Func<bool> xperfectInstalled;
+        private static float nextXPerfect;
+        internal static void WarmQuartzXPerfect()
+        {
+            if (xperfectInstalled == null || Hitch.Playing || UnityEngine.Time.realtimeSinceStartup < nextXPerfect) return;
+            nextXPerfect = UnityEngine.Time.realtimeSinceStartup + 1f;
+            try { xperfectInstalled(); } catch { xperfectInstalled = null; }
+        }
         internal static void UninstallQuartzPreloadGuard()   // 패치 자체는 Main.Unload 의 HarmonyIds 로 풀린다
         {
+            xperfectInstalled = null;
             if (assemblyHook) { AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad; assemblyHook = false; }
             preloadGuarded.Clear();
         }
