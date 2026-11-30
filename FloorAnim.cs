@@ -110,6 +110,11 @@ namespace StutterFix
                 try
                 {
                     NewProxy();
+                    // ZeroTween 의 이징 대역(AccessTools.CreateInstance + 첫 SetEase)도 여기서 만든다:
+                    // PLUM MEGAMIX 곡 1.5초 첫 타일 이동 효과에서 EaseParams 가 약 64ms(표본 16개, 그 프레임 242ms)였다.
+                    var easeSw = System.Diagnostics.Stopwatch.StartNew();
+                    ZeroTween.EaseParams(DG.Tweening.Ease.OutQuad, out _, out _); ZeroTween.EaseEnd(DG.Tweening.Ease.OutQuad);
+                    Lg.I("[타일 애니메이션] 이징 대역 미리 만듦 " + easeSw.Elapsed.TotalMilliseconds.ToString("F1") + "ms");
                     foreach (var n in new[] { "Run", "TweenFloor", "Prev", "New", "Step", "Apply", "Startup", "Complete", "UpdatePrefix", "UpdatePostfix", "Compact", "ZeroPos", "ZeroRot", "ZeroScale", "MaybeShadow", "StartPrefix", "KillPrefix" })
                         foreach (var m in typeof(FloorAnim).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
                             if (m.Name == n && !m.IsGenericMethodDefinition) System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle);
