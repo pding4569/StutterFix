@@ -132,6 +132,23 @@ static class Program
                 Console.WriteLine($"LEAF thread {kv.Key}");
                 foreach (var e in leaf.OrderByDescending(x => x.Value).Take(40)) Console.WriteLine($"  LEAF {e.Value,6} {100.0 * e.Value / total,5:F1}%  {e.Key}");
             }
+            var grep = Environment.GetEnvironmentVariable("ETW_GREP");
+            if (!string.IsNullOrEmpty(grep))
+            {
+                // ETW_GREP=<이름 일부>: 그 함수가 들어간 표본을 호출자 8단계로 묶어 센다
+                var callers = new Dictionary<string, int>();
+                foreach (var smp in samplesByThread.SelectMany(x => x.Value))
+                {
+                    var names = new List<string>();
+                    for (var c = smp.st; c != null; c = c.Caller) names.Add((c.CodeAddress.ModuleName ?? "?") + "!" + (string.IsNullOrEmpty(c.CodeAddress.FullMethodName) ? (MonoName(c.CodeAddress.Address) ?? "0x" + c.CodeAddress.Address.ToString("x")) : c.CodeAddress.FullMethodName));
+                    int i = names.FindIndex(n => n.Contains(grep));
+                    if (i < 0) continue;
+                    string key = string.Join(" < ", names.Skip(i).Take(9).Select(n => n.Length > 70 ? n.Substring(0, 70) : n));
+                    callers[key] = callers.TryGetValue(key, out var v) ? v + 1 : 1;
+                }
+                Console.WriteLine($"GREP {grep} samples={callers.Values.Sum()}");
+                foreach (var e in callers.OrderByDescending(x => x.Value).Take(12)) Console.WriteLine($"  {e.Value,5} {e.Key}");
+            }
             var dumpPath = Environment.GetEnvironmentVariable("ETW_DUMP_ADDRS");
             if (!string.IsNullOrEmpty(dumpPath)) File.WriteAllLines(dumpPath, dumpAddrs.OrderByDescending(x => x.Value).Take(600).Select(x => x.Key.ToString("x")));
             return 0;
