@@ -112,7 +112,8 @@ Shader "StutterFix/GpuDecoBatchBlend"
             // 값은 0.5~0.99(카메라 앞 원래 스프라이트 깊이보다 멀다): 원래 렌더러는 이 깊이에 막히지 않는다.
             float _SfDepthOn;
             float _SfDepthScale;
-            float _SfDepthDebug;   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
+            float _SfDepthDebug;
+            float _SfDbgView,_SfDbgLo,_SfDbgHi;   // 진단: 자리 범위의 텍스처 알파(1)/정점 알파(2)/텍스처알파==1(3)/곱==1(4)을 회색으로   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
             StructuredBuffer<uint> _SfDepthRank;
             struct appdata { float3 vertex:POSITION; };
 #ifndef SF_SIMPLE
@@ -120,6 +121,8 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #ifdef SF_BLEND
                 float4 grabPos:TEXCOORD3;
 #endif
+                nointerpolation uint slot:TEXCOORD6;
+                nointerpolation float slotA:TEXCOORD7;
 #ifdef SF_DEPTHPASS
                 nointerpolation uint rank:TEXCOORD4;
                 // 보간하지 않은 색 알파: 네 꼭짓점이 모두 1.0 이어도 보간값은 0.99999994 가 될 수 있다(그래서 가리개가 0개였다).
@@ -157,7 +160,7 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
                 o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
-                uint rank=0;
+                uint rank=0;o.slot=(uint)(v.vertex.x+0.5)>>2;o.slotA=o.color.a;
                 if(_SfDepthOn>0.5 && _LodMode<0.5)
                 {
                     rank=_SfDepthRank[(uint)(v.vertex.x+0.5)>>2];
@@ -468,6 +471,9 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #endif
                 // 텍스처 알파가 정확히 0 인 픽셀은 어느 섞기 모드에서도 화면을 바꾸지 않는다: 섞기(ROP) 전에 버린다.
                 // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
+#ifndef SF_DEPTHPASS
+                if(_SfDbgView>0.5 && v.slot>=(uint)_SfDbgLo && v.slot<=(uint)_SfDbgHi){float q=_SfDbgView<1.5?c.a:(_SfDbgView<2.5?v.color.a:(_SfDbgView<3.5?(c.a>=1.0?1.0:0.0):(_SfDbgView<4.5?(c.a*v.color.a>=1.0?1.0:0.0):(_SfDbgView<5.5?(v.slotA>=1.0?1.0:0.0):(v.slotA>=254.5/255.0?1.0:0.0)))));return float4(q,q,q,1);}
+#endif
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
 #ifdef SF_DEPTHPASS
                 // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.
@@ -628,7 +634,8 @@ Shader "StutterFix/GpuDecoBatchBlend"
             // 값은 0.5~0.99(카메라 앞 원래 스프라이트 깊이보다 멀다): 원래 렌더러는 이 깊이에 막히지 않는다.
             float _SfDepthOn;
             float _SfDepthScale;
-            float _SfDepthDebug;   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
+            float _SfDepthDebug;
+            float _SfDbgView,_SfDbgLo,_SfDbgHi;   // 진단: 자리 범위의 텍스처 알파(1)/정점 알파(2)/텍스처알파==1(3)/곱==1(4)을 회색으로   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
             StructuredBuffer<uint> _SfDepthRank;
             struct appdata { float3 vertex:POSITION; };
 #ifndef SF_SIMPLE
@@ -636,6 +643,8 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #ifdef SF_BLEND
                 float4 grabPos:TEXCOORD3;
 #endif
+                nointerpolation uint slot:TEXCOORD6;
+                nointerpolation float slotA:TEXCOORD7;
 #ifdef SF_DEPTHPASS
                 nointerpolation uint rank:TEXCOORD4;
                 // 보간하지 않은 색 알파: 네 꼭짓점이 모두 1.0 이어도 보간값은 0.99999994 가 될 수 있다(그래서 가리개가 0개였다).
@@ -673,7 +682,7 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
                 o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
-                uint rank=0;
+                uint rank=0;o.slot=(uint)(v.vertex.x+0.5)>>2;o.slotA=o.color.a;
                 if(_SfDepthOn>0.5 && _LodMode<0.5)
                 {
                     rank=_SfDepthRank[(uint)(v.vertex.x+0.5)>>2];
@@ -984,6 +993,9 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #endif
                 // 텍스처 알파가 정확히 0 인 픽셀은 어느 섞기 모드에서도 화면을 바꾸지 않는다: 섞기(ROP) 전에 버린다.
                 // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
+#ifndef SF_DEPTHPASS
+                if(_SfDbgView>0.5 && v.slot>=(uint)_SfDbgLo && v.slot<=(uint)_SfDbgHi){float q=_SfDbgView<1.5?c.a:(_SfDbgView<2.5?v.color.a:(_SfDbgView<3.5?(c.a>=1.0?1.0:0.0):(_SfDbgView<4.5?(c.a*v.color.a>=1.0?1.0:0.0):(_SfDbgView<5.5?(v.slotA>=1.0?1.0:0.0):(v.slotA>=254.5/255.0?1.0:0.0)))));return float4(q,q,q,1);}
+#endif
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
 #ifdef SF_DEPTHPASS
                 // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.

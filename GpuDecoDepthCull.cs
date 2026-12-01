@@ -53,6 +53,24 @@ namespace StutterFix
                 }
                 return sb.ToString();
             }
+            if(arg.StartsWith("view ")){var q=arg.Substring(5).Split(' ');Shader.SetGlobalFloat("_SfDbgView",float.Parse(q[0]));if(q.Length>2){Shader.SetGlobalFloat("_SfDbgLo",float.Parse(q[1]));Shader.SetGlobalFloat("_SfDbgHi",float.Parse(q[2]));}return "depth view "+arg;}
+            if(arg.StartsWith("vcolor "))
+            {
+                var q=arg.Substring(7).Split(' ');int lo=int.Parse(q[0]),hi=int.Parse(q[1]);
+                var sb=new System.Text.StringBuilder("depth vcolor:");
+                if(gpuCollapseAllVerts==null||gpuCollapseMapCpu==null)return "no verts";
+                var f=new float[60];var src=gpuLiveSlices[0];
+                for(int sl=lo;sl<=hi && sl<gpuCollapseAllCount;sl++)
+                {
+                    var u=new uint[60];gpuCollapseAllVerts.GetData(u,0,sl*60,60);
+                    float a0=BitConverter.ToSingle(BitConverter.GetBytes(u[6]),0),a1=BitConverter.ToSingle(BitConverter.GetBytes(u[15+6]),0);
+                    int it=(int)(gpuCollapseMapCpu[sl]&0x3FFFFu);
+                    var mi=it<src.MasterItems.Length?src.MasterItems[it]:-1;var r=mi>=0&&mi<gpuLiveOwnedRenderers.Length?gpuLiveOwnedRenderers[mi]:null;
+                    sb.Append(" | slot=").Append(sl).Append(" item=").Append(it).Append(" gpuA=").Append(a0.ToString("R")).Append("/").Append(a1.ToString("R"))
+                      .Append(" orig=").Append(r?r.name+" a="+r.color.a.ToString("R")+" tex="+(r.sprite&&r.sprite.texture?r.sprite.texture.name:"-"):"-");
+                }
+                return sb.ToString();
+            }
             if(arg=="spans")
             {
                 var sb=new System.Text.StringBuilder("depth spans:");
@@ -61,7 +79,7 @@ namespace StutterFix
                     var sp=gpuCollapseSpans[k];if(!sp.Renderer||!sp.Renderer.enabled)continue;
                     var m=sp.Material;
                     sb.Append(" | k=").Append(k).Append(" ").Append(sp.First.Layer).Append("/").Append(sp.First.Order).Append("..").Append(sp.Last.Layer).Append("/").Append(sp.Last.Order)
-                      .Append(" n=").Append(sp.Items.Length).Append(" dyn=").Append(sp.DynState).Append(sp.Nudged?"N":"")
+                      .Append(" base=").Append(sp.Base).Append(" n=").Append(sp.Items.Length).Append(" dyn=").Append(sp.DynState).Append(sp.Nudged?"N":"")
                       .Append(" off=").Append(depthSpanOff!=null&&k<depthSpanOff.Length&&depthSpanOff[k]?1:0)
                       .Append(" blend=").Append(m&&m.shader==gpuCollapseShader?"n":"g")
                       .Append(" sort=").Append(sp.Renderer.sortingLayerID==0?"":SortingLayer.GetLayerValueFromID(sp.Renderer.sortingLayerID)+"/").Append(sp.Renderer.sortingOrder);
