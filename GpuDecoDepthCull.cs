@@ -71,6 +71,7 @@ namespace StutterFix
                 }
                 return sb.ToString();
             }
+            if(arg=="occglobal on"||arg=="occglobal off"){Shader.SetGlobalFloat("_SfOccUseGlobal",arg.EndsWith("on")?1f:0f);return arg;}
             if(arg=="spans")
             {
                 var sb=new System.Text.StringBuilder("depth spans:");
@@ -164,12 +165,10 @@ namespace StutterFix
                     float cover=Mathf.Max(0,Mathf.Min(1,x1)-Mathf.Max(-1,x0))*Mathf.Max(0,Mathf.Min(1,y1)-Mathf.Max(-1,y0))/4f;
                     if(cover<OccMinCover){occSkipped++;continue;}
                     long lo=((long)SortingLayer.GetLayerValueFromID(r.sortingLayerID)<<32)+((long)r.sortingOrder+0x80000000L);
-                    int j=Array.BinarySearch(depthSpanFirst,lo);
-                    if(j>=0){occSkipped++;continue;}   // 구간과 같은 (층,순서): 순서가 애매하다
-                    j=~j;
-                    if(j>0 && depthSpanLast[j-1]>=lo){occSkipped++;continue;}   // 구간이 걸쳐 있다
-                    if(j==0)continue;   // 아래에 가릴 구간이 없다
-                    int pos=j<gpuCollapseSpans.Count?gpuCollapseSpans[j].Base:gpuCollapseAllCount;
+                    // 가리개의 (층,순서) 묶음 시작 자리: 그보다 앞 묶음의 항목만 가린다(같은 묶음 안 순서는 엔진이 정하므로 건드리지 않음).
+                    int j=bucketLo.BinarySearch(lo);if(j<0)j=~j;
+                    int pos=j<bucketStart.Count?bucketStart[j]:gpuCollapseAllCount;
+                    if(pos==0)continue;   // 아래에 가릴 구간이 없다
                     picks.Add((pos,r,m));
                 }
                 picks.Sort((a,b)=>b.Item1.CompareTo(a.Item1));
@@ -183,6 +182,7 @@ namespace StutterFix
                     }
                     om.SetTexture("_MainTex",r.sprite.texture);
                     depthCb.SetGlobalFloat(OccRankId,pos+0.5f);
+                    depthCb.SetGlobalTexture(OccTexId,r.sprite.texture);
                     depthCb.DrawRenderer(r,om,0,0);occ++;
                 }
             }
@@ -190,14 +190,16 @@ namespace StutterFix
             preTicks+=System.Diagnostics.Stopwatch.GetTimestamp()-t0;preFrames++;
         }
         static long preTicks;static int preFrames;
+        static readonly int OccTexId=Shader.PropertyToID("_SfOccTex");
         static readonly int OccRankId=Shader.PropertyToID("_SfOccRank"), ColorId=Shader.PropertyToID("_Color");
         static Shader occShader;
         static readonly Dictionary<Material,Material> occMats=new Dictionary<Material,Material>();
         static readonly List<(int,SpriteRenderer,Material)> picks=new List<(int,SpriteRenderer,Material)>();
         internal static bool DepthSpanPrepass=false;
-        internal static float OccMinOpaque=0.5f,OccMinCover=0.3f;internal static int OccMax=6;
+        internal static float OccMinOpaque=0.02f,OccMinCover=0.3f;internal static int OccMax=6;
         static readonly List<SpriteRenderer> occCandidates=new List<SpriteRenderer>();
         static long[] depthSpanFirst,depthSpanLast;
+        static readonly List<long> bucketLo=new List<long>();static readonly List<int> bucketStart=new List<int>();
         static int occDrawn,occSkipped,occPending;
         // 텍스처의 알파 255 텍셀 비율(한 번 GPU 에서 읽음). -1 = 확인 중.
         static readonly Dictionary<Texture,float> opaqueTex=new Dictionary<Texture,float>();
@@ -251,17 +253,23 @@ namespace StutterFix
             int n=Math.Max(1,gpuCollapseAllCount);
             if(depthRankCpu==null || depthRankCpu.Length!=n)depthRankCpu=new uint[n];
             Array.Clear(depthRankCpu,0,depthRankCpu.Length);
-            // 순서가 바뀔 수 있는 구간의 (층,순서) 범위와 겹치는 구간은 모두 뺀다.
-            var dyn=new List<(long,long)>();
-            foreach(var sp in gpuCollapseSpans)if(sp.DynState!=0 || sp.Nudged)dyn.Add((LO(sp.First),LO(sp.Last)));
+            // 순위 = 그 항목이 속한 (층,순서) 묶음의 첫 자리. 곡 중 순서 바뀜(동점 거리 보정·장벽)은 같은 묶음 안에서만 일어나므로
+            // 묶음끼리만 가리고 묶음 안에서는 서로 가리지 않는다(같은 깊이 = LEqual 통과). 그래서 순서가 바뀌는 구간도 가리개로 쓴다.
             depthSpanOff=new bool[gpuCollapseSpans.Count];depthExcludedSpans=0;
+            long prev=long.MinValue;int start=0;bucketLo.Clear();bucketStart.Clear();
             for(int k=0;k<gpuCollapseSpans.Count;k++)
             {
-                var sp=gpuCollapseSpans[k];long a=LO(sp.First),b=LO(sp.Last);bool off=false;
-                foreach(var d in dyn)if(a<=d.Item2 && d.Item1<=b){off=true;break;}
-                depthSpanOff[k]=off;if(off){depthExcludedSpans++;continue;}
-                for(int e=0;e<sp.Items.Length;e++){int slot=sp.Base+e;if((uint)slot<(uint)n)depthRankCpu[slot]=(uint)(slot+1);}
+                var sp=gpuCollapseSpans[k];
+                for(int e=0;e<sp.Items.Length;e++)
+                {
+                    int slot=sp.Base+e;if((uint)slot>=(uint)n)continue;
+                    long lo=LO(CRow(sp.Items[e]).Key);
+                    if(lo<prev){Array.Clear(depthRankCpu,0,depthRankCpu.Length);depthExcludedSpans=-1;Lg.I("[GPU 장식] 깊이 가림: 자리 순서가 (층,순서) 순이 아니라 순위를 끔");goto done;}
+                    if(lo!=prev){prev=lo;start=slot;bucketLo.Add(lo);bucketStart.Add(slot);}
+                    depthRankCpu[slot]=(uint)(start+1);
+                }
             }
+            done:
             if(depthRank==null || depthRank.count!=n){depthRank?.Release();depthRank=new ComputeBuffer(n,4);}
             depthRank.SetData(depthRankCpu);
             Shader.SetGlobalBuffer(DepthRankId,depthRank);

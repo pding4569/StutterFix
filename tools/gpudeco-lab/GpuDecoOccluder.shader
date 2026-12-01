@@ -24,10 +24,13 @@ Shader "Hidden/StutterFix/GpuDecoOccluder"
             #pragma fragment frag
             #include "UnityCG.cginc"
             sampler2D _MainTex;
+            sampler2D _SfOccTex;   // 명령 버퍼가 그리기마다 전역으로 묶는다(DrawRenderer 가 스프라이트 텍스처를 안 묶는 경우 대비)
+            float _SfOccUseGlobal;
             float4 _Color;
             float RepeatX, RepeatY, _SfOccTile;
             float _SfOccRank;
             float _SfDepthScale;
+            float _SfDepthDebug;   // 진단: 1 = 알파 시험 없음, 10+t = 텍스처 알파만 기준 t, 4 = 정점·재질 알파만
             struct appdata { float4 vertex:POSITION; float4 color:COLOR; float2 texcoord:TEXCOORD0; };
             struct v2f { float4 vertex:SV_POSITION; float2 uv:TEXCOORD0; nointerpolation float a:TEXCOORD1; };
             v2f vert(appdata v)
@@ -46,7 +49,12 @@ Shader "Hidden/StutterFix/GpuDecoOccluder"
             }
             float4 frag(v2f i):SV_Target
             {
-                float a=tex2D(_MainTex,i.uv).a*i.a;
+                float ta=_SfOccUseGlobal>0.5?tex2D(_SfOccTex,i.uv).a:tex2D(_MainTex,i.uv).a;float a=ta*i.a;
+                float d=_SfDepthDebug;
+                if(d>0.9999 && d<1.0001)return 0;
+                if(d>3.5 && d<4.5){if(!(i.a>=1.0))discard;return 0;}
+                if(d>4.5 && d<5.5){if(!(ta<=0.0))discard;return 0;}   // 텍스처 알파 0 인 곳(묶임 확인용)
+                if(d>=10.0){if(!(ta>=d-10.0))discard;return 0;}
                 if(!(a>=1.0))discard;
                 return 0;
             }

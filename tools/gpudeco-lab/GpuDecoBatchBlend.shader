@@ -474,6 +474,9 @@ Shader "StutterFix/GpuDecoBatchBlend"
 #ifndef SF_DEPTHPASS
                 if(_SfDbgView>0.5 && v.slot>=(uint)_SfDbgLo && v.slot<=(uint)_SfDbgHi){float q=_SfDbgView<1.5?c.a:(_SfDbgView<2.5?v.color.a:(_SfDbgView<3.5?(c.a>=1.0?1.0:0.0):(_SfDbgView<4.5?(c.a*v.color.a>=1.0?1.0:0.0):(_SfDbgView<5.5?(v.slotA>=1.0?1.0:0.0):(v.slotA>=254.5/255.0?1.0:0.0)))));return float4(q,q,q,1);}
 #endif
+#ifdef SF_DEPTHPASS
+                if(_SfDepthDebug>4.5 && _SfDepthDebug<5.5){if(c.a<=0.0)return 0;discard;}   // 진단: 텍스처 알파 0 인 곳(묶임 확인)
+#endif
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
 #ifdef SF_DEPTHPASS
                 // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.
@@ -995,6 +998,9 @@ Shader "StutterFix/GpuDecoBatchBlend"
                 // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
 #ifndef SF_DEPTHPASS
                 if(_SfDbgView>0.5 && v.slot>=(uint)_SfDbgLo && v.slot<=(uint)_SfDbgHi){float q=_SfDbgView<1.5?c.a:(_SfDbgView<2.5?v.color.a:(_SfDbgView<3.5?(c.a>=1.0?1.0:0.0):(_SfDbgView<4.5?(c.a*v.color.a>=1.0?1.0:0.0):(_SfDbgView<5.5?(v.slotA>=1.0?1.0:0.0):(v.slotA>=254.5/255.0?1.0:0.0)))));return float4(q,q,q,1);}
+#endif
+#ifdef SF_DEPTHPASS
+                if(_SfDepthDebug>4.5 && _SfDepthDebug<5.5){if(c.a<=0.0)return 0;discard;}   // 진단: 텍스처 알파 0 인 곳(묶임 확인)
 #endif
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
 #ifdef SF_DEPTHPASS
