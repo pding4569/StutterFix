@@ -169,48 +169,119 @@ namespace StutterFix
 
         // ── 동적 해상도 (자동 해상도) ──
         // 목표 FPS 를 못 맞출 만큼 그래픽카드가 바쁠 때만 게임 화면 해상도를 낮추고, 여유가 생기면 다시 올린다.
-        // 기준은 GPU 시간뿐이다(CPU 가 한계라 느린 것은 해상도로 안 풀린다). 해상도를 바꿀 때마다 게임이 텍스처를 다시 만들므로
-        // 10% 단위로, 내릴 때는 1.5초, 올릴 때는 3초 간격 이상으로만 바꾼다. 텍스처 일부에만 그리는 방식은 유니티 필터가
-        // 카메라 영역을 무시해 필터 많은 맵에서 깨질 수 있어 쓰지 않는다. 슬라이더 값이 최대, AutoMinPct 가 최소.
+        // 2026-12-02 다시 만듦: 이 게임은 GPU 시간이 0 으로 읽혀(FrameTimingManager·ProfilerRecorder 둘 다) 예전 방식은 한 번도 움직이지 않았다.
+        // 이제 프레임 시간만 쓴다. 0.3초 창의 FPS 가 목표 아래면, GPU 시간의 약 80% 가 픽셀 수에 비례한다는 측정(12-01 Arche,
+        // 2560x1600 311 FPS / 1920x1200 512 FPS)으로 목표를 맞출 배율을 계산해 한 번에 내리고, 다음 창에서 실제로 빨라졌는지 본다.
+        // 안 빨라졌으면(CPU 가 한계) 되돌리고 한동안(8초부터 두 배씩 최대 16초) 내리지 않는다. 올릴 때는 프레임 전체가 픽셀 수에
+        // 비례한다고 가장 나쁘게 잡아 올린 뒤에도 목표의 1.15배가 나올 때만 올린다(오르내림 반복 방지).
+        // 곡 중 배율 바꾸기 비용: Arche 236~246초 실측 최대 프레임 6.2ms(끊김 아님). 75% 에서 370→600 FPS.
+        // 텍스처 일부에만 그리는 방식은 유니티 필터가 카메라 영역을 무시해 필터 많은 맵에서 깨질 수 있어 쓰지 않는다.
+        // 슬라이더 값이 최대, AutoMinPct 가 최소. AutoTargetFps 0 = 모니터 주사율.
         internal static bool AutoRes;
-        internal static int AutoTargetFps = 60, AutoMinPct = 50, AutoPct = 100;
-        internal static long AutoDown, AutoUp;
-        private static Unity.Profiling.ProfilerRecorder gpuRec;
-        private static bool autoGpuAttempted,autoGpuFailed;
-        internal static string AutoGpuState {get{return "enabled="+AutoRes+" attempted="+autoGpuAttempted+" failed="+autoGpuFailed+" valid="+gpuRec.Valid+" ema="+gpuEma;}}
-        private static float gpuEma, nextChange;
-        internal static float GpuEma { get { return gpuEma; } }
+        internal static int AutoTargetFps = 0, AutoMinPct = 50, AutoPct = 100;
+        internal static long AutoDown, AutoUp, AutoRevert;
+        private static float lastDownOk = -100f, revertLowFps, lastT, winStart, winMs, winMax, pendingFps, downBlockUntil, downBlockLen = 8f, upBlockUntil, lastUpAt = -100f, upWait = 1f;
+        private static float pendingUpFps;
+        private static int pendingUpFrom = -1;
+        private static int winN, pendingFrom = -1, skipWin = 2;
+        private static bool autoActive;
+        internal static float LastWinFps, LastTarget;
+        internal static string AutoGpuState { get { return "enabled=" + AutoRes + " pct=" + EffectivePct + " fps=" + LastWinFps.ToString("F0") + " target=" + LastTarget.ToString("F0") + " down=" + AutoDown + " up=" + AutoUp + " revert=" + AutoRevert + " block=" + Mathf.Max(0f, downBlockUntil - Time.realtimeSinceStartup).ToString("F1"); } }
         internal static int EffectivePct { get { return AutoRes ? Math.Min(AutoPct, RenderScalePct) : RenderScalePct; } }
+        private static float K(int p) { float s = p / 100f; return 0.2f + 0.8f * s * s; }
+        internal static float AutoTarget()
+        {
+            float hz = 0f; try { hz = (float)Screen.currentResolution.refreshRateRatio.value; } catch { }
+            if (!(hz >= 30f)) hz = 60f;
+            float t = AutoTargetFps > 0 ? AutoTargetFps : hz;
+            int vs = QualitySettings.vSyncCount; if (vs > 0) t = Mathf.Min(t, hz / vs);
+            int cap = Application.targetFrameRate; if (cap > 0) t = Mathf.Min(t, cap);
+            return Mathf.Max(30f, t);
+        }
         internal static void AutoTick()
         {
-            if (!AutoRes || !Hitch.Playing || !RenderScaleReady || PerfOverlay.FrameStatsOff) { if(autoGpuAttempted)StopAutoGpu();AutoPct = RenderScalePct; gpuEma = 0f; return; }
-            if(autoGpuFailed)return;
-            try
+            float now = Time.realtimeSinceStartup;
+            float dt = (now - lastT) * 1000f; lastT = now;
+            if (!AutoRes || !Hitch.Playing || !RenderScaleReady) { if (autoActive) { autoActive = false; ResetAuto(); } else AutoPct = RenderScalePct; return; }
+            autoActive = true;
+            if (!(dt > 0f) || dt > 250f) return;   // 일시정지·불러오기 틈
+            if (winN == 0) winStart = now;
+            winMs += dt; winN++; if (dt > winMax) winMax = dt;
+            if (now - winStart < 0.3f || winN < 20) return;
+            float fps = winN * 1000f / winMs; bool hitch = winMax > Math.Max(40f, 4f * winMs / winN);
+            winN = 0; winMs = winMax = 0f;
+            if (skipWin > 0) { skipWin--; return; }   // 배율을 바꾼 직후 창(텍스처 다시 만들기)은 버린다
+            if (hitch) return;                          // 끊김 하나가 섞인 창으로는 판단하지 않는다
+            LastWinFps = fps;
+            float target = LastTarget = AutoTarget();
+            int max = RenderScalePct, min = Math.Min(AutoMinPct, max);
+            if (AutoPct > max) AutoPct = max;
+            if (revertLowFps > 0f)
             {
-                if (!autoGpuAttempted)
-                {
-                    autoGpuAttempted=true;
-                    gpuRec = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "GPU Frame Time");
-                }
-                if(!gpuRec.Valid){autoGpuFailed=true;return;}
-                float g = gpuRec.LastValue / 1e6f;
-                if (g <= 0f || g > 500f) return;   // 값이 없거나 멈춘 프레임
-                gpuEma = gpuEma <= 0f ? g : gpuEma * 0.92f + g * 0.08f;
-                float now = Time.realtimeSinceStartup;
-                if (now < nextChange) return;
-                float budget = 1000f / Mathf.Max(30, AutoTargetFps);
-                int max = RenderScalePct, min = Mathf.Min(AutoMinPct, max);
-                int direction=ResolutionBudgetPolicy.Direction(gpuEma,budget);
-                if (direction<0 && AutoPct > min) { AutoPct = Math.Max(min, AutoPct - 10); nextChange = now + 1.5f; AutoDown++; EnsureSharpen(); }
-                else if (direction>0 && AutoPct < max) { AutoPct = Math.Min(max, AutoPct + 10); nextChange = now + 3f; AutoUp++; EnsureSharpen(); }
+                // 되돌린 뒤 원래 배율이 낮춘 배율보다도 느리면 그동안 장면이 무거워진 것이었다: 되돌림 판단을 취소하고 다시 내릴 수 있게 한다
+                float low = revertLowFps; revertLowFps = 0f;
+                if (fps < low * 0.9f) { downBlockUntil = 0f; downBlockLen = 8f; if (Lg.Verbose) Lg.I(string.Format("[자동 해상도] 되돌림 취소 ({0:F0} < 낮춘 배율 {1:F0} FPS) 곡 {2:F1}초", fps, low, SongT())); }
             }
-            catch {autoGpuFailed=true;AutoPct=RenderScalePct;try{gpuRec.Dispose();}catch{}gpuRec=default;}
+            if (pendingUpFrom >= 0)
+            {
+                // CPU 한계라 올려 본 것: 5% 넘게 느려졌으면 되돌리고 다음 올림을 더 기다린다
+                int from = pendingUpFrom; pendingUpFrom = -1;
+                if (fps < pendingUpFps * 0.95f)
+                {
+                    if (Lg.Verbose) Lg.I(string.Format("[자동 해상도] 올림 되돌림 {0}%→{1}% ({2:F0}→{3:F0} FPS) 곡 {4:F1}초", AutoPct, from, pendingUpFps, fps, SongT()));
+                    AutoPct = from; skipWin = 1; upWait = Math.Min(30f, upWait * 2f); upBlockUntil = now + upWait; EnsureSharpen(); return;
+                }
+            }
+            if (pendingFrom >= 0)
+            {
+                // 지난번 내림 확인: 8% 도(작은 단계면 모델 기대 이득의 30% 도) 안 빨라졌으면 GPU 가 한계가 아니었다. DD(VRAM 넘침)는 기대보다 덜해도 +27~36% 라 성공으로 친다
+                int from = pendingFrom; pendingFrom = -1;
+                float expect = K(from) / K(AutoPct);
+                if (fps < pendingFps * Math.Min(1.08f, 1f + 0.3f * (expect - 1f)))
+                {
+                    if (Lg.Verbose) Lg.I(string.Format("[자동 해상도] 되돌림 {0}%→{1}% ({2:F0}→{3:F0} FPS, 기대 {4:F2}배) 곡 {5:F1}초", AutoPct, from, pendingFps, fps, expect, SongT()));
+                    AutoPct = from; AutoRevert++; skipWin = 1; revertLowFps = fps;
+                    downBlockUntil = now + downBlockLen; downBlockLen = Math.Min(16f, downBlockLen * 2f);
+                    EnsureSharpen(); return;
+                }
+                downBlockLen = 8f; lastDownOk = now;
+            }
+            if (fps < target * 0.97f && AutoPct > min && now >= downBlockUntil)
+            {
+                float need = K(AutoPct) * fps / (target * 1.05f);   // 목표의 1.05배를 낼 GPU 일의 양
+                int np = need <= 0.2f ? min : (int)(Math.Sqrt((need - 0.2f) / 0.8f) * 100.0) / 5 * 5;
+                np = Mathf.Clamp(np, min, AutoPct - 10);
+                if (now - lastDownOk > 3f) np = Math.Max(np, AutoPct - 15);   // 효과가 확인 안 된 첫 시도는 15% 까지만(CPU 한계 맵에서 크게 흐려졌다 돌아오는 것을 줄임)
+                if (np < min) np = min;
+                if (np >= AutoPct) return;
+                if (now - lastUpAt < 3f) upWait = Math.Min(30f, upWait * 2f);   // 올렸다가 곧 다시 내리면 다음 올림을 더 기다린다
+                if (Lg.Verbose) Lg.I(string.Format("[자동 해상도] 내림 {0}%→{1}% ({2:F0} FPS, 목표 {3:F0}) 곡 {4:F1}초", AutoPct, np, fps, target, SongT()));
+                pendingFrom = AutoPct; pendingFps = fps; AutoPct = np; AutoDown++; skipWin = 1; upBlockUntil = now + upWait;
+                EnsureSharpen(); return;
+            }
+            if (AutoPct < max && now >= upBlockUntil && fps < target && now < downBlockUntil)
+            {
+                // 내려도 안 빨라지는(CPU 한계) 구간인데 배율이 낮게 남아 있으면 올려 보고 다음 창에서 확인한다
+                int np = Math.Min(max, AutoPct + 15);
+                if (Lg.Verbose) Lg.I(string.Format("[자동 해상도] 올려 보기 {0}%→{1}% ({2:F0} FPS, CPU 한계) 곡 {3:F1}초", AutoPct, np, fps, SongT()));
+                pendingUpFrom = AutoPct; pendingUpFps = fps; AutoPct = np; AutoUp++; lastUpAt = now; skipWin = 1; upBlockUntil = now + 1f; EnsureSharpen(); return;
+            }
+            if (AutoPct < max && now >= upBlockUntil && fps >= target)
+            {
+                int np = AutoPct; float cur = AutoPct / 100f;
+                for (int p = max; p > AutoPct; p -= 5) { float s = p / 100f; if (fps * cur * cur / (s * s) >= target * 1.15f) { np = p; break; } }
+                if (np > AutoPct && Lg.Verbose) Lg.I(string.Format("[자동 해상도] 올림 {0}%→{1}% ({2:F0} FPS, 목표 {3:F0}) 곡 {4:F1}초", AutoPct, np, fps, target, SongT()));
+                if (np > AutoPct) { AutoPct = np; AutoUp++; lastUpAt = now; skipWin = 1; upBlockUntil = now + 1f; EnsureSharpen(); }
+                else if (now - lastUpAt > 20f) upWait = 1f;
+            }
         }
-        private static void StopAutoGpu()
+        private static float SongT() { try { var c = scrConductor.instance; return c != null ? (float)c.songposition_minusi : -1f; } catch { return -1f; } }
+        private static void ResetAuto()
         {
-            try{gpuRec.Dispose();}catch{}
-            gpuRec=default;autoGpuAttempted=autoGpuFailed=false;gpuEma=nextChange=0;
+            AutoPct = RenderScalePct; pendingFrom = -1; pendingUpFrom = -1; lastDownOk = -100f; skipWin = 2; revertLowFps = 0f; winN = 0; winMs = winMax = 0f;
+            downBlockUntil = upBlockUntil = 0f; downBlockLen = 8f; upWait = 1f;
         }
+        private static void StopAutoGpu() { ResetAuto(); }
 
 
         // 게임 화면을 작게 그렸을 때 늘리는 방식: 부드럽게(기본, Bilinear) / 선명하게(도트처럼, Point). 배율 100% 면 건드리지 않는다.
@@ -375,7 +446,7 @@ namespace StutterFix
             renderVerification=RenderVerify.Summary();
 #endif
             return string.Format(" | 저사양: 우선순위 {0}, 절전 제한 끔 {1}, 음악 반응 계산 건너뜀 {2}번 (돈 것 {3}번), 해상도 배율 {4}%{5}, 선명도 보정 {6}프레임",
-                priorityOn ? "높음" : "보통", throttleOn, FftSkipped, FftRun, RenderScalePct, rt, SharpenFrames) + (AutoRes ? string.Format(", 자동 해상도: 목표 {0} FPS, 내림 {1}번, 올림 {2}번, 끝났을 때 {3}%", AutoTargetFps, AutoDown, AutoUp, AutoPct) : "") + Fsr.Summary() + HalfRender.Summary() + renderVerification;
+                priorityOn ? "높음" : "보통", throttleOn, FftSkipped, FftRun, RenderScalePct, rt, SharpenFrames) + (AutoRes ? string.Format(", 자동 해상도: 목표 {0:F0} FPS, 내림 {1}번(되돌림 {4}번), 올림 {2}번, 끝났을 때 {3}%", LastTarget, AutoDown, AutoUp, AutoPct, AutoRevert) : "") + Fsr.Summary() + HalfRender.Summary() + renderVerification;
         }
     }
 }

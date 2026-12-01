@@ -2116,22 +2116,23 @@ namespace StutterFix
             }
             EndRow();
             ch |= Option("lowauto", ref c.LowAutoRes, T("자동 해상도 (목표 FPS 유지)", "Auto resolution (keep target FPS)"),
-                T("그래픽카드가 바빠서 목표 FPS 를 못 맞출 때만 게임 화면 해상도를 10%씩 낮추고, 여유가 생기면 다시 올립니다. 가벼운 구간은 선명하게, 무거운 구간만 잠깐 흐려집니다. 위 슬라이더가 최대 배율입니다. CPU 가 한계라 느린 것은 해상도로 풀리지 않아 건드리지 않습니다. 해상도가 바뀌는 순간 아주 짧게 멈칫할 수 있어 바꾸는 간격을 두었습니다.",
-                  "Lowers the game-view resolution in 10% steps only when the GPU can't keep the target FPS, and raises it back when there is headroom. Light parts stay sharp; only heavy parts get softer. The slider above is the maximum. CPU-bound slowdowns are left alone. A resolution change can cause a tiny hitch, so changes are spaced out."),
+                T("무거운 구간에서 목표 FPS(기본: 모니터 주사율) 아래로 떨어지면 게임 화면만 낮은 해상도로 그려 화면 크기로 늘리고, 여유가 생기면 다시 올립니다. 가벼운 구간은 그대로 선명합니다. 위 슬라이더가 최대 배율입니다. 낮춰도 빨라지지 않으면(CPU 가 한계) 바로 되돌립니다. HUD 글자는 선명하게 남습니다.",
+                  "When a heavy part drops below the target FPS (default: monitor refresh rate), draws only the game view at a lower resolution and stretches it to the screen, then raises it back when there is headroom. Light parts stay sharp. The slider above is the maximum. If lowering doesn't help (CPU-bound) it is undone right away. HUD text stays sharp."),
                 null);
             bool extra = c.LowAutoRes || !LowEnd.RenderScaleReady || c.LowRenderScale < 100;
             if (extra) BeginRow();
             if (c.LowAutoRes)
             {
-                int fi = c.LowAutoFps >= 240 ? 3 : c.LowAutoFps >= 144 ? 2 : c.LowAutoFps >= 120 ? 1 : 0;
-                if (Segment("lowautofps", ref fi, new[] { "60 FPS", "120 FPS", "144 FPS", "240 FPS" })) { c.LowAutoFps = fi == 3 ? 240 : fi == 2 ? 144 : fi == 1 ? 120 : 60; ch = true; }
+                int[] fpsOpts = { 0, 60, 120, 144, 240, 360 };
+                int fi = 0; for (int i = 0; i < fpsOpts.Length; i++) if (c.LowAutoFps == fpsOpts[i]) fi = i;
+                if (Segment("lowautofps", ref fi, new[] { T("주사율", "Refresh"), "60", "120", "144", "240", "360" })) { c.LowAutoFps = fpsOpts[fi]; ch = true; }
                 float mn = Mathf.Clamp(c.LowAutoMin, 10, 100);
                 if (Slider("lowautomin", ref mn, 10f, 100f, T("최소 배율", "Minimum"), Mathf.RoundToInt(mn) + "%"))
                 {
                     int v = Mathf.Clamp(Mathf.RoundToInt(mn / 5f) * 5, 10, 100);
                     if (v != c.LowAutoMin) { c.LowAutoMin = v; ch = true; }
                 }
-                if (Hitch.Playing) GUILayout.Label(string.Format(T("지금 {0}% (GPU {1:F1}ms)", "Now {0}% (GPU {1:F1} ms)"), LowEnd.EffectivePct, LowEnd.GpuEma), sSub);
+                if (Hitch.Playing) GUILayout.Label(string.Format(T("지금 {0}% ({1:F0} FPS, 목표 {2:F0})", "Now {0}% ({1:F0} FPS, target {2:F0})"), LowEnd.EffectivePct, LowEnd.LastWinFps, LowEnd.LastTarget), sSub);
             }
             if (!LowEnd.RenderScaleReady) GUILayout.Label(T("이 게임 버전에서는 쓸 수 없습니다 (게임 코드 모양이 다름)", "Not available in this game version"), sSub);
             if (c.LowRenderScale < 100 || c.LowAutoRes)
