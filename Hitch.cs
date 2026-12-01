@@ -83,7 +83,7 @@ namespace StutterFix
             if (!Edition.Dev || !Enabled)
             {
                 if (playing && !wasPlaying) SongStarted();
-                if (!playing && wasPlaying) { SongEnded(); StoppedAt = Time.realtimeSinceStartup; }
+                if (!playing && wasPlaying) { StoppedByPause = PausedNow(); SongEnded(); StoppedAt = Time.realtimeSinceStartup; }
                 wasPlaying = playing;
                 EffectScan.ResetFrame();
                 ModCost.ResetFrame();
@@ -101,7 +101,7 @@ namespace StutterFix
             int collects = GC.CollectionCount(0);
 
             if (playing && !wasPlaying) Begin(heap);
-            if (!playing && wasPlaying) { Report(); StoppedAt = Time.realtimeSinceStartup; }
+            if (!playing && wasPlaying) { StoppedByPause = PausedNow(); Report(); StoppedAt = Time.realtimeSinceStartup; }
             wasPlaying = playing;
 
             if (playing)
@@ -246,7 +246,10 @@ UiProf.ResetSong();
             // 밀린 효과를 여기서 비우면 안 된다. 곡 중 일시정지(ESC) 뒤 다시 할 때도 "곡 시작" 으로 들어와서,
             // 효과 몰림 직후에 멈췄다 풀면 아직 못 돈 화면 효과·타일 색 조각이 버려져 원래와 다른 화면으로 남았다.
             // 비우는 것은 진짜 새로 시작하는 곳(재시작·재생 훅, 장면 정리, 씬 전환, 맵 불러오기)에서 한다.
-            EffectBudget.Suspend(3f);
+            // 일시정지(ESC)에서 재개한 것이면 따라잡기 재생 창(InReplay)은 열지 않는다: 그 4프레임 동안 장식 이동이 원래 코드로
+            // 돌아 GpuDeco 가 원래 방식으로 복귀했다(2026-12-01 Arche 254초 일시정지→재개마다 FastMoveOriginal). 효과 나누기 유예는 그대로.
+            EffectBudget.Suspend(3f, StoppedByPause);
+            StoppedByPause = false;
             ShaderWarm.MaybeRun();
             if (Edition.Dev) {
 #if DEV || AUTOTEST
@@ -302,6 +305,9 @@ BlendProbe.Report();
         }
 
         internal static bool Playing { get { return wasPlaying; } }
+        // 마지막 멈춤이 게임 일시정지 때문이었는지(재개를 새 시작과 구분)
+        internal static bool StoppedByPause;
+        static bool PausedNow() { try { var c = ADOBase.controller; return c != null && c.paused; } catch { return false; } }
         // 곡이 끝난 뒤 3초: 결과 화면·다시 하기 전환 프레임에 모드의 한 번짜리 일(업데이트 확인, 겹침 기록)을 얹지 않는다.
         // PLUM MEGAMIX 곡 끝 41·30ms 프레임에 Updater.Check(웹 요청)와 LogSharedPatches 첫 호출이 게임 결과 화면과 겹쳤다.
         internal static float StoppedAt = -100f;

@@ -1457,6 +1457,14 @@ namespace StutterFix
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
                     else if (arg == "wide") BgCamSkip.WideHook = true; else if (arg == "narrow") BgCamSkip.WideHook = false; else if (arg == "uniform") BgCamSkip.UniformFilters = true; else if (arg == "nouniform") BgCamSkip.UniformFilters = false;
                     Log("[bgcam] " + BgCamSkip.State()); return true;
+                case "togglepause":
+                    {
+                        // 게임 자체 일시정지(Esc 와 같은 함수). 다시 부르면 재개(카운트다운은 게임이 한다).
+                        var c = scrController.instance;
+                        var r = HarmonyLib.AccessTools.Method(typeof(scrController), "TogglePauseGame").Invoke(c, null);
+                        Log("[togglepause] result=" + r + " paused=" + c.paused + " song=" + (scrConductor.instance != null ? scrConductor.instance.songposition_minusi.ToString("F2") : "-"));
+                        return true;
+                    }
                 case "clock":
                     // clock <이름>: 실제 시각(ETW 기록과 맞추기용)과 곡 위치
                     Log("[clock] " + arg + " " + DateTime.Now.ToString("HH:mm:ss.fff") + " song=" + (scrConductor.instance != null ? scrConductor.instance.songposition_minusi.ToString("F2") : "-") + " frame=" + Time.frameCount);

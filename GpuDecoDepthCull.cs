@@ -30,6 +30,30 @@ namespace StutterFix
             if(arg=="off"){DepthCullEnabled=false;DepthCullRelease();return DepthCullState();}
             if(arg=="state"){var st=DepthCullState();preTicks=0;preFrames=0;return st;}
             if(arg=="spanprepass on"||arg=="spanprepass off"){DepthSpanPrepass=arg.EndsWith("on");return DepthCullState();}
+            if(arg=="bigall")
+            {
+                // 종류 상관없이 메인 카메라에서 화면을 넓게 덮는 렌더러(진단)
+                var cam=gpuLiveCamera?gpuLiveCamera:GpuDecoScene.FindMain();if(!cam)return "no camera";
+                var vp=cam.projectionMatrix*cam.worldToCameraMatrix;
+                var sb=new System.Text.StringBuilder("depth bigall:");int n=0;
+                foreach(var r in Resources.FindObjectsOfTypeAll<Renderer>())
+                {
+                    if(!r||!r.gameObject.scene.IsValid()||!r.enabled||!r.gameObject.activeInHierarchy||r.forceRenderingOff)continue;
+                    if((cam.cullingMask&(1<<r.gameObject.layer))==0)continue;
+                    var bb=r.bounds;float x0=9,y0=9,x1=-9,y1=-9;
+                    for(int c=0;c<4;c++){var q=vp.MultiplyPoint(new Vector3((c&1)==0?bb.min.x:bb.max.x,(c&2)==0?bb.min.y:bb.max.y,bb.center.z));x0=Mathf.Min(x0,q.x);x1=Mathf.Max(x1,q.x);y0=Mathf.Min(y0,q.y);y1=Mathf.Max(y1,q.y);}
+                    float cover=Mathf.Max(0,Mathf.Min(1,x1)-Mathf.Max(-1,x0))*Mathf.Max(0,Mathf.Min(1,y1)-Mathf.Max(-1,y0))/4f;
+                    if(cover<0.5f)continue;
+                    var m=r.sharedMaterial;var sr=r as SpriteRenderer;
+                    Texture t=sr&&sr.sprite?sr.sprite.texture:(m&&m.HasProperty("_MainTex")?m.mainTexture:null);
+                    sb.Append(" | ").Append(r.GetType().Name).Append(" ").Append(SortingLayer.GetLayerValueFromID(r.sortingLayerID)).Append("/").Append(r.sortingOrder)
+                      .Append(" ").Append(r.name).Append(" go=").Append(r.transform.parent?r.transform.parent.name:"-").Append(" cover=").Append(cover.ToString("F2"))
+                      .Append(" sh=").Append(m&&m.shader?m.shader.name:"-").Append(" tex=").Append(t?t.name+" "+t.GetType().Name:"-")
+                      .Append(sr?" a="+sr.color.a.ToString("R"):"").Append(" layer=").Append(r.gameObject.layer);
+                    if(++n>=60)break;
+                }
+                return sb.ToString();
+            }
             if(arg=="occluders")
             {
                 // 원래 렌더러(구간 아님) 중 가리개 후보: 색 알파 1, 단순 그리기, 화면 넓이 비율(경계 상자 기준)
