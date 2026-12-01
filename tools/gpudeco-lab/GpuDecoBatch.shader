@@ -104,11 +104,23 @@ Shader "StutterFix/GpuDecoBatch"
             StructuredBuffer<int> _LodBox;   // 저해상도 합성 범위(구간마다 화면 픽셀 minX,minY,maxX,maxY, 위에서 아래)
             float _LodSpan;
             Texture2D _LodTex;
+            // 깊이 가림(전역): 자리마다 그리기 순위(1부터, 0 = 가리지도 가려지지도 않음). 뒤 순위일수록 가까운 깊이.
+            // 깊이 미리 그리기 패스가 알파 정확히 1인 일반 섞기 픽셀의 깊이를 쓰고, 본 패스는 조기 깊이 시험으로 그 아래를 건너뛴다.
+            // 값은 0.5~0.99(카메라 앞 원래 스프라이트 깊이보다 멀다): 원래 렌더러는 이 깊이에 막히지 않는다.
+            float _SfDepthOn;
+            float _SfDepthScale;
+            float _SfDepthDebug;   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
+            StructuredBuffer<uint> _SfDepthRank;
             struct appdata { float3 vertex:POSITION; };
 #ifndef SF_SIMPLE
             struct v2f { float4 vertex:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; nointerpolation uint2 info:TEXCOORD1; nointerpolation float4 region:TEXCOORD2;
 #ifdef SF_BLEND
                 float4 grabPos:TEXCOORD3;
+#endif
+#ifdef SF_DEPTHPASS
+                nointerpolation uint rank:TEXCOORD4;
+                // 보간하지 않은 색 알파: 네 꼭짓점이 모두 1.0 이어도 보간값은 0.99999994 가 될 수 있다(그래서 가리개가 0개였다).
+                nointerpolation float flatA:TEXCOORD5;
 #endif
             };
             v2f vert(appdata v)
@@ -142,13 +154,36 @@ Shader "StutterFix/GpuDecoBatch"
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
                 o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                uint rank=0;
+                if(_SfDepthOn>0.5 && _LodMode<0.5)
+                {
+                    rank=_SfDepthRank[(uint)(v.vertex.x+0.5)>>2];
+                    if(rank>0)
+                    {
+                        float dn=0.99-(float)rank*_SfDepthScale;
+#if defined(UNITY_REVERSED_Z)
+                        o.vertex.z=(1.0-dn)*o.vertex.w;
+#else
+                        o.vertex.z=lerp(UNITY_NEAR_CLIP_VALUE,1.0,dn)*o.vertex.w;
+#endif
+                    }
+                }
+#ifdef SF_DEPTHPASS
+                o.rank=rank;o.flatA=o.color.a;
+#endif
 #ifdef SF_BLEND
                 o.grabPos=ComputeGrabScreenPos(o.vertex);
 #endif
                 return o;
             }
+#ifndef SF_DEPTHPASS
+            [earlydepthstencil]
+#endif
             float4 frag(v2f v):SV_Target
             {
+#ifdef SF_DEPTHPASS
+                if(v.rank==0u || _LodMode>0.5)discard;
+#endif
                 if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
                 // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
                 if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
@@ -431,6 +466,535 @@ Shader "StutterFix/GpuDecoBatch"
                 // 텍스처 알파가 정확히 0 인 픽셀은 어느 섞기 모드에서도 화면을 바꾸지 않는다: 섞기(ROP) 전에 버린다.
                 // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
+#ifdef SF_DEPTHPASS
+                // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.
+                c.a*=v.flatA;
+                // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
+                float d=_SfDepthDebug;
+                float thr=(d>0.0 && d<0.9999)?d:1.0;
+                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                float aa=c.a;
+                if(d>3.5 && d<4.5)aa=v.flatA;
+                if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
+                if(!(d>0.9999 && d<1.0001) && (!modeOk || !(aa>=thr)))discard;
+                return 0;
+#endif
+                // 측정 전용: 1 = 읽은 뒤 전부 버림(섞기 없는 비용), 2 = 화면 2x2 중 1 픽셀만 남김(섞는 양 1/4)
+                if(_SfDebugMode>0.5){if(_SfDebugMode<1.5 || (((uint)v.vertex.x|(uint)v.vertex.y)&1u)!=0u)discard;}
+#ifdef SF_BLEND
+                // 혼합 모드(Blend Modes 에셋의 SpritesDefault/UnifiedGrab 과 같은 식). 화면 복사본은 같은 이름의 GrabPass 를 공유한다.
+                // 모드 번호 = info.x / 1024 (그 에셋의 키워드 순서): 1 Darken 2 Multiply 4 LinearBurn 6 Lighten 7 Screen 9 LinearDodge
+                // 11 Overlay 12 SoftLight 18 Difference 19 Exclusion 20 Subtract 21 Divide. 출력은 (결과*알파, 알파)로 원래와 같다.
+                int bm=(int)(fx>>10);
+                if(bm>0)
+                {
+                    c*=v.color;
+                    float3 b=_BLENDMODES_UnifiedGrabTexture.SampleLevel(sampler_linear_clamp,v.grabPos.xy/v.grabPos.w,0).rgb;
+                    float3 sc=c.rgb, r=sc;
+                    if(bm==1) r=min(b,sc);
+                    else if(bm==2) r=b*sc;
+                    else if(bm==4) r=b+sc-1.0;
+                    else if(bm==6) r=max(b,sc);
+                    else if(bm==7) r=1.0-(1.0-b)*(1.0-sc);
+                    else if(bm==9) r=b+sc;
+                    else if(bm==11) r=(b>0.5)?(1.0-2.0*(1.0-b)*(1.0-sc)):(2.0*b*sc);
+                    else if(bm==12) r=(b*(1.0-b))*sc+(1.0-(1.0-b)*(1.0-sc))*b;
+                    else if(bm==18) r=abs(b-sc);
+                    else if(bm==19) r=b+sc-2.0*b*sc;
+                    else if(bm==20) r=b-sc;
+                    else if(bm==21) r=saturate(b/sc);
+                    return float4(r*c.a,c.a);
+                }
+#endif
+                // 더하기(9): 미리 곱한 섞기에 (s*a, 0) = d + a*s (Particles/Additive, Blend Modes LinearDodge 와 같은 값). 화면 복사 없음.
+                if((fx>>10)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
+                c*=v.color;c.rgb*=c.a;return c;
+            }
+#else
+            // 측정 전용 SF_SIMPLE: 넘기는 값을 원래 스프라이트 수준(위치·색·UV)으로 줄인 판. 그림은 틀림(배열 하나만 샘플).
+            struct v2f { float4 vertex:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; };
+            v2f vert(appdata v)
+            {
+                uint a=(uint)(v.vertex.x+0.5)*60u;
+                float3 p=asfloat(_CollapseVerts.Load3(a));
+                float4 uvi=asfloat(_CollapseVerts.Load4(a+28));
+                v2f o;o.vertex=UnityObjectToClipPos(float4(p,1));o.color=asfloat(_CollapseVerts.Load4(a+12));o.uv=uvi.xy;return o;
+            }
+            float4 frag(v2f v):SV_Target
+            {
+                float4 q=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(frac(v.uv),0),0)*v.color;q.rgb*=q.a;return q;
+            }
+#endif
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "SFDEPTH"
+            Tags { "LightMode"="ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Blend Off
+            HLSLPROGRAM
+            #define SF_DEPTHPASS 1
+            #pragma target 5.0
+            #pragma only_renderers d3d11
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_local _ NO_DIRECT_TEXTURES DIRECT_FEW
+            #pragma multi_compile_local _ SF_SIMPLE
+            #include "UnityCG.cginc"
+            Texture2DArray _SfDecoTex0;
+            Texture2DArray _SfDecoTex1;
+            Texture2DArray _SfDecoTex2;
+            Texture2DArray _SfDecoTex3;
+#if defined(DIRECT_FEW)
+            Texture2D _Big0;
+            Texture2D _Big1;
+            Texture2D _Big2;
+            Texture2D _Big3;
+            Texture2D _Big4;
+            Texture2D _Big5;
+            Texture2D _Big6;
+            Texture2D _Big7;
+            float _DirectMap[48];
+#elif !defined(NO_DIRECT_TEXTURES)
+            Texture2D _Big0;
+            Texture2D _Big1;
+            Texture2D _Big2;
+            Texture2D _Big3;
+            Texture2D _Big4;
+            Texture2D _Big5;
+            Texture2D _Big6;
+            Texture2D _Big7;
+            Texture2D _Big8;
+            Texture2D _Big9;
+            Texture2D _Big10;
+            Texture2D _Big11;
+            Texture2D _Big12;
+            Texture2D _Big13;
+            Texture2D _Big14;
+            Texture2D _Big15;
+            Texture2D _Big16;
+            Texture2D _Big17;
+            Texture2D _Big18;
+            Texture2D _Big19;
+            Texture2D _Big20;
+            Texture2D _Big21;
+            Texture2D _Big22;
+            Texture2D _Big23;
+            Texture2D _Big24;
+            Texture2D _Big25;
+            Texture2D _Big26;
+            Texture2D _Big27;
+            Texture2D _Big28;
+            Texture2D _Big29;
+            Texture2D _Big30;
+            Texture2D _Big31;
+            Texture2D _Big32;
+            Texture2D _Big33;
+            Texture2D _Big34;
+            Texture2D _Big35;
+            Texture2D _Big36;
+            Texture2D _Big37;
+            Texture2D _Big38;
+            Texture2D _Big39;
+            Texture2D _Big40;
+            Texture2D _Big41;
+            Texture2D _Big42;
+            Texture2D _Big43;
+            Texture2D _Big44;
+            Texture2D _Big45;
+            Texture2D _Big46;
+            Texture2D _Big47;
+#endif
+            SamplerState sampler_point_clamp;
+            SamplerState sampler_linear_clamp;
+            ByteAddressBuffer _CollapseVerts;
+            float _LodMode;
+            float4x4 _LodDrawVP;
+            float _SfDebugFlat;
+            float _SfNoDiscard;
+            float _SfDebugMode;   // 측정: 1 이면 투명 픽셀 버리기를 끈다
+            float4 _LodTarget;
+            StructuredBuffer<int> _LodBox;   // 저해상도 합성 범위(구간마다 화면 픽셀 minX,minY,maxX,maxY, 위에서 아래)
+            float _LodSpan;
+            Texture2D _LodTex;
+            // 깊이 가림(전역): 자리마다 그리기 순위(1부터, 0 = 가리지도 가려지지도 않음). 뒤 순위일수록 가까운 깊이.
+            // 깊이 미리 그리기 패스가 알파 정확히 1인 일반 섞기 픽셀의 깊이를 쓰고, 본 패스는 조기 깊이 시험으로 그 아래를 건너뛴다.
+            // 값은 0.5~0.99(카메라 앞 원래 스프라이트 깊이보다 멀다): 원래 렌더러는 이 깊이에 막히지 않는다.
+            float _SfDepthOn;
+            float _SfDepthScale;
+            float _SfDepthDebug;   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
+            StructuredBuffer<uint> _SfDepthRank;
+            struct appdata { float3 vertex:POSITION; };
+#ifndef SF_SIMPLE
+            struct v2f { float4 vertex:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; nointerpolation uint2 info:TEXCOORD1; nointerpolation float4 region:TEXCOORD2;
+#ifdef SF_BLEND
+                float4 grabPos:TEXCOORD3;
+#endif
+#ifdef SF_DEPTHPASS
+                nointerpolation uint rank:TEXCOORD4;
+                // 보간하지 않은 색 알파: 네 꼭짓점이 모두 1.0 이어도 보간값은 0.99999994 가 될 수 있다(그래서 가리개가 0개였다).
+                nointerpolation float flatA:TEXCOORD5;
+#endif
+            };
+            v2f vert(appdata v)
+            {
+                // 정점 번호(x)로 전역 버퍼에서 위치·색·UV·텍스처 정보를 읽는다(60바이트: 위치 12, 색 16, uv+info 16, region 16).
+                uint a=(uint)(v.vertex.x+0.5)*60u;
+                float3 p=asfloat(_CollapseVerts.Load3(a));
+                float4 uvi=asfloat(_CollapseVerts.Load4(a+28));
+                v2f o;
+                // 합치기 모드(렌더러 MPB): 정점 x 는 모서리 번호 0~3, 화면 전체 사각형을 그린다(저해상도 그림을 원래 순서 자리에 섞는다).
+                if(_LodMode>0.5 && _LodMode<1.5)
+                {
+                    uint cid=(uint)(v.vertex.x+0.5);
+                    // 이번 프레임 구간 화면 범위만 덮는다(예전: 화면 전체를 구간마다 합성해 DD 119 FPS)
+                    uint sb=(uint)(_LodSpan+0.5)*4u;int4 bx=int4(_LodBox[sb],_LodBox[sb+1],_LodBox[sb+2],_LodBox[sb+3]);
+                    float2 px=float2((cid==1||cid==2)?bx.z:bx.x,cid>=2?bx.y:bx.w);
+                    if(bx.z<bx.x || bx.w<bx.y)px=0;
+                    o.vertex=float4(px.x*_LodTarget.z*2-1,1-px.y*_LodTarget.w*2,UNITY_NEAR_CLIP_VALUE,1);
+                    o.color=1;o.uv=0;o.info=0;o.region=0;
+#ifdef SF_BLEND
+                    o.grabPos=0;
+#endif
+                    return o;
+                }
+                // 저해상도 RT도 범위 계산과 같은 GPU 투영을 쓴다. SetRenderTarget에 따른 암묵적 Y 반전에 기대지 않는다.
+                o.vertex=_LodMode>1.5?mul(_LodDrawVP,mul(unity_ObjectToWorld,float4(p,1))):UnityObjectToClipPos(float4(p,1));
+                o.color=asfloat(_CollapseVerts.Load4(a+12));o.uv=uvi.xy;o.region=asfloat(_CollapseVerts.Load4(a+44));
+                uint fx=(uint)(uvi.z+0.5);uint binding=fx&127u;
+#if defined(DIRECT_FEW) && !defined(NO_DIRECT_TEXTURES)
+                if(binding>=4)binding=4+(uint)_DirectMap[binding-4];
+#endif
+                // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
+                o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                uint rank=0;
+                if(_SfDepthOn>0.5 && _LodMode<0.5)
+                {
+                    rank=_SfDepthRank[(uint)(v.vertex.x+0.5)>>2];
+                    if(rank>0)
+                    {
+                        float dn=0.99-(float)rank*_SfDepthScale;
+#if defined(UNITY_REVERSED_Z)
+                        o.vertex.z=(1.0-dn)*o.vertex.w;
+#else
+                        o.vertex.z=lerp(UNITY_NEAR_CLIP_VALUE,1.0,dn)*o.vertex.w;
+#endif
+                    }
+                }
+#ifdef SF_DEPTHPASS
+                o.rank=rank;o.flatA=o.color.a;
+#endif
+#ifdef SF_BLEND
+                o.grabPos=ComputeGrabScreenPos(o.vertex);
+#endif
+                return o;
+            }
+#ifndef SF_DEPTHPASS
+            [earlydepthstencil]
+#endif
+            float4 frag(v2f v):SV_Target
+            {
+#ifdef SF_DEPTHPASS
+                if(v.rank==0u || _LodMode>0.5)discard;
+#endif
+                if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
+                // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
+                if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
+                if(_SfDebugMode>2.5)discard;   // 측정 전용 3: 아무것도 안 읽고 버림(픽셀 처리 시작 비용)
+                // info.x = 바인딩 + 점 샘플링 128 + 반복 256. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
+                uint fx=v.info.x;bool usePoint=(fx&128u)!=0;bool wrapU=(fx&256u)!=0;bool wrapV=(fx&512u)!=0;int binding=(int)(fx&127u);
+                float2 uvIn=float2(wrapU?frac(v.uv.x):v.uv.x,wrapV?frac(v.uv.y):v.uv.y);
+                // 모든 텍스처가 밉 1단이라 SampleLevel(0) 은 SampleGrad 와 같다(미분·그래디언트 필요 없음).
+                // Clamp to the copied rectangle's texel centres so padded BC blocks never bleed.
+                float2 uv=clamp(uvIn*v.region.xy,v.region.zw,v.region.xy-v.region.zw);
+                float4 c=0;
+#ifdef NO_DIRECT_TEXTURES
+                [branch] if(binding<=1) {
+                    [branch] if(binding<=0) {
+                        { if(usePoint) c=_SfDecoTex0.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { if(usePoint) c=_SfDecoTex1.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                } else {
+                    [branch] if(binding<=2) {
+                        { if(usePoint) c=_SfDecoTex2.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { if(usePoint) c=_SfDecoTex3.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                }
+#elif defined(DIRECT_FEW)
+                // 구간이 쓰는 직접 텍스처만 8칸에 다시 매긴다(재질의 _DirectMap). 그림은 같고 바인딩 수·셰이더 크기만 준다.
+                [branch] if(binding<=5) {
+                    [branch] if(binding<=2) {
+                        [branch] if(binding<=1) {
+                            [branch] if(binding<=0) {
+                                { if(usePoint) c=_SfDecoTex0.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { if(usePoint) c=_SfDecoTex1.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            }
+                        } else {
+                            { if(usePoint) c=_SfDecoTex2.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                        }
+                    } else {
+                        [branch] if(binding<=4) {
+                            [branch] if(binding<=3) {
+                                { if(usePoint) c=_SfDecoTex3.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { if(usePoint) c=_Big0.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { if(usePoint) c=_Big1.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=8) {
+                        [branch] if(binding<=7) {
+                            [branch] if(binding<=6) {
+                                { if(usePoint) c=_Big2.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { if(usePoint) c=_Big3.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { if(usePoint) c=_Big4.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    } else {
+                        [branch] if(binding<=10) {
+                            [branch] if(binding<=9) {
+                                { if(usePoint) c=_Big5.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { if(usePoint) c=_Big6.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { if(usePoint) c=_Big7.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                }
+#else
+                [branch] if(binding<=25) {
+                    [branch] if(binding<=12) {
+                        [branch] if(binding<=6) {
+                            [branch] if(binding<=3) {
+                                [branch] if(binding<=1) {
+                                    [branch] if(binding<=0) {
+                                        { if(usePoint) c=_SfDecoTex0.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { if(usePoint) c=_SfDecoTex1.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=2) {
+                                        { if(usePoint) c=_SfDecoTex2.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { if(usePoint) c=_SfDecoTex3.SampleLevel(sampler_point_clamp,float3(uv,asfloat(v.info.y)),0); else c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=5) {
+                                    [branch] if(binding<=4) {
+                                        { if(usePoint) c=_Big0.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big1.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big2.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=9) {
+                                [branch] if(binding<=8) {
+                                    [branch] if(binding<=7) {
+                                        { if(usePoint) c=_Big3.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big4.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big5.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=11) {
+                                    [branch] if(binding<=10) {
+                                        { if(usePoint) c=_Big6.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big7.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big8.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big8.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=19) {
+                            [branch] if(binding<=16) {
+                                [branch] if(binding<=14) {
+                                    [branch] if(binding<=13) {
+                                        { if(usePoint) c=_Big9.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big9.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big10.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big10.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=15) {
+                                        { if(usePoint) c=_Big11.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big11.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big12.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big12.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=18) {
+                                    [branch] if(binding<=17) {
+                                        { if(usePoint) c=_Big13.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big13.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big14.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big14.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big15.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big15.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=22) {
+                                [branch] if(binding<=21) {
+                                    [branch] if(binding<=20) {
+                                        { if(usePoint) c=_Big16.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big16.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big17.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big17.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big18.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big18.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=24) {
+                                    [branch] if(binding<=23) {
+                                        { if(usePoint) c=_Big19.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big19.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big20.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big20.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big21.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big21.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=38) {
+                        [branch] if(binding<=32) {
+                            [branch] if(binding<=29) {
+                                [branch] if(binding<=27) {
+                                    [branch] if(binding<=26) {
+                                        { if(usePoint) c=_Big22.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big22.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big23.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big23.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=28) {
+                                        { if(usePoint) c=_Big24.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big24.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big25.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big25.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=31) {
+                                    [branch] if(binding<=30) {
+                                        { if(usePoint) c=_Big26.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big26.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big27.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big27.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big28.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big28.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=35) {
+                                [branch] if(binding<=34) {
+                                    [branch] if(binding<=33) {
+                                        { if(usePoint) c=_Big29.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big29.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big30.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big30.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big31.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big31.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=37) {
+                                    [branch] if(binding<=36) {
+                                        { if(usePoint) c=_Big32.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big32.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big33.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big33.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big34.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big34.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=45) {
+                            [branch] if(binding<=42) {
+                                [branch] if(binding<=40) {
+                                    [branch] if(binding<=39) {
+                                        { if(usePoint) c=_Big35.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big35.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big36.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big36.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=41) {
+                                        { if(usePoint) c=_Big37.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big37.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big38.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big38.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=44) {
+                                    [branch] if(binding<=43) {
+                                        { if(usePoint) c=_Big39.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big39.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big40.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big40.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big41.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big41.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=48) {
+                                [branch] if(binding<=47) {
+                                    [branch] if(binding<=46) {
+                                        { if(usePoint) c=_Big42.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big42.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big43.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big43.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big44.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big44.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=50) {
+                                    [branch] if(binding<=49) {
+                                        { if(usePoint) c=_Big45.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big45.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { if(usePoint) c=_Big46.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big46.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { if(usePoint) c=_Big47.SampleLevel(sampler_point_clamp,uvIn,0); else c=_Big47.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
+                // 텍스처 알파가 정확히 0 인 픽셀은 어느 섞기 모드에서도 화면을 바꾸지 않는다: 섞기(ROP) 전에 버린다.
+                // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
+                if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
+#ifdef SF_DEPTHPASS
+                // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.
+                c.a*=v.flatA;
+                // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
+                float d=_SfDepthDebug;
+                float thr=(d>0.0 && d<0.9999)?d:1.0;
+                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                float aa=c.a;
+                if(d>3.5 && d<4.5)aa=v.flatA;
+                if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
+                if(!(d>0.9999 && d<1.0001) && (!modeOk || !(aa>=thr)))discard;
+                return 0;
+#endif
                 // 측정 전용: 1 = 읽은 뒤 전부 버림(섞기 없는 비용), 2 = 화면 2x2 중 1 픽셀만 남김(섞는 양 1/4)
                 if(_SfDebugMode>0.5){if(_SfDebugMode<1.5 || (((uint)v.vertex.x|(uint)v.vertex.y)&1u)!=0u)discard;}
 #ifdef SF_BLEND

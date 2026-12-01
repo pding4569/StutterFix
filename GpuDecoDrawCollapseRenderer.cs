@@ -84,6 +84,7 @@ namespace StutterFix
             EndMapUploadContext();
 #endif
             LodRelease();
+            DepthCullRelease();
             gpuCollapseOn=false;gpuCollapsePendingFallback=null;
 #if AUTOTEST
             collapseDiagReady=collapseDiagFreeze=collapseDiagCount=false;
@@ -1030,7 +1031,7 @@ namespace StutterFix
                     sp.Mesh.bounds=nb;
                     sp.Renderer.bounds=nb; // 이미 만든 렌더러는 메시 경계가 바뀌어도 월드 경계를 다시 안 구한다: 정렬 거리에 쓰이는 월드 경계를 직접 설정
                 }
-                sp.DynState=state;
+                sp.DynState=state;DepthCullMarkDirty();
             }
         }
         // 독립 렌더러로 돌려진 항목(깊이가 바뀐 장벽과 순서가 어긋난 구간)은 알파가 0 이면 그리지 않는다.

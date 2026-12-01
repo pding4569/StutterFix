@@ -74,11 +74,23 @@ DECLARATIONS
             StructuredBuffer<int> _LodBox;   // 저해상도 합성 범위(구간마다 화면 픽셀 minX,minY,maxX,maxY, 위에서 아래)
             float _LodSpan;
             Texture2D _LodTex;
+            // 깊이 가림(전역): 자리마다 그리기 순위(1부터, 0 = 가리지도 가려지지도 않음). 뒤 순위일수록 가까운 깊이.
+            // 깊이 미리 그리기 패스가 알파 정확히 1인 일반 섞기 픽셀의 깊이를 쓰고, 본 패스는 조기 깊이 시험으로 그 아래를 건너뛴다.
+            // 값은 0.5~0.99(카메라 앞 원래 스프라이트 깊이보다 멀다): 원래 렌더러는 이 깊이에 막히지 않는다.
+            float _SfDepthOn;
+            float _SfDepthScale;
+            float _SfDepthDebug;   // 진단: 1 = 미리 그리기가 알파와 상관없이 모든 일반 픽셀의 깊이를 씀(화면이 달라져야 깊이 시험이 동작하는 것)
+            StructuredBuffer<uint> _SfDepthRank;
             struct appdata { float3 vertex:POSITION; };
 #ifndef SF_SIMPLE
             struct v2f { float4 vertex:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; nointerpolation uint2 info:TEXCOORD1; nointerpolation float4 region:TEXCOORD2;
 #ifdef SF_BLEND
                 float4 grabPos:TEXCOORD3;
+#endif
+#ifdef SF_DEPTHPASS
+                nointerpolation uint rank:TEXCOORD4;
+                // 보간하지 않은 색 알파: 네 꼭짓점이 모두 1.0 이어도 보간값은 0.99999994 가 될 수 있다(그래서 가리개가 0개였다).
+                nointerpolation float flatA:TEXCOORD5;
 #endif
             };
             v2f vert(appdata v)
@@ -112,13 +124,36 @@ DECLARATIONS
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
                 o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                uint rank=0;
+                if(_SfDepthOn>0.5 && _LodMode<0.5)
+                {
+                    rank=_SfDepthRank[(uint)(v.vertex.x+0.5)>>2];
+                    if(rank>0)
+                    {
+                        float dn=0.99-(float)rank*_SfDepthScale;
+#if defined(UNITY_REVERSED_Z)
+                        o.vertex.z=(1.0-dn)*o.vertex.w;
+#else
+                        o.vertex.z=lerp(UNITY_NEAR_CLIP_VALUE,1.0,dn)*o.vertex.w;
+#endif
+                    }
+                }
+#ifdef SF_DEPTHPASS
+                o.rank=rank;o.flatA=o.color.a;
+#endif
 #ifdef SF_BLEND
                 o.grabPos=ComputeGrabScreenPos(o.vertex);
 #endif
                 return o;
             }
+#ifndef SF_DEPTHPASS
+            [earlydepthstencil]
+#endif
             float4 frag(v2f v):SV_Target
             {
+#ifdef SF_DEPTHPASS
+                if(v.rank==0u || _LodMode>0.5)discard;
+#endif
                 if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
                 // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
                 if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
@@ -134,6 +169,19 @@ BRANCHES
                 // 텍스처 알파가 정확히 0 인 픽셀은 어느 섞기 모드에서도 화면을 바꾸지 않는다: 섞기(ROP) 전에 버린다.
                 // 겹친 큰 투명 여백이 많은 맵(DD 55초: 228개, 약 138화면분)에서 섞기 대역이 구간 그리기 비용의 대부분이었다.
                 if(_SfNoDiscard<0.5 && c.a<=0.0)discard;
+#ifdef SF_DEPTHPASS
+                // 가리개: 일반 섞기(모드 0)이고 최종 알파가 정확히 1 이면 결과 = 자기 색, 아래 픽셀은 화면에 영향이 없다.
+                c.a*=v.flatA;
+                // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
+                float d=_SfDepthDebug;
+                float thr=(d>0.0 && d<0.9999)?d:1.0;
+                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                float aa=c.a;
+                if(d>3.5 && d<4.5)aa=v.flatA;
+                if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
+                if(!(d>0.9999 && d<1.0001) && (!modeOk || !(aa>=thr)))discard;
+                return 0;
+#endif
                 // 측정 전용: 1 = 읽은 뒤 전부 버림(섞기 없는 비용), 2 = 화면 2x2 중 1 픽셀만 남김(섞는 양 1/4)
                 if(_SfDebugMode>0.5){if(_SfDebugMode<1.5 || (((uint)v.vertex.x|(uint)v.vertex.y)&1u)!=0u)discard;}
 #ifdef SF_BLEND
@@ -185,6 +233,15 @@ BRANCHES
     }
 }
 '''
+# 깊이 미리 그리기 패스(두 번째 패스). LightMode ShadowCaster: 카메라 보통 그리기에서는 안 그려지고(그림자 끔, 투명 큐)
+# 명령 버퍼 DrawRenderer(.., pass 1) 로만 그린다. 같은 재질을 쓰므로 텍스처 묶음이 그대로다.
+pass_start = shader.index('        Pass\n        {')
+pass_end = shader.rindex('        }\n    }\n}')
+main_pass = shader[pass_start:pass_end + len('        }\n')]
+depth_pass = main_pass.replace('        Pass\n        {', '        Pass\n        {\n            Name "SFDEPTH"\n            Tags { "LightMode"="ShadowCaster" }\n            ZWrite On\n            ZTest LEqual\n            ColorMask 0\n            Blend Off', 1)
+depth_pass = depth_pass.replace('            HLSLPROGRAM\n', '            HLSLPROGRAM\n            #define SF_DEPTHPASS 1\n', 1)
+assert 'SF_DEPTHPASS 1' in depth_pass and 'ColorMask 0' in depth_pass
+shader = shader[:pass_end + len('        }\n')] + depth_pass + shader[pass_end + len('        }\n'):]
 final_text = (shader.replace('TEXTURE_COUNT', str(arrays + direct)).replace('ARRAY_COUNT', str(arrays)).replace('PROPERTIES', properties).replace('DECLARATIONS', declarations).replace('BRANCHES', '\n'.join(branches)))
 Path(__file__).with_name('GpuDecoBatch.shader').write_text(final_text, encoding='utf-8')
 # 혼합 모드 판: 같은 이름의 GrabPass(_BLENDMODES_UnifiedGrabTexture)로 원래 Blend Modes 셰이더들과 화면 복사본을 공유한다.

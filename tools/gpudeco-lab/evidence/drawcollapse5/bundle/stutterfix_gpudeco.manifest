@@ -1,16 +1,16 @@
 ManifestFileVersion: 0
 UnityVersion: 6000.3.10f1
-CRC: 1491455167
+CRC: 1046023342
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 7a32d2f674752bd524e340aa3d0f781b
+    Hash: 99252f981180a2bc4d9953cb4d214911
   TypeTreeHash:
     serializedVersion: 2
     Hash: 34e8c41394b642a55c7c8ae8c457d08a
   IncrementalBuildHash:
     serializedVersion: 2
-    Hash: 5a903f4087cf738cc6056fb5be54f720
+    Hash: 3e40d6c6b4e2de7351cf6764ca2c9f76
 HashAppended: 0
 ClassTypes:
 - Class: 48
@@ -25,5 +25,6 @@ Assets:
 - Assets/Shaders/RunLodComposite.shader
 - Assets/Shaders/GpuDecoBatch.shader
 - Assets/Shaders/GpuTileComposite.shader
+- Assets/Shaders/GpuDecoOccluder.shader
 - Assets/Shaders/GpuDecoLodClear.shader
 Dependencies: []

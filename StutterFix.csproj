@@ -150,6 +150,7 @@
     <Compile Include="DrawCollapsePolicy.cs" />
     <Compile Include="GpuDecoDrawCollapse.cs" />
     <Compile Include="GpuDecoDrawCollapseRenderer.cs" />
+    <Compile Include="GpuDecoDepthCull.cs" />
     <Compile Include="ImageArrayLeasePlan.cs" />
     <Compile Include="GpuDecoImageArrayReuse.cs" />
     <Compile Include="MapUploadRange.cs" />

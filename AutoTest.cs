@@ -1457,6 +1457,10 @@ namespace StutterFix
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
                     else if (arg == "wide") BgCamSkip.WideHook = true; else if (arg == "narrow") BgCamSkip.WideHook = false; else if (arg == "uniform") BgCamSkip.UniformFilters = true; else if (arg == "nouniform") BgCamSkip.UniformFilters = false;
                     Log("[bgcam] " + BgCamSkip.State()); return true;
+                case "clock":
+                    // clock <이름>: 실제 시각(ETW 기록과 맞추기용)과 곡 위치
+                    Log("[clock] " + arg + " " + DateTime.Now.ToString("HH:mm:ss.fff") + " song=" + (scrConductor.instance != null ? scrConductor.instance.songposition_minusi.ToString("F2") : "-") + " frame=" + Time.frameCount);
+                    return true;
                 case "heapmark":
                     {
                         // 곡 중에는 GC 가 멈춰 있어 힙 증가 = 할당량. 두 번 찍으면 초당 할당이 나온다.

@@ -35,3 +35,4 @@ Copy-Item -LiteralPath (Join-Path $labRoot 'GpuDecoLod.compute') -Destination (J
 Copy-Item -LiteralPath (Join-Path $labRoot 'GpuDecoLodClear.shader') -Destination (Join-Path $projectRoot 'Assets/Shaders/GpuDecoLodClear.shader')
 Copy-Item -LiteralPath (Join-Path $labRoot 'RunLodComposite.shader') -Destination (Join-Path $projectRoot 'Assets/Shaders/RunLodComposite.shader')
 Copy-Item -LiteralPath (Join-Path $labRoot 'GpuDecoBatchBlend.shader') -Destination (Join-Path $projectRoot 'Assets/Shaders/GpuDecoBatchBlend.shader')
+Copy-Item -LiteralPath (Join-Path $labRoot 'GpuDecoOccluder.shader') -Destination (Join-Path $projectRoot 'Assets/Shaders/GpuDecoOccluder.shader')

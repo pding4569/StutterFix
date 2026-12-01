@@ -1777,6 +1777,7 @@ namespace StutterFix
                 long pf2=Stopwatch.GetTimestamp();
 #endif
                 DispatchGpuLiveSlice(BakeTime);
+                DepthCullFrame();
 #if AUTOTEST
                 gpuCostCheckTicks+=pf1-pf0;gpuCostClockTicks+=pf2-pf1;gpuCostWholeTicks+=Stopwatch.GetTimestamp()-pf0;
 #endif
@@ -2703,6 +2704,8 @@ namespace StutterFix
             if(command.StartsWith("rendermerge ",StringComparison.Ordinal))return GpuRenderMergeCommand(command);
 #if AUTOTEST
             if(GpuAblationCommand(command))return true;
+            if(GpuHideBelowCommand(command))return true;
+            if(command.StartsWith("depth ",StringComparison.Ordinal)){GpuLog(DepthCullCommand(command.Substring(6).Trim()));return true;}
             if(GpuEffectCostCommand(command))return true;
             if(GpuStorageCommand(command))return true;
             if(GpuImagePlanCommand(command))return true;
