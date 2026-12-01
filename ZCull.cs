@@ -319,6 +319,7 @@ namespace StutterFix
                 {
                     int end = start + 1;
                     while (end < draws.Count && draws[end].Segment == draws[start].Segment) end++;
+                    Bind(cmd);
                     cmd.ClearRenderTarget(true, true, Color.clear, 1f);
                     for (int i = end - 1; i >= start; i--) if (draws[i].Cover) DrawOne(cmd, i, 0, false);
                     for (int i = start; i < end; i++)
@@ -340,8 +341,17 @@ namespace StutterFix
             cmd.SetGlobalFloat(DepthId, ZCullPolicy.Depth(i, draws.Count, counting));
             var d = draws[i]; cmd.DrawRenderer(d.R, d.Measure, d.Slot, pass);
         }
+        // DispatchCompute reads Coverage as a texture, which unbinds it as the render target. Without
+        // rebinding, later clears/draws missed Coverage and every renderer read the first full-screen
+        // background again (2026-12-01: total=4096000 for all 1874 Arche draws, culled=0).
+        void Bind(CommandBuffer cmd)
+        {
+            cmd.SetRenderTarget(coverage.colorBuffer, depth.depthBuffer);
+            cmd.SetViewport(new Rect(0, 0, coverage.width, coverage.height));
+        }
         void Sum(CommandBuffer cmd, int i, int pass, int metric)
         {
+            Bind(cmd);
             cmd.ClearRenderTarget(false, true, Color.clear);
             DrawOne(cmd, i, pass, pass == 1);
             cmd.SetComputeIntParam(reduce, "Slot", i * 3 + metric);
