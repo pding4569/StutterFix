@@ -5,6 +5,8 @@
 #include <d3dcompiler.h>
 #include <cstring>
 #include <unordered_map>
+#include <string>
+#include <algorithm>
 #include <vector>
 #include <cstdio>
 #pragma comment(lib, "d3dcompiler.lib")
@@ -241,6 +243,7 @@ static bool Make(Slot& s)
 
 #include "stackblend.inl"
 #include "twores.inl"
+#include "callstat.inl"
 
 static void OpenSlot()
 {
@@ -297,13 +300,15 @@ static void __stdcall Event(int id, void* data)
     else if (id == 401) { TwoEnd(); CloseSlot(); }
     else if (id == 402) CloseSlot();
     else if (id == 404) OpenSlot();
+    else if (id == 410) CallStat(true);
+    else if (id == 411) CallStat(false);
     else if (id == 403) TwoCount();
 }
 
 extern "C" __declspec(dllexport) void* __stdcall vrs_event_func()
 {
     static bool ready = false;
-    if (!ready) { InitializeCriticalSection(&lock); ready = true; }
+    if (!ready) { InitializeCriticalSection(&lock); InitializeCriticalSection(&tSmallLock); ready = true; }
     return reinterpret_cast<void*>(&Event);
 }
 

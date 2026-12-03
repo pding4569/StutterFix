@@ -2077,6 +2077,18 @@ namespace StutterFix
                 T("파티클 장식이 화면 밖에 있는 동안 시뮬레이션을 멈춰 CPU 를 아낍니다. 파티클이 많은 맵에서 효과가 있습니다. 다시 화면에 들어오면 멈춘 곳부터 이어가서 원래와 모양·시점이 달라질 수 있고, 맵에 따라 화면 안 파티클이 사라지기도 해서(eLadia) 기본은 꺼져 있습니다." + (Compat.QPauseOffscreenParticles ? " (지금은 Quartz 가 같은 일을 하고 있어 쉬는 중)" : ""),
                   "Stops simulating particle decorations while they are off-screen to save CPU on particle-heavy levels. When they come back on screen they resume where they stopped, so they may look different from the original, and on some levels particles that should be visible disappear (eLadia), so this is off by default." + (Compat.QPauseOffscreenParticles ? " (Idle now: Quartz is doing the same)" : "")),
                 null);
+            ch |= Option("twoscale", ref c.TwoScale, "두 배율 그리기",
+                "장식이 많이 겹쳐 그래픽카드가 느려지는 장면에서, 밋밋한 부분만 작은 크기로 그려 늘립니다. 이득이 없는 장면에서는 스스로 쉽니다. 화면 차이는 거의 보이지 않습니다.", null);
+            if (c.TwoScale)
+            {
+                BeginRow();
+                int tq = c.TwoScaleQuality == 1 ? 1 : 0;
+                if (Segment("twoscalequality", ref tq, new[] { "화질 우선", "속도 우선" })) { c.TwoScaleQuality = tq; ch = true; }
+                if (UnityEngine.SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11)
+                    P("Direct3D 11에서 사용할 수 있습니다.", sDim);
+                else if (TwoScale.Notice.Length != 0) P(TwoScale.Notice, sDim);
+                EndRow();
+            }
             ch |= Option("runlod", ref c.RunLod, T("확대 장식 묶어 그리기", "Batch magnified decorations"),
                 T("크게 확대된 그림 장식이 연달아 그려지면 1/4 해상도로 모아 그린 뒤 한 번에 합칩니다. GPU가 모자랄 때만 켜지고, 그림이 아주 조금 흐려질 수 있습니다(원본 대비 PSNR 약 50dB). 흔들리는 장식에서는 가장자리가 미세하게 달라질 수 있습니다.",
                   "Draws runs of heavily magnified image decorations at quarter resolution and blends them once. Only active when the GPU is the limit; the picture can get very slightly softer (about 50 dB PSNR vs. original), and edges of shaking decorations may differ a little."),
@@ -2183,7 +2195,7 @@ namespace StutterFix
             { c.LowPriority = c.LowNoThrottle = c.LowNoFft = true; c.LowRenderScale = 75; c.LowImageCap = 1024; c.LowSplit = 1; c.LowMenuFps = 60; Save(); }
             GUILayout.Space(8);
             if (Btn(T("모두 끄기", "Turn all off"), sSecondary, GUILayout.Width(150), GUILayout.Height(38)))
-            { c.LowPriority = c.LowNoThrottle = c.LowNoFft = c.LowSharpUpscale = c.LowFsr = c.LowSharpen = c.LowHalfRender = c.LowAutoRes = c.LowPauseParticles = c.LowCompressImages = c.LowFloorSplit = c.RunLod = false; c.LowRenderScale = 100; c.LowImageCap = 0; c.LowSplit = 0; c.LowMenuFps = 0; Save(); }
+            { c.LowPriority = c.LowNoThrottle = c.LowNoFft = c.LowSharpUpscale = c.LowFsr = c.LowSharpen = c.LowHalfRender = c.LowAutoRes = c.LowPauseParticles = c.LowCompressImages = c.LowFloorSplit = c.RunLod = c.TwoScale = false; c.LowRenderScale = 100; c.LowImageCap = 0; c.LowSplit = 0; c.LowMenuFps = 0; Save(); }
             GUILayout.EndHorizontal();
             GUILayout.Space(14);
             InfoCard(new[]

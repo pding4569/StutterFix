@@ -269,6 +269,8 @@ static void TwoSide(ID3D11DeviceContext* c, bool low)
         float k = 1.0f / tp.S;
         for (UINT i = 0; i < tNvp; i++) { tLowVp[i] = tVp[i]; tLowVp[i].TopLeftX *= k; tLowVp[i].TopLeftY = tVp[i].TopLeftY * k + tp.Y0; tLowVp[i].Width *= k; tLowVp[i].Height *= k; }
         for (UINT i = 0; i < tNsc; i++) { tLowSc[i].left = tSc[i].left / (LONG)tp.S; tLowSc[i].top = tSc[i].top / (LONG)tp.S + tp.Y0; tLowSc[i].right = (tSc[i].right + tp.S - 1) / tp.S; tLowSc[i].bottom = (tSc[i].bottom + tp.S - 1) / tp.S + tp.Y0; }
+        // 시험: 6/7 = 화면을 1x1 화소로 줄여 그리기 호출 자체의 비용만 (7 은 한쪽만), 8 = 장면 그리기를 건너뜀
+        if (tp.mode == 6 || tp.mode == 7) { for (UINT i = 0; i < tNvp; i++) { tVp[i].Width = tVp[i].Height = 1; tLowVp[i].Width = tLowVp[i].Height = 1; } reinterpret_cast<PfVp>(tOrig[44])(c, tNvp, tVp); }
         tVpKnown = true; tAtLow = false;
     }
     if (low == tAtLow) return;
@@ -290,7 +292,7 @@ static void STDMETHODCALLTYPE TwoPsResources(ID3D11DeviceContext* c, UINT start,
 // 번갈아 그려 뷰포트 바꾸기를 그리기마다 한 번으로 (각 쪽의 그리기 순서는 그대로)
 #define TWO_DRAW(CALL) \
     if (!tActive || tBusy || !tBound) { CALL; return; } \
-    tDrawCount++; { TwoSide(c, tAtLow && tVpKnown); CALL; TwoSide(c, !tAtLow); CALL; }
+    tDrawCount++; if (tp.mode == 8) return; if (tp.mode == 7) { TwoSide(c, false); CALL; return; } { TwoSide(c, tAtLow && tVpKnown); CALL; TwoSide(c, !tAtLow); CALL; }
 static void STDMETHODCALLTYPE TwoDrawIndexed(ID3D11DeviceContext* c, UINT n, UINT s, INT b) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT)>(tOrig[12]); TWO_DRAW(f(c, n, s, b)) }
 static void STDMETHODCALLTYPE TwoDraw(ID3D11DeviceContext* c, UINT n, UINT s) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT)>(tOrig[13]); TWO_DRAW(f(c, n, s)) }
 static void STDMETHODCALLTYPE TwoDrawIndexedInstanced(ID3D11DeviceContext* c, UINT n, UINT i, UINT s, INT b, UINT si) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT)>(tOrig[20]); TWO_DRAW(f(c, n, i, s, b, si)) }
@@ -416,7 +418,7 @@ static void TwoCount()
 extern "C" __declspec(dllexport) void __stdcall two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode) { tp.S = s; tp.tErr = tErr; tp.tUp = tUp; tp.tTime = tTime; tp.dilate = dilate; tp.probe = probe; tp.mode = mode; }
 extern "C" __declspec(dllexport) void __stdcall two_status(int* o) { o[0] = tStatus; o[1] = tSceneCount; o[2] = tDrawCount; o[3] = tGrabCount; o[4] = tRebindCount; o[5] = tForeign; o[6] = tCounts[0]; o[7] = tCounts[1]; o[8] = tLost; tLost = 0; tSceneCount = tDrawCount = tGrabCount = tRebindCount = tForeign = 0; }
 
-extern "C" __declspec(dllexport) void __stdcall two_small(int on) { static bool ready; if (!ready) { InitializeCriticalSection(&tSmallLock); ready = true; } tSmallOn = on != 0; }
+extern "C" __declspec(dllexport) void __stdcall two_small(int on) { tSmallOn = on != 0; }
 extern "C" __declspec(dllexport) void __stdcall two_ratio(void* tex, float r) { EnterCriticalSection(&tSmallLock); tRatio[static_cast<ID3D11Resource*>(tex)] = r; LeaveCriticalSection(&tSmallLock); }
 extern "C" __declspec(dllexport) int __stdcall two_small_status(double* mb) { *mb = tSmallBytes / 1048576.0; return tSmallMade; }
 extern "C" __declspec(dllexport) void __stdcall two_song(double t) { tSong = t; }

@@ -1175,6 +1175,7 @@ ParticleTextWatch.Install(harmony);
             Try(RecolorDefer.Shutdown);
 
             Try(HalfRender.Shutdown);
+            Try(TwoScale.Shutdown);
 
             Try(ParticleFix.Shutdown);
 
@@ -1451,7 +1452,7 @@ AutoTest.Tick();
 
 #endif
 
-} FrameGen.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} FrameGen.Tick(); TwoScale.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2646,6 +2647,8 @@ BlendProbe.Tick();
         public float LowSharpenValue = 1f;  // (실험) 선명도 보정 세기 (셰이더 _Value)
 
         public bool LowHalfRender = false;  // (실험) 두 프레임에 한 번만 그리고 사이 프레임은 카메라만 옮기기
+        public bool TwoScale = false;       // 두 배율 그리기: 이득이 없는 장면에서는 쉰다
+        public int TwoScaleQuality = 0;     // 0 화질 우선, 1 속도 우선
 
         public int FrameGenOutside = 0;     // (실험) 0=끔, 2..8=출력 배율. 입력·판정은 원래 속도.
 

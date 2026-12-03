@@ -1979,6 +1979,7 @@ namespace StutterFix
                 case "layers": Log("[layers] " + LayerCensus.Write(arg)); return true;
                 case "stack": Log("[stack] " + StackProbe.Command(arg)); return true;
                 case "two": Log("[two] " + TwoResProbe.Command(arg)); return true;
+                case "twoscale": Log("[두 배율 그리기] " + TwoScale.Command(arg)); return true;
 #endif
                 case "shot":
                 {

@@ -75,3 +75,6 @@ EXPORTS
     sf_dr2_event @72
     sf_dr2_stat @73
     sf_offer_event @74
+    sf_ts_event @75
+    sf_ts_config @76
+    sf_ts_status @77

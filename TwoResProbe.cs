@@ -16,6 +16,7 @@ namespace StutterFix
         [DllImport("vrsprobe")] private static extern void two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode);
         [DllImport("vrsprobe")] private static extern void two_status(int[] o);
 
+        [DllImport("vrsprobe")] private static extern void call_stat(int scenes);
         [DllImport("vrsprobe")] private static extern void two_small(int on);
         [DllImport("vrsprobe")] private static extern void two_ratio(IntPtr tex, float ratio);
         [DllImport("vrsprobe")] private static extern int two_small_status(out double mb);
@@ -39,6 +40,19 @@ namespace StutterFix
                 int made = two_small_status(out double mb);
                 return "작은 그림 " + made + "장 " + mb.ToString("F0") + "MB, " + string.Format(CultureInfo.InvariantCulture, "상태 {0}, 장면 {1}, 그리기 {2}/장면, 중간 복사 {3}, 다시 걸기 {4}, 다른 대상 {5}, 놓침 {6}, 원래 해상도 칸 {7:P1}",
                     o[0], o[1], o[2] / Mathf.Max(1, o[1]), o[3], o[4], o[5], o[8], o[7] / Mathf.Max(1f, o[6] + o[7]));
+            }
+            if (a[0] == "calls")   // 본 카메라 장면의 D3D11 호출 세기 -> E:/StutterFixWork/vrsprobe/callstat.txt
+            {
+                Detach();
+                tex = camRTRef(scrCamera.instance).GetNativeTexturePtr();
+                var w = new CommandBuffer(); VrsProbe.Event(w, 999, tex); w.Release();
+                foreach (var c in Camera.allCameras) if (c.targetTexture == camRTRef(scrCamera.instance) && c.name == "Camera")
+                {
+                    var b = new CommandBuffer(); var e = new CommandBuffer(); VrsProbe.Event(b, 410, tex); VrsProbe.Event(e, 411, tex);
+                    c.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, b); c.AddCommandBuffer(CameraEvent.AfterForwardAlpha, e);
+                    cams.Add(new KeyValuePair<Camera, CommandBuffer[]>(c, new[] { b, e }));
+                }
+                call_stat(20); return "호출 세기";
             }
             if (a[0] == "small") return Small(a[1] == "on");
             if (a[0] == "verify") return "확인 기록 " + (a.Length > 1 ? a[1] : "끝") + ", 앞 기록에서 놓친 프레임 " + two_verify(a.Length > 1 ? a[1] : "");

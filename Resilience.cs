@@ -38,6 +38,7 @@ namespace StutterFix
             { "ShaderWarm", new[] { "ShaderWarm" } }, { "FastBlend", new[] { "FastBlend" } }, { "InvisibleSkip", new[] { "SkipInvisible" } },
             { "ParticleFix", new[] { "SkipIdleParticles", "LowPauseParticles" } }, { "LeakGuard", new[] { "LeakFix" } }, { "LoadFix", new[] { "LoadCache" } }, { "TransitionFix", new[] { "LoadCache" } },
             { "Fsr", new[] { "LowFsr" } }, { "HalfRender", new[] { "LowHalfRender" } }, { "LowEnd", new[] { "LowEnd" } },
+            { "TwoScale", new[] { "TwoScale" } },
         };
         // 안전 모드에서 끄는 것: 게임 동작에 깊이 끼어드는 기능 (메모리 정리 미루기·같은 글자 건너뛰기처럼 단순한 것은 둔다)
         // (이미지 미리 풀기는 끄지 않는다: 큰 이미지 줄이기가 이 길에만 있어, 끄면 이미지 원본이 아주 큰 맵이 메모리 부족으로 다시 꺼지는

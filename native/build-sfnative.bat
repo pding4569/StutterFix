@@ -19,6 +19,7 @@ set "PATH=%MSVC%\bin\Hostx64\x64;%~4;%PATH%"
 set "INCLUDE=%MSVC%\include;%SDKI%\ucrt;%SDKI%\um;%SDKI%\shared;%SDKI%\winrt"
 set "LIB=%MSVC%\lib\x64;%SDKL%\ucrt\x64;%SDKL%\um\x64"
 set "OUT=%TEMP%\sfnative_build"
+if not "%~5"=="" set "OUT=%~5"
 if not exist "%OUT%" mkdir "%OUT%"
 cd /d "%OUT%"
 ispc "%~dp0sfnative\sfdxt.ispc" -O2 --arch=x86-64 --target-os=windows --target=sse2-i32x4,sse4.1-i32x4,avx2-i32x8 --opt=disable-fma -o sfdxt.obj
@@ -35,9 +36,15 @@ cl /nologo /c /std:c++17 /O2 /fp:strict /arch:SSE2 /MT /Brepro /W4 /WX "%~dp0sfn
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /O2 /MT /Brepro /W4 /WX "%~dp0sfnative\offer.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfnative.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
+cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX /utf-8 "%~dp0sfnative\twoscale.cpp"
 if errorlevel 1 exit /b 1
+link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfnative.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj twoscale.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
+if errorlevel 1 exit /b 1
+if not "%~5"=="" goto :isolated
 copy /y sfnative.dll "%~dp0sfnative.dll" >nul
 if errorlevel 1 exit /b 1
 echo OK %~dp0sfnative.dll
+exit /b 0
+:isolated
+echo OK %OUT%\sfnative.dll
 exit /b 0
