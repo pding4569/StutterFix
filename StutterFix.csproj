@@ -61,6 +61,7 @@
     <Compile Include="VrsProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="LayerCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="StackProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="TwoResProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="GpuExactCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="EngineKnob.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="PresentPath.cs" Condition="'$(AutoTestBuild)' == '1'" />

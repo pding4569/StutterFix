@@ -4,6 +4,9 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <cstring>
+#include <unordered_map>
+#include <vector>
+#include <cstdio>
 #pragma comment(lib, "d3dcompiler.lib")
 
 struct NvViewportRate { unsigned char enable; int table[16]; };            // NV_D3D11_VIEWPORT_SHADING_RATE_DESC_V1
@@ -237,6 +240,27 @@ static bool Make(Slot& s)
 }
 
 #include "stackblend.inl"
+#include "twores.inl"
+
+static void OpenSlot()
+{
+    Slot& s = slots[next];
+    open = -1;
+    if (!s.busy && Make(s))
+    {
+        context->Begin(s.disjoint); context->End(s.t0); context->Begin(s.stats);
+        open = next; next = (next + 1) % 128;
+    }
+    else dropped++;
+}
+
+static void CloseSlot()
+{
+    if (open < 0) return;
+    Slot& s = slots[open];
+    context->End(s.stats); context->End(s.t1); context->End(s.disjoint);
+    s.busy = true; open = -1;
+}
 
 static void __stdcall Event(int id, void* data)
 {
@@ -260,26 +284,20 @@ static void __stdcall Event(int id, void* data)
             setSrrv(context, rateView);
             SetRate(0, true); vrsOn = true;
         }
-        Slot& s = slots[next];
-        open = -1;
-        if (!s.busy && Make(s))
-        {
-            context->Begin(s.disjoint); context->End(s.t0); context->Begin(s.stats);
-            open = next; next = (next + 1) % 128;
-        }
-        else dropped++;
+        OpenSlot();
     }
     else if (id == 200 || id == 201)
     {
         if (vrsOn) { SetRate(0); if (setSrrv) setSrrv(context, nullptr); vrsOn = false; }
         if (id == 201 && analyze && pick && rateUav) Analyze();   // 분석 비용도 GPU 시간에 포함
-        if (open >= 0)
-        {
-            Slot& s = slots[open];
-            context->End(s.stats); context->End(s.t1); context->End(s.disjoint);
-            s.busy = true; open = -1;
-        }
+        CloseSlot();
     }
+    // 두 배율 그리기: 400 = 본 카메라 시작, 401 = 본 카메라 끝, 402/404 = 다른 카메라 끝/시작(재기만), 403 = 칸 세기
+    else if (id == 400) { OpenSlot(); TwoBegin(); }
+    else if (id == 401) { TwoEnd(); CloseSlot(); }
+    else if (id == 402) CloseSlot();
+    else if (id == 404) OpenSlot();
+    else if (id == 403) TwoCount();
 }
 
 extern "C" __declspec(dllexport) void* __stdcall vrs_event_func()
