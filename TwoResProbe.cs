@@ -16,6 +16,7 @@ namespace StutterFix
         [DllImport("vrsprobe")] private static extern void two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode);
         [DllImport("vrsprobe")] private static extern void two_status(int[] o);
 
+        [DllImport("vrsprobe")] private static extern void two_filter(int f, float strong);
         [DllImport("vrsprobe")] private static extern void call_stat(int scenes);
         [DllImport("vrsprobe")] private static extern void two_small(int on);
         [DllImport("vrsprobe")] private static extern void two_ratio(IntPtr tex, float ratio);
@@ -54,6 +55,7 @@ namespace StutterFix
                 }
                 call_stat(20); return "호출 세기";
             }
+            if (a[0] == "filter") { var w = new CommandBuffer(); VrsProbe.Event(w, 999, camRTRef(scrCamera.instance).GetNativeTexturePtr()); w.Release(); two_filter(int.Parse(a[1]), a.Length > 2 ? float.Parse(a[2], CultureInfo.InvariantCulture) : 1f); return "늘리기 " + a[1]; }
             if (a[0] == "small") return Small(a[1] == "on");
             if (a[0] == "verify") return "확인 기록 " + (a.Length > 1 ? a[1] : "끝") + ", 앞 기록에서 놓친 프레임 " + two_verify(a.Length > 1 ? a[1] : "");
             if (a[0] != "on") throw new InvalidOperationException("two on|off|count|status");

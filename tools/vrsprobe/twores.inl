@@ -4,7 +4,7 @@
 // (masklab: 2x2 단위로 버리면 래스터 속도에 막혀 이득 0, 8x8 단위는 면적에 비례해 준다.)
 
 static const char* kTwo = R"(
-cbuffer P : register(b0) { uint W; uint H; uint Y0; uint S; float tErr; float tUp; float tTime; uint mode; uint frame; uint probe; uint dilate; uint AH; };
+cbuffer P : register(b0) { uint W; uint H; uint Y0; uint S; float tErr; float tUp; float tTime; uint mode; uint frame; uint probe; uint dilate; uint AH; uint filt; float strong; uint2 pad0; };
 Texture2D<float4> atlas : register(t0);
 Texture2D<uint> cls : register(t1);
 Texture2D<float4> prevLow : register(t2);
@@ -12,7 +12,18 @@ Texture2D<uint> rawIn : register(t3);
 SamplerState lin : register(s0);
 static const float2 LS = float2(W, H) / S;
 uint2 Tiles() { return uint2((W+7)/8, (H+7)/8); }
-float4 Low(float2 px) { return atlas.SampleLevel(lin, (clamp(px / S, 0.5, LS - 0.5) + float2(0, Y0)) / float2(W, AH), 0); }
+float4 LowLin(float2 l) { return atlas.SampleLevel(lin, (clamp(l, 0.5, LS - 0.5) + float2(0, Y0)) / float2(W, AH), 0); }
+// 늘리기: 0 = 선형, 1 = Catmull-Rom (선형 5번), 2 = 선형과 Catmull-Rom 을 이웃 범위로 제한 (고리 무늬 막기)
+float4 Low(float2 px) {
+  float2 l = px / S; if (filt == 0) return LowLin(l);
+  float2 c = floor(l - 0.5) + 0.5, f = l - c;
+  float2 w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2, o = w2 / w12;
+  float4 m = LowLin(c + o);
+  float4 r = m * w12.x * w12.y + LowLin(float2(c.x - 1, c.y + o.y)) * w0.x * w12.y + LowLin(float2(c.x + 2, c.y + o.y)) * w3.x * w12.y
+    + LowLin(float2(c.x + o.x, c.y - 1)) * w12.x * w0.y + LowLin(float2(c.x + o.x, c.y + 2)) * w12.x * w3.y;
+  r /= w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y);
+  if (filt == 2) { float4 a = LowLin(c), b = LowLin(c + float2(1,0)), d = LowLin(c + float2(0,1)), e = LowLin(c + 1); float4 lo = min(min(a,b),min(d,e)), hi = max(max(a,b),max(d,e)); r = clamp(r, lo - (hi-lo)*0.25 - 1.0/255, hi + (hi-lo)*0.25 + 1.0/255); }
+  return saturate(r); }
 float4 LowPx(int2 l) { return atlas.Load(int3(clamp(l, 0, int2(LS) - 1) + int2(0, Y0), 0)); }
 float M(float3 v) { v = abs(v); return max(v.r, max(v.g, v.b)); }
 
@@ -45,13 +56,13 @@ groupshared uint gErr;
       e = max(e, M(v * 2 - LowPx(l-int2(1,0)).rgb - LowPx(l+int2(1,0)).rgb)); e = max(e, M(v * 2 - LowPx(l-int2(0,1)).rgb - LowPx(l+int2(0,1)).rgb));
       tm = max(tm, M(v - prevLow.Load(int3(clamp(l, 0, int2(LS)-1), 0)).rgb)); }
     uint r;
-    if (c != 0) r = gErr / 65535.0 > tErr ? 1 : 0; else r = (e > tUp || tm > tTime) ? 1 : 0;
+    if (c != 0) r = gErr / 65535.0 > tErr ? (gErr / 65535.0 > tErr * strong ? 5 : 1) : 0; else r = (e > tUp || tm > tTime) ? 5 : 0;   // 4 = 이웃까지 넓힐 만큼 큰 오차
     if (probe != 0 && ((uint)(tile.x * 7 + tile.y * 13) + frame) % probe == 0) r |= 2;      // 차례대로 다시 확인
     outC[tile] = r; } }
 [numthreads(8,8,1)] void spread(uint3 id : SV_DispatchThreadID) {
   int d = dilate; int2 mx = int2(Tiles()) - 1; uint r = rawIn.Load(int3(id.xy,0)) != 0 ? 1 : 0;
-  [loop] for (int y = -d; y <= d; y++) [loop] for (int x = -d; x <= d; x++) r |= rawIn.Load(int3(clamp(int2(id.xy) + int2(x,y), 0, mx), 0)) & 1;
-  outC[id.xy] = mode == 2 ? 1 : (mode == 3 ? 0 : r); }
+  [loop] for (int y = -d; y <= d; y++) [loop] for (int x = -d; x <= d; x++) r |= rawIn.Load(int3(clamp(int2(id.xy) + int2(x,y), 0, mx), 0)) & 4;
+  r = r != 0 ? 1 : 0; outC[id.xy] = mode == 2 ? 1 : (mode == 3 ? 0 : r); }
 // 밉 없는 그림의 1/4 축소본 (투명한 화소의 색이 번지지 않게 알파로 무게)
 Texture2D<float4> big : register(t0);
 RWTexture2D<float4> smallOut : register(u0);
@@ -69,7 +80,7 @@ RWByteAddressBuffer hist : register(u0);
   hist.InterlockedAdd(4 * (uint)(M(a - b) * 255 + 0.5), 1); }
 )";
 
-struct TwoParams { UINT W, H, Y0, S; float tErr, tUp, tTime; UINT mode, frame, probe, dilate, AH; };
+struct TwoParams { UINT W, H, Y0, S; float tErr, tUp, tTime; UINT mode, frame, probe, dilate, AH, filt; float strong; UINT pad0[2]; };
 static TwoParams tp = { 0, 0, 0, 4, 2.0f / 255, 6.0f / 255, 8.0f / 255, 0, 0, 16, 1, 0 };
 static int tStatus = -999, tCounts[2], tSceneCount, tDrawCount, tGrabCount, tRebindCount, tForeign;
 static ID3D11VertexShader* tVs; static ID3D11PixelShader *tMask, *tShrink, *tCompose; static ID3D11ComputeShader *tPick, *tSpread;
@@ -421,6 +432,7 @@ extern "C" __declspec(dllexport) void __stdcall two_status(int* o) { o[0] = tSta
 extern "C" __declspec(dllexport) void __stdcall two_small(int on) { tSmallOn = on != 0; }
 extern "C" __declspec(dllexport) void __stdcall two_ratio(void* tex, float r) { EnterCriticalSection(&tSmallLock); tRatio[static_cast<ID3D11Resource*>(tex)] = r; LeaveCriticalSection(&tSmallLock); }
 extern "C" __declspec(dllexport) int __stdcall two_small_status(double* mb) { *mb = tSmallBytes / 1048576.0; return tSmallMade; }
+extern "C" __declspec(dllexport) void __stdcall two_filter(int f, float strong) { tp.filt = f; tp.strong = strong; }
 extern "C" __declspec(dllexport) void __stdcall two_song(double t) { tSong = t; }
 // 렌더 스레드가 쉬는 동안만 부른다 (자동 시험)
 extern "C" __declspec(dllexport) int __stdcall two_verify(const char* path) { if (tVerifyFile) { FILE* f = tVerifyFile; tVerifyFile = nullptr; fclose(f); } int d = tVerifyDrop; tVerifyDrop = 0; if (path && *path) { fopen_s(&tVerifyFile, path, "w"); if (tVerifyFile) fputs("song\tfull\tlow\tmse\tover8\tover16\tover32\tmax\n", tVerifyFile); } return d; }
