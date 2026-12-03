@@ -32,14 +32,14 @@ Texture2D<uint> history : register(t5);
   uint c = cls.Load(int3(tile, 0));
   uint hash = tile.x * 7 + tile.y * 13;
   uint old = history.Load(int3(tile,0));
-  uint r = old & 1;
+  uint r = old & 5;   // 1 = 원래 해상도, 4 = 이웃까지 넓힐 만큼 큰 오차
   if (c != 0 && (((hash + frame) & 3) == 0 || (old & 2) != 0)) {
     float err = 0;
     [loop] for (uint y=0;y<8;y++) [loop] for (uint x=0;x<8;x++) {
       uint2 p = tile*8+uint2(x,y);
       if (all(p < uint2(W,H))) err=max(err,M(atlas.Load(int3(p,0)).rgb-Low(p+0.5).rgb));
     }
-    r = floor(saturate(err)*65535) / 65535.0 > tErr ? 1 : 0;
+    err = floor(saturate(err)*65535) / 65535.0; r = err > tErr ? (err > tErr * 3 ? 5 : 1) : 0;
   } else if (c == 0) {
     int n=8/S; float e=0, tm=0; int2 l0=tile*n;
     [loop] for(int y=0;y<n;y++) [loop] for(int x=0;x<n;x++) {
@@ -48,14 +48,15 @@ Texture2D<uint> history : register(t5);
       e=max(e,M(v*2-LowPx(l-int2(0,1)).rgb-LowPx(l+int2(0,1)).rgb));
       tm=max(tm,M(v-prevLow.Load(int3(clamp(l,0,int2(LS)-1),0)).rgb));
     }
-    r=(e>tUp || tm>tTime)?1:0;
+    r=(e>tUp || tm>tTime)?5:0;
   }
   if(probe!=0 && (hash+frame)%probe==0) r|=2;
   outC[tile]=r;
 }
 [numthreads(8,8,1)] void spread(uint3 id : SV_DispatchThreadID) {
   if (any(id.xy >= Tiles())) return; int d = dilate; int2 mx = int2(Tiles()) - 1; uint r = rawIn.Load(int3(id.xy,0)) != 0 ? 1 : 0;
-  [loop] for (int y = -d; y <= d; y++) [loop] for (int x = -d; x <= d; x++) r |= rawIn.Load(int3(clamp(int2(id.xy) + int2(x,y), 0, mx), 0)) & 1;
+  [loop] for (int y = -d; y <= d; y++) [loop] for (int x = -d; x <= d; x++) r |= rawIn.Load(int3(clamp(int2(id.xy) + int2(x,y), 0, mx), 0)) & 4;
+  r = r != 0 ? 1 : 0;
   outC[id.xy] = mode == 2 ? 1 : (mode == 3 ? 0 : r); }
 
 // 쉼 상태에서 camRT만 읽는다. 평균 축소는 시제품과 같은 네 번 선형 표본이다.

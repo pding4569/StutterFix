@@ -93,7 +93,7 @@ namespace StutterFix
         private static void Configure(int q)
         {
             quality = q;
-            sf_ts_config(4, (q == 1 ? 4f : 2f) / 255f, (q == 1 ? 12f : 6f) / 255f, 8f / 255f, 1, 16, mode, force);
+            sf_ts_config(4, (q == 1 ? 5f : 3f) / 255f, (q == 1 ? 15f : 9f) / 255f, (q == 1 ? 12f : 8f) / 255f, 1, 32, mode, force);
         }
         private static void Detach()
         {
