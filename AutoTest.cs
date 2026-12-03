@@ -1975,6 +1975,9 @@ namespace StutterFix
                     return true;
 #if AUTOTEST
                 case "seqcap": return SeqCap.Step(arg);
+                case "vrs": Log("[vrs] " + VrsProbe.Command(arg)); return true;
+                case "layers": Log("[layers] " + LayerCensus.Write(arg)); return true;
+                case "stack": Log("[stack] " + StackProbe.Command(arg)); return true;
 #endif
                 case "shot":
                 {

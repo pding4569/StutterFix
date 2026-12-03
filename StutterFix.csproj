@@ -58,6 +58,9 @@
     <EmbeddedResource Include="tools/fillcensus/shader-metadata.tsv" LogicalName="StutterFix.fillshaders" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="ScriptPath.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="SeqCap.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="VrsProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="LayerCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="StackProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="GpuExactCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="EngineKnob.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="PresentPath.cs" Condition="'$(AutoTestBuild)' == '1'" />
