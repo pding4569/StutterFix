@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include "../../native/sfnative/twoscale.h"
+#include "../../native/sfnative/twoscale_budget.h"
 
 template<class T> static void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
 static void Check(bool ok,const char* text) { if(!ok) throw std::runtime_error(text); }
@@ -37,6 +38,10 @@ float4 ps(V v):SV_Target {
   float f=detail!=0?(((uint)(v.uv.x*w)^(uint)(v.uv.y*h))&1):1;
   return float4(color.rgb*(detail!=0?f:0.7+v.uv.x*0.2),color.a);
 }
+Texture2D<float4> picture:register(t0);
+Texture2D<float4> picture7:register(t7);
+SamplerState linearSampler:register(s0);
+float4 textured(V v):SV_Target { return (picture.SampleLevel(linearSampler,v.uv,0)+picture7.SampleLevel(linearSampler,v.uv,0))*.5; }
 )";
 struct Fixture {
     ID3D11Device* d=nullptr; ID3D11DeviceContext* c=nullptr; ID3D11InfoQueue* info=nullptr;
@@ -48,6 +53,8 @@ struct Fixture {
     using Event=void(__stdcall*)(int,void*); Event event=nullptr;
     using Config=void(__stdcall*)(int,float,float,float,int,int,int,int); Config config=nullptr;
     using Status=void(__stdcall*)(SfTsStatus*); Status status=nullptr;
+    using Texture=void(__stdcall*)(void*,float); Texture textureRatio=nullptr;
+    using PrepareTexture=void(__stdcall*)(void*); PrepareTexture prepareTexture=nullptr;
     UINT W=2560,H=1600; bool debug=false;
     void** original=nullptr;
     ID3DBlob* Compile(const char* entry,const char* target) {
@@ -57,6 +64,8 @@ struct Fixture {
     Fixture(HMODULE dll) {
         auto get=reinterpret_cast<void*(__stdcall*)()>(GetProcAddress(dll,"sf_ts_event")); Check(get!=nullptr,"sf_ts_event 없음");
         event=reinterpret_cast<Event>(get()); config=reinterpret_cast<Config>(GetProcAddress(dll,"sf_ts_config")); status=reinterpret_cast<Status>(GetProcAddress(dll,"sf_ts_status")); Check(config && status,"내보내기 없음");
+        textureRatio=reinterpret_cast<Texture>(GetProcAddress(dll,"sf_ts_texture")); Check(textureRatio!=nullptr,"sf_ts_texture 없음");
+        prepareTexture=reinterpret_cast<PrepareTexture>(GetProcAddress(dll,"sf_ts_prepare_texture")); Check(prepareTexture!=nullptr,"sf_ts_prepare_texture 없음");
         D3D_FEATURE_LEVEL level; HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_DEBUG,nullptr,0,D3D11_SDK_VERSION,&d,&level,&c);
         debug=SUCCEEDED(h); if(!debug) HR(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,&level,&c));
         if(debug) HR(d->QueryInterface(__uuidof(ID3D11InfoQueue),reinterpret_cast<void**>(&info)));
@@ -141,6 +150,163 @@ struct Fixture {
         puts("미지원 대상 깊이 없음/부분 뷰포트/다른 camRT 우회 통과"); event(2,nullptr);
     }
     SfTsStatus Stat() { SfTsStatus s={}; status(&s); return s; }
+    void SmallPictures() {
+        Targets(803,607);
+        ID3D11PixelShader* sample=nullptr; ID3D11SamplerState* sampler=nullptr;
+        auto code=Compile("textured","ps_5_0"); HR(d->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&sample)); Drop(code);
+        D3D11_SAMPLER_DESC sd={}; sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD=D3D11_FLOAT32_MAX;
+        HR(d->CreateSamplerState(&sd,&sampler));
+        D3D11_TEXTURE2D_DESC td={}; td.Width=td.Height=512; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1; td.Format=DXGI_FORMAT_R8G8B8A8_UNORM; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        std::vector<unsigned char> pixels(512*512*4);
+        for(UINT y=0;y<512;y++) for(UINT x=0;x<512;x++) {
+            auto p=&pixels[(y*512+x)*4]; bool odd=((x^y)&1)!=0;
+            p[0]=odd?255:0; p[1]=odd?0:255; p[2]=0; p[3]=odd?0:255;
+        }
+        D3D11_SUBRESOURCE_DATA data={pixels.data(),512*4,0}; ID3D11Texture2D* source=nullptr;
+        HR(d->CreateTexture2D(&td,&data,&source)); ID3D11ShaderResourceView* view=nullptr; HR(d->CreateShaderResourceView(source,nullptr,&view));
+        auto frame=[&](bool events,ID3D11ShaderResourceView* v,bool late=false) {
+            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup();
+            c->PSSetShader(sample,nullptr,0); c->PSSetSamplers(0,1,&sampler);
+            c->PSSetShaderResources(0,1,&v); c->PSSetShaderResources(7,1,&v);
+            if(events) event(0,tex);
+            if(late) { c->PSSetShaderResources(0,1,&v); c->PSSetShaderResources(7,1,&v); }
+            for(int i=0;i<3;i++) {
+                c->Draw(6,0);
+                ID3D11ShaderResourceView* slots[8]={}; c->PSGetShaderResources(0,8,slots);
+                Check(slots[0]==v && slots[7]==v,"그리기 직후 원본 슬롯이 아님"); for(auto& p:slots) Drop(p);
+                if(i==1) { c->CopyResource(snap,tex); c->OMSetRenderTargets(1,&otherR,ds); c->OMSetRenderTargets(1,&rt,ds); }
+            }
+            if(events) event(1,tex);
+            ID3D11ShaderResourceView* slots[8]={}; c->PSGetShaderResources(0,8,slots);
+            Check(slots[0]==v && slots[7]==v,"장면 끝 원본 슬롯 복원 실패"); for(auto& p:slots) Drop(p);
+        };
+        frame(false,view); auto full=Read(tex);
+        prepareTexture(source); textureRatio(source,1);
+        config(4,3.f/255,9.f/255,8.f/255,1,32,2,1);
+        for(int i=0;i<3;i++) frame(true,view,true);
+        Equal(full,tex,"작은 그림 mode 2 바이트 일치"); Check(Stat().smallCount==1,"작은 그림 생성 안 됨");
+        prepareTexture(source); textureRatio(source,1); event(2,nullptr); frame(true,view);
+        Check(Stat().smallCount==1,"렌더 큐 정리가 새 재생 준비의 등록을 지움");
+        config(4,3.f/255,9.f/255,8.f/255,1,32,3,1);
+        textureRatio(source,0); for(int i=0;i<3;i++) frame(true,view); auto plainLow=Read(tex);
+        textureRatio(source,1); for(int i=0;i<3;i++) frame(true,view); auto smallLowImage=Read(tex);
+        Check(plainLow!=smallLowImage,"작은 그림이 축소본에 적용되지 않음");
+        // 투명 빨강을 제거한 알파 가중 결과: 녹색, 알파 0.5.
+        printf("small alpha sample=%u,%u,%u,%u count=%u MB=%.4f\n",smallLowImage[0],smallLowImage[1],smallLowImage[2],smallLowImage[3],Stat().smallCount,Stat().smallMB);
+        Check(smallLowImage[1]>smallLowImage[0]+40,"알파 가중 평균이 아님");
+        static const GUID viewTag={0x79068e23,0xdd8c,0x4414,{0xba,0x73,0x25,0x60,0x53,0xa4,0x91,0x11}};
+        static const GUID resourceTag={0x79068e23,0xdd8c,0x4414,{0xba,0x73,0x25,0x60,0x53,0xa4,0x91,0x12}};
+        HR(view->SetPrivateData(viewTag,0,nullptr)); frame(true,view);
+        Check(Stat().smallCount==1,"SRV 주소 재사용 표식 교체 실패");
+        HR(source->SetPrivateData(resourceTag,0,nullptr)); frame(true,view);
+        Check(Stat().smallCount==0,"리소스 주소 재사용 때 옛 ratio 허용");
+        textureRatio(source,0); textureRatio(source,1); frame(true,view);
+        Check(Stat().smallCount==0,"ratio 재송신이 재사용 리소스를 재입장시킴");
+        prepareTexture(source); textureRatio(source,1); frame(true,view);
+        Check(Stat().smallCount==1,"다음 준비 때 리소스 재등록 실패");
+        auto old=Read(tex);
+        for(size_t i=0;i<pixels.size();i+=4) { pixels[i]=0; pixels[i+1]=0; pixels[i+2]=255; pixels[i+3]=255; }
+        c->UpdateSubresource(source,0,nullptr,pixels.data(),512*4,0); Sleep(2100);
+        frame(true,view); Check(Read(tex)!=old,"2초 내용 갱신 실패");
+        for(int i=0;i<301;i++) frame(true,nullptr);
+        Check(Stat().smallCount==0,"300프레임 미사용 반환 실패");
+        c->ClearState(); Drop(view); ULONG refs=source->Release(); source=nullptr;
+        Check(refs==0,"작은 그림 캐시가 원본 그림 참조를 붙잡음");
+        event(2,nullptr);
+        // 같은 리소스의 서로 다른 SRV 16개: 작은 그림 합계가 64MB를 넘기 전에 LRU 반환.
+        td.Width=td.Height=4096; HR(d->CreateTexture2D(&td,nullptr,&source));
+        prepareTexture(source); textureRatio(source,1); ID3D11ShaderResourceView* views[16]={};
+        for(auto& v:views) HR(d->CreateShaderResourceView(source,nullptr,&v));
+        for(UINT i=0;i<3;i++) {
+            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,8,views); event(0,tex); event(1,tex);
+            Check(Stat().smallCount==(i<2?1u:2u),"2048제곱 초과의 두 프레임당 한 장 제한 실패");
+        }
+        for(auto v:views) { frame(true,v); frame(true,v); Check(Stat().smallMB<=64,"64MB 한도 초과"); }
+        printf("small LRU count=%u MB=%.6f\n",Stat().smallCount,Stat().smallMB);
+        Check(Stat().smallCount==12,"LRU가 가장 오래 안 쓴 그림을 반환하지 않음");
+        frame(true,views[15]); frame(true,views[0]); frame(true,views[0]);
+        Check(Stat().smallCount==12 && Stat().smallMB<=64,"LRU 재생성/슬롯 무효화 실패");
+        c->ClearState(); for(auto& v:views) Drop(v); refs=source->Release(); source=nullptr;
+        Check(refs==0,"LRU 캐시가 원본 리소스를 붙잡음");
+        event(2,nullptr); Check(!Stat().resources && !Stat().smallCount,"작은 그림 정리 누수");
+        // 자원 형식 대신 SRV의 색 공간을 따른다. 어두운 sRGB는 선형 UNORM8 중간 저장 시 크게 달라진다.
+        // 모두 축소(mode3)의 홀수 뷰포트 가장자리 오차와 색 공간 검사를 분리한다.
+        Targets(804,608,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+        for(auto format:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+            DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+            DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC1_UNORM_SRGB,DXGI_FORMAT_BC3_UNORM,DXGI_FORMAT_BC3_UNORM_SRGB,
+            DXGI_FORMAT_BC7_UNORM,DXGI_FORMAT_BC7_UNORM_SRGB}) {
+            event(2,nullptr); td.Width=td.Height=512; td.Format=format;
+            bool bc1=format==DXGI_FORMAT_BC1_UNORM || format==DXGI_FORMAT_BC1_UNORM_SRGB;
+            bool bc3=format==DXGI_FORMAT_BC3_UNORM || format==DXGI_FORMAT_BC3_UNORM_SRGB;
+            bool bc7=format==DXGI_FORMAT_BC7_UNORM || format==DXGI_FORMAT_BC7_UNORM_SRGB;
+            bool bgra=format==DXGI_FORMAT_B8G8R8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            UINT pitch=bc1?128*8:(bc3 || bc7?128*16:512*4);
+            std::vector<unsigned char> input(size_t(pitch)*(bc1 || bc3 || bc7?128:512));
+            if(bc1 || bc3) {
+                UINT stride=bc1?8:16;
+                for(size_t i=0;i<input.size();i+=stride) {
+                    if(bc3) { input[i]=255; input[i+1]=255; }
+                    size_t o=i+(bc3?8:0); input[o]=0x10; input[o+1]=0x42; input[o+2]=0x10; input[o+3]=0x42;
+                }
+            } else if(bc7) {
+                unsigned char block[16]={}; UINT bit=0;
+                auto bits=[&](UINT v,UINT n) { for(UINT j=0;j<n;j++,bit++) if(v&(1u<<j)) block[bit/8]|=static_cast<unsigned char>(1u<<(bit%8)); };
+                bits(64,7); for(UINT v:{64u,64u,32u,32u,16u,16u,127u,127u}) bits(v,7); bits(1,1); bits(1,1);
+                for(size_t i=0;i<input.size();i+=16) memcpy(input.data()+i,block,16);
+            } else for(size_t i=0;i<input.size();i+=4) { input[i]=bgra?24:8; input[i+1]=16; input[i+2]=bgra?8:24; input[i+3]=255; }
+            D3D11_SUBRESOURCE_DATA init={input.data(),pitch,0}; HR(d->CreateTexture2D(&td,&init,&source)); HR(d->CreateShaderResourceView(source,nullptr,&view));
+            frame(false,view); auto expected=Read(tex);
+            prepareTexture(source); textureRatio(source,0.599f); config(4,3.f/255,9.f/255,8.f/255,1,32,2,1); frame(true,view);
+            Check(Stat().smallCount==0,"ratio 0.6 미만을 허용함");
+            textureRatio(source,.6f); frame(true,view); Check(Stat().smallCount==1,"지원 형식 또는 ratio 0.6 경계 실패");
+            Equal(expected,tex,"작은 그림 지원 형식 mode2");
+            config(4,3.f/255,9.f/255,8.f/255,1,32,3,1); for(int i=0;i<3;i++) frame(true,view);
+            auto reduced=Read(tex); unsigned delta=0;
+            for(size_t i=0;i<expected.size();i++) delta=std::max(delta,unsigned(abs(int(expected[i])-int(reduced[i]))));
+            printf("small format=%u colorspace maxRGBA=%u first=%u,%u,%u / %u,%u,%u center=%u,%u,%u / %u,%u,%u\n",unsigned(format),delta,
+                expected[0],expected[1],expected[2],reduced[0],reduced[1],reduced[2],
+                expected[(303*803+401)*4],expected[(303*803+401)*4+1],expected[(303*803+401)*4+2],
+                reduced[(303*803+401)*4],reduced[(303*803+401)*4+1],reduced[(303*803+401)*4+2]); Check(delta<=1,"작은 그림 색 공간이 바뀜");
+            c->ClearState(); Drop(view); Check(source->Release()==0,"지원 형식 원본 참조 누수"); source=nullptr;
+        }
+        event(2,nullptr);
+        // 여러 후보를 동시에 묶어도 프레임당 한 장. typeless 자원의 sRGB 뷰도 허용한다.
+        td.Width=td.Height=512; td.Format=DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        HR(d->CreateTexture2D(&td,nullptr,&source));
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv={}; sv.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels=1;
+        ID3D11ShaderResourceView* many[8]={}; for(auto& v:many) HR(d->CreateShaderResourceView(source,&sv,&v));
+        prepareTexture(source); textureRatio(source,1);
+        for(UINT i=0;i<3;i++) {
+            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,8,many); event(0,tex); event(1,tex);
+            Check(Stat().smallCount==i+1,"프레임당 한 장 제한 또는 typeless sRGB 뷰 실패");
+        }
+        c->ClearState(); for(auto& v:many) Drop(v); Check(source->Release()==0,"typeless 자원 참조 누수"); source=nullptr; event(2,nullptr);
+        for(int reject=0;reject<4;reject++) {
+            td.Width=reject==0?511:512; td.Height=512; td.MipLevels=reject==1?2:1;
+            td.Format=reject==2?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
+            td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(reject==3?D3D11_BIND_RENDER_TARGET:0);
+            HR(d->CreateTexture2D(&td,nullptr,&source)); HR(d->CreateShaderResourceView(source,nullptr,&view));
+            prepareTexture(source); textureRatio(source,1);
+            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,1,&view); event(0,tex); event(1,tex);
+            Check(Stat().smallCount==0,"작은 크기/기존 밉/미지원 형식/RTV 후보가 허용됨");
+            c->ClearState(); Drop(view); Check(source->Release()==0,"제외 후보 참조 누수"); source=nullptr; event(2,nullptr);
+        }
+        puts("PASS small formats all 10 UNORM/sRGB + typeless, eligibility and per-frame creation limits");
+        Drop(sample); Drop(sampler); puts("PASS small pictures slots/alpha/mode2/low-only/tags/refresh/expiry/LRU/weak refs");
+    }
+    void AllocationFailure() {
+        // 카메라는 유효하나 위아래 아틀라스는 D3D11의 16384 높이를 넘는다.
+        Targets(16,13200); config(4,3.f/255,9.f/255,8.f/255,1,32,2,1);
+        Frame(true,false,false,false,1); auto first=Stat();
+        Check(!first.enabled && first.reason==9 && first.cooldown>=59 && !first.smallCount,"할당 실패 때 60초 후퇴 실패");
+        Frame(true,false,false,false,1); auto second=Stat();
+        Check(second.reason==9 && second.cooldown>=59 && !second.enabled,"카메라 재초기화가 실패 후퇴를 취소함");
+        event(2,nullptr); Check(!Stat().resources,"할당 실패 정리 누수");
+        if(info) info->ClearStoredMessages(); // 의도한 CreateTexture2D 거절 메시지.
+        puts("PASS allocation failure cleanup/60-second cooldown");
+        Targets(803,607);
+    }
     void CleanupCheck() {
         event(2,nullptr); c->ClearState(); tex->AddRef(); ULONG before=tex->Release();
         config(4,2.f/255,6.f/255,8.f/255,1,16,2,1); Frame(true); c->ClearState(); event(2,nullptr);
@@ -164,10 +330,20 @@ struct Fixture {
 int main(int argc,char** argv) {
     HMODULE dll=nullptr;
     try {
+        using namespace tsbudget;
+        Check(Free(10,20)==0,"예산 뺄셈 언더플로");
+        Check(CanStart(false,0,100*MB,true),"예산 미지원 우회");
+        Check(!CanStart(true,499*MB,100*MB,false) && CanStart(true,500*MB,100*MB,false),"진입 필요량+400MB 경계");
+        Check(!CanStart(true,599*MB,100*MB,true) && CanStart(true,600*MB,100*MB,true),"회복 600MB 경계");
+        Check(Pressure(true,199*MB,true) && !Pressure(true,200*MB,true) && !Pressure(true,0,false) && !Pressure(false,0,true),"압박 200MB 경계");
+        Check(!CanStart(true,UINT64_MAX,UINT64_MAX,false),"진입 합계 오버플로");
+        puts("PASS memory policy unknown/entry/pressure/recovery/underflow/overflow");
         Check(argc==2,"사용법: TwoScaleCheck sfnative.dll");
         Check(!Game(),"게임 실행 중: GPU 시험 금지"); dll=LoadLibraryA(argv[1]); Check(dll!=nullptr,"제품 DLL 불러오기 실패");
         {
             Fixture f(dll);
+            f.SmallPictures();
+            f.AllocationFailure();
             f.config(4,2.f/255,6.f/255,8.f/255,1,16,2,1);
             f.Frame(false); auto expected=f.Read(f.tex), mid=f.Read(f.snap), region=f.Read(f.region);
             f.Frame(true); f.Equal(expected,f.tex,"모두 원래"); f.Equal(mid,f.snap,"중간 CopyResource"); f.Equal(region,f.region,"중간 CopySubresourceRegion");
@@ -223,5 +399,5 @@ int main(int argc,char** argv) {
         // 다른 장치와 새 관리 DLL에 해당하는 재연결도 같은 네이티브에서 검사한다.
         { Fixture f(dll); f.config(4,2.f/255,6.f/255,8.f/255,1,16,2,1); f.Frame(false); auto b=f.Read(f.tex); f.Frame(true); f.Equal(b,f.tex,"장치 변경과 재연결"); f.event(2,nullptr); f.CleanupCheck(); f.Errors(); }
         FreeLibrary(dll); puts("PASS TwoScaleCheck"); return 0;
-    } catch(const std::exception& e) { fprintf(stderr,"FAIL: %s\n",e.what()); if(dll) FreeLibrary(dll); return 1; }
+    } catch(const std::exception& e) { fprintf(stderr,"FAIL: %s\n",e.what()); if(dll) FreeLibrary(dll); return strstr(e.what(),"게임")?2:1; }
 }

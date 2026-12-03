@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using ADOFAI;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using HarmonyLib;
@@ -13,6 +15,8 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern IntPtr sf_ts_event();
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_ts_config(int s, float err, float up, float time, int dilate, int probe, int mode, int force);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_ts_status(out NativeStatus value);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_ts_texture(IntPtr resource, float texelsPerPixel);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_ts_prepare_texture(IntPtr resource);
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeStatus
         {
@@ -20,6 +24,8 @@ namespace StutterFix
             public double fullRatio, t0, t1, frameMs, enabledRatio;
             public ulong scenes, draws, missed, copies, enabledScenes, samples, transitions;
             public uint resources, cameraRefs, cooldown, highFrames;
+            public double freeMB, smallMB;
+            public uint smallCount, memoryBlocked;
         }
         private static readonly AccessTools.FieldRef<scrCamera, RenderTexture> rtRef = AccessTools.FieldRefAccess<scrCamera, RenderTexture>("camRT");
         private static readonly AccessTools.FieldRef<scrCamera, Camera> camRef = AccessTools.FieldRefAccess<scrCamera, Camera>("camobj");
@@ -32,10 +38,90 @@ namespace StutterFix
         private static int width, height;
         private static bool failed;
         internal static string Notice = "";
+        private struct Picture { internal Texture2D texture; internal IntPtr pointer; internal float min; }
+        private static readonly List<Picture> pictures = new List<Picture>();
+        private static readonly Dictionary<Texture2D, int> pictureIndex = new Dictionary<Texture2D, int>();
+        private static int decoAt;
+
+        internal static void Install(Harmony h)
+        {
+            // ApplyEventsToFloors와 장식이 실제로 생긴 ResetDecorations 둘 다 준비 구간이다.
+            var apply = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(LevelData), typeof(scrLevelMaker), typeof(List<LevelEvent>) });
+            var reset = AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations");
+            if (apply != null) h.Patch(apply, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
+            if (reset != null) h.Patch(reset, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
+        }
+        public static void Prepare()
+        {
+            pictures.Clear(); pictureIndex.Clear(); decoAt = 0;
+            if (Main.Config == null || !Main.Config.TwoScale || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) return;
+            try
+            {
+                ImagePrefetch.LoadSfNativeOnly();
+                if (!SfNative.TwoScaleReady) return;
+                var dm = scrDecorationManager.instance;
+                var all = dm != null ? dm.allDecorations : null;
+                if (all == null) return;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var raw = all[i];
+                    var d = raw != null && raw.GetType() == typeof(scrVisualDecoration) ? (scrVisualDecoration)raw : null;
+                    var r = d != null ? d.spriteRenderer : null;
+                    var sprite = r != null ? r.sprite : null;
+                    var t = sprite != null ? sprite.texture : null;
+                    if (t == null || t.mipmapCount != 1 || t.width < 512 || t.height < 512 || pictureIndex.ContainsKey(t)) continue;
+                    IntPtr ptr = t.GetNativeTexturePtr(); // 재생 준비에서만. 곡 중 후보가 늘면 다음 준비까지 건너뛴다.
+                    if (ptr == IntPtr.Zero) continue;
+                    sf_ts_prepare_texture(ptr); // 살아 있는 준비 시점에 수명 표식을 새로 붙인다.
+                    pictureIndex.Add(t, pictures.Count);
+                    pictures.Add(new Picture { texture = t, pointer = ptr, min = float.PositiveInfinity });
+                }
+            }
+            catch (Exception ex) { pictures.Clear(); pictureIndex.Clear(); Lg.I("[두 배율 그리기] 작은 그림 준비 실패: " + ex.Message); }
+        }
+        private static void PictureTick()
+        {
+            if (pictures.Count == 0 || camera == null || !camera.orthographic) return;
+            var dm = scrDecorationManager.instance;
+            var all = dm != null ? dm.allDecorations : null;
+            if (all == null || all.Count == 0) return;
+            float pixels = camera.pixelHeight / (2f * camera.orthographicSize);
+            if (!(pixels > 0)) return;
+            // 리스트/사전의 크기 변경, 열거기 boxing, GetNativeTexturePtr는 이 길에 없다.
+            for (int n = 0; n < 48 && decoAt < all.Count; n++, decoAt++)
+            {
+                var raw = all[decoAt];
+                var d = raw != null && raw.GetType() == typeof(scrVisualDecoration) ? (scrVisualDecoration)raw : null;
+                var r = d != null ? d.spriteRenderer : null;
+                if (r == null || !r.enabled || !r.isVisible || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
+                var sprite = r.sprite;
+                var t = sprite != null ? sprite.texture : null;
+                if (t == null || !pictureIndex.TryGetValue(t, out int index)) continue;
+                var scale = r.transform.lossyScale;
+                float k = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y));
+                if (!(k > 1e-6f)) continue;
+                float repeat = 1f;
+                var m = r.sharedMaterial;
+                if (m != null && m.HasProperty(scrDecorationManager.ShaderProperty_RepeatX) && m.HasProperty(scrDecorationManager.ShaderProperty_RepeatY))
+                    repeat = Mathf.Max(1f, Mathf.Min(Mathf.Abs(m.GetFloat(scrDecorationManager.ShaderProperty_RepeatX)), Mathf.Abs(m.GetFloat(scrDecorationManager.ShaderProperty_RepeatY))));
+                float ratio = sprite.pixelsPerUnit * repeat / (pixels * k);
+                var p = pictures[index];
+                if (ratio < p.min) { p.min = ratio; pictures[index] = p; }
+            }
+            if (decoAt < all.Count) return;
+            for (int i = 0; i < pictures.Count; i++)
+            {
+                var p = pictures[i];
+                sf_ts_texture(p.pointer, p.texture != null && !float.IsInfinity(p.min) ? p.min : 0);
+                p.min = float.PositiveInfinity; pictures[i] = p;
+            }
+            decoAt = 0;
+        }
 
         internal static void Tick()
         {
             var c = Main.Config;
+            if (c == null || !c.TwoScale) { pictures.Clear(); pictureIndex.Clear(); decoAt = 0; }
             bool wanted = c != null && c.TwoScale && !Resilience.SafeMode && !Resilience.Off("TwoScale") && Hitch.Playing;
             if (!wanted || HalfRender.Enabled || FrameGen.Active || c.FrameGenOutside >= 2)
             {
@@ -57,7 +143,7 @@ namespace StutterFix
                 if (begin != null) Detach();
                 return;
             }
-            if (camera == cam && texture == rt && quality == c.TwoScaleQuality && rt.width == width && rt.height == height) return;
+            if (camera == cam && texture == rt && quality == c.TwoScaleQuality && rt.width == width && rt.height == height) { PictureTick(); return; }
             try
             {
                 Detach();
@@ -71,7 +157,7 @@ namespace StutterFix
                 callback = sf_ts_event();
                 if (callback == IntPtr.Zero) throw new InvalidOperationException("렌더 이벤트 없음");
                 Configure(c.TwoScaleQuality);
-                IntPtr ptr = rt.GetNativeTexturePtr();
+                IntPtr ptr = rt.GetNativeTexturePtr();   // 게임이 재생 시작 때 그림을 새로 만들므로 여기서 얻는다 (곡 시작 때 한 번)
                 if (ptr == IntPtr.Zero) throw new InvalidOperationException("카메라 그림 포인터 없음");
                 // 게임이 같은 프레임의 LateUpdate에서 RT를 교체해도 이미 기록한 이벤트의 포인터는 유효해야 한다.
                 Marshal.AddRef(ptr); pinnedTexture = ptr;
@@ -83,6 +169,7 @@ namespace StutterFix
                 cam.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, begin);
                 cam.AddCommandBuffer(CameraEvent.AfterForwardAlpha, end);
                 Notice = "";
+                PictureTick();
             }
             catch (Exception ex)
             {
@@ -112,7 +199,7 @@ namespace StutterFix
                 finally { cleanup.Release(); callback = IntPtr.Zero; }
             }
         }
-        internal static void Shutdown() { Detach(); failed = false; force = -1; mode = 0; Notice = ""; }
+        internal static void Shutdown() { Detach(); pictures.Clear(); pictureIndex.Clear(); decoAt = 0; failed = false; force = -1; mode = 0; Notice = ""; }
 #if AUTOTEST
         internal static string Command(string arg)
         {
@@ -132,8 +219,8 @@ namespace StutterFix
             else if (a[0] != "status") return "twoscale status|force on|force off|force auto|mode <0..4>";
             sf_ts_status(out var s);
             return string.Format(CultureInfo.InvariantCulture,
-                "켬 {0}, 이유 {1}, 켜짐 비율 {2:P1}, T0 {3:F4}ms, T1 {4:F4}ms, 원래 해상도 칸 {5:P1}, 그리기 {6:F1}/장면, 놓침 {7}, 중간 복사 {8}, 자원 {9}, 카메라 참조 {10}, 재시도 {11}초",
-                s.enabled, s.reason, s.enabledRatio, s.t0, s.t1, s.fullRatio, s.scenes == 0 ? 0 : (double)s.draws / s.scenes, s.missed, s.copies, s.resources, s.cameraRefs, s.cooldown);
+                "켬 {0}, 이유 {1}, 켜짐 비율 {2:P1}, T0 {3:F4}ms, T1 {4:F4}ms, 원래 해상도 칸 {5:P1}, 그리기 {6:F1}/장면, 놓침 {7}, 중간 복사 {8}, 자원 {9}, 카메라 참조 {10}, 재시도 {11}초, 작은 그림 {12}개 {13:F2}MB, 비디오 메모리 여유 {14:F1}MB (-1=확인 불가), 메모리 회복 대기 {15}",
+                s.enabled, s.reason, s.enabledRatio, s.t0, s.t1, s.fullRatio, s.scenes == 0 ? 0 : (double)s.draws / s.scenes, s.missed, s.copies, s.resources, s.cameraRefs, s.cooldown, s.smallCount, s.smallMB, s.freeMB, s.memoryBlocked);
         }
 #endif
     }

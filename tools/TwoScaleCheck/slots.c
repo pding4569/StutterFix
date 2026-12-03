@@ -4,6 +4,7 @@
 #include <stddef.h>
 // ID3D11DeviceContextVtbl 선언의 오프셋과 실제 가로채기 번호를 대조한다.
 #define SLOT(name, n) typedef char slot_##name[(offsetof(ID3D11DeviceContextVtbl,name)/sizeof(void*)==(n))?1:-1]
+SLOT(PSSetShaderResources,8);
 SLOT(DrawIndexed,12);
 SLOT(Draw,13);
 SLOT(DrawIndexedInstanced,20);

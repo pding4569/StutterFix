@@ -9,12 +9,17 @@ struct SfTsStatus {
     double fullRatio, t0, t1, frameMs, enabledRatio;
     uint64_t scenes, draws, missed, copies, enabledScenes, samples, transitions;
     uint32_t resources, cameraRefs, cooldown, highFrames;
+    double freeMB, smallMB;
+    uint32_t smallCount, memoryBlocked;
 };
 #ifdef __cplusplus
-static_assert(sizeof(SfTsStatus)==128,"관리 코드와 네이티브 상태 ABI");
+static_assert(sizeof(SfTsStatus)==152,"관리 코드와 네이티브 상태 ABI");
 #endif
 extern "C" {
 void* __stdcall sf_ts_event();
 void __stdcall sf_ts_config(int s, float err, float up, float time, int dilate, int probe, int mode, int force);
 void __stdcall sf_ts_status(SfTsStatus* out);
+void __stdcall sf_ts_texture(void* resource, float texelsPerPixel);
+// 준비 때의 살아 있는 GetNativeTexturePtr에만 사용. 곡 중 ratio 갱신은 주소를 역참조하지 않는다.
+void __stdcall sf_ts_prepare_texture(void* resource);
 }

@@ -78,3 +78,5 @@ EXPORTS
     sf_ts_event @75
     sf_ts_config @76
     sf_ts_status @77
+    sf_ts_texture @78
+    sf_ts_prepare_texture @79

@@ -79,3 +79,16 @@ float4 estimateShrink(float4 p : SV_Position) : SV_Target {
   v+=atlas.SampleLevel(lin,(o+float2(-d,d))/float2(W,H),0);
   v+=atlas.SampleLevel(lin,(o+float2(d,d))/float2(W,H),0); return v*0.25;
 }
+
+// W는 이 패스에서 축소 폭(첫 단계 4, 뒤 밉 2). SRV로 선형화한 색을
+// 알파로 가중하고 sRGB RTV이면 쓰면서 다시 인코딩한다. 모든 밉에 같은 규칙.
+float4 smallReduce(float4 p : SV_Position) : SV_Target {
+  uint width,height; atlas.GetDimensions(width,height);
+  uint2 origin=uint2(p.xy)*W;
+  float3 rgb=0; float alpha=0; uint count=0;
+  [loop] for(uint y=0;y<W;y++) [loop] for(uint x=0;x<W;x++) {
+    uint2 q=origin+uint2(x,y); if(q.x>=width || q.y>=height) continue;
+    float4 v=atlas.Load(int3(q,0)); rgb+=v.rgb*v.a; alpha+=v.a; count++;
+  }
+  return float4(alpha>0?rgb/alpha:0,alpha/max(count,1));
+}

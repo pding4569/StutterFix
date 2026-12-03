@@ -2,11 +2,14 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_4.h>
+#include <unordered_map>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include "twoscale.h"
 #include "twoscale_shader_bytes.h"
+#include "twoscale_budget.h"
 
 template<class T> static void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
 static ID3D11Device* device;
@@ -35,13 +38,22 @@ static UINT tSNow;
 static bool prevValid;
 static uint64_t tDrawCount,tGrabCount,tRebindCount,tForeign;
 
+static double Clock();
+static double now;
+#include "twoscale_small.inl"
 #include "twoscale_core.inl"
+#include "twoscale_small_impl.inl"
 
 // 이유: 0 대기, 1 이득 확인 중, 2 이득 확인, 3 화소가 세밀함, 4 GPU 여유,
 // 5 이득 없음, 6 놓침으로 세션 중단, 7 미지원 대상, 8 강제 끔, 9 자원 실패, 10 재측정.
 static bool enabled, killed, sceneOpen, rebasePending;
 static unsigned epoch=1, highFrames, baselineFrames;
-static double now,lastBegin,lastSample,restSince,nextTry,lastBaseline;
+static double lastBegin,lastSample,restSince,nextTry,lastBaseline;
+static IDXGIAdapter3* memoryAdapter;
+static double memoryPoll;
+static double allocationUntil;
+static uint64_t memoryFree;
+static bool memoryKnown,memoryBlocked;
 static unsigned backoff=4;
 static double restTimes[64], onTimes[64];
 static unsigned restN,onN,restAt,onAt,trialN;
@@ -57,7 +69,10 @@ static bool estimatePending;
 static double Clock() { LARGE_INTEGER n,f; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f); return double(n.QuadPart)/double(f.QuadPart); }
 static double Median(const double* x,unsigned n) { if(!n) return 0; double a[64]; memcpy(a,x,n*sizeof(double)); std::sort(a,a+n); return (a[(n-1)/2]+a[n/2])*0.5; }
 static void Publish() {
-    tsStat.version=1; tsStat.enabled=enabled?1:0; tsStat.mode=static_cast<int>(tp.mode);
+    tsStat.version=2; tsStat.enabled=enabled?1:0; tsStat.mode=static_cast<int>(tp.mode);
+    tsStat.freeMB=memoryKnown?double(memoryFree)/tsbudget::MB:-1;
+    tsStat.memoryBlocked=memoryBlocked?1u:0u;
+    tsStat.smallMB=double(smallBytes)/tsbudget::MB; tsStat.smallCount=smallCount;
     tsStat.draws=tDrawCount; tsStat.copies=tGrabCount;
     tsStat.enabledRatio=tsStat.scenes?double(tsStat.enabledScenes)/double(tsStat.scenes):0;
     tsStat.resources=0;
@@ -66,11 +81,14 @@ static void Publish() {
     TS_REF(tAtlasR); TS_REF(tDepthV); TS_REF(eLowR); TS_REF(tAtlasS); TS_REF(tClsS); TS_REF(tRawS); TS_REF(tHistoryS); TS_REF(tPrevS); TS_REF(eLowS); TS_REF(tClsU); TS_REF(tRawU);
     TS_REF(tVs); TS_REF(tMask); TS_REF(tShrink); TS_REF(tCompose); TS_REF(tEstimateShrink); TS_REF(tPick); TS_REF(tSpread); TS_REF(tEstimate); TS_REF(tCb); TS_REF(tLin); TS_REF(tDsWrite); TS_REF(tDsOff); TS_REF(tNoColor); TS_REF(tOpaque); TS_REF(tRs);
     TS_REF(device); TS_REF(context);
+    TS_REF(memoryAdapter); TS_REF(smallPS); TS_REF(smallCB);
+    tsStat.resources+=smallCount;
     for(const auto& q:queries) { TS_REF(q.disjoint); TS_REF(q.a); TS_REF(q.b); }
     for(const auto& r:reads) { TS_REF(r.tex); }
 #undef TS_REF
     tsStat.cameraRefs=(tCam?1u:0u)+(tCamS?1u:0u)+(tCamR?1u:0u)+(tCamD?1u:0u);
-    tsStat.cooldown=now<nextTry?static_cast<unsigned>(std::ceil(nextTry-now)):0;
+    double retry=std::max(nextTry,allocationUntil);
+    tsStat.cooldown=now<retry?static_cast<unsigned>(std::ceil(retry-now)):0;
     tsStat.highFrames=highFrames;
     AcquireSRWLockExclusive(&apiLock); published=tsStat; ReleaseSRWLockExclusive(&apiLock);
 }
@@ -81,6 +99,7 @@ static void Rest(int reason,bool retreat) {
     if(retreat) { nextTry=now+backoff; backoff=std::min(60u,backoff*2); }
 }
 static void BigRelease() {
+    SmallRelease();
     Drop(tAtlasS); Drop(tAtlasR); Drop(tAtlas); Drop(tDepthV); Drop(tDepth);
     Drop(tPrevS); Drop(tPrev);
     prevValid=false;
@@ -104,10 +123,35 @@ static void Release() {
     Drop(tVs); Drop(tMask); Drop(tShrink); Drop(tCompose); Drop(tEstimateShrink); Drop(tPick); Drop(tSpread); Drop(tEstimate);
     Drop(tCb); Drop(tLin); Drop(tDsWrite); Drop(tDsOff); Drop(tNoColor); Drop(tOpaque); Drop(tRs);
     Drop(context); Drop(device);
+    Drop(memoryAdapter); memoryKnown=memoryBlocked=false; memoryPoll=0; memoryFree=0; allocationUntil=0;
+    SmallShutdown();
     enabled=killed=rebasePending=false; epoch++; highFrames=baselineFrames=trialN=rebaseN=restN=onN=restAt=onAt=0;
     lastBegin=lastSample=nextTry=lastBaseline=0; restSince=now; backoff=4;
     tsStat={}; tDrawCount=tGrabCount=tRebindCount=tForeign=0; tp.W=tp.H=0;
 }
+// 11 예산 부족, 12 메모리 압박 뒤 회복 대기. 강제 켬도 예산 검사를 우회하지 않는다.
+static void MemoryPoll() {
+    if(memoryPoll && now-memoryPoll<1) return;
+    memoryPoll=now; memoryKnown=false;
+    if(!memoryAdapter) {
+        IDXGIDevice* dx=nullptr; IDXGIAdapter* a=nullptr;
+        if(SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice),reinterpret_cast<void**>(&dx)))) {
+            if(SUCCEEDED(dx->GetAdapter(&a))) a->QueryInterface(__uuidof(IDXGIAdapter3),reinterpret_cast<void**>(&memoryAdapter));
+        }
+        Drop(a); Drop(dx);
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO info={};
+    if(memoryAdapter && SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info))) {
+        memoryKnown=true; memoryFree=tsbudget::Free(info.Budget,info.CurrentUsage);
+    }
+}
+static bool MemoryStart() {
+    // 허용한 깊이 형식 중 D32S8(8바이트)까지 포함해 보수적으로 계산한다.
+    uint64_t needed=tAtlas?0:uint64_t(tp.W)*tp.AH*12+uint64_t((tp.W+tp.S-1)/tp.S)*((tp.H+tp.S-1)/tp.S)*4+tsbudget::MB*64;
+    if(tsbudget::CanStart(memoryKnown,memoryFree,needed,memoryBlocked)) { memoryBlocked=false; return true; }
+    tsStat.reason=memoryBlocked?12:11; return false;
+}
+static void AllocationFailed() { Rest(9,false); BigRelease(); allocationUntil=nextTry=now+60; }
 static bool Shaders() {
     if(tVs) return true;
     HRESULT h=device->CreateVertexShader(ts_vs,sizeof(ts_vs),nullptr,&tVs);
@@ -201,7 +245,7 @@ static void Collect() {
         if(r.estimate) estimatePending=false;
         if(r.estimate && !enabled && now>=nextTry && applied.force<0) tsStat.reason=tsStat.fullRatio>=0.5?3:4;
         if(r.estimate && !enabled && !killed && now>=nextTry && applied.force<0 && tsStat.fullRatio<0.5 && restN>=6 && tsStat.t0>=0.8 && tsStat.t0>=tsStat.frameMs*0.3) {
-            enabled=true; tsStat.transitions++; tsStat.reason=1; epoch++; trialN=onN=onAt=0; lastBaseline=now; highFrames=0;
+            if(MemoryStart()) { enabled=true; tsStat.transitions++; tsStat.reason=1; epoch++; trialN=onN=onAt=0; lastBaseline=now; highFrames=0; }
         }
     }
 }
@@ -252,15 +296,18 @@ static void BeginAtlas() {
     if(tp.mode!=4) TwoPass(tMask,0,0,float(tp.W),float(tp.H));
     s.Put(); c->OMSetRenderTargets(1,&tAtlasR,tDepthV);
     tVpKnown=tAtLow=tBusy=false; tBound=tActive=true;
-    if(!TwoHook(true)) { tActive=tBound=false; c->OMSetRenderTargets(1,&tCamR,tCamD); Rest(9,true); }
+    SmallSlotsBegin();
+    if(!TwoHook(true)) { tActive=tBound=false; SmallSlotsEnd(); c->OMSetRenderTargets(1,&tCamR,tCamD); AllocationFailed(); }
 }
 static void EndAtlas() {
     if(!tActive) return;
     if(tVpKnown && tAtLow) TwoSide(context,false);
+    SmallBind(false);
     bool lost=*reinterpret_cast<void***>(context)!=tMine;
     if(lost) { tsStat.missed++; killed=true; }
     bool bound=tBound;
     TwoHook(false); tActive=false;
+    SmallSlotsEnd();
     TwoCompose();
     SpSave s={}; s.Get(); auto c=context; c->OMSetRenderTargets(0,nullptr,nullptr);
     ID3D11ShaderResourceView* ns[6]={}; c->PSSetShaderResources(0,3,ns);
@@ -297,14 +344,19 @@ static void Begin(void* ptr) {
     if(!ptr || sceneOpen) return;
     now=Clock(); auto data=static_cast<ID3D11Resource*>(ptr); ID3D11Device* dev=nullptr; data->GetDevice(&dev);
     if(!dev) return;
-    if(dev!=device) { Release(); device=dev; dev=nullptr; device->GetImmediateContext(&context); }
+    if(dev!=device) { if(device) Release(); device=dev; dev=nullptr; device->GetImmediateContext(&context); }
     Drop(dev); if(!context) return;
+    if(now<allocationUntil) { tsStat.reason=9; Publish(); return; }
     if(FAILED(device->GetDeviceRemovedReason())) { Release(); tsStat.reason=9; Publish(); return; }
     Config next; AcquireSRWLockShared(&apiLock); next=config; ReleaseSRWLockShared(&apiLock);
     bool changed=next.s!=applied.s || next.mode!=applied.mode || next.err!=applied.err || next.up!=applied.up || next.time!=applied.time || next.dilate!=applied.dilate || next.probe!=applied.probe;
     applied=next; tp.S=static_cast<UINT>(next.s); tp.tErr=next.err; tp.tUp=next.up; tp.tTime=next.time; tp.mode=static_cast<UINT>(next.mode); tp.dilate=static_cast<UINT>(next.dilate); tp.probe=static_cast<UINT>(next.probe);
     if(changed) { CameraRelease(); Rest(0,false); lastSample=nextTry=0; }
     tsStat.frameMs=lastBegin?std::max(0.0,(now-lastBegin)*1000):0; lastBegin=now;
+    MemoryPoll();
+    if(tsbudget::Pressure(memoryKnown,memoryFree,enabled || tAtlas || smallCount)) {
+        Rest(12,false); memoryBlocked=true; BigRelease();
+    }
     Collect();
     ID3D11RenderTargetView* r=nullptr; ID3D11DepthStencilView* d=nullptr; D3D11_TEXTURE2D_DESC cd={}; DXGI_FORMAT fmt={};
     bool valid=Valid(data,r,d,cd,fmt);
@@ -314,10 +366,11 @@ static void Begin(void* ptr) {
         Rest(7,false); Publish(); return;
     }
     bool ok=Shaders() && CameraInit(data,r,d,cd,fmt); Drop(r); Drop(d);
-    if(!ok) { Release(); Rest(9,true); Publish(); return; }
+    if(!ok) { Release(); Rest(9,false); allocationUntil=nextTry=now+60; Publish(); return; }
     if(killed) { tsStat.reason=6; Publish(); return; }
     if(next.force==0) { if(enabled) Rest(8,false); tsStat.reason=8; }
-    else if(next.force==1 && !enabled) { enabled=true; tsStat.reason=1; tsStat.transitions++; epoch++; trialN=0; lastBaseline=now; }
+    else if(next.force==1 && !enabled && now>=nextTry && MemoryStart()) { enabled=true; tsStat.reason=1; tsStat.transitions++; epoch++; trialN=0; lastBaseline=now; }
+    if(memoryBlocked && !enabled) tsStat.reason=12;
     if(enabled && next.force<0) {
         if(tsStat.fullRatio>0.65) highFrames++; else highFrames=0;
         if(highFrames>=60) Rest(3,true);
@@ -329,8 +382,12 @@ static void Begin(void* ptr) {
         else if(rebasePending && !baselineFrames && now-lastBaseline>=10) { rebasePending=false; lastBaseline=now; epoch++; tsStat.reason=2; }
     }
     if(!enabled && tAtlas && now-restSince>30) BigRelease();
-    if(enabled && !baselineFrames && !BigInit()) Rest(9,true);
+    if(enabled && !baselineFrames && !tAtlas && (!MemoryStart() || !BigInit())) {
+        if(tsStat.reason==11 || tsStat.reason==12) { int reason=tsStat.reason; Rest(reason,false); }
+        else AllocationFailed();
+    }
     tp.frame++;
+    SmallPrune();
     QueryBegin(enabled?(baselineFrames?2:1):0); sceneOpen=true; tsStat.scenes++;
     if(enabled && !baselineFrames) { BeginAtlas(); if(tActive) tsStat.enabledScenes++; }
     Publish();

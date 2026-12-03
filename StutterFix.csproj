@@ -535,6 +535,9 @@
     </Reference>
   </ItemGroup>
 
+  <Target Name="NativeResourceCompileInput" BeforeTargets="CoreCompile">
+    <ItemGroup><CustomAdditionalCompileInputs Include="$(SfNativePath)" /></ItemGroup>
+  </Target>
   <Target Name="CheckUiEncoding" AfterTargets="Build">
     <Warning Condition="!Exists('tools/hitmeter-alpha/hitmeteralpha.bundle')" Text="HitMeterShaderAlpha bundle missing: feature will fall back. Run tools/hitmeter-alpha/build.ps1 with working Unity licensing IPC." />
     <Exec Command="py -3 &quot;$(MSBuildProjectDirectory)/tools/check-ui-encoding.py&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true" />
