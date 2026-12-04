@@ -265,6 +265,7 @@ UiProf.Install(harmony);
                 InvisibleSkip.Install(harmony);
                 TweenFix.Install(harmony);
                 SceneReset.Install(harmony);
+                Try(() => SingletonCache.Install(harmony));
                 TransitionFix.Install(harmony);
                 Try(() => ExitFix.Install(harmony));   // 편집으로 나가기 멈춤 (ExitFix.cs)
                 Try(() => { FfxReuse.Install(harmony); FfxReuse.InstallMakeLevel(harmony); });   // 효과 컴포넌트 다시 쓰기 (FfxReuse.cs)
@@ -531,6 +532,7 @@ ParticleTextWatch.Install(harmony);
             Try(GcControl.Shutdown);
             Try(GameScreenButton.Remove);
             Try(LowEnd.Shutdown);
+            Try(SingletonCache.Shutdown);
             Try(PhysicsPause.Shutdown);
             Try(TileCull.Shutdown);
             Try(RecolorDefer.Shutdown);
