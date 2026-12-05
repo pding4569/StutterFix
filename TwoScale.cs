@@ -43,9 +43,12 @@ namespace StutterFix
         private static readonly Dictionary<Texture2D, int> pictureIndex = new Dictionary<Texture2D, int>();
         private static int decoAt;
 
+        private const bool SmallImages = false;
         internal static void Install(Harmony h)
         {
             // ApplyEventsToFloors와 장식이 실제로 생긴 ResetDecorations 둘 다 준비 구간이다.
+            // 작은 그림(축소본)은 네이티브에서 꺼 두었다(kSmallImages). 준비 패치도 걸지 않는다.
+            if (!SmallImages) return;
             var apply = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(LevelData), typeof(scrLevelMaker), typeof(List<LevelEvent>) });
             var reset = AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations");
             if (apply != null) h.Patch(apply, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
@@ -143,7 +146,15 @@ namespace StutterFix
                 if (begin != null) Detach();
                 return;
             }
-            if (camera == cam && texture == rt && quality == c.TwoScaleQuality && rt.width == width && rt.height == height) { PictureTick(); return; }
+            if (camera == cam && texture == rt && rt.width == width && rt.height == height)
+            {
+                // 화질만 바꾸면 같은 붙기의 설정만 보낸다. 정리/재연결로 곡 중 큰 그림을 다시 만들지 않는다.
+                if (quality != c.TwoScaleQuality) Configure(c.TwoScaleQuality);
+#if AUTOTEST
+                TraceState();
+#endif
+                PictureTick(); return;
+            }
             try
             {
                 Detach();
@@ -194,11 +205,37 @@ namespace StutterFix
             camera = null; texture = null; quality = -1;
             if (callback != IntPtr.Zero)
             {
+#if AUTOTEST
+                // 시험 확인용: 붙어 있던 동안의 상태 한 줄 (곡 끝에 한 번)
+                try
+                {
+                    sf_ts_status(out var s);
+                    Lg.I(string.Format(CultureInfo.InvariantCulture, "[두 배율 그리기] 떼기: 켜짐 비율 {0:P1}, 전환 {1}, 이유 {2}, 장면 {3}, 놓침 {4}, 자원 {5}, T0 {6:F3}ms, T1 {7:F3}ms, 비디오 메모리 여유 {8:F0}MB",
+                        s.enabledRatio, s.transitions, s.reason, s.scenes, s.missed, s.resources, s.t0, s.t1, s.freeMB));
+                }
+                catch (Exception) { }
+                lastEnabled = lastReason = -1; lowestFree = double.MaxValue;
+#endif
                 var cleanup = new CommandBuffer { name = "StutterFix.TwoScale.정리" };
                 try { cleanup.IssuePluginEventAndData(callback, 2, pinnedTexture); Graphics.ExecuteCommandBuffer(cleanup); pinnedTexture = IntPtr.Zero; }
                 finally { cleanup.Release(); callback = IntPtr.Zero; }
             }
         }
+#if AUTOTEST
+        // 시험 확인용: 켜짐·이유가 바뀔 때와 비디오 메모리 여유가 가장 작아질 때 곡 시간과 함께 남긴다.
+        private static int lastEnabled = -1, lastReason = -1;
+        private static double lowestFree = double.MaxValue;
+        private static void TraceState()
+        {
+            sf_ts_status(out var s);
+            bool low = s.freeMB >= 0 && s.freeMB < lowestFree - 50;
+            if ((int)s.enabled == lastEnabled && (int)s.reason == lastReason && !low) return;
+            if (low) lowestFree = s.freeMB;
+            lastEnabled = (int)s.enabled; lastReason = (int)s.reason;
+            Lg.I(string.Format(CultureInfo.InvariantCulture, "[두 배율 그리기] 곡 {0:F2}초: 켬 {1}, 이유 {2}, 자원 {3}, 비디오 메모리 여유 {4:F0}MB",
+                scrConductor.instance != null ? scrConductor.instance.songposition_minusi : double.NaN, s.enabled, s.reason, s.resources, s.freeMB));
+        }
+#endif
         internal static void Shutdown() { Detach(); pictures.Clear(); pictureIndex.Clear(); decoAt = 0; failed = false; force = -1; mode = 0; Notice = ""; }
 #if AUTOTEST
         internal static string Command(string arg)

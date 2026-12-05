@@ -47,6 +47,10 @@ static double now;
 // 이유: 0 대기, 1 이득 확인 중, 2 이득 확인, 3 화소가 세밀함, 4 GPU 여유,
 // 5 이득 없음, 6 놓침으로 세션 중단, 7 미지원 대상, 8 강제 끔, 9 자원 실패, 10 재측정.
 static bool enabled, killed, sceneOpen, rebasePending;
+// 큰 그림은 붙을 때 한 번만 만든다. 압박/실패/설정 변경으로 풀면 자동 모드는 다음 붙기까지 쉰다.
+// primed: 이번 카메라에서 만들기를 시도했음. warmFrames: 곡 시작 때 켠 길을 미리 돌려 셰이더·메모리를 데우는 프레임 수.
+static bool primed, warming, initializationFailed;
+static unsigned warmFrames;
 static unsigned epoch=1, highFrames, baselineFrames;
 static double lastBegin,lastSample,restSince,nextTry,lastBaseline;
 static IDXGIAdapter3* memoryAdapter;
@@ -99,6 +103,7 @@ static void Rest(int reason,bool retreat) {
     if(retreat) { nextTry=now+backoff; backoff=std::min(60u,backoff*2); }
 }
 static void BigRelease() {
+    warmFrames=0;
     SmallRelease();
     Drop(tAtlasS); Drop(tAtlasR); Drop(tAtlas); Drop(tDepthV); Drop(tDepth);
     Drop(tPrevS); Drop(tPrev);
@@ -110,7 +115,7 @@ static void CameraRelease() {
     Drop(tHistoryS); Drop(tHistory);
     Drop(eLowR); Drop(eLowS); Drop(eLow);
     for(auto& r:reads) { Drop(r.tex); r={}; }
-    estimatePending=false; tSNow=0;
+    estimatePending=false; tSNow=0; primed=warming=false; warmFrames=0;
 }
 static void Release() {
     if(context) {
@@ -126,6 +131,7 @@ static void Release() {
     Drop(memoryAdapter); memoryKnown=memoryBlocked=false; memoryPoll=0; memoryFree=0; allocationUntil=0;
     SmallShutdown();
     enabled=killed=rebasePending=false; epoch++; highFrames=baselineFrames=trialN=rebaseN=restN=onN=restAt=onAt=0;
+    initializationFailed=false;
     lastBegin=lastSample=nextTry=lastBaseline=0; restSince=now; backoff=4;
     tsStat={}; tDrawCount=tGrabCount=tRebindCount=tForeign=0; tp.W=tp.H=0;
 }
@@ -219,7 +225,7 @@ static void Collect() {
         if(context->GetData(q.disjoint,&dj,sizeof(dj),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK ||
            context->GetData(q.a,&a,sizeof(a),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK ||
            context->GetData(q.b,&b,sizeof(b),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK) continue;
-        q.busy=false; if(dj.Disjoint || !dj.Frequency || b<a || q.epoch!=epoch) continue;
+        q.busy=false; if(dj.Disjoint || !dj.Frequency || b<a || q.epoch!=epoch || q.kind==3) continue;
         double ms=double(b-a)*1000/double(dj.Frequency); tsStat.samples++;
         if(q.kind==1) {
             onTimes[onAt++%64]=ms; onN=std::min(64u,onN+1); tsStat.t1=Median(onTimes,onN);
@@ -230,7 +236,7 @@ static void Collect() {
             } }
         } else if(q.kind==2) {
             if(rebaseN<6) rebase[rebaseN++]=ms;
-        } else {
+        } else if(q.kind==0) {
             restTimes[restAt++%64]=ms; restN=std::min(64u,restN+1);
             tsStat.t0=Median(restTimes,restN);
         }
@@ -245,7 +251,9 @@ static void Collect() {
         if(r.estimate) estimatePending=false;
         if(r.estimate && !enabled && now>=nextTry && applied.force<0) tsStat.reason=tsStat.fullRatio>=0.5?3:4;
         if(r.estimate && !enabled && !killed && now>=nextTry && applied.force<0 && tsStat.fullRatio<0.5 && restN>=6 && tsStat.t0>=0.8 && tsStat.t0>=tsStat.frameMs*0.3) {
-            if(MemoryStart()) { enabled=true; tsStat.transitions++; tsStat.reason=1; epoch++; trialN=onN=onAt=0; lastBaseline=now; highFrames=0; }
+            // 곡 중에는 큰 그림을 새로 만들지 않는다. 곡 시작 때 못 만들었거나 메모리 압박으로 풀었으면 다음 곡까지 쉰다.
+            if(!tAtlas) tsStat.reason=memoryBlocked?12:11;
+            else if(MemoryStart()) { enabled=true; tsStat.transitions++; tsStat.reason=1; epoch++; trialN=onN=onAt=0; lastBaseline=now; highFrames=0; }
         }
     }
 }
@@ -318,7 +326,9 @@ static void EndAtlas() {
     c->Dispatch(((tp.W+7)/8+7)/8,((tp.H+7)/8+7)/8,1);
     ID3D11UnorderedAccessView* nu=nullptr; c->CSSetUnorderedAccessViews(0,1,&nu,nullptr); Spread(); c->CSSetShaderResources(0,6,ns);
     D3D11_BOX b={0,tp.Y0,0,(tp.W+tp.S-1)/tp.S,tp.Y0+(tp.H+tp.S-1)/tp.S,1}; c->CopySubresourceRegion(tPrev,0,0,0,0,tAtlas,0,&b);
-    Readback(false); s.Put(); if(bound) c->OMSetRenderTargets(1,&tCamR,tCamD);
+    if(!warming) Readback(false);
+    else { UINT one[4]={1,1,1,1}; c->ClearUnorderedAccessViewUint(tClsU,one); c->ClearUnorderedAccessViewUint(tRawU,one); }
+    s.Put(); if(bound) c->OMSetRenderTargets(1,&tCamR,tCamD);
     if(lost) Rest(6,false);
 }
 static bool Valid(ID3D11Resource* data,ID3D11RenderTargetView*& r,ID3D11DepthStencilView*& d,D3D11_TEXTURE2D_DESC& cd,DXGI_FORMAT& fmt) {
@@ -349,6 +359,8 @@ static void Begin(void* ptr) {
     if(now<allocationUntil) { tsStat.reason=9; Publish(); return; }
     if(FAILED(device->GetDeviceRemovedReason())) { Release(); tsStat.reason=9; Publish(); return; }
     Config next; AcquireSRWLockShared(&apiLock); next=config; ReleaseSRWLockShared(&apiLock);
+    if(initializationFailed && next.force!=1) { tsStat.reason=9; Publish(); return; }
+    bool keepPrimed=primed && tCam==data;
     bool changed=next.s!=applied.s || next.mode!=applied.mode || next.err!=applied.err || next.up!=applied.up || next.time!=applied.time || next.dilate!=applied.dilate || next.probe!=applied.probe;
     applied=next; tp.S=static_cast<UINT>(next.s); tp.tErr=next.err; tp.tUp=next.up; tp.tTime=next.time; tp.mode=static_cast<UINT>(next.mode); tp.dilate=static_cast<UINT>(next.dilate); tp.probe=static_cast<UINT>(next.probe);
     if(changed) { CameraRelease(); Rest(0,false); lastSample=nextTry=0; }
@@ -366,8 +378,18 @@ static void Begin(void* ptr) {
         Rest(7,false); Publish(); return;
     }
     bool ok=Shaders() && CameraInit(data,r,d,cd,fmt); Drop(r); Drop(d);
-    if(!ok) { Release(); Rest(9,false); allocationUntil=nextTry=now+60; Publish(); return; }
+    if(!ok) { Release(); initializationFailed=true; Rest(9,false); allocationUntil=nextTry=now+60; Publish(); return; }
+    if(keepPrimed) primed=true;
     if(killed) { tsStat.reason=6; Publish(); return; }
+    if(!primed) {
+        // 곡 시작(카운트다운) 때: 큰 그림을 만들고, 켠 길을 2프레임 돌려 메모리 올리기와 셰이더 첫 실행을 여기서 치른다.
+        // 그 프레임의 결과는 모든 칸이 원래 해상도라(분류 초기값 1) 원래 그림과 같다.
+        primed=true;
+        if(next.force!=0 && MemoryStart()) {
+            if(BigInit()) warmFrames=2; else AllocationFailed();
+        }
+    }
+    if(next.force>=0) warmFrames=0;
     if(next.force==0) { if(enabled) Rest(8,false); tsStat.reason=8; }
     else if(next.force==1 && !enabled && now>=nextTry && MemoryStart()) { enabled=true; tsStat.reason=1; tsStat.transitions++; epoch++; trialN=0; lastBaseline=now; }
     if(memoryBlocked && !enabled) tsStat.reason=12;
@@ -381,22 +403,24 @@ static void Begin(void* ptr) {
         }
         else if(rebasePending && !baselineFrames && now-lastBaseline>=10) { rebasePending=false; lastBaseline=now; epoch++; tsStat.reason=2; }
     }
-    if(!enabled && tAtlas && now-restSince>30) BigRelease();
-    if(enabled && !baselineFrames && !tAtlas && (!MemoryStart() || !BigInit())) {
+    if(enabled && !baselineFrames && !tAtlas && (next.force!=1 || !MemoryStart() || !BigInit())) {
         if(tsStat.reason==11 || tsStat.reason==12) { int reason=tsStat.reason; Rest(reason,false); }
         else AllocationFailed();
     }
     tp.frame++;
     SmallPrune();
-    QueryBegin(enabled?(baselineFrames?2:1):0); sceneOpen=true; tsStat.scenes++;
-    if(enabled && !baselineFrames) { BeginAtlas(); if(tActive) tsStat.enabledScenes++; }
+    warming=!enabled && warmFrames && tAtlas;
+    QueryBegin(warming?3:enabled?(baselineFrames?2:1):0); sceneOpen=true; tsStat.scenes++;
+    if((enabled && !baselineFrames) || warming) { BeginAtlas(); if(tActive && !warming) tsStat.enabledScenes++; }
     Publish();
 }
 static void End() {
     if(!sceneOpen) return;
+    bool wasWarming=warming;
     EndAtlas(); QueryEnd(); sceneOpen=false;
+    if(warming) { warming=false; if(warmFrames) warmFrames--; }
     if(enabled && baselineFrames) baselineFrames--;
-    if(!enabled && !killed && applied.force<0 && now>=nextTry && now-lastSample>=0.25 && !estimatePending) { Estimate(); lastSample=now; }
+    if(!wasWarming && !enabled && !killed && applied.force<0 && now>=nextTry && now-lastSample>=0.25 && !estimatePending) { Estimate(); lastSample=now; }
     Publish();
 }
 static void __stdcall Event(int id,void* data) {

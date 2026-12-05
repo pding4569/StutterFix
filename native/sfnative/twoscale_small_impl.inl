@@ -116,9 +116,12 @@ static ID3D11ShaderResourceView* SmallFor(ID3D11ShaderResourceView* view) {
     return image.low;
 }
 static void SmallSet(UINT start,UINT count,ID3D11ShaderResourceView* const* views) {
+    // 꺼 둔다: 곡 중에 2초마다 큰 그림의 축소본(최대 64MB)을 새로 만들어 끊김 후보였고 이득은 약 0.7%였다.
+    if(!kSmallImages) return;
     for(UINT i=start;i<8 && i-start<count;i++) { smallSlots[i]=views?views[i-start]:nullptr; smallLow[i]=SmallFor(smallSlots[i]); }
 }
 static void SmallSlotsBegin() {
+    if(!kSmallImages) return;
     ID3D11ShaderResourceView* slots[8]={}; context->PSGetShaderResources(0,8,slots);
     SmallSet(0,8,slots); for(auto& p:slots) Drop(p);
 }

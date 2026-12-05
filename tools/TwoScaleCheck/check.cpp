@@ -5,7 +5,7 @@
 #include <d3d11.h>
 #include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +43,41 @@ Texture2D<float4> picture7:register(t7);
 SamplerState linearSampler:register(s0);
 float4 textured(V v):SV_Target { return (picture.SampleLevel(linearSampler,v.uv,0)+picture7.SampleLevel(linearSampler,v.uv,0))*.5; }
 )";
+// 제품에는 시험 시계/내보내기를 더하지 않는다. 독립 장치의 COM 표만 수명 안에서 바꾸고 복원한다.
+static void* PatchSlot(void** slot,void* value) {
+    DWORD before=0,ignored=0; Check(VirtualProtect(slot,sizeof(void*),PAGE_READWRITE,&before)!=0,"시험 함수표 쓰기 실패");
+    void* old=InterlockedExchangePointer(slot,value);
+    Check(VirtualProtect(slot,sizeof(void*),before,&ignored)!=0,"시험 함수표 보호 복원 실패"); return old;
+}
+struct DeviceProbe {
+    void** slot; void* original; UINT height; unsigned atlasCalls=0; bool failAtlas=false;
+    inline static DeviceProbe* active=nullptr;
+    static HRESULT __stdcall Create(ID3D11Device* d,const D3D11_TEXTURE2D_DESC* desc,const D3D11_SUBRESOURCE_DATA* data,ID3D11Texture2D** out) {
+        auto& p=*active;
+        if(desc->Height>p.height && (desc->BindFlags&D3D11_BIND_RENDER_TARGET)) {
+            p.atlasCalls++; if(p.failAtlas) { if(out) *out=nullptr; return E_OUTOFMEMORY; }
+        }
+        using Fn=HRESULT(__stdcall*)(ID3D11Device*,const D3D11_TEXTURE2D_DESC*,const D3D11_SUBRESOURCE_DATA*,ID3D11Texture2D**);
+        return reinterpret_cast<Fn>(p.original)(d,desc,data,out);
+    }
+    DeviceProbe(ID3D11Device* d,UINT h):slot(*reinterpret_cast<void***>(d)+5),height(h) {
+        Check(!active,"중첩 장치 시험"); active=this; original=PatchSlot(slot,reinterpret_cast<void*>(&Create));
+    }
+    ~DeviceProbe() { PatchSlot(slot,original); active=nullptr; }
+};
+struct MemoryProbe {
+    IDXGIAdapter3* adapter=nullptr; void** slot=nullptr; void* original=nullptr; bool pressure=false;
+    inline static MemoryProbe* active=nullptr;
+    static HRESULT __stdcall Query(IDXGIAdapter3*,UINT,DXGI_MEMORY_SEGMENT_GROUP,DXGI_QUERY_VIDEO_MEMORY_INFO* out) {
+        *out={}; out->Budget=4ull*1024*1024*1024; out->CurrentUsage=active->pressure?out->Budget-100ull*1024*1024:0; return S_OK;
+    }
+    MemoryProbe(ID3D11Device* d) {
+        IDXGIDevice* dx=nullptr; IDXGIAdapter* a=nullptr; HR(d->QueryInterface(__uuidof(IDXGIDevice),reinterpret_cast<void**>(&dx))); HR(dx->GetAdapter(&a));
+        HRESULT hr=a->QueryInterface(__uuidof(IDXGIAdapter3),reinterpret_cast<void**>(&adapter)); Drop(a); Drop(dx); HR(hr);
+        Check(!active,"중첩 메모리 시험"); slot=*reinterpret_cast<void***>(adapter)+14; active=this; original=PatchSlot(slot,reinterpret_cast<void*>(&Query));
+    }
+    ~MemoryProbe() { PatchSlot(slot,original); active=nullptr; Drop(adapter); }
+};
 struct Fixture {
     ID3D11Device* d=nullptr; ID3D11DeviceContext* c=nullptr; ID3D11InfoQueue* info=nullptr;
     ID3D11Texture2D *tex=nullptr,*depth=nullptr,*other=nullptr,*snap=nullptr,*region=nullptr,*staging=nullptr;
@@ -156,144 +191,75 @@ struct Fixture {
         auto code=Compile("textured","ps_5_0"); HR(d->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&sample)); Drop(code);
         D3D11_SAMPLER_DESC sd={}; sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD=D3D11_FLOAT32_MAX;
         HR(d->CreateSamplerState(&sd,&sampler));
-        D3D11_TEXTURE2D_DESC td={}; td.Width=td.Height=512; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1; td.Format=DXGI_FORMAT_R8G8B8A8_UNORM; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-        std::vector<unsigned char> pixels(512*512*4);
-        for(UINT y=0;y<512;y++) for(UINT x=0;x<512;x++) {
-            auto p=&pixels[(y*512+x)*4]; bool odd=((x^y)&1)!=0;
-            p[0]=odd?255:0; p[1]=odd?0:255; p[2]=0; p[3]=odd?0:255;
-        }
-        D3D11_SUBRESOURCE_DATA data={pixels.data(),512*4,0}; ID3D11Texture2D* source=nullptr;
-        HR(d->CreateTexture2D(&td,&data,&source)); ID3D11ShaderResourceView* view=nullptr; HR(d->CreateShaderResourceView(source,nullptr,&view));
-        auto frame=[&](bool events,ID3D11ShaderResourceView* v,bool late=false) {
-            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup();
-            c->PSSetShader(sample,nullptr,0); c->PSSetSamplers(0,1,&sampler);
-            c->PSSetShaderResources(0,1,&v); c->PSSetShaderResources(7,1,&v);
-            if(events) event(0,tex);
-            if(late) { c->PSSetShaderResources(0,1,&v); c->PSSetShaderResources(7,1,&v); }
-            for(int i=0;i<3;i++) {
-                c->Draw(6,0);
+        for(auto format:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM_SRGB}) {
+            D3D11_TEXTURE2D_DESC td={}; td.Width=td.Height=512; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1; td.Format=format; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            std::vector<unsigned char> pixels(512*512*4,127);
+            D3D11_SUBRESOURCE_DATA data={pixels.data(),512*4,0}; ID3D11Texture2D* source=nullptr;
+            HR(d->CreateTexture2D(&td,&data,&source)); ID3D11ShaderResourceView* view=nullptr; HR(d->CreateShaderResourceView(source,nullptr,&view));
+            auto frame=[&](bool events) {
+                Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup();
+                c->PSSetShader(sample,nullptr,0); c->PSSetSamplers(0,1,&sampler);
+                c->PSSetShaderResources(0,1,&view); c->PSSetShaderResources(7,1,&view);
+                if(events) event(0,tex);
+                c->PSSetShaderResources(0,1,&view); c->PSSetShaderResources(7,1,&view);
+                for(int i=0;i<3;i++) c->Draw(6,0);
+                if(events) event(1,tex);
                 ID3D11ShaderResourceView* slots[8]={}; c->PSGetShaderResources(0,8,slots);
-                Check(slots[0]==v && slots[7]==v,"그리기 직후 원본 슬롯이 아님"); for(auto& p:slots) Drop(p);
-                if(i==1) { c->CopyResource(snap,tex); c->OMSetRenderTargets(1,&otherR,ds); c->OMSetRenderTargets(1,&rt,ds); }
-            }
-            if(events) event(1,tex);
-            ID3D11ShaderResourceView* slots[8]={}; c->PSGetShaderResources(0,8,slots);
-            Check(slots[0]==v && slots[7]==v,"장면 끝 원본 슬롯 복원 실패"); for(auto& p:slots) Drop(p);
-        };
-        frame(false,view); auto full=Read(tex);
-        prepareTexture(source); textureRatio(source,1);
-        config(4,3.f/255,9.f/255,8.f/255,1,32,2,1);
-        for(int i=0;i<3;i++) frame(true,view,true);
-        Equal(full,tex,"작은 그림 mode 2 바이트 일치"); Check(Stat().smallCount==1,"작은 그림 생성 안 됨");
-        prepareTexture(source); textureRatio(source,1); event(2,nullptr); frame(true,view);
-        Check(Stat().smallCount==1,"렌더 큐 정리가 새 재생 준비의 등록을 지움");
-        config(4,3.f/255,9.f/255,8.f/255,1,32,3,1);
-        textureRatio(source,0); for(int i=0;i<3;i++) frame(true,view); auto plainLow=Read(tex);
-        textureRatio(source,1); for(int i=0;i<3;i++) frame(true,view); auto smallLowImage=Read(tex);
-        Check(plainLow!=smallLowImage,"작은 그림이 축소본에 적용되지 않음");
-        // 투명 빨강을 제거한 알파 가중 결과: 녹색, 알파 0.5.
-        printf("small alpha sample=%u,%u,%u,%u count=%u MB=%.4f\n",smallLowImage[0],smallLowImage[1],smallLowImage[2],smallLowImage[3],Stat().smallCount,Stat().smallMB);
-        Check(smallLowImage[1]>smallLowImage[0]+40,"알파 가중 평균이 아님");
-        static const GUID viewTag={0x79068e23,0xdd8c,0x4414,{0xba,0x73,0x25,0x60,0x53,0xa4,0x91,0x11}};
-        static const GUID resourceTag={0x79068e23,0xdd8c,0x4414,{0xba,0x73,0x25,0x60,0x53,0xa4,0x91,0x12}};
-        HR(view->SetPrivateData(viewTag,0,nullptr)); frame(true,view);
-        Check(Stat().smallCount==1,"SRV 주소 재사용 표식 교체 실패");
-        HR(source->SetPrivateData(resourceTag,0,nullptr)); frame(true,view);
-        Check(Stat().smallCount==0,"리소스 주소 재사용 때 옛 ratio 허용");
-        textureRatio(source,0); textureRatio(source,1); frame(true,view);
-        Check(Stat().smallCount==0,"ratio 재송신이 재사용 리소스를 재입장시킴");
-        prepareTexture(source); textureRatio(source,1); frame(true,view);
-        Check(Stat().smallCount==1,"다음 준비 때 리소스 재등록 실패");
-        auto old=Read(tex);
-        for(size_t i=0;i<pixels.size();i+=4) { pixels[i]=0; pixels[i+1]=0; pixels[i+2]=255; pixels[i+3]=255; }
-        c->UpdateSubresource(source,0,nullptr,pixels.data(),512*4,0); Sleep(2100);
-        frame(true,view); Check(Read(tex)!=old,"2초 내용 갱신 실패");
-        for(int i=0;i<301;i++) frame(true,nullptr);
-        Check(Stat().smallCount==0,"300프레임 미사용 반환 실패");
-        c->ClearState(); Drop(view); ULONG refs=source->Release(); source=nullptr;
-        Check(refs==0,"작은 그림 캐시가 원본 그림 참조를 붙잡음");
-        event(2,nullptr);
-        // 같은 리소스의 서로 다른 SRV 16개: 작은 그림 합계가 64MB를 넘기 전에 LRU 반환.
-        td.Width=td.Height=4096; HR(d->CreateTexture2D(&td,nullptr,&source));
-        prepareTexture(source); textureRatio(source,1); ID3D11ShaderResourceView* views[16]={};
-        for(auto& v:views) HR(d->CreateShaderResourceView(source,nullptr,&v));
-        for(UINT i=0;i<3;i++) {
-            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,8,views); event(0,tex); event(1,tex);
-            Check(Stat().smallCount==(i<2?1u:2u),"2048제곱 초과의 두 프레임당 한 장 제한 실패");
-        }
-        for(auto v:views) { frame(true,v); frame(true,v); Check(Stat().smallMB<=64,"64MB 한도 초과"); }
-        printf("small LRU count=%u MB=%.6f\n",Stat().smallCount,Stat().smallMB);
-        Check(Stat().smallCount==12,"LRU가 가장 오래 안 쓴 그림을 반환하지 않음");
-        frame(true,views[15]); frame(true,views[0]); frame(true,views[0]);
-        Check(Stat().smallCount==12 && Stat().smallMB<=64,"LRU 재생성/슬롯 무효화 실패");
-        c->ClearState(); for(auto& v:views) Drop(v); refs=source->Release(); source=nullptr;
-        Check(refs==0,"LRU 캐시가 원본 리소스를 붙잡음");
-        event(2,nullptr); Check(!Stat().resources && !Stat().smallCount,"작은 그림 정리 누수");
-        // 자원 형식 대신 SRV의 색 공간을 따른다. 어두운 sRGB는 선형 UNORM8 중간 저장 시 크게 달라진다.
-        // 모두 축소(mode3)의 홀수 뷰포트 가장자리 오차와 색 공간 검사를 분리한다.
-        Targets(804,608,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
-        for(auto format:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-            DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-            DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC1_UNORM_SRGB,DXGI_FORMAT_BC3_UNORM,DXGI_FORMAT_BC3_UNORM_SRGB,
-            DXGI_FORMAT_BC7_UNORM,DXGI_FORMAT_BC7_UNORM_SRGB}) {
-            event(2,nullptr); td.Width=td.Height=512; td.Format=format;
-            bool bc1=format==DXGI_FORMAT_BC1_UNORM || format==DXGI_FORMAT_BC1_UNORM_SRGB;
-            bool bc3=format==DXGI_FORMAT_BC3_UNORM || format==DXGI_FORMAT_BC3_UNORM_SRGB;
-            bool bc7=format==DXGI_FORMAT_BC7_UNORM || format==DXGI_FORMAT_BC7_UNORM_SRGB;
-            bool bgra=format==DXGI_FORMAT_B8G8R8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-            UINT pitch=bc1?128*8:(bc3 || bc7?128*16:512*4);
-            std::vector<unsigned char> input(size_t(pitch)*(bc1 || bc3 || bc7?128:512));
-            if(bc1 || bc3) {
-                UINT stride=bc1?8:16;
-                for(size_t i=0;i<input.size();i+=stride) {
-                    if(bc3) { input[i]=255; input[i+1]=255; }
-                    size_t o=i+(bc3?8:0); input[o]=0x10; input[o+1]=0x42; input[o+2]=0x10; input[o+3]=0x42;
-                }
-            } else if(bc7) {
-                unsigned char block[16]={}; UINT bit=0;
-                auto bits=[&](UINT v,UINT n) { for(UINT j=0;j<n;j++,bit++) if(v&(1u<<j)) block[bit/8]|=static_cast<unsigned char>(1u<<(bit%8)); };
-                bits(64,7); for(UINT v:{64u,64u,32u,32u,16u,16u,127u,127u}) bits(v,7); bits(1,1); bits(1,1);
-                for(size_t i=0;i<input.size();i+=16) memcpy(input.data()+i,block,16);
-            } else for(size_t i=0;i<input.size();i+=4) { input[i]=bgra?24:8; input[i+1]=16; input[i+2]=bgra?8:24; input[i+3]=255; }
-            D3D11_SUBRESOURCE_DATA init={input.data(),pitch,0}; HR(d->CreateTexture2D(&td,&init,&source)); HR(d->CreateShaderResourceView(source,nullptr,&view));
-            frame(false,view); auto expected=Read(tex);
-            prepareTexture(source); textureRatio(source,0.599f); config(4,3.f/255,9.f/255,8.f/255,1,32,2,1); frame(true,view);
-            Check(Stat().smallCount==0,"ratio 0.6 미만을 허용함");
-            textureRatio(source,.6f); frame(true,view); Check(Stat().smallCount==1,"지원 형식 또는 ratio 0.6 경계 실패");
-            Equal(expected,tex,"작은 그림 지원 형식 mode2");
-            config(4,3.f/255,9.f/255,8.f/255,1,32,3,1); for(int i=0;i<3;i++) frame(true,view);
-            auto reduced=Read(tex); unsigned delta=0;
-            for(size_t i=0;i<expected.size();i++) delta=std::max(delta,unsigned(abs(int(expected[i])-int(reduced[i]))));
-            printf("small format=%u colorspace maxRGBA=%u first=%u,%u,%u / %u,%u,%u center=%u,%u,%u / %u,%u,%u\n",unsigned(format),delta,
-                expected[0],expected[1],expected[2],reduced[0],reduced[1],reduced[2],
-                expected[(303*803+401)*4],expected[(303*803+401)*4+1],expected[(303*803+401)*4+2],
-                reduced[(303*803+401)*4],reduced[(303*803+401)*4+1],reduced[(303*803+401)*4+2]); Check(delta<=1,"작은 그림 색 공간이 바뀜");
-            c->ClearState(); Drop(view); Check(source->Release()==0,"지원 형식 원본 참조 누수"); source=nullptr;
-        }
-        event(2,nullptr);
-        // 여러 후보를 동시에 묶어도 프레임당 한 장. typeless 자원의 sRGB 뷰도 허용한다.
-        td.Width=td.Height=512; td.Format=DXGI_FORMAT_R8G8B8A8_TYPELESS;
-        HR(d->CreateTexture2D(&td,nullptr,&source));
-        D3D11_SHADER_RESOURCE_VIEW_DESC sv={}; sv.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels=1;
-        ID3D11ShaderResourceView* many[8]={}; for(auto& v:many) HR(d->CreateShaderResourceView(source,&sv,&v));
-        prepareTexture(source); textureRatio(source,1);
-        for(UINT i=0;i<3;i++) {
-            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,8,many); event(0,tex); event(1,tex);
-            Check(Stat().smallCount==i+1,"프레임당 한 장 제한 또는 typeless sRGB 뷰 실패");
-        }
-        c->ClearState(); for(auto& v:many) Drop(v); Check(source->Release()==0,"typeless 자원 참조 누수"); source=nullptr; event(2,nullptr);
-        for(int reject=0;reject<4;reject++) {
-            td.Width=reject==0?511:512; td.Height=512; td.MipLevels=reject==1?2:1;
-            td.Format=reject==2?DXGI_FORMAT_R16G16B16A16_FLOAT:DXGI_FORMAT_R8G8B8A8_UNORM;
-            td.BindFlags=D3D11_BIND_SHADER_RESOURCE|(reject==3?D3D11_BIND_RENDER_TARGET:0);
-            HR(d->CreateTexture2D(&td,nullptr,&source)); HR(d->CreateShaderResourceView(source,nullptr,&view));
+                Check(slots[0]==view && slots[7]==view,"작은 그림 비활성 슬롯 복원 실패"); for(auto& v:slots) Drop(v);
+                Check(!Stat().smallCount && Stat().smallMB==0,"꺼진 작은 그림이 생성됨");
+            };
+            frame(false); auto expected=Read(tex);
             prepareTexture(source); textureRatio(source,1);
-            Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Setup(); c->PSSetShaderResources(0,1,&view); event(0,tex); event(1,tex);
-            Check(Stat().smallCount==0,"작은 크기/기존 밉/미지원 형식/RTV 후보가 허용됨");
-            c->ClearState(); Drop(view); Check(source->Release()==0,"제외 후보 참조 누수"); source=nullptr; event(2,nullptr);
+            config(4,3.f/255,9.f/255,8.f/255,1,32,2,1);
+            for(int i=0;i<3;i++) frame(true);
+            Equal(expected,tex,"작은 그림 비활성 mode2");
+            config(4,3.f/255,9.f/255,8.f/255,1,32,3,1);
+            textureRatio(source,0); for(int i=0;i<3;i++) frame(true); auto low=Read(tex);
+            textureRatio(source,1); for(int i=0;i<3;i++) frame(true); Equal(low,tex,"작은 그림 등록 무시 mode3");
+            c->ClearState(); Drop(view); Check(source->Release()==0,"꺼진 작은 그림 원본 참조 누수"); source=nullptr;
+            event(2,nullptr); Check(!Stat().resources,"작은 그림 비활성 정리 누수");
         }
-        puts("PASS small formats all 10 UNORM/sRGB + typeless, eligibility and per-frame creation limits");
-        Drop(sample); Drop(sampler); puts("PASS small pictures slots/alpha/mode2/low-only/tags/refresh/expiry/LRU/weak refs");
+        Drop(sample); Drop(sampler); Errors();
+        puts("PASS small disabled: exports/slots/count=0/MB=0/source refs=0");
+    }
+    void Warmup() {
+        for(int scale:{2,4}) for(auto format:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_B8G8R8A8_UNORM_SRGB}) {
+            Targets(803,607,format);
+            config(scale,2.f/255,6.f/255,8.f/255,1,16,0,0);
+            Frame(true); unsigned without=Stat().resources; event(2,nullptr);
+            Frame(false); auto expected=Read(tex), mid=Read(snap), copied=Read(region);
+            config(scale,2.f/255,6.f/255,8.f/255,1,16,0,-1);
+            Setup(); event(0,tex); auto first=Stat();
+            printf("prime scale=%d format=%u resources=%u/%u\n",scale,unsigned(format),first.resources,without);
+            Check(first.resources==without+7 && !first.enabled && !first.enabledScenes,"첫 자동 Begin에서 큰 그림 미리 만들기 실패");
+            for(int i=0;i<70;i++) {
+                Draw(i,false,true);
+                if(i==27) { c->CopyResource(snap,tex); D3D11_BOX box={0,0,0,W,H,1}; c->CopySubresourceRegion(region,0,0,0,0,tex,0,&box); }
+            }
+            event(1,tex); Equal(expected,tex,"데우기 1 바이트 일치"); Equal(mid,snap,"데우기 1 중간 복사"); Equal(copied,region,"데우기 1 영역 복사");
+            Sleep(300); // 첫 End의 Estimate가 두 번째 분류를 바꿀 수 있던 경로.
+            Frame(true); Equal(expected,tex,"데우기 2 바이트 일치"); Equal(mid,snap,"데우기 2 중간 복사"); Equal(copied,region,"데우기 2 영역 복사");
+            Setup(); event(0,tex); auto second=Stat(); event(1,tex);
+            Check(!second.enabledScenes && !second.samples && second.t0==0 && second.t1==0 && second.fullRatio==1,"데우기 측정/분류 오염");
+            Check(*reinterpret_cast<void***>(c)==original,"데우기 함수표 복원 실패");
+            event(2,nullptr); Errors();
+        }
+        Targets(803,607); config(4,2.f/255,6.f/255,8.f/255,1,16,0,-1);
+        Frame(true); Read(tex); Frame(true); Read(tex);
+        config(4,2.f/255,6.f/255,8.f/255,1,16,0,0); Frame(true); Read(tex);
+        unsigned retained=Stat().resources;
+        puts("idle retention: waiting 31.1 real seconds"); fflush(stdout);
+        Sleep(31100); Frame(true); Read(tex);
+        Check(Stat().resources==retained,"31초 쉬는 동안 큰 그림 반환됨");
+        event(2,nullptr); Errors();
+        // 데우기 중 놓침은 이후 force와 설정 변경으로도 되살리지 않는다.
+        config(4,2.f/255,6.f/255,8.f/255,1,16,0,-1); Setup(); event(0,tex);
+        *reinterpret_cast<void***>(c)=original; Draw(0,false,false); event(1,tex);
+        Check(Stat().missed==1 && Stat().reason==6,"데우기 놓침 중단 실패");
+        config(2,2.f/255,6.f/255,8.f/255,1,16,0,1); Frame(true);
+        Check(!Stat().enabled && Stat().reason==6,"설정/강제 켬이 놓친 세션 재시작");
+        event(2,nullptr); Errors();
+        puts("PASS automatic first Begin / two exact warm frames / sample exclusion / 31s retention / warm missed");
     }
     void AllocationFailure() {
         // 카메라는 유효하나 위아래 아틀라스는 D3D11의 16384 높이를 넘는다.
@@ -306,6 +272,49 @@ struct Fixture {
         if(info) info->ClearStoredMessages(); // 의도한 CreateTexture2D 거절 메시지.
         puts("PASS allocation failure cleanup/60-second cooldown");
         Targets(803,607);
+    }
+    void NoRecreate() {
+        Targets(2560,1600);
+        DeviceProbe allocation(d,H); MemoryProbe memory(d);
+        auto cfg=[&](int force,int scale=4) { config(scale,2.f/255,6.f/255,8.f/255,1,16,0,force); };
+        auto eligible=[&]() {
+            ULONGLONG start=GetTickCount64(); bool ready=false;
+            while(GetTickCount64()-start<12000) {
+                Frame(true,false,false,false,80); c->Flush(); auto s=Stat();
+                if(!s.enabled && s.fullRatio<0.5 && s.t0>=0.8 && s.t0>=s.frameMs*0.3 && (s.reason==11 || s.reason==12)) { ready=true; break; }
+            }
+            auto s=Stat(); printf("no recreate eligible=%d reason=%d f=%.5f T0=%.4f frame=%.4f atlasCalls=%u\n",ready?1:0,s.reason,s.fullRatio,s.t0,s.frameMs,allocation.atlasCalls);
+            Check(ready,"자원 없는 자동 켜기 조건 관찰 실패");
+        };
+        memory.pressure=true; cfg(-1); unsigned before=allocation.atlasCalls; Frame(true);
+        Check(!Stat().enabled && Stat().reason==11 && allocation.atlasCalls==before,"처음 예산 부족 때 큰 그림 생성");
+        cfg(1); Frame(true); Check(!Stat().enabled && allocation.atlasCalls==before,"force1 예산 검사 우회");
+        memory.pressure=false; Sleep(1100); cfg(-1); eligible();
+        Check(allocation.atlasCalls==before,"시작 예산 부족 회복 뒤 자동 재생성");
+        event(2,nullptr);
+        cfg(0); Frame(true); before=allocation.atlasCalls;
+        cfg(-1); Frame(true); Check(allocation.atlasCalls==before,"강제 끔에서 자동 전환이 곡 중 큰 그림 생성");
+        cfg(1); Frame(true); Check(Stat().enabled && allocation.atlasCalls==before+1,"force1 곡 중 할당 허용 실패");
+        event(2,nullptr); cfg(-1); Frame(true); Read(tex); before=allocation.atlasCalls;
+        cfg(-1,2); Frame(true); Check(!Stat().enabled && allocation.atlasCalls==before,"데우기 중 설정 변경이 자동 재할당");
+        cfg(1,2); Frame(true); Check(Stat().enabled && allocation.atlasCalls==before+1,"설정 변경 뒤 force1 실패");
+        event(2,nullptr); cfg(-1); Frame(true); Read(tex); // 두 번째 데우기 전에 압박을 주입한다.
+        before=allocation.atlasCalls; unsigned withAtlas=Stat().resources;
+        memory.pressure=true; Sleep(1100); Frame(true);
+        Check(Stat().memoryBlocked && Stat().reason==12 && Stat().freeMB==100 && Stat().resources<=withAtlas-7,"압박 때 큰 그림 반환 실패");
+        memory.pressure=false; Sleep(1100); eligible();
+        Check(allocation.atlasCalls==before,"압박 회복 후 자동 큰 그림 재생성");
+        cfg(1); Frame(true); Check(Stat().enabled && allocation.atlasCalls==before+1,"압박 회복 뒤 force1 재생성 실패");
+        event(2,nullptr); cfg(-1); allocation.failAtlas=true; Frame(true); auto failed=Stat();
+        Check(!failed.enabled && failed.reason==9 && failed.cooldown>=59,"자동 시작 할당 실패 후퇴 실패");
+        before=allocation.atlasCalls; allocation.failAtlas=false;
+        puts("allocation recovery: waiting 60.2 real seconds"); fflush(stdout);
+        // 한 번에 60초 넘는 대기 없이 실제 시계로 후퇴 만료를 확인한다.
+        Sleep(30100); Check(!Game(),"시험 중 게임이 시작됨: GPU 시험 중단"); Sleep(30100);
+        eligible(); Check(allocation.atlasCalls==before,"할당 실패 후퇴 만료 뒤 자동 재생성");
+        cfg(1); Frame(true); Check(Stat().enabled && allocation.atlasCalls==before+1,"할당 실패 뒤 force1 복구 실패");
+        event(2,nullptr); Check(!Stat().resources,"재할당 정책 시험 정리 누수"); Errors();
+        puts("PASS force0/1/settings/pressure/allocation failure: no automatic recreation, forced recovery");
     }
     void CleanupCheck() {
         event(2,nullptr); c->ClearState(); tex->AddRef(); ULONG before=tex->Release();
@@ -328,6 +337,7 @@ struct Fixture {
     }
 };
 int main(int argc,char** argv) {
+    setvbuf(stdout,nullptr,_IONBF,0);
     HMODULE dll=nullptr;
     try {
         using namespace tsbudget;
@@ -343,7 +353,9 @@ int main(int argc,char** argv) {
         {
             Fixture f(dll);
             f.SmallPictures();
+            f.Warmup();
             f.AllocationFailure();
+            f.NoRecreate();
             f.config(4,2.f/255,6.f/255,8.f/255,1,16,2,1);
             f.Frame(false); auto expected=f.Read(f.tex), mid=f.Read(f.snap), region=f.Read(f.region);
             f.Frame(true); f.Equal(expected,f.tex,"모두 원래"); f.Equal(mid,f.snap,"중간 CopyResource"); f.Equal(region,f.region,"중간 CopySubresourceRegion");
