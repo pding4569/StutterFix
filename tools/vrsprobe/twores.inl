@@ -1,3 +1,29 @@
+// Shared verbatim by the offline checker: no game shader source or data.
+static const char* kMsHalf = R"(
+cbuffer M : register(b0) { uint mw; uint mh; uint restoreMode; uint unused; };
+Texture2D<float4> original : register(t0);
+Texture2DMS<float4,4> samples : register(t1);
+Texture2DMS<float,4> depths : register(t2);
+Texture2D<float> originalDepth : register(t3);
+struct Output { float4 color : SV_Target; float depth : SV_Depth; };
+static const int2 quadrant[4] = { int2(0,0), int2(1,0), int2(0,1), int2(1,1) };
+static const float2 samplePos[4] = { float2(.375,.125), float2(.875,.375), float2(.125,.625), float2(.625,.875) };
+float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1); }
+Output seed(float4 p : SV_Position, uint i : SV_SampleIndex) {
+  int2 xy = min(int2(p.xy)*2 + quadrant[i], int2(mw,mh)-1); Output o;
+  o.color = original.Load(int3(xy,0)); o.depth = originalDepth.Load(int3(xy,0)); return o; }
+float4 tap(int2 p, uint i) { return samples.Load(clamp(p, 0, int2((mw+1)/2,(mh+1)/2)-1), i); }
+Output restore(float4 p : SV_Position) {
+  uint2 xy = uint2(p.xy); uint i = (xy.x & 1) + 2*(xy.y & 1);
+  Output o; o.depth = depths.Load(int2(xy/2),i);
+  if (restoreMode == 0) { o.color = tap(int2(xy/2),i); return o; }
+  // Nearest phase, bilinear translation of that sample plane to the output pixel centre.
+  float2 q = p.xy * .5 - samplePos[i]; int2 b = int2(floor(q)); float2 f = frac(q);
+  o.color = lerp(lerp(tap(b,i),tap(b+int2(1,0),i),f.x),lerp(tap(b+int2(0,1),i),tap(b+1,i),f.x),f.y); return o; }
+)";
+
+#ifndef MSAACHECK_SHADER_ONLY
+#include <cmath>
 // 시험 전용: 두 배율 그리기. 장면 카메라의 모든 그리기를 (1) 원래 해상도, (2) 1/S 축소본 두 곳에 그리되,
 // 축소본을 늘린 것과 구분되지 않는 8x8 칸은 원래 해상도 쪽 깊이를 가장 가까운 값으로 막아 계층 깊이(HiZ)가 통째로 버리게 한다.
 // 층이 수십 겹이면 원래 해상도 비용은 "세밀한 칸의 비율", 나머지는 1/S^2 가 된다. 칸은 직전 프레임의 실제 오차로 정한다.
@@ -235,20 +261,20 @@ static bool TwoInit(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv)
 struct SpSave
 {
     ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv; ID3D11VertexShader* vs; ID3D11PixelShader* ps; ID3D11GeometryShader* gs; ID3D11HullShader* hs; ID3D11DomainShader* ds; ID3D11ComputeShader* cs;
-    ID3D11ShaderResourceView *psSrv[3], *csSrv[4]; ID3D11Buffer *psCb, *csCb; ID3D11UnorderedAccessView* csUav; ID3D11SamplerState *psSm, *csSm; ID3D11InputLayout* il; D3D11_PRIMITIVE_TOPOLOGY topo;
+    ID3D11ShaderResourceView *psSrv[4], *csSrv[4]; ID3D11Buffer *psCb, *csCb; ID3D11UnorderedAccessView* csUav; ID3D11SamplerState *psSm, *csSm; ID3D11InputLayout* il; D3D11_PRIMITIVE_TOPOLOGY topo;
     ID3D11RasterizerState* rs; ID3D11BlendState* bs; float bf[4]; UINT sm; ID3D11DepthStencilState* dss; UINT sref; UINT nvp, nsc; D3D11_VIEWPORT vp[16]; D3D11_RECT sc[16];
     void Get()
     {
         ID3D11DeviceContext* c = context; c->OMGetRenderTargets(1, &rtv, &dsv); c->VSGetShader(&vs, nullptr, nullptr); c->PSGetShader(&ps, nullptr, nullptr); c->GSGetShader(&gs, nullptr, nullptr);
-        c->HSGetShader(&hs, nullptr, nullptr); c->DSGetShader(&ds, nullptr, nullptr); c->CSGetShader(&cs, nullptr, nullptr); c->PSGetShaderResources(0, 3, psSrv); c->CSGetShaderResources(0, 4, csSrv);
+        c->HSGetShader(&hs, nullptr, nullptr); c->DSGetShader(&ds, nullptr, nullptr); c->CSGetShader(&cs, nullptr, nullptr); c->PSGetShaderResources(0, 4, psSrv); c->CSGetShaderResources(0, 4, csSrv);
         c->PSGetConstantBuffers(0, 1, &psCb); c->CSGetConstantBuffers(0, 1, &csCb); c->CSGetUnorderedAccessViews(0, 1, &csUav); c->PSGetSamplers(0, 1, &psSm); c->CSGetSamplers(0, 1, &csSm); c->IAGetInputLayout(&il); c->IAGetPrimitiveTopology(&topo);
         c->RSGetState(&rs); c->OMGetBlendState(&bs, bf, &sm); c->OMGetDepthStencilState(&dss, &sref); nvp = nsc = 16; c->RSGetViewports(&nvp, vp); c->RSGetScissorRects(&nsc, sc);
     }
     void Put()
     {
-        ID3D11DeviceContext* c = context; ID3D11UnorderedAccessView* nu = nullptr; c->CSSetUnorderedAccessViews(0, 1, &nu, nullptr); ID3D11ShaderResourceView* ns[4] = {}; c->PSSetShaderResources(0, 3, ns); c->CSSetShaderResources(0, 4, ns);
+        ID3D11DeviceContext* c = context; ID3D11UnorderedAccessView* nu = nullptr; c->CSSetUnorderedAccessViews(0, 1, &nu, nullptr); ID3D11ShaderResourceView* ns[4] = {}; c->PSSetShaderResources(0, 4, ns); c->CSSetShaderResources(0, 4, ns);
         c->OMSetRenderTargets(1, &rtv, dsv); c->VSSetShader(vs, nullptr, 0); c->PSSetShader(ps, nullptr, 0); c->GSSetShader(gs, nullptr, 0); c->HSSetShader(hs, nullptr, 0); c->DSSetShader(ds, nullptr, 0); c->CSSetShader(cs, nullptr, 0);
-        c->PSSetShaderResources(0, 3, psSrv); c->CSSetShaderResources(0, 4, csSrv); c->PSSetConstantBuffers(0, 1, &psCb); c->CSSetConstantBuffers(0, 1, &csCb); c->CSSetUnorderedAccessViews(0, 1, &csUav, nullptr);
+        c->PSSetShaderResources(0, 4, psSrv); c->CSSetShaderResources(0, 4, csSrv); c->PSSetConstantBuffers(0, 1, &psCb); c->CSSetConstantBuffers(0, 1, &csCb); c->CSSetUnorderedAccessViews(0, 1, &csUav, nullptr);
         c->PSSetSamplers(0, 1, &psSm); c->CSSetSamplers(0, 1, &csSm); c->IASetInputLayout(il); c->IASetPrimitiveTopology(topo); c->RSSetState(rs); c->OMSetBlendState(bs, bf, sm); c->OMSetDepthStencilState(dss, sref); if (nvp) c->RSSetViewports(nvp, vp); if (nsc) c->RSSetScissorRects(nsc, sc);
         Drop(rtv); Drop(dsv); Drop(vs); Drop(ps); Drop(gs); Drop(hs); Drop(ds); Drop(cs); for (auto& x : psSrv) Drop(x); for (auto& x : csSrv) Drop(x); Drop(psCb); Drop(csCb); Drop(csUav); Drop(il); Drop(psSm); Drop(csSm); Drop(rs); Drop(bs); Drop(dss);
     }
@@ -325,6 +351,13 @@ static void STDMETHODCALLTYPE TwoTargets(ID3D11DeviceContext* c, UINT n, ID3D11R
     f(c, n, r, d);
 }
 static void TwoCompose();
+// MSAA mode has its own single-draw path, but shares the scene event and private vtable lifetime.
+static volatile LONG mEnabled, mSelected;
+static bool mScene;
+static void MsBegin();
+static void MsEnd();
+static void MsInstall();
+static void MsRelease();
 static void STDMETHODCALLTYPE TwoCopyRegion(ID3D11DeviceContext* c, ID3D11Resource* d, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* s, UINT ss, const D3D11_BOX* b)
 { if (tActive && !tBusy && s == tCam) { tGrabCount++; TwoCompose(); } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*)>(tOrig[46])(c, d, ds, x, y, z, s, ss, b); }
 static void STDMETHODCALLTYPE TwoCopy(ID3D11DeviceContext* c, ID3D11Resource* d, ID3D11Resource* s)
@@ -339,6 +372,7 @@ static void TwoHook(bool on)
     tMine[12] = reinterpret_cast<void*>(&TwoDrawIndexed); tMine[13] = reinterpret_cast<void*>(&TwoDraw); tMine[20] = reinterpret_cast<void*>(&TwoDrawIndexedInstanced); tMine[21] = reinterpret_cast<void*>(&TwoDrawInstanced);
     tMine[8] = reinterpret_cast<void*>(&TwoPsResources); tMine[33] = reinterpret_cast<void*>(&TwoTargets); tMine[44] = reinterpret_cast<void*>(&TwoViewports); tMine[45] = reinterpret_cast<void*>(&TwoScissors);
     tMine[46] = reinterpret_cast<void*>(&TwoCopyRegion); tMine[47] = reinterpret_cast<void*>(&TwoCopy);
+    if (mScene) MsInstall();
     *object = tMine;
 }
 
@@ -356,6 +390,7 @@ static void TwoCompose()
 
 static void TwoBegin()
 {
+    if (InterlockedCompareExchange(&mSelected, 0, 0)) { if (InterlockedCompareExchange(&mEnabled, 0, 0)) MsBegin(); return; }
     ID3D11RenderTargetView* rtv = nullptr; ID3D11DepthStencilView* dsv = nullptr; context->OMGetRenderTargets(1, &rtv, &dsv);
     if (!rtv || !dsv) { tStatus = -20; Drop(rtv); Drop(dsv); return; }
     if (TwoInit(rtv, dsv))
@@ -384,6 +419,8 @@ static void TwoBegin()
 
 static void TwoEnd()
 {
+    if (mScene) { MsEnd(); if (!InterlockedCompareExchange(&mEnabled,0,0)) MsRelease(); return; }
+    if (InterlockedCompareExchange(&mSelected,0,0)) { if (!InterlockedCompareExchange(&mEnabled,0,0)) MsRelease(); return; }
     if (!tActive) return;
     if (tVpKnown && tAtLow) TwoSide(context, false);
     if (*reinterpret_cast<void***>(context) != tMine) tLost++;   // 장면 중에 런타임이 표를 바꿔 일부 그리기를 놓쳤다
@@ -426,7 +463,7 @@ static void TwoCount()
     context->Unmap(tStage, 0); memcpy(tCounts, n, sizeof(n));
 }
 
-extern "C" __declspec(dllexport) void __stdcall two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode) { tp.S = s; tp.tErr = tErr; tp.tUp = tUp; tp.tTime = tTime; tp.dilate = dilate; tp.probe = probe; tp.mode = mode; }
+extern "C" __declspec(dllexport) void __stdcall two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode) { InterlockedExchange(&mSelected,0); tp.S = s; tp.tErr = tErr; tp.tUp = tUp; tp.tTime = tTime; tp.dilate = dilate; tp.probe = probe; tp.mode = mode; }
 extern "C" __declspec(dllexport) void __stdcall two_status(int* o) { o[0] = tStatus; o[1] = tSceneCount; o[2] = tDrawCount; o[3] = tGrabCount; o[4] = tRebindCount; o[5] = tForeign; o[6] = tCounts[0]; o[7] = tCounts[1]; o[8] = tLost; tLost = 0; tSceneCount = tDrawCount = tGrabCount = tRebindCount = tForeign = 0; }
 
 extern "C" __declspec(dllexport) void __stdcall two_small(int on) { tSmallOn = on != 0; }
@@ -436,3 +473,283 @@ extern "C" __declspec(dllexport) void __stdcall two_filter(int f, float strong) 
 extern "C" __declspec(dllexport) void __stdcall two_song(double t) { tSong = t; }
 // 렌더 스레드가 쉬는 동안만 부른다 (자동 시험)
 extern "C" __declspec(dllexport) int __stdcall two_verify(const char* path) { if (tVerifyFile) { FILE* f = tVerifyFile; tVerifyFile = nullptr; fclose(f); } int d = tVerifyDrop; tVerifyDrop = 0; if (path && *path) { fopen_s(&tVerifyFile, path, "w"); if (tVerifyFile) fputs("song\tfull\tlow\tmse\tover8\tover16\tover32\tmax\n", tVerifyFile); } return d; }
+
+// ---- Half size, standard 4x MSAA; AUTOTEST plugin only ----
+static volatile LONG mRequestedMode, mScenes, mDraws, mGrabs, mMisses, mStatus, mGpuPairs;
+static UINT mW, mH, mMode; static DXGI_FORMAT mColorFmt, mDepthFmt;
+static bool mFailed, mScaled;
+static ID3D11Resource *mCam, *mCamDepth;
+static ID3D11RenderTargetView* mCamR;
+static ID3D11DepthStencilView* mCamD;
+static ID3D11Texture2D *mColor, *mDepth, *mInput, *mInputDepth;
+static ID3D11RenderTargetView* mR;
+static ID3D11DepthStencilView* mD;
+static ID3D11ShaderResourceView *mS, *mInputS, *mDepthS, *mInputDepthS;
+static ID3D11VertexShader* mVs;
+static ID3D11PixelShader *mSeed, *mRestore;
+static ID3D11Buffer* mCb;
+static ID3D11RasterizerState* mRs;
+static UINT mNvp, mNsc; static D3D11_VIEWPORT mVp[16]; static D3D11_RECT mSc[16];
+static Slot mQueries[8]; static int mNext, mOpen = -1; static double mLastMs;
+static void MsRelease()
+{
+    Drop(mInputS); Drop(mInput); Drop(mS); Drop(mR); Drop(mD); Drop(mColor); Drop(mDepthS); Drop(mDepth); Drop(mInputDepthS); Drop(mInputDepth);
+    Drop(mCamR); Drop(mCamD); Drop(mCam); Drop(mCamDepth);
+}
+
+static void MsCollect()
+{
+    for (int i=0; i<8; i++) { auto& s = mQueries[(mNext+i)%8]; if (s.busy)
+    {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {}; UINT64 a = 0, b = 0;
+        if (context->GetData(s.disjoint, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+            context->GetData(s.t0, &a, sizeof(a), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+            context->GetData(s.t1, &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+        s.busy = false;
+        if (!dj.Disjoint && dj.Frequency)
+        {
+            EnterCriticalSection(&lock); mLastMs = 1000.0 * double(b-a) / double(dj.Frequency); mGpuPairs++; LeaveCriticalSection(&lock);
+        }
+    } }
+}
+static bool MsShaders()
+{
+    if (mVs && mSeed && mRestore && mCb && mRs) return true;
+    const char* entries[] = { "vs", "seed", "restore" };
+    for (int i = 0; i < 3; i++)
+    {
+        ID3DBlob *b = nullptr, *err = nullptr;
+        HRESULT h = D3DCompile(kMsHalf, strlen(kMsHalf), nullptr, nullptr, nullptr, entries[i], i ? "ps_5_0" : "vs_5_0",
+            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, &b, &err);
+        if (err) { OutputDebugStringA(static_cast<const char*>(err->GetBufferPointer())); err->Release(); }
+        if (FAILED(h)) return false;
+        if (!i) { Drop(mVs); h = device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &mVs); }
+        else { auto& ps = i == 1 ? mSeed : mRestore; Drop(ps); h = device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps); }
+        b->Release(); if (FAILED(h)) return false;
+    }
+    Drop(mCb); Drop(mRs);
+    D3D11_BUFFER_DESC bd = { 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    D3D11_RASTERIZER_DESC rd = {}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.MultisampleEnable = TRUE;
+    return SUCCEEDED(device->CreateBuffer(&bd, nullptr, &mCb)) && SUCCEEDED(device->CreateRasterizerState(&rd, &mRs));
+}
+static int mInitWhy; static volatile LONG mStencilSets;
+static bool MsInit(ID3D11RenderTargetView* r, ID3D11DepthStencilView* d)
+{
+    mInitWhy = 1; if (!MsShaders() || !TwoShaders()) return false;
+    mInitWhy = 2;
+    ID3D11Resource *cr = nullptr, *dr = nullptr; ID3D11Texture2D *ct = nullptr, *dt = nullptr;
+    r->GetResource(&cr); d->GetResource(&dr);
+    HRESULT hr = cr->QueryInterface(&ct); hr |= dr->QueryInterface(&dt);
+    D3D11_TEXTURE2D_DESC cd = {}, dd = {}; if (ct) ct->GetDesc(&cd); if (dt) dt->GetDesc(&dd);
+    Drop(ct); Drop(dt); Drop(cr); Drop(dr);
+    D3D11_RENDER_TARGET_VIEW_DESC rv = {}; r->GetDesc(&rv); D3D11_DEPTH_STENCIL_VIEW_DESC dv = {}; d->GetDesc(&dv);
+    if (FAILED(hr) || cd.SampleDesc.Count != 1 || dd.SampleDesc.Count != 1 || cd.ArraySize != 1 || cd.MipLevels != 1 ||
+        dd.ArraySize != 1 || cd.Width != dd.Width || cd.Height != dd.Height || rv.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D ||
+        dv.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D || dv.Flags || dv.Texture2D.MipSlice || rv.Texture2D.MipSlice) return false;
+    UINT cq = 0, dq = 0; mInitWhy = 3;
+    DXGI_FORMAT depthStorage, depthRead;
+    switch (dv.Format)
+    {
+    case DXGI_FORMAT_D24_UNORM_S8_UINT: depthStorage = DXGI_FORMAT_R24G8_TYPELESS; depthRead = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+    case DXGI_FORMAT_D32_FLOAT: depthStorage = DXGI_FORMAT_R32_TYPELESS; depthRead = DXGI_FORMAT_R32_FLOAT; break;
+    case DXGI_FORMAT_D16_UNORM: depthStorage = DXGI_FORMAT_R16_TYPELESS; depthRead = DXGI_FORMAT_R16_UNORM; break;
+    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: depthStorage = DXGI_FORMAT_R32G8X24_TYPELESS; depthRead = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+    default: return false;
+    }
+    mInitWhy = 4;
+    if (FAILED(device->CheckMultisampleQualityLevels(rv.Format, 4, &cq)) || !cq ||
+        FAILED(device->CheckMultisampleQualityLevels(dv.Format, 4, &dq)) || !dq) return false;
+    if (mColor && cd.Width == mW && cd.Height == mH && rv.Format == mColorFmt && dv.Format == mDepthFmt) return true;
+    Drop(mInputS); Drop(mInput); Drop(mS); Drop(mR); Drop(mD); Drop(mColor); Drop(mDepthS); Drop(mDepth); Drop(mInputDepthS); Drop(mInputDepth);
+    mW = cd.Width; mH = cd.Height; mColorFmt = rv.Format; mDepthFmt = dv.Format;
+    D3D11_TEXTURE2D_DESC o = {}; o.Width = (mW+1)/2; o.Height = (mH+1)/2; o.ArraySize = o.MipLevels = 1;
+    o.Format = rv.Format; o.SampleDesc.Count = 4; o.SampleDesc.Quality = D3D11_STANDARD_MULTISAMPLE_PATTERN; o.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    hr = device->CreateTexture2D(&o, nullptr, &mColor);
+    if (SUCCEEDED(hr)) hr = device->CreateRenderTargetView(mColor, nullptr, &mR);
+    if (SUCCEEDED(hr)) hr = device->CreateShaderResourceView(mColor, nullptr, &mS);
+    o.Format = depthStorage; o.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    if (SUCCEEDED(hr)) hr = device->CreateTexture2D(&o, nullptr, &mDepth);
+    D3D11_DEPTH_STENCIL_VIEW_DESC mDv = {}; mDv.Format = dv.Format; mDv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+    if (SUCCEEDED(hr)) hr = device->CreateDepthStencilView(mDepth, &mDv, &mD);
+    D3D11_SHADER_RESOURCE_VIEW_DESC mSv = {}; mSv.Format = depthRead; mSv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+    if (SUCCEEDED(hr)) hr = device->CreateShaderResourceView(mDepth, &mSv, &mDepthS);
+    // A separate input also supports camRTs lacking BIND_SHADER_RESOURCE and avoids an RTV/SRV hazard.
+    o.Width = mW; o.Height = mH; o.Format = rv.Format; o.SampleDesc.Count = 1; o.SampleDesc.Quality = 0; o.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (SUCCEEDED(hr)) hr = device->CreateTexture2D(&o, nullptr, &mInput);
+    if (SUCCEEDED(hr)) hr = device->CreateShaderResourceView(mInput, nullptr, &mInputS);
+    o.Format = depthStorage;
+    if (SUCCEEDED(hr)) hr = device->CreateTexture2D(&o, nullptr, &mInputDepth);
+    mSv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; mSv.Texture2D.MipLevels = 1;
+    if (SUCCEEDED(hr)) hr = device->CreateShaderResourceView(mInputDepth, &mSv, &mInputDepthS);
+    if (FAILED(hr)) { mInitWhy = 5; Drop(mColor); return false; }
+    return true;
+}
+static void MsPass(ID3D11PixelShader* ps, UINT w, UINT h)
+{
+    auto c = context; D3D11_VIEWPORT v = { 0, 0, float(w), float(h), 0, 1 };
+    c->RSSetViewports(1, &v); c->RSSetState(mRs); c->OMSetBlendState(tOpaque, nullptr, 0xffffffff); c->OMSetDepthStencilState(tDsWrite, 0);
+    c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(mVs, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0); c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0);
+    c->PSSetShader(ps, nullptr, 0); c->PSSetConstantBuffers(0, 1, &mCb); c->Draw(3, 0);
+}
+static void MsCompose()
+{
+    tBusy = true; SpSave s = {}; s.Get();
+    context->OMSetRenderTargets(1, &mCamR, mCamD);
+    ID3D11ShaderResourceView* src[4] = { nullptr, mS, mDepthS, nullptr }; context->PSSetShaderResources(0, 4, src);
+    MsPass(mRestore, mW, mH); s.Put(); tBusy = false;
+}
+static void MsScale(bool low)
+{
+    if (mScaled == low) return;
+    D3D11_VIEWPORT v[16]; D3D11_RECT r[16]; memcpy(v, mVp, sizeof(v)); memcpy(r, mSc, sizeof(r));
+    if (low)
+    {
+        for (UINT i=0; i<mNvp; i++) { v[i].TopLeftX *= .5f; v[i].TopLeftY *= .5f; v[i].Width *= .5f; v[i].Height *= .5f; }
+        for (UINT i=0; i<mNsc; i++) { r[i].left = LONG(floor(r[i].left*.5)); r[i].top = LONG(floor(r[i].top*.5)); r[i].right = LONG(ceil(r[i].right*.5)); r[i].bottom = LONG(ceil(r[i].bottom*.5)); }
+    }
+    reinterpret_cast<PfVp>(tOrig[44])(context, mNvp, v); reinterpret_cast<PfSc>(tOrig[45])(context, mNsc, r); mScaled = low;
+}
+static void MsFail(int why)
+{
+    if (mFailed) return;
+    MsCompose(); MsScale(false); reinterpret_cast<PfRt>(tOrig[33])(context, 1, &mCamR, mCamD);
+    mFailed = true; InterlockedIncrement(&mMisses); InterlockedExchange(&mStatus, why); InterlockedExchange(&mEnabled, 0);
+}
+static void STDMETHODCALLTYPE MsVp(ID3D11DeviceContext* c, UINT n, const D3D11_VIEWPORT* v)
+{
+    if (tBusy || mFailed) { reinterpret_cast<PfVp>(tOrig[44])(c,n,v); return; }
+    mNvp = n; if (n) memcpy(mVp,v,n*sizeof(*v)); mScaled = false; MsScale(true);
+}
+static void STDMETHODCALLTYPE MsSc(ID3D11DeviceContext* c, UINT n, const D3D11_RECT* r)
+{
+    if (tBusy || mFailed) { reinterpret_cast<PfSc>(tOrig[45])(c,n,r); return; }
+    mNsc = n; if (n) memcpy(mSc,r,n*sizeof(*r)); mScaled = false; MsScale(true);
+}
+static void STDMETHODCALLTYPE MsTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* r, ID3D11DepthStencilView* d)
+{
+    auto f = reinterpret_cast<PfRt>(tOrig[33]); if (tBusy || mFailed) { f(c,n,r,d); return; }
+    ID3D11Resource* res = nullptr; if (n == 1 && r && r[0]) r[0]->GetResource(&res);
+    bool ok = res == mCam && r[0] == mCamR && d == mCamD; Drop(res);
+    if (!ok) { MsFail(-104); f(c,n,r,d); return; }
+    f(c,1,&mR,mD);
+}
+#define MS_DRAW(CALL) if (!tBusy && !mFailed) InterlockedIncrement(&mDraws); CALL;
+static void STDMETHODCALLTYPE MsDi(ID3D11DeviceContext* c, UINT n, UINT s, INT b) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,INT)>(tOrig[12]); MS_DRAW(f(c,n,s,b)) }
+static void STDMETHODCALLTYPE MsDr(ID3D11DeviceContext* c, UINT n, UINT s) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT)>(tOrig[13]); MS_DRAW(f(c,n,s)) }
+static void STDMETHODCALLTYPE MsDii(ID3D11DeviceContext* c, UINT n, UINT i, UINT s, INT b, UINT si) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,INT,UINT)>(tOrig[20]); MS_DRAW(f(c,n,i,s,b,si)) }
+static void STDMETHODCALLTYPE MsDri(ID3D11DeviceContext* c, UINT n, UINT i, UINT s, UINT si) { auto f = reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,UINT)>(tOrig[21]); MS_DRAW(f(c,n,i,s,si)) }
+static void STDMETHODCALLTYPE MsAuto(ID3D11DeviceContext* c) { if (!tBusy) MsFail(-105); reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*)>(tOrig[38])(c); }
+static void STDMETHODCALLTYPE MsIndirectI(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { if (!tBusy) MsFail(-105); reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,UINT)>(tOrig[39])(c,b,o); }
+static void STDMETHODCALLTYPE MsIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { if (!tBusy) MsFail(-105); reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,UINT)>(tOrig[40])(c,b,o); }
+static void STDMETHODCALLTYPE MsCopyRegion(ID3D11DeviceContext* c, ID3D11Resource* d, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* s, UINT ss, const D3D11_BOX* b)
+{
+    if (!tBusy && !mFailed) { if (d == mCam || d == mCamDepth) MsFail(-106); else if (s == mCam || s == mCamDepth) { InterlockedIncrement(&mGrabs); MsCompose(); } }
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,UINT,UINT,UINT,ID3D11Resource*,UINT,const D3D11_BOX*)>(tOrig[46])(c,d,ds,x,y,z,s,ss,b);
+}
+static void STDMETHODCALLTYPE MsCopy(ID3D11DeviceContext* c, ID3D11Resource* d, ID3D11Resource* s)
+{
+    if (!tBusy && !mFailed) { if (d == mCam || d == mCamDepth) MsFail(-106); else if (s == mCam || s == mCamDepth) { InterlockedIncrement(&mGrabs); MsCompose(); } }
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,ID3D11Resource*)>(tOrig[47])(c,d,s);
+}
+static void STDMETHODCALLTYPE MsClearRt(ID3D11DeviceContext* c, ID3D11RenderTargetView* r, const FLOAT* color)
+{
+    if (!tBusy && !mFailed && r == mCamR) r = mR;
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11RenderTargetView*,const FLOAT*)>(tOrig[50])(c,r,color);
+}
+static void STDMETHODCALLTYPE MsClearDepth(ID3D11DeviceContext* c, ID3D11DepthStencilView* d, UINT f, FLOAT z, UINT8 s)
+{
+    if (!tBusy && !mFailed && d == mCamD) d = mD;
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11DepthStencilView*,UINT,FLOAT,UINT8)>(tOrig[53])(c,d,f,z,s);
+}
+static void STDMETHODCALLTYPE MsUavTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* r, ID3D11DepthStencilView* d, UINT start, UINT count, ID3D11UnorderedAccessView* const* u, const UINT* initial)
+{
+    if (!tBusy) MsFail(-107);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,ID3D11RenderTargetView* const*,ID3D11DepthStencilView*,UINT,UINT,ID3D11UnorderedAccessView* const*,const UINT*)>(tOrig[34])(c,n,r,d,start,count,u,initial);
+}
+static void STDMETHODCALLTYPE MsCommands(ID3D11DeviceContext* c, ID3D11CommandList* list, BOOL restore)
+{
+    if (!tBusy) MsFail(-108);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11CommandList*,BOOL)>(tOrig[58])(c,list,restore);
+}
+static void STDMETHODCALLTYPE MsClearState(ID3D11DeviceContext* c)
+{
+    if (!tBusy) MsFail(-109);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*)>(tOrig[110])(c);
+}
+static bool MsStencil(ID3D11DepthStencilState* s)
+{
+    D3D11_DEPTH_STENCIL_DESC d = {}; if (s) s->GetDesc(&d); return d.StencilEnable != FALSE;
+}
+static void STDMETHODCALLTYPE MsDepthState(ID3D11DeviceContext* c, ID3D11DepthStencilState* s, UINT ref)
+{
+    if (!tBusy && !mFailed && MsStencil(s)) InterlockedIncrement(&mStencilSets); // 스텐실은 0 으로 비운 채 시작한다(카메라 시작 때 0 이라고 가정).
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11DepthStencilState*,UINT)>(tOrig[36])(c,s,ref);
+}
+static void STDMETHODCALLTYPE MsBlendState(ID3D11DeviceContext* c, ID3D11BlendState* s, const FLOAT* f, UINT mask)
+{
+    if (!tBusy && !mFailed && mask != 0 && mask != 0xffffffff) MsFail(-112);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11BlendState*,const FLOAT*,UINT)>(tOrig[35])(c,s,f,mask);
+}
+static void MsInstall()
+{
+    tMine[12] = reinterpret_cast<void*>(&MsDi); tMine[13] = reinterpret_cast<void*>(&MsDr); tMine[20] = reinterpret_cast<void*>(&MsDii); tMine[21] = reinterpret_cast<void*>(&MsDri);
+    tMine[33] = reinterpret_cast<void*>(&MsTargets); tMine[34] = reinterpret_cast<void*>(&MsUavTargets);
+    tMine[36] = reinterpret_cast<void*>(&MsDepthState);
+    tMine[35] = reinterpret_cast<void*>(&MsBlendState);
+    tMine[38] = reinterpret_cast<void*>(&MsAuto); tMine[39] = reinterpret_cast<void*>(&MsIndirectI); tMine[40] = reinterpret_cast<void*>(&MsIndirect);
+    tMine[44] = reinterpret_cast<void*>(&MsVp); tMine[45] = reinterpret_cast<void*>(&MsSc);
+    tMine[46] = reinterpret_cast<void*>(&MsCopyRegion); tMine[47] = reinterpret_cast<void*>(&MsCopy);
+    tMine[50] = reinterpret_cast<void*>(&MsClearRt); tMine[53] = reinterpret_cast<void*>(&MsClearDepth); tMine[58] = reinterpret_cast<void*>(&MsCommands); tMine[110] = reinterpret_cast<void*>(&MsClearState);
+}
+static void MsBegin()
+{
+    MsCollect(); if (mScene) return;
+    ID3D11RenderTargetView* rt[8] = {}; ID3D11DepthStencilView* ds = nullptr; context->OMGetRenderTargets(8, rt, &ds);
+    bool one = rt[0] && ds; for (int i=1; i<8; i++) if (rt[i]) one = false;
+    ID3D11DepthStencilState* depthState = nullptr; UINT stencilRef = 0; context->OMGetDepthStencilState(&depthState,&stencilRef);
+    Drop(depthState); // 장면 시작 때 남아 있는 상태는 보지 않는다(장면 안에서 다시 설정됨).
+    ID3D11BlendState* blendState = nullptr; FLOAT blendFactor[4]; UINT sampleMask = 0; context->OMGetBlendState(&blendState,blendFactor,&sampleMask); Drop(blendState);
+
+    int why = !(rt[0] && ds) ? -1011 : 0; if (rt[0] && ds) { for (int i=1;i<8;i++) if (rt[i]) why = -1012; }
+    bool ok = one && MsInit(rt[0],ds);
+    if (one && !ok) why = -1020 - mInitWhy; else if (!one && why == 0) why = -1013;
+    if (ok)
+    {
+        Drop(mCamR); Drop(mCamD); Drop(mCam); Drop(mCamDepth); mCamR = rt[0]; mCamR->AddRef(); mCamD = ds; mCamD->AddRef(); rt[0]->GetResource(&mCam); ds->GetResource(&mCamDepth);
+        mMode = UINT(InterlockedCompareExchange(&mRequestedMode,0,0)); UINT p[4] = { mW,mH,mMode,0 }; context->UpdateSubresource(mCb,0,nullptr,p,0,0);
+        auto& q = mQueries[mNext]; mOpen = -1;
+        if (!q.busy && Make(q)) { context->Begin(q.disjoint); context->End(q.t0); mOpen = mNext; mNext = (mNext+1)%8; }
+        SpSave saved = {}; saved.Get(); context->OMSetRenderTargets(0,nullptr,nullptr);
+        context->CopyResource(mInput,mCam); context->CopyResource(mInputDepth,mCamDepth); context->ClearDepthStencilView(mD,D3D11_CLEAR_STENCIL,0,0); context->OMSetRenderTargets(1,&mR,mD);
+        ID3D11ShaderResourceView* src[4] = { mInputS,nullptr,nullptr,mInputDepthS }; context->PSSetShaderResources(0,4,src); MsPass(mSeed,(mW+1)/2,(mH+1)/2);
+        saved.Put(); context->OMSetRenderTargets(1,&mR,mD);
+        mNvp = mNsc = 16; context->RSGetViewports(&mNvp,mVp); context->RSGetScissorRects(&mNsc,mSc);
+        mFailed = mScaled = false; mScene = true; TwoHook(true); MsScale(true); InterlockedIncrement(&mScenes); InterlockedExchange(&mStatus,0);
+    }
+    else { InterlockedIncrement(&mMisses); InterlockedExchange(&mStatus,why); InterlockedExchange(&mEnabled,0); }
+    for (auto& r : rt) Drop(r); Drop(ds);
+}
+static void MsEnd()
+{
+    bool lost = *reinterpret_cast<void***>(context) != tMine;
+    if (!mFailed) MsCompose();
+    MsScale(false); TwoHook(false);
+    if (!mFailed) context->OMSetRenderTargets(1,&mCamR,mCamD);
+    if (lost) { InterlockedIncrement(&mMisses); InterlockedExchange(&mEnabled,0); InterlockedExchange(&mStatus,-110); }
+    mScene = false;
+    if (mOpen >= 0) { auto& q = mQueries[mOpen]; context->End(q.t1); context->End(q.disjoint); q.busy = true; mOpen = -1; }
+}
+extern "C" __declspec(dllexport) void __stdcall two_msaa_set(int on, int samples, int mode)
+{
+    InterlockedExchange(&mSelected,1);
+    InterlockedExchange(&mRequestedMode,mode);
+    InterlockedExchange(&mEnabled,on && samples == 4 && (mode == 0 || mode == 1));
+}
+extern "C" __declspec(dllexport) void __stdcall two_msaa_status(int* o, double* ms)
+{
+    o[0] = InterlockedCompareExchange(&mEnabled,0,0); o[1] = InterlockedCompareExchange(&mStatus,0,0);
+    o[2] = InterlockedCompareExchange(&mScenes,0,0); o[3] = InterlockedCompareExchange(&mDraws,0,0); o[4] = InterlockedCompareExchange(&mGrabs,0,0); o[5] = InterlockedCompareExchange(&mMisses,0,0);
+    EnterCriticalSection(&lock); o[6] = mGpuPairs; *ms = mLastMs; LeaveCriticalSection(&lock);
+}
+#endif // MSAACHECK_SHADER_ONLY

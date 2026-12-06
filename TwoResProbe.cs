@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using UnityEngine;
@@ -15,6 +16,10 @@ namespace StutterFix
     {
         [DllImport("vrsprobe")] private static extern void two_set(int s, float tErr, float tUp, float tTime, int dilate, int probe, int mode);
         [DllImport("vrsprobe")] private static extern void two_status(int[] o);
+        [DllImport("vrsprobe")] private static extern void two_msaa_set(int on, int samples, int restore);
+        [DllImport("vrsprobe")] private static extern void two_msaa_status(int[] o, out double ms);
+        private static bool msaa;
+        private static bool loaded;
 
         [DllImport("vrsprobe")] private static extern void two_filter(int f, float strong);
         [DllImport("vrsprobe")] private static extern void call_stat(int scenes);
@@ -32,7 +37,9 @@ namespace StutterFix
         // two on <배율 2|4> <오차> <축소본 굴곡> <시간 변화> [둘레=1] [다시 확인 주기=16] [모드 0 보통, 1 칠해 보기, 2 모두 원래, 3 모두 축소본, 4 확인] | verify [파일] | off | count | status
         internal static string Command(string arg)
         {
-            var a = arg.Split(' ');
+            var a = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (a.Length == 0) throw new InvalidOperationException("two msaa on [4] [0|1]|off|status");
+            if (a[0] == "msaa") return Msaa(a);
             if (a[0] == "off") { Detach(); return "끔"; }
             if (a[0] == "count") { var cb = new CommandBuffer(); VrsProbe.Event(cb, 403, tex); Graphics.ExecuteCommandBuffer(cb); cb.Release(); return "세기"; }
             if (a[0] == "status")
@@ -57,7 +64,20 @@ namespace StutterFix
             }
             if (a[0] == "filter") { var w = new CommandBuffer(); VrsProbe.Event(w, 999, camRTRef(scrCamera.instance).GetNativeTexturePtr()); w.Release(); two_filter(int.Parse(a[1]), a.Length > 2 ? float.Parse(a[2], CultureInfo.InvariantCulture) : 1f); return "늘리기 " + a[1]; }
             if (a[0] == "small") return Small(a[1] == "on");
-            if (a[0] == "verify") return "확인 기록 " + (a.Length > 1 ? a[1] : "끝") + ", 앞 기록에서 놓친 프레임 " + two_verify(a.Length > 1 ? a[1] : "");
+            if (a[0] == "verify")
+            {
+                string path = arg.Length > 6 ? arg.Substring(6).Trim().Trim('"') : "";
+                if (msaa || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (path.Length == 0) throw new InvalidOperationException("two verify <화면.png>");
+                    path = Path.GetFullPath(path);
+                    if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) path += ".png";
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    ScreenCapture.CaptureScreenshot(path);
+                    return "현재 프레임 끝 화면 저장 예약 " + path;
+                }
+                return "확인 기록 " + (path.Length > 0 ? path : "끝") + ", 앞 기록에서 놓친 프레임 " + two_verify(path);
+            }
             if (a[0] != "on") throw new InvalidOperationException("two on|off|count|status");
             Detach();
             var sc = scrCamera.instance;
@@ -67,6 +87,7 @@ namespace StutterFix
             float F(int i) => float.Parse(a[i], CultureInfo.InvariantCulture) / 255f;
             int N(int i, int d) => a.Length > i ? int.Parse(a[i]) : d;
             var warm = new CommandBuffer(); VrsProbe.Event(warm, 999, tex); warm.Release();   // DLL 불러오기
+            loaded = true;
             two_set(N(1, 4), F(2), F(3), F(4), N(5, 1), N(6, 16), N(7, 0));
             var names = new List<string>();
             foreach (var c in Camera.allCameras)
@@ -83,6 +104,39 @@ namespace StutterFix
             }
             Camera.onPreRender += Song;
             return arg + " 카메라 " + string.Join(", ", names);
+        }
+
+        // The scene latch finishes an in-flight camera even if the main thread requests off.
+        private static string Msaa(string[] a)
+        {
+            if (a.Length < 2) throw new InvalidOperationException("two msaa on [4] [0|1]|off|status");
+            if (a[1] == "off") { Detach(); return "MSAA 끔"; }
+            if (a[1] == "status")
+            {
+                if (!loaded) return "MSAA 아직 안 켬";
+                var o = new int[7]; two_msaa_status(o, out double gpu);
+                return string.Format(CultureInfo.InvariantCulture,
+                    "MSAA 켜짐 {0}, 상태 {1}, 누적 장면 {2}, 가로챈 그리기 {3}, GrabPass {4}, 놓침 {5}, 마지막 카메라 구간 GPU {6:F4}ms, 유효 timestamp {7}",
+                    o[0], o[1], o[2], o[3], o[4], o[5], gpu, o[6]);
+            }
+            if (a[1] != "on" || a.Length > 4) throw new InvalidOperationException("two msaa on [4] [0|1]|off|status");
+            int samples = a.Length > 2 ? int.Parse(a[2], CultureInfo.InvariantCulture) : 4;
+            int restore = a.Length > 3 ? int.Parse(a[3], CultureInfo.InvariantCulture) : 0;
+            if (samples != 4 || restore < 0 || restore > 1) throw new InvalidOperationException("샘플은 4, 되돌리기는 0 또는 1");
+            var sc = scrCamera.instance;
+            var rt = sc != null ? camRTRef(sc) : null;
+            if (rt == null) throw new InvalidOperationException("camRT 없음");
+            Camera camera = null;
+            foreach (var c in Camera.allCameras) if (c.name == "Camera" && c.targetTexture == rt) { camera = c; break; }
+            if (camera == null) throw new InvalidOperationException("camRT 본 카메라 없음");
+            Detach(); tex = rt.GetNativeTexturePtr();
+            var warm = new CommandBuffer(); VrsProbe.Event(warm, 999, tex); warm.Release(); loaded = true;
+            var b = new CommandBuffer { name = "SF.msaa.begin" }; var e = new CommandBuffer { name = "SF.msaa.end" };
+            VrsProbe.Event(b, 400, tex); VrsProbe.Event(e, 401, tex);
+            two_msaa_set(1, samples, restore); msaa = true;
+            camera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, b); camera.AddCommandBuffer(CameraEvent.AfterForwardAlpha, e);
+            cams.Add(new KeyValuePair<Camera, CommandBuffer[]>(camera, new[] { b, e }));
+            return "MSAA 반해상도 4x, 되돌리기 " + restore + ", 카메라 " + camera.name;
         }
 
         // 축소본에서 쓸 작은 그림: 화면에서 화소당 텍셀이 0.6 이상인 그림만 (크게 늘린 그림은 원본이 이미 싸고, 줄이면 흐려진다)
@@ -115,6 +169,9 @@ namespace StutterFix
 
         internal static void Detach()
         {
+            bool wasMsaa = msaa;
+            if (loaded) two_msaa_set(0, 4, 0);
+            msaa = false;
             Camera.onPreRender -= Song;
             foreach (var kv in cams)
             {
@@ -122,6 +179,11 @@ namespace StutterFix
                 kv.Value[0].Release(); kv.Value[1].Release();
             }
             cams.Clear();
+            if (wasMsaa)
+            {
+                var cleanup = new CommandBuffer { name = "SF.msaa.cleanup" };
+                VrsProbe.Event(cleanup, 401, tex); Graphics.ExecuteCommandBuffer(cleanup); cleanup.Release();
+            }
         }
     }
 }
