@@ -171,7 +171,7 @@ static class Program
             void Flush(double to) { if (last != null) Console.WriteLine($"  {from:F1}~{to:F1} ({n}개) {last}"); }
             foreach (var s in kv.Value.OrderBy(x => x.t))
             {
-                string st = Stack(s.st, 14);
+                string st = Stack(s.st, int.TryParse(Environment.GetEnvironmentVariable("ETW_DEPTH"), out var dd) ? dd : 14);
                 if (st != last) { Flush(s.t); last = st; from = s.t; n = 0; }
                 n++;
             }
