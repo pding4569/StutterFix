@@ -17,7 +17,33 @@ namespace StutterFix
     internal static class Updater
     {
         private const string Api = "https://api.github.com/repos/pding4569/StutterFix/releases/latest";
+        private const string ListApi = "https://api.github.com/repos/pding4569/StutterFix/releases?per_page=30";
         private const string DownloadPrefix = "https://github.com/pding4569/StutterFix/releases/download/";
+
+        // 업데이트 채널 (2026-12-07).
+        //   일반: releases/latest 만 본다. GitHub 는 여기서 프리릴리스를 빼므로 알파는 일반 사용자에게 절대 가지 않는다(예전과 같음).
+        //   알파: 설치된 Info.json 에 "Channel": "alpha" 가 있으면 릴리스 목록 전체에서 가장 높은 버전을 받는다(알파 프리릴리스 포함).
+        //         정식이 알파보다 높은 버전으로 나오면(예: 알파 2.99.N 뒤 정식 3.0.0) 그것도 받는다. 정식 zip 의 Info.json 에는
+        //         Channel 이 없으므로 그때부터 일반 채널로 돌아온다. 알파 버전 번호는 그 정식보다 낮게(3.0.0 알파 N = 2.99.N).
+        //   UMM 은 Info.json 의 모르는 칸(Channel)을 무시한다.
+        private static int alphaState;   // 0 모름, 1 일반, 2 알파
+        internal static bool Alpha
+        {
+            get
+            {
+                if (alphaState == 0)
+                {
+                    alphaState = 1;
+                    try
+                    {
+                        string p = Path.Combine(Main.Entry.Path, "Info.json");
+                        if (File.Exists(p) && Regex.IsMatch(File.ReadAllText(p), "\"Channel\"\\s*:\\s*\"alpha\"", RegexOptions.IgnoreCase)) alphaState = 2;
+                    }
+                    catch { }
+                }
+                return alphaState == 2;
+            }
+        }
 
         internal static string Latest = "";        // 최신 릴리스 버전 (예: 2.1.1)
         internal static string NotesUrl = "";      // 릴리스 페이지
@@ -36,7 +62,19 @@ namespace StutterFix
         private static volatile int installState;   // 0 없음, 1 설치 중, 2 끝, 3 실패
         private static string installError = "";
 
+#if DEV || AUTOTEST
+        private static string currentOverride;
+        private static string Current { get { if (currentOverride != null) return currentOverride; try { return Main.Entry.Info.Version; } catch { return "0"; } } }
+        // 자동 시험 updchannel: 받은 릴리스 JSON 을 채널 규칙으로 해석만 한다(받기·설치 안 함)
+        internal static string TestChannel(string json, bool list, string current, bool alpha)
+        {
+            int oa = alphaState; currentOverride = current; alphaState = alpha ? 2 : 1;
+            try { if (list) ParseList(json); else Parse(json); return "latest=" + Latest + " available=" + Available + " zip=" + zipUrl + " sha=" + (zipSha256.Length == 64); }
+            finally { currentOverride = null; alphaState = oa; Latest = ""; Available = false; zipUrl = ""; zipSha256 = ""; Status = ""; Notes = ""; }
+        }
+#else
         private static string Current { get { try { return Main.Entry.Info.Version; } catch { return "0"; } } }
+#endif
 
         // OnUpdate 에서 부른다
         internal static void Tick()
@@ -58,7 +96,7 @@ namespace StutterFix
             if (req != null || Busy) return;
             try
             {
-                req = UnityWebRequest.Get(Api);
+                req = UnityWebRequest.Get(Alpha ? ListApi : Api);
                 req.SetRequestHeader("User-Agent", "StutterFix/" + Current);
                 req.SetRequestHeader("Accept", "application/vnd.github+json");
                 req.timeout = 20;
@@ -111,7 +149,7 @@ namespace StutterFix
                 }
                 else
                 {
-                    Parse(r.downloadHandler.text);
+                    if (Alpha) ParseList(r.downloadHandler.text); else Parse(r.downloadHandler.text);
                     if (Available && zipUrl.Length > 0 && Main.Config.CheckUpdates) Download();   // 새 버전이면 바로 받는다
                 }
             }
@@ -149,12 +187,50 @@ namespace StutterFix
             zipSha256="";
             if(ReleaseAssetDigest.TryFind(json,want,DownloadPrefix,out var assetUrl,out var assetSha)){zipUrl=assetUrl;zipSha256=assetSha;}
             Notes = CleanNotes(JsonString(json, "body"));
+            Decide();
+        }
+
+        // 알파 채널: 릴리스 목록(배열)에서 초안이 아닌 것 중 버전이 가장 높은 것 (프리릴리스·정식 모두)
+        private static void ParseList(string json)
+        {
+            System.Collections.IList list = null;
+            try { list = json != null && json.Length < 8 * 1024 * 1024 ? FastJsonParser.Parse(json) as System.Collections.IList : null; } catch { }
+            System.Collections.Generic.Dictionary<string, object> best = null;
+            Version bestV = null; string bestTag = "";
+            if (list != null)
+                foreach (var item in list)
+                {
+                    var d = item as System.Collections.Generic.Dictionary<string, object>;
+                    object o;
+                    if (d == null || (d.TryGetValue("draft", out o) && o is bool && (bool)o)) continue;
+                    if (!d.TryGetValue("tag_name", out o) || !(o is string)) continue;
+                    var m = Regex.Match((string)o, "^v?([0-9][0-9.]*)$");
+                    if (!m.Success) continue;
+                    Version v;
+                    try { v = new Version(Pad(m.Groups[1].Value)); } catch { continue; }
+                    if (bestV == null || v > bestV) { bestV = v; best = d; bestTag = m.Groups[1].Value; }
+                }
+            if (best == null) { Status = SettingsWindow.T("릴리스 정보를 읽지 못했습니다", "Could not read release info"); return; }
+            Latest = bestTag;
+            object page, body;
+            NotesUrl = best.TryGetValue("html_url", out page) && page is string && ((string)page).StartsWith("https://github.com/pding4569/StutterFix/releases/", StringComparison.Ordinal)
+                ? (string)page : "https://github.com/pding4569/StutterFix/releases";
+            string want = "StutterFix-" + Latest + "-" + (Edition.Dev ? "developer" : "player") + ".zip";
+            zipUrl = ""; zipSha256 = "";
+            if (ReleaseAssetDigest.TryFindIn(best, want, DownloadPrefix, out var assetUrl, out var assetSha)) { zipUrl = assetUrl; zipSha256 = assetSha; }
+            Notes = CleanNotes(best.TryGetValue("body", out body) ? body as string : "");
+            Decide();
+        }
+
+        private static void Decide()
+        {
             Available = Newer(Latest, Current);
             Status = Available
                 ? string.Format(SettingsWindow.T("새 버전 v{0} 이 있습니다 (지금 v{1})", "New version v{0} available (you have v{1})"), Latest, Current)
                 : string.Format(SettingsWindow.T("최신 버전입니다 (v{0})", "Up to date (v{0})"), Current);
             if (Available && zipUrl.Length == 0) Status += SettingsWindow.T(" - 검증 가능한 파일이 없어 릴리스 페이지에서 직접 받아야 합니다", " - no verifiable download file; get it from the release page");
-            Lg.I("[업데이트] 최신 v" + Latest + ", 지금 v" + Current + (Available ? " -> 새 버전 있음" : ""));
+            if (Alpha) Status += SettingsWindow.T(" · 알파 채널", " · alpha channel");
+            Lg.I("[업데이트] " + (Alpha ? "알파 채널, " : "") + "최신 v" + Latest + ", 지금 v" + Current + (Available ? " -> 새 버전 있음" : ""));
         }
 
         internal static string Notes = "";   // 패치노트 (릴리스 본문, 마크다운 기호를 걷어낸 것)

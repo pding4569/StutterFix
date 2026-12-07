@@ -1834,6 +1834,11 @@ namespace StutterFix
                     Log("[입자 컬링 상태] "+ParticleFix.CullSnapshot());return true;
                 case "autoresstate":
                     Log("[자동 해상도 상태] "+LowEnd.AutoGpuState);return true;
+                case "updchannel":   // updchannel <json 파일>|list|latest|<지금 버전>|alpha|normal
+                {
+                    var u=arg.Split('|');
+                    Log("[업데이트 채널 시험] "+arg+" -> "+Updater.TestChannel(System.IO.File.ReadAllText(u[0]),u[1]=="list",u[2],u[3]=="alpha"));return true;
+                }
                 case "updatefixture":
                     Log("[업데이트 복구 시험] "+UpdateFixture.Run(arg));return true;
                 case "modulefixture":

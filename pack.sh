@@ -29,6 +29,38 @@ if [ "$1" = "test" ]; then
   exit 0
 fi
 
+# 알파용: ./pack.sh alpha <번호> [다음 정식 버전=3.0.0]  ->  dist/StutterFix-<정식 바로 아래>.<번호>-player/developer.zip
+#   버전은 다음 정식보다 낮게(3.0.0 알파 1 = 2.99.1): 정식이 나오면 알파 사용자도 자동으로 받고, 그 전 2.8.x 핫픽스로는 내려가지 않는다.
+#   Info.json 에 "Channel": "alpha" 를 넣어 알파 사용자만 프리릴리스를 확인한다(Updater.Alpha). 일반 사용자는 releases/latest
+#   (프리릴리스 제외)만 보므로 알파를 받지 않는다. GitHub 에는 태그 v<버전> 의 "프리릴리스"로 올린다.
+if [ "$1" = "alpha" ]; then
+  n="${2:?알파 번호를 준다: ./pack.sh alpha 1}"
+  target="${3:-3.0.0}"
+  IFS=. read -r tma tmi tpa <<< "$target"
+  if [ "$tpa" != "0" ]; then echo "다음 정식 버전은 x.y.0 이어야 한다"; exit 1; fi
+  if [ "$tmi" = "0" ]; then aver="$((tma-1)).99.$n"; else aver="$tma.$((tmi-1)).99.$n"; fi
+  label="$target 알파 $n"
+  dotnet build -v q --nologo -c Debug
+  dotnet build -v q --nologo -c Debug -p:Edition=Player
+  dotnet build tools/LoadCheck -v q --nologo -c Release -o tools/LoadCheck/bin
+  tools/LoadCheck/bin/LoadCheck.exe bin/Debug/StutterFix.dll
+  tools/LoadCheck/bin/LoadCheck.exe bin/Player/StutterFix.dll
+  rm -rf dist/player dist/developer && mkdir -p dist/player/StutterFix dist/developer/StutterFix
+  cp bin/Player/StutterFix.dll dist/player/StutterFix/
+  cp bin/Debug/StutterFix.dll dist/developer/StutterFix/
+  cp effects/license.txt dist/player/StutterFix/effects-LICENSE.txt
+  cp effects/license.txt dist/developer/StutterFix/effects-LICENSE.txt
+  for e in player developer; do
+    suffix=""; [ "$e" = "developer" ] && suffix=" · 개발자용"
+    sed -e "s/\"Version\": *\"[^\"]*\"/\"Version\": \"$aver\"/" \
+        -e "s/\"DisplayName\": *\"Stutter Fix\"/\"DisplayName\": \"Stutter Fix ($label$suffix)\",\n  \"Channel\": \"alpha\"/" Info.json > dist/$e/StutterFix/Info.json
+    grep -q '"Channel": "alpha"' dist/$e/StutterFix/Info.json || { echo "Info.json 에 Channel 을 못 넣음"; exit 1; }
+  done
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File zip.ps1 -Version "$aver"
+  ls -la dist/StutterFix-$aver-*.zip
+  exit 0
+fi
+
 dotnet build -v q --nologo -c Debug
 dotnet build -v q --nologo -c Debug -p:Edition=Player
 

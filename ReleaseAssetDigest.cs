@@ -12,7 +12,18 @@ namespace StutterFix
             try
             {
                 if(json==null||json.Length>2*1024*1024)return false;
-                var root=FastJsonParser.Parse(json) as Dictionary<string,object>;object raw;
+                return TryFindIn(FastJsonParser.Parse(json) as Dictionary<string,object>,fileName,urlPrefix,out url,out sha256);
+            }
+            catch{url=sha256="";return false;}
+        }
+
+        // 이미 해석한 릴리스 하나(릴리스 목록의 한 칸)에서 찾는다
+        internal static bool TryFindIn(Dictionary<string,object> root,string fileName,string urlPrefix,out string url,out string sha256)
+        {
+            url=sha256="";
+            try
+            {
+                object raw;
                 if(root==null||!root.TryGetValue("assets",out raw)||!(raw is IList assets))return false;
                 bool found=false;
                 foreach(var item in assets)
