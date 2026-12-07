@@ -99,6 +99,7 @@ namespace StutterFix
 
             Config = UnityModManager.ModSettings.Load<Settings>(modEntry);
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
+            int genAtLoad = Config.DefaultsGen;   // 2.8.x 줄은 세대 번호를 1~3 으로 따로 썼다(아래 12세대)
 
             if (Config.DefaultsGen < 1)
 
@@ -133,6 +134,9 @@ namespace StutterFix
             if (Config.DefaultsGen < 10) { if (Config.GpuDecoMinDecorations == 15000) Config.GpuDecoMinDecorations = 0; Config.DefaultsGen = 10; try { Config.Save(modEntry); } catch { } }
             // 11세대(2026-12-02 사용자 요청 "너무 무거운 맵이면 해상도 낮춰서"): 자동 해상도 기본 켬, 목표 = 모니터 주사율. 목표 FPS 아래로 떨어진 GPU 한계 구간에서만 움직인다.
             if (Config.DefaultsGen < 11) { Config.LowAutoRes = true; if (Config.LowAutoFps == 60) Config.LowAutoFps = 0; Config.DefaultsGen = 11; try { Config.Save(modEntry); } catch { } }
+            // 12세대(2026-12-08): 2.8.x 에서 올라온 설정 파일은 세대가 이미 1~3(2.8 줄 번호)이라 이 줄의 2세대(앞서 준비 프레임 4)를 건너뛰어
+            // MaxQueuedFrames 가 0(게임 값) 그대로 남는다. 2.8 에서는 설정 창에 없던 값이라 사용자가 고른 것이 아니다. 새로 깐 3.0 과 같게 한 번만 맞춘다.
+            if (Config.DefaultsGen < 12) { if (genAtLoad >= 1 && genAtLoad <= 3 && Config.MaxQueuedFrames == 0) Config.MaxQueuedFrames = 4; Config.DefaultsGen = 12; try { Config.Save(modEntry); } catch { } }
 
             Resilience.Init();   // 비정상 종료 감지 (안전 모드면 이번 실행 동안 일부 기능을 끔)
 
@@ -2609,7 +2613,7 @@ BlendProbe.Tick();
 
         public bool HitSoundBatch = true;   // 2026-10-20: 기본 켬 (Arche 전곡 +6.6%, 막히면 자동으로 원래 방식). 저사양 페이지에 있다
 
-        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율)
+        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4)
 
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 

@@ -13,11 +13,13 @@ public static class Main
     static Harmony harmony;
     static string map;
     static int phase;
-    static float since, started;
-    static bool pending, won, oldAuto, autoChanged;
+    static float since, started, limit=600;
+    static bool pending, won, oldAuto, autoChanged, closeUmm, ummDone;
     public static bool Load(UnityModManager.ModEntry e)
     {
-        entry=e; map=File.ReadAllText(Path.Combine(e.Path,"map.txt")).Trim();
+        entry=e; var lines=File.ReadAllLines(Path.Combine(e.Path,"map.txt")); map=lines[0].Trim();
+        if(lines.Length>1&&float.TryParse(lines[1].Trim(),out float l)&&l>0)limit=l;
+        closeUmm=lines.Length>2&&lines[2].Trim()=="closeumm";
         if(!File.Exists(map)) throw new FileNotFoundException("Release map missing");
         harmony=new Harmony("StutterFix.ReleaseCheck");
         harmony.Patch(AccessTools.Method(typeof(scrPlayerManager),"AnyValidInputWasTriggered"),
@@ -45,7 +47,12 @@ public static class Main
         try
         {
             float now=Time.realtimeSinceStartup;
-            if(now-started>600)throw new TimeoutException("Release playback incomplete");
+            if(now-started>limit)throw new TimeoutException("Release playback incomplete");
+            if(closeUmm&&!ummDone&&now>3)
+            {
+                var ui=UnityModManager.UI.Instance;
+                if(ui!=null){ ummDone=true; if(ui.Opened){ui.ToggleWindow(false);e.Logger.Log("UMM window closed");} else e.Logger.Log("UMM window was not open"); }
+            }
             if(phase==0)
             {
                 string scene=SceneManager.GetActiveScene().name;
