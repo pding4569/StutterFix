@@ -1,3 +1,4 @@
+using Exception = System.Exception;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -34,6 +35,14 @@ namespace StutterFix
         {
             for (int i = 0; i < n; i++) if (off[i] && rend[i]) rend[i].forceRenderingOff = false;
             for (int i = 0; i < n; i++) off[i] = false;
+        }
+
+        // 맵 열기 프레임 안(장식을 다 만든 직후)에서 미리 찾는다. FindObjectsByType<scrFlash> 는 모든 MonoBehaviour 를 훑어
+        // Arche(장식 약 2.9만 개)에서 약 100ms 라, 첫 PreCull 에서 하면 열기 몇 초 뒤 따로 된 프레임이 끊김이 됐다(2026-12-08).
+        internal static void FindNow()
+        {
+            if (!Enabled) return;
+            try { Find(); } catch (Exception e) { n = 0; Lg.I("[번쩍임 건너뛰기] 열기 끝 찾기 실패: " + e.Message); }
         }
 
         // 번쩍임 렌더러 찾기: 카메라가 가진 flashPlus 두 장과 옛 번쩍임(scrFlash). 장면이 바뀌면 다시 찾는다.

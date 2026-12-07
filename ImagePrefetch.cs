@@ -192,7 +192,6 @@ namespace StutterFix
                 var c2 = holder != null && spritesField != null ? spritesField.GetValue(holder) as System.Collections.IDictionary : null;
                 Lg.I(string.Format("[이미지] 맵 연 뒤: 올라와 있는 이미지 {0}장, VRAM 전체 {1:F0}MB / 게임 {2:F0}MB", c2 != null ? c2.Count : -1, SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB));
                 VramGuard.AfterOpen(SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB);
-                BgCamSkip.Rescan();
             }
             catch { }
         }
@@ -1119,6 +1118,9 @@ namespace StutterFix
             // 장식을 다 만든 직후 몇 프레임은 장식들이 처음 움직이며(블렌드 재질 만들기 등) 60ms 쯤 걸린다.
             // 곡 시작 전 편집 화면에서 끊김으로 잡혔는데 맵 불러오기의 끝부분이므로 불러오기로 적는다.
             AfterLoadLogAt = Time.realtimeSinceStartup + 3f;   // 게임이 이전 맵 이미지를 치운 뒤(ReloadAssets 끝)에 남은 양을 적는다
+            // 장식 수에 비례하는 전체 훑기 두 개는 이 열기 프레임 안에서(따로 된 프레임이면 Arche 100~140ms 끊김)
+            BgCamSkip.ScanNow();
+            FlashSkip.FindNow();
             ShaderWarm.LevelChanged = true;   // 새 장식/이벤트가 올라왔다: 다음 곡 시작 때 필터 셰이더를 다시 본다
             ShaderWarm.AfterLoad();           // 필터 셰이더는 곡 시작이 아니라 지금(불러오기 끝) 데운다
             PerfOverlay.MarkLoading(SettingsWindow.T("맵 불러오기", "Level load"));

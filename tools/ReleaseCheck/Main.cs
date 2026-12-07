@@ -39,7 +39,7 @@ public static class Main
     public static void Finished()
     {
         if(phase!=3)return;
-        won=true; since=Time.realtimeSinceStartup; phase=4;
+        won=true; since=Time.realtimeSinceStartup; phase=4; entry.Logger.Log("heap MB="+(System.GC.GetTotalMemory(false)>>20)+" umm_open="+(UnityModManager.UI.Instance!=null&&UnityModManager.UI.Instance.Opened));
         entry.Logger.Log("COMPLETE OnLandOnPortal");
     }
     static void Update(UnityModManager.ModEntry e,float dt)
@@ -48,10 +48,10 @@ public static class Main
         {
             float now=Time.realtimeSinceStartup;
             if(now-started>limit)throw new TimeoutException("Release playback incomplete");
-            if(closeUmm&&!ummDone&&now>3)
+            if(!ummDone&&now>3)
             {
                 var ui=UnityModManager.UI.Instance;
-                if(ui!=null){ ummDone=true; if(ui.Opened){ui.ToggleWindow(false);e.Logger.Log("UMM window closed");} else e.Logger.Log("UMM window was not open"); }
+                if(ui!=null){ ummDone=true; e.Logger.Log("UMM window open="+ui.Opened+" closeumm="+closeUmm); if(closeUmm&&ui.Opened){ui.ToggleWindow(false);e.Logger.Log("UMM window closed");} }
             }
             if(phase==0)
             {
@@ -67,7 +67,7 @@ public static class Main
             else if(phase==2&&now-since>2)
             {
                 oldAuto=RDC.auto; autoChanged=true; RDC.auto=true;
-                pending=true; phase=3; e.Logger.Log("PLAY requested");
+                pending=true; phase=3; e.Logger.Log("PLAY requested umm_open="+(UnityModManager.UI.Instance!=null&&UnityModManager.UI.Instance.Opened));
             }
             else if(phase==4&&now-since>8)
             {

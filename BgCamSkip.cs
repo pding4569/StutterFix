@@ -72,6 +72,21 @@ namespace StutterFix
         // 맵을 연 뒤(장식이 다 만들어진 다음) 다시 찾게 한다
         internal static void Rescan() { scanWanted = true; }
 
+        // 맵 열기 프레임 안(장식을 다 만든 직후, ImagePrefetch 열기 끝)에서 바로 찾는다. 전체 렌더러 훑기가 Arche(장식 약 2.9만 개)에서
+        // 약 130ms 라, 예전처럼 열기 3초 뒤 따로 하면 그 프레임이 끊김이 됐다(빨리 누르면 카운트다운·곡 초반, 2026-12-08 새 설치 검사 곡 6.3초 133~140ms).
+        internal static void ScanNow()
+        {
+            if (!Enabled) return;
+            try
+            {
+                var sc = scrCamera.instance;
+                if (!sc) { scanWanted = true; return; }
+                if (sc != owner) { Release(); owner = sc; hooksFrame = -999; }
+                Scan();
+            }
+            catch (Exception e) { scanWanted = true; Lg.I("[배경 카메라] 열기 끝 찾기 실패: " + e.Message); }
+        }
+
         internal static string State()
         {
             return "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
