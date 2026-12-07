@@ -355,7 +355,7 @@ namespace StutterFix
                 throw new NotSupportedException("no fresh supported hit list");
             foreach (var name in new[] { "Play", "_Play", "MakeSource" })
             {
-                var info = Harmony.GetPatchInfo(AccessTools.Method(typeof(AudioManager), name));
+                var info = PatchInfoCache.Get(AccessTools.Method(typeof(AudioManager), name));
                 if (info != null && (info.Prefixes.Count != 0 || info.Postfixes.Count != 0 || info.Transpilers.Count != 0 || info.Finalizers.Count != 0))
                     throw new NotSupportedException("custom AudioManager path: " + name);
             }

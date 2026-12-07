@@ -112,9 +112,9 @@ namespace StutterFix
         {
             try
             {
-                var a = Harmony.GetPatchInfo(onBeat);
+                var a = PatchInfoCache.Get(onBeat);
                 if (a != null && a.Owners.Count > 0) return true;
-                var b = Harmony.GetPatchInfo(prop);
+                var b = PatchInfoCache.Get(prop);
                 if (b == null) return false;
                 if (b.Transpilers.Count > 0) return true;
                 foreach (var p in b.Prefixes) if (!p.owner.StartsWith("StutterFix", StringComparison.Ordinal)) return true;
