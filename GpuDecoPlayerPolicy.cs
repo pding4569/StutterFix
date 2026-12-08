@@ -40,8 +40,9 @@ namespace StutterFix
         // every possible packing within 52 bindings will be attempted.
         internal static bool FitsTextures(int textures,int direct,int[] arrayGroups,int maxSlices)
         {
-            if(textures<0 || direct<0 || textures>DrawCollapsePolicy.TextureBindings
-                || direct>DrawCollapsePolicy.DirectBindings || maxSlices<=0)return false;
+            // 2026-12-09: 직접 텍스처는 구간마다 다시 매기므로 곡 전체 합(textures)이 셰이더 칸 수(TextureBindings)를 넘어도 된다.
+            if(textures<0 || direct<0 || direct>DrawCollapsePolicy.GlobalDirectLimit || maxSlices<=0)return false;
+            if(!DrawCollapsePolicy.PerSpanDirect && textures>DrawCollapsePolicy.TextureBindings)return false;   // 예전 규칙(기본)
             long arrays=0;
             foreach(int count in arrayGroups)
             {

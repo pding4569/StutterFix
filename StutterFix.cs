@@ -1093,6 +1093,7 @@ ParticleTextWatch.Install(harmony);
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
             Try(FlashSkip.Shutdown);
+            Try(ObjFloorBatch.Shutdown);
             Try(BgCamSkip.Shutdown);
             Try(MouseSkip.Shutdown);
             Try(GpuPriority.Restore);
@@ -2085,8 +2086,12 @@ BlendProbe.Tick();
             EnginePatch.WaitSkip(Config.EngineWaitSkip);
             InvisibleSkip.Enabled = E("SkipInvisible", Config.SkipInvisible);
             DecoDetach.Enabled = E("GpuDecoDetach", Config.GpuDecoDetach);
+#if DEV || AUTOTEST || GPUDECO
+            DrawCollapsePolicy.Lean = Config.GpuDecoLean;
+#endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
+            ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             BgCamSkip.SetEnabled(E("BgCamSkip", Config.BgCamSkip));
             MouseSkip.Enabled = E("MouseEventsSkip", Config.MouseEventsSkip);
 
@@ -2549,7 +2554,9 @@ BlendProbe.Tick();
         public bool PlayTurbo = false;        // 곡 중에만: 일시정지 공 카메라 끄기, 입력 없을 때 UI 이벤트·마우스 처리 건너뛰기, 장식 LateUpdate 같은 값 건너뛰기 등(turbo lite)
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
         public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
+        public bool ObjFloorBatch = false;    // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
+        public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔
         public bool GpuDecoDetach = true;     // GPU 장식이 켜져 있는 동안 장식 루트를 관리자에서 뗀다(Transform 계층 훑기 줄임, Arche 메인 -0.2~0.3ms). DecoDetach.cs
         public bool DecoDetachCpu = true;     // GPU 장식이 꺼진 맵에서 장식이 3,000개 넘으면 장식 루트를 관리자에서 뗀다(Windflower +4.5%, Exit +3.0%, 비트 동일 검증). DecoDetach.cs
         public bool RunLod = false;           // 곡 중에만: 그리기 순서에서 연속된 크게 확대된 이미지 장식을 1/4 해상도로 모아 그려 한 번에 합치기(GPU 병목일 때만 켜짐, 저사양 기능·손실 있음)

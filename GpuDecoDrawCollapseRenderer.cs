@@ -30,12 +30,25 @@ namespace StutterFix
         static bool[] gpuCollapseIncluded;
         static bool[] gpuCollapseTextureFallback;
         static List<int>[] gpuCollapseDirectSet; // 항목마다 쓸 수 있는 직접 텍스처 번호(그림 바뀜 포함). DIRECT_FEW 구간 판단용
+        static bool[] gpuCollapseLeanOk; // 항목이 가벼운 셰이더(SF_LEAN)로 같은 그림이 나오는지
+        const string CollapseLeanKeyword="SF_LEAN";
+        static int leanSpans;
         const string CollapseFewKeyword="DIRECT_FEW";
         static int gpuCollapseTextureFallbackCount;
         static GpuLiveRow[] gpuCollapseOwnedRows;
         static HashSet<int> gpuCollapseSeen;
         static int gpuCollapseBarrierCursor,gpuCollapseAuxCursor;
         static readonly Dictionary<string,Material> gpuCollapseSharedMats=new Dictionary<string,Material>();
+#if AUTOTEST
+        // 진단: 가벼운 구간 재질의 SF_LEAN 키워드만 끄고 켠다(같은 정지 프레임을 두 셰이더로 그려 바이트 비교).
+        internal static string LeanKeyword(bool on)
+        {
+            int n=0;
+            foreach(var kv in gpuCollapseSharedMats)
+                if(kv.Value && kv.Key.EndsWith("/lean")){if(on)kv.Value.EnableKeyword(CollapseLeanKeyword);else kv.Value.DisableKeyword(CollapseLeanKeyword);n++;}
+            return "lean keyword "+(on?"on":"off")+" materials="+n+" spans="+leanSpans+"/"+gpuCollapseSpans.Count;
+        }
+#endif
         static double gpuCollapseReplanTime=-100;
         static readonly List<GpuLiveRow> gpuCollapseBarrierSweep=new List<GpuLiveRow>(1100);
         // 재생 중에는 장벽 6만여 개를 매 프레임 전부 훑지 않고 프레임당 이 개수씩 순환 점검한다(전체 점검은 진입 때만).
@@ -60,7 +73,7 @@ namespace StutterFix
             internal SceneRenderOrder.Key First,Last;
             internal Vector3 CenterNow;   // 정렬 중심(정적 보정 포함)
             internal int DynState;        // 0 그대로, 1 거리 보정으로 뒤에 그리기, 2 독립 렌더러
-            internal bool NoDirect; internal List<int> Few;   // 재질 텍스처 묶음 정보(복사한 재질에 다시 묶을 때)
+            internal bool NoDirect; internal List<int> Few, Mapped;   // 재질 텍스처 묶음 정보(복사한 재질에 다시 묶을 때)
 #if AUTOTEST
             internal int SingleArray=-1;
             internal int SingleTile=-1;
@@ -261,6 +274,7 @@ namespace StutterFix
             gpuCollapseIncluded=new bool[source.Data.Items.Length];
             gpuCollapseArrayOnly=new bool[source.Data.Items.Length];
             gpuCollapseTextureFallback=new bool[source.Data.Items.Length];gpuCollapseDirectSet=new List<int>[source.Data.Items.Length];
+            gpuCollapseLeanOk=new bool[source.Data.Items.Length];
             gpuCollapseOwnedRows=new GpuLiveRow[source.Data.Items.Length];
             gpuCollapseSeen=new HashSet<int>();
             // 모드가 만든 독립 GPU 렌더러(소유 장식마다 1개)는 장벽 후보가 아니다.
@@ -373,7 +387,7 @@ namespace StutterFix
             var smallIds=new HashSet<int>(small.Select(t=>t.GetInstanceID()));
             var direct=textures.Values.Where(t=>!smallIds.Contains(t.GetInstanceID()) && !exactIds.Contains(t.GetInstanceID()))
                 .OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)
-                .Take(DrawCollapsePolicy.DirectBindings).ToArray();
+                .Take(DrawCollapsePolicy.GlobalDirectLimit).ToArray();
 #if AUTOTEST || GPUDECO
             {
                 // Same coverage rule as RememberGpuImageCollapseAddresses, decided from the plan before any array is allocated:
@@ -413,7 +427,7 @@ namespace StutterFix
                 +" shader_declared_slots="+DrawCollapsePolicy.TextureBindings+" samplers=2 arrays_allocated=0 copy_calls=0 "+gpuCollapseBudgetLog+" free_vram=UNVERIFIED budget_scope=format_block_payload_not_residency");
             RequireLive(SystemInfo.graphicsMemorySize>0 && total<(long)SystemInfo.graphicsMemorySize*1048576,
                 "drawcollapse array budget exceeds total VRAM"); // Free VRAM still needs external measurement.
-            RequireLive(arrays<=DrawCollapsePolicy.ArrayBindings && direct.Length<=DrawCollapsePolicy.DirectBindings,
+            RequireLive(arrays<=DrawCollapsePolicy.ArrayBindings && direct.Length<=DrawCollapsePolicy.GlobalDirectLimit,
                 "drawcollapse texture binding budget exceeds 4 arrays + 32 borrowed 2D");
             foreach(var tier in small.GroupBy(CollapseTier))
             {
@@ -513,6 +527,15 @@ namespace StutterFix
                 }
 #endif
                 info[i*2]=CollapseInfo0(address,gpuCollapseOwnedRows[i].M,source.Data.Items[i],t);
+                {
+                    // 가벼운 셰이더 조건: 점 샘플링(128) 없음, 섞기 모드(1024 단위) 0, 그림 바뀜 없음(바뀐 그림의 필터를 미리 알 수 없음).
+                    int fx0=(int)(info[i*2].x+0.5f);
+                    bool actor=false;
+#if AUTOTEST || GPUDECO
+                    actor=GpuImageActor(gpuLiveOwnedIndices[source.MasterItems[i]]);
+#endif
+                    gpuCollapseLeanOk[i]=(fx0&DrawCollapsePolicy.PointFlag)==0 && (fx0>>DrawCollapsePolicy.BlendShift)==0 && !actor;
+                }
                 info[i*2+1]=new Vector4(address.z,address.w,address.z/t.width*.5f,address.w/t.height*.5f);
             }
             // 형태 칸 기록은 항목 기록(항목마다 2개) 뒤에 붙인다(_CollapseTexture[_Count*2 + 번호-1]).
@@ -1334,13 +1357,14 @@ namespace StutterFix
             var plan=DrawCollapsePolicy.Plan(rows);
             DrawCollapsePolicy.GrabItems=null;
             plan=ExpandShapeSpans(plan,out var planRecs);
+            plan=SplitDirectSpans(plan,ref planRecs);
             dcPlanMs=DcMs(dcT2);dcMeshMs=0;long dcT3=Stopwatch.GetTimestamp();
             RequireLive(plan.Count>0 && plan.Count<=DrawCollapsePolicy.MaxSpans,"drawcollapse conservative prepared spans="+plan.Count+" exceeds renderer budget");
             dcMatMs=dcMeshBuildMs=dcBufMs=dcGoMs=0;
             // Old embedded bundles have no local keyword: retain all direct
             // bindings and the original variant even for array-only spans.
             bool supportsNoDirect=gpuCollapseShader.keywordSpace.FindKeyword(CollapseNoDirectKeyword).isValid;
-            int baseRun=0,noDirectSpans=0,fewSpans=0;
+            int baseRun=0,noDirectSpans=0,fewSpans=0;leanSpans=0;
             bool supportsFew=gpuCollapseShader.keywordSpace.FindKeyword(CollapseFewKeyword).isValid;
 
             if(DrawCollapsePolicy.GlobalDirect)for(int a=0;a<DrawCollapsePolicy.DirectBindings && gpuCollapseDirect.Count>0;a++)Shader.SetGlobalTexture("_Big"+a,gpuCollapseDirect[Math.Min(a,gpuCollapseDirect.Count-1)]);
@@ -1370,22 +1394,35 @@ namespace StutterFix
                 bool noDirect=supportsNoDirect && gpuCollapseArrayOnly!=null
                     && items.All(i=>(uint)CR(i)<(uint)gpuCollapseArrayOnly.Length && gpuCollapseArrayOnly[CR(i)]);
                 // 직접 텍스처를 조금만 쓰는 구간: 쓰는 것만 작은 칸에 매기는 DIRECT_FEW 변형(같은 그림, 바인딩·셰이더가 작다).
-                List<int> few=null;
-                if(!noDirect && supportsFew && DrawCollapsePolicy.FewDirect)
+                List<int> few=null,mapped=null;
+                if(!noDirect)
                 {
                     var u=new SortedSet<int>();
-                    foreach(int it0 in items){int it=CR(it0);var ds=(uint)it<(uint)gpuCollapseDirectSet.Length?gpuCollapseDirectSet[it]:null;if(ds==null){u=null;break;}foreach(int d in ds)u.Add(d);if(u.Count>DrawCollapsePolicy.FewDirectBindings)break;}
-                    if(u!=null && u.Count<=DrawCollapsePolicy.FewDirectBindings)few=u.ToList();
+                    foreach(int it0 in items){int it=CR(it0);var ds=(uint)it<(uint)gpuCollapseDirectSet.Length?gpuCollapseDirectSet[it]:null;if(ds==null){u=null;break;}foreach(int d in ds)u.Add(d);if(u.Count>DrawCollapsePolicy.DirectBindings)break;}
+                    if(u!=null && u.Count<=DrawCollapsePolicy.FewDirectBindings && supportsFew && DrawCollapsePolicy.FewDirect)few=u.ToList();
+                    else if(u!=null)
+                    {
+                        // 48칸 판도 구간이 쓰는 것만 매긴다(곡 전체 직접 텍스처가 48장을 넘어도 된다). 48장 넘게 쓰는 구간은 아직 거부.
+                        RequireLive(u.Count<=DrawCollapsePolicy.DirectBindings,"drawcollapse span uses more than "+DrawCollapsePolicy.DirectBindings+" direct textures");
+                        mapped=u.ToList();
+                    }
+                    else RequireLive(gpuCollapseDirect.Count<=DrawCollapsePolicy.DirectBindings,"drawcollapse span with unknown direct set needs global direct <= "+DrawCollapsePolicy.DirectBindings);
                 }
                 // 혼합 모드 항목이 있는 구간은 화면 복사(GrabPass)를 쓰는 셰이더로 그린다
                 bool grabSpan=gpuCollapseBlendShader && (items.Any(it=>GpuDecoBlend.NeedsGrab(source.Data.Items[CR(it)].BlendMode)) || grabBuckets.Contains((first.Key.Layer,first.Key.Order,first.Key.Queue,first.Key.Distance)));
-                string matKey=first.M.renderQueue+"/"+blend[0]+"/"+blend[1]+"/"+blend[2]+"/"+noDirect+(few!=null?"/f"+string.Join(",",few):"")+(grabSpan?"/grab":"");
+                string matKey=first.M.renderQueue+"/"+blend[0]+"/"+blend[1]+"/"+blend[2]+"/"+noDirect+(few!=null?"/f"+string.Join(",",few):"")+(mapped!=null?"/m"+string.Join(",",mapped):"")+(grabSpan?"/grab":"");
 #if AUTOTEST
                 int singleBinding=SingleArrayForSpan(items,grabSpan);
                 if(singleBinding>=0)matKey+="/single"+singleBinding;
                 int singleTile=SingleTileForSpan(items,singleBinding);
                 if(singleTile>=0)matKey+="/tile"+singleTile;
+                bool leanSpan=singleBinding<0;
+#else
+                bool leanSpan=true;
 #endif
+                leanSpan=leanSpan && DrawCollapsePolicy.Lean && !grabSpan && gpuCollapseLeanOk!=null
+                    && items.All(it=>(uint)CR(it)<(uint)gpuCollapseLeanOk.Length && gpuCollapseLeanOk[CR(it)]);
+                if(leanSpan)matKey+="/lean";
                 if(!gpuCollapseSharedMats.TryGetValue(matKey,out var shared) || !shared)
                 {
                     shared=new Material(grabSpan?gpuCollapseBlendShader:gpuCollapseShader){name="GpuDeco collapse shared",renderQueue=first.M.renderQueue};
@@ -1397,19 +1434,21 @@ namespace StutterFix
                     shared.SetFloat("_SrcBlend",blend[0]);shared.SetFloat("_DstBlend",blend[1]);shared.SetFloat("_BlendOp",blend[2]);
                     if(noDirect)shared.EnableKeyword(CollapseNoDirectKeyword);
                     if(few!=null)shared.EnableKeyword(CollapseFewKeyword);
-                    BindCollapseTextures(shared,noDirect,few);
+                    if(leanSpan)shared.EnableKeyword(CollapseLeanKeyword);
+                    BindCollapseTextures(shared,noDirect,few,mapped);
 #if AUTOTEST
                     BindSingleArray(shared,singleBinding,singleTile);
 #endif
                     gpuCollapseSharedMats[matKey]=shared;
                 }
-                s.Material=shared;s.SharedMat=true;s.NoDirect=noDirect;s.Few=few;
+                s.Material=shared;s.SharedMat=true;s.NoDirect=noDirect;s.Few=few;s.Mapped=mapped;
 #if AUTOTEST
                 s.SingleArray=singleBinding;
                 s.SingleTile=singleTile;
 #endif
                 if(noDirect)noDirectSpans++;
                 if(few!=null)fewSpans++;
+                if(leanSpan)leanSpans++;
                 dcMatMs+=DcMs(dcL0);long dcL1=Stopwatch.GetTimestamp();
                 if(DrawCollapsePolicy.GlobalVerts)
                 {
@@ -1512,7 +1551,7 @@ namespace StutterFix
                             && m.IsKeywordEnabled(CollapseFewKeyword)==sp.Material.IsKeywordEnabled(CollapseFewKeyword),
                             "drawcollapse ordered material lost texture variant");
                         // 재질 복사는 Properties 에 없는 텍스처·배열 값을 옮기지 않는다(Exit 에서 동점 구간 장식이 투명해짐). 다시 묶는다.
-                        BindCollapseTextures(m,sp.NoDirect,sp.Few);
+                        BindCollapseTextures(m,sp.NoDirect,sp.Few,sp.Mapped);
 #if AUTOTEST
                         BindSingleArray(m,sp.SingleArray,sp.SingleTile);
 #endif
@@ -1532,7 +1571,7 @@ namespace StutterFix
 #if AUTOTEST
             if(singleArrayShader)GpuLog("SINGLE_ARRAY_SPANS selected="+gpuCollapseSpans.Count(sp=>sp.SingleArray>=0)+" total="+gpuCollapseSpans.Count+" items="+gpuCollapseSpans.Where(sp=>sp.SingleArray>=0).Sum(sp=>sp.Items.Length)+" ordering_plan_unchanged=True");
 #endif
-            if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 그리기 구간 "+gpuCollapseSpans.Count+"개 중 배열 텍스처만 쓰는 구간 "+noDirectSpans+"개, 직접 텍스처 적은 구간 "+fewSpans+"개, 화면 복사 구간 "+gpuCollapseSpans.Count(sp=>sp.Material && sp.Material.shader==gpuCollapseBlendShader)+"개 (모드별 항목: "+string.Join(",",gpuCollapseSpans.SelectMany(sp=>sp.Items).Select(id=>source.Data.Items[CR(id)].BlendMode).Where(b=>b>0).GroupBy(b=>b).OrderBy(g=>g.Key).Select(g=>g.Key+"="+g.Count()))+")");
+            if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 그리기 구간 "+gpuCollapseSpans.Count+"개 중 배열 텍스처만 쓰는 구간 "+noDirectSpans+"개, 직접 텍스처 적은 구간 "+fewSpans+"개, 가벼운 셰이더 구간 "+leanSpans+"개, 화면 복사 구간 "+gpuCollapseSpans.Count(sp=>sp.Material && sp.Material.shader==gpuCollapseBlendShader)+"개 (모드별 항목: "+string.Join(",",gpuCollapseSpans.SelectMany(sp=>sp.Items).Select(id=>source.Data.Items[CR(id)].BlendMode).Where(b=>b>0).GroupBy(b=>b).OrderBy(g=>g.Key).Select(g=>g.Key+"="+g.Count()))+")");
         }
         // 텍스처 정보 앞쪽: x = 바인딩 + 점 샘플링 128 + U 랩 반복 256 + V 랩 반복 512 + 혼합 모드*1024, y = 배열 층,
         // zw = UV 배율(재질 RepeatX/Y 실효값, 1 이면 0). 랩 비트는 그 텍스처의 실제 랩 모드(Repeat 일 때만 frac, 아니면 가장자리 고정)를 따른다.
@@ -1543,22 +1582,78 @@ namespace StutterFix
             // 원래 셰이더(Sprites/Tile, Particles/Additive)는 키워드가 없으면 텍스처 자체의 필터로 읽는다: 점 필터 텍스처는 점 샘플링(7777 확대 배경)
             if(tex && tex.filterMode==FilterMode.Point)point=true;
             int blend=it!=null && DrawCollapsePolicy.BlendModes ? it.BlendMode : 0;
-            return new Vector4(address.x+(point?128:0)+(rep&&it.WrapU?256:0)+(rep&&it.WrapV?512:0)+blend*1024,address.y,rep?it.RepeatX:0,rep?it.RepeatY:0);
+            // 2026-12-09: 바인딩 칸 9비트(DrawCollapsePolicy.BindingMask). 예전 배치(7비트, 128/256/512/1024)는 곡 전체 직접 텍스처를 123장으로 묶었다.
+            return new Vector4(address.x+(point?DrawCollapsePolicy.PointFlag:0)+(rep&&it.WrapU?DrawCollapsePolicy.WrapUFlag:0)+(rep&&it.WrapV?DrawCollapsePolicy.WrapVFlag:0)+(blend<<DrawCollapsePolicy.BlendShift),address.y,rep?it.RepeatX:0,rep?it.RepeatY:0);
+        }
+        // 구간 하나가 직접 텍스처를 DirectBindings(48)장 넘게 쓰면, 순서를 그대로 둔 채 연속된 작은 구간으로 자른다(2026-12-09, Windflower).
+        // 잘린 구간들은 같은 정렬 묶음에서 바로 이어 그려진다(동점 구간 순서는 기존 정렬 재질 처리가 맞춘다).
+        static int splitSpans;
+        static List<int[]> SplitDirectSpans(List<int[]> plan,ref List<int[]> recs)
+        {
+            splitSpans=0;
+            if(gpuCollapseDirectSet==null)return plan;
+            List<int[]> outPlan=null,outRecs=null;
+            for(int p=0;p<plan.Count;p++)
+            {
+                var items=plan[p];var rs=recs?[p];
+                var u=new HashSet<int>();int start=0;bool unknown=false;var cuts=new List<int>();
+                for(int k=0;k<items.Length;k++)
+                {
+                    int it=CR(items[k]);var ds=(uint)it<(uint)gpuCollapseDirectSet.Length?gpuCollapseDirectSet[it]:null;
+                    if(ds==null){unknown=true;break;}
+                    int add=0;foreach(int d in ds)if(!u.Contains(d))add++;
+                    if(u.Count+add>DrawCollapsePolicy.DirectBindings && k>start){cuts.Add(k);start=k;u.Clear();}
+                    foreach(int d in ds)u.Add(d);
+                }
+                if(unknown || cuts.Count==0)
+                {
+                    if(outPlan!=null){outPlan.Add(items);outRecs?.Add(rs);}
+                    continue;
+                }
+                if(outPlan==null)
+                {
+                    outPlan=new List<int[]>(plan.Count+cuts.Count);outRecs=recs==null?null:new List<int[]>(plan.Count+cuts.Count);
+                    for(int q=0;q<p;q++){outPlan.Add(plan[q]);outRecs?.Add(recs[q]);}
+                }
+                int a=0;cuts.Add(items.Length);
+                foreach(int b in cuts)
+                {
+                    var part=new int[b-a];Array.Copy(items,a,part,0,b-a);outPlan.Add(part);
+                    if(outRecs!=null){var rp=new int[b-a];Array.Copy(rs,a,rp,0,b-a);outRecs.Add(rp);}
+                    a=b;
+                }
+                splitSpans+=cuts.Count-1;
+            }
+            if(outPlan==null)return plan;
+            recs=outRecs;
+            if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 직접 텍스처 48장 넘는 구간을 나눔: 늘어난 구간 "+splitSpans+"개");
+            return outPlan;
+        }
+        // 구간이 쓰는 직접 텍스처(곡 전체 번호)를 구간 칸 0..n-1 로: 재질의 _DirectMap[곡 전체 번호] = 칸. 모르면(null) 곡 전체를 그대로(48장 이하일 때만).
+        static float[] DirectMapFor(List<int> set)
+        {
+            var map=new float[DrawCollapsePolicy.DirectGlobalMax];
+            if(set==null){for(int k=0;k<map.Length;k++)map[k]=Math.Min(k,DrawCollapsePolicy.DirectBindings-1);return map;}
+            for(int k=0;k<set.Count;k++)map[set[k]]=k;
+            return map;
         }
         // 구간 재질의 텍스처 묶기: 배열(_SfDecoTex*), 직접 텍스처(_Big*), DIRECT_FEW 의 _DirectMap. Properties 에 없으므로 재질마다 직접 넣는다.
-        static void BindCollapseTextures(Material m,bool noDirect,List<int> few)
+        static void BindCollapseTextures(Material m,bool noDirect,List<int> few,List<int> mapped=null)
         {
             for(int a=0;a<DrawCollapsePolicy.ArrayBindings && gpuCollapseArrays.Count>0;a++)m.SetTexture("_SfDecoTex"+a,gpuCollapseArrays[Math.Min(a,gpuCollapseArrays.Count-1)]);
             if(noDirect)return;
             if(few!=null)
             {
-                var map=new float[DrawCollapsePolicy.DirectBindings];
-                for(int k=0;k<few.Count;k++){map[few[k]]=k;m.SetTexture("_Big"+k,gpuCollapseDirect[few[k]]);}
+                for(int k=0;k<few.Count;k++)m.SetTexture("_Big"+k,gpuCollapseDirect[few[k]]);
                 if(gpuCollapseDirect.Count>0)for(int k=few.Count;k<DrawCollapsePolicy.FewDirectBindings;k++)m.SetTexture("_Big"+k,gpuCollapseDirect[few.Count>0?few[0]:0]);
-                m.SetFloatArray("_DirectMap",map);
+                m.SetFloatArray("_DirectMap",DirectMapFor(few));
                 return;
             }
-            if(!DrawCollapsePolicy.GlobalDirect)for(int a=0;a<DrawCollapsePolicy.DirectBindings && gpuCollapseDirect.Count>0;a++)m.SetTexture("_Big"+a,gpuCollapseDirect[Math.Min(a,gpuCollapseDirect.Count-1)]);
+            // 48칸 판: 구간이 쓰는 것만(mapped) 칸에 매긴다. 모르면 곡 전체 번호 그대로(곡 전체가 48장 이하일 때만 준비 단계가 허용).
+            m.SetFloatArray("_DirectMap",DirectMapFor(mapped));
+            if(DrawCollapsePolicy.GlobalDirect)return;
+            if(mapped!=null){for(int k=0;k<DrawCollapsePolicy.DirectBindings && gpuCollapseDirect.Count>0;k++)m.SetTexture("_Big"+k,gpuCollapseDirect[mapped.Count==0?0:mapped[Math.Min(k,mapped.Count-1)]]);return;}
+            for(int a=0;a<DrawCollapsePolicy.DirectBindings && gpuCollapseDirect.Count>0;a++)m.SetTexture("_Big"+a,gpuCollapseDirect[Math.Min(a,gpuCollapseDirect.Count-1)]);
         }
         static bool DcSameBucket(SceneRenderOrder.Key a,SceneRenderOrder.Key b)=>a.Layer==b.Layer && a.Order==b.Order && a.Queue==b.Queue && a.Distance==b.Distance;
         static void RebuildDrawCollapse()

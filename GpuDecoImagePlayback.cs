@@ -94,9 +94,9 @@ namespace StutterFix
             for(int i=0;i<gpuImageVariants.Length;i++)
                 if(gpuImageCollapseVariants[i]&&gpuImageVariants[i].Status==GpuDecoImageVariant.Kind.ReadyQuad
                     &&!planned.Contains(gpuImageVariants[i].TextureId))variantMissing++;
-            bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.DirectBindings;
+            bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.GlobalDirectLimit;
             GpuLog("GPUIMG_DIAG mode=collapsecoverage_precheck registered="+gpuImageCollapseRegisteredTextures.Count+" planned="+planned.Count
-                +" missing="+missing+" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.DirectBindings
+                +" missing="+missing+" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.GlobalDirectLimit
                 +" variant_entries_missing="+variantMissing+" valid="+valid+" performance=False");
             RequireLive(valid,"image collapse texture coverage incomplete; inspect GPUIMG_DIAG and change texture-bank preparation before retry");
         }
@@ -121,11 +121,11 @@ namespace StutterFix
                 for(int i=0;i<gpuImageVariants.Length;i++)
                     if(gpuImageCollapseVariants[i]&&gpuImageVariants[i].Status==GpuDecoImageVariant.Kind.ReadyQuad
                         &&!addresses.ContainsKey(gpuImageVariants[i].TextureId))variantMissing++;
-                bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.DirectBindings
+                bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.GlobalDirectLimit
                     &&gpuCollapseArrays.Count<=DrawCollapsePolicy.ArrayBindings;
                 GpuLog("GPUIMG_DIAG mode=collapsecoverage registered="+gpuImageCollapseRegisteredTextures.Count
                     +" addressed="+addresses.Count+" missing="+missing+" missing_direct="+missingDirect+" missing_array="+missingArray
-                    +" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.DirectBindings
+                    +" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.GlobalDirectLimit
                     +" arrays_used="+gpuCollapseArrays.Count+" array_limit="+DrawCollapsePolicy.ArrayBindings
                     +" variant_entries_missing="+variantMissing+" valid="+valid+" start="+GpuImageCollapseStart.ToString("R",Inv)
                     +" end="+GpuImageCollapseEnd.ToString("R",Inv)+" stage=prepare performance=False");

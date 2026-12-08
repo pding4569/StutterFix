@@ -238,7 +238,7 @@ namespace StutterFix
                 int texture=slice0.Data.Items[i].TextureId;
                 if(!gpuImageArrayBanks.TryGetValue(texture,out var bank))continue;
                 RequireLive(gpuImageCollapseRegisteredTextures.TryGetValue(texture,out var source),"image reference registry");
-                RequireLive((((int)info[i*2].x)&127)==bank.Array,"image reference live binding mismatch");
+                RequireLive((((int)info[i*2].x)&DrawCollapsePolicy.BindingMask)==bank.Array,"image reference live binding mismatch");
                 info[i*2].y=ResolveImageArrayAddress(i,source,gpuImageCollapseAddresses[texture]).y;
             }
             gpuCollapseTexture.SetData(info);BindImageArrayViews();

@@ -57,7 +57,7 @@ namespace StutterFix
                     var m=s.Material;m.shader=singleArrayReference?gpuCollapseShader:singleArrayShader;
                     m.DisableKeyword(CollapseNoDirectKeyword);m.DisableKeyword(CollapseFewKeyword);m.DisableKeyword("SF_SINGLE_ARRAY");m.DisableKeyword("SF_SINGLE_2D");
                     if(s.NoDirect)m.EnableKeyword(CollapseNoDirectKeyword);if(s.Few!=null)m.EnableKeyword(CollapseFewKeyword);
-                    BindCollapseTextures(m,s.NoDirect,s.Few);
+                    BindCollapseTextures(m,s.NoDirect,s.Few,s.Mapped);
                     if(!singleArrayReference)
                     {
                         BindSingleArray(m,s.SingleArray,s.SingleTile);
@@ -202,7 +202,7 @@ namespace StutterFix
                 // Image actors retain the generic single-resource path, even
                 // if today's image appears constant. No future flag guesses.
                 if(GpuImageActor(gpuLiveOwnedIndices[source.MasterItems[row]]))return -1;
-                int f=(int)CollapseInfo0(new Vector4(binding,0,1,1),gpuCollapseOwnedRows[row].M,source.Data.Items[row],texture).x&~127;
+                int f=(int)CollapseInfo0(new Vector4(binding,0,1,1),gpuCollapseOwnedRows[row].M,source.Data.Items[row],texture).x&~DrawCollapsePolicy.BindingMask;
                 if((f&~128)!=0 || flags>=0 && flags!=f)return -1;
                 flags=f;
             }

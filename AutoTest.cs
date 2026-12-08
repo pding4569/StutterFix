@@ -1135,6 +1135,7 @@ namespace StutterFix
                 case "oversized": DrawCollapsePolicy.AllowOversized = arg.Trim() != "off"; Log("[oversized] " + DrawCollapsePolicy.AllowOversized); return true;
                 case "globaldirect": DrawCollapsePolicy.GlobalDirect = arg.Trim() != "off"; Log("[globaldirect] " + DrawCollapsePolicy.GlobalDirect); return true;
                 case "fewdirect": DrawCollapsePolicy.FewDirect = arg.Trim() != "off"; Log("[fewdirect] " + DrawCollapsePolicy.FewDirect); return true;
+                case "perspandirect": DrawCollapsePolicy.PerSpanDirect = arg.Trim() != "off"; Log("[perspandirect] " + DrawCollapsePolicy.PerSpanDirect); return true;
                 case "renderlod":
                     {
                         var ra = arg.Trim();
@@ -1244,6 +1245,10 @@ namespace StutterFix
                     return true;
                 case "shaders":
                     ScreenEffects.Inventory();return true;
+                case "objdeco": Log("[objdeco] " + ObjCensus.Run()); return true;
+                case "objbench": Log("[objbench] " + ObjCensus.Bench()); return true;
+                case "objbatch": Log("[objbatch] " + ObjFloorBatch.State()); return true;
+                case "leankw": Log("[leankw] " + DecoBake.LeanKeyword(arg.Trim() != "off")); return true;
                 case "fxstate":
                     Log("[화면효과상태] "+ScreenEffects.Describe());
 #if DEV || AUTOTEST

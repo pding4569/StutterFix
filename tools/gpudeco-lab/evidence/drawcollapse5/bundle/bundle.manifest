@@ -1,9 +1,12 @@
 ManifestFileVersion: 0
 UnityVersion: 6000.3.10f1
-CRC: 2925406879
+CRC: 4095894985
 HashAppended: 0
 AssetBundleManifest:
   AssetBundleInfos:
     Info_0:
       Name: stutterfix_gpudeco
+      Dependencies: {}
+    Info_1:
+      Name: stutterfix_floorinst
       Dependencies: {}

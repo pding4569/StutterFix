@@ -251,6 +251,8 @@ namespace StutterFix
                 else if (group == "tiles") pick = r && r.GetComponentInParent<scrFloor>() != null && !GpuCensus.IsDecoration(r);
                 else if (group == "planets-particles") pick = r && (r is ParticleSystemRenderer || r.GetComponentInParent<scrPlanet>() != null) && !GpuCensus.IsDecoration(r);
                 else if (group == "deco") pick = r && GpuCensus.IsDecoration(r);
+                else if (group == "decoobject") pick = r && r.GetComponentInParent<scrObjectDecoration>() != null;   // 타일·행성 모양 오브젝트 장식(AddObject)
+                else if (group == "deconotobject") pick = r && GpuCensus.IsDecoration(r) && r.GetComponentInParent<scrObjectDecoration>() == null;
                 else if (group == "unowned") pick = r && GpuCensus.IsDecoration(r) && !r.forceRenderingOff && r.enabled && r.gameObject.activeInHierarchy;
                 else if (group.StartsWith("unowned-order:", StringComparison.Ordinal))
                 {

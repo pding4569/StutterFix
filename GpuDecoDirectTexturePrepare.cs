@@ -74,7 +74,7 @@ namespace StutterFix
                     }
                 }
             }
-            if(textures.Count<=DrawCollapsePolicy.DirectBindings)return;
+            if(textures.Count<=DrawCollapsePolicy.GlobalDirectLimit)return;
             var counts=new Dictionary<int,int>();
             foreach(var ids in dependencies.Values)foreach(int id in ids)
             {counts.TryGetValue(id,out int count);counts[id]=count+1;}
@@ -85,7 +85,7 @@ namespace StutterFix
                 .ThenBy(id=>textures[id].name??"",StringComparer.Ordinal)
                 .ThenBy(id=>textures[id].width).ThenBy(id=>textures[id].height)
                 .ThenBy(id=>firstUse[id].Owner).ThenBy(id=>firstUse[id].Selector).ToArray();
-            var retained=new HashSet<int>(ranked.Take(DrawCollapsePolicy.DirectBindings));
+            var retained=new HashSet<int>(ranked.Take(DrawCollapsePolicy.GlobalDirectLimit));
             var cpu=new HashSet<int>(dependencies.Where(p=>p.Value.Any(id=>!retained.Contains(id))).Select(p=>p.Key));
             foreach(var row in rows)
             {
@@ -93,10 +93,10 @@ namespace StutterFix
                 rejected?.Invoke(row.Item,"direct-texture-overflow");row.Item=-1;
             }
             foreach(var row in rows)if(cpu.Contains(row.AuxiliaryOwner))row.AuxiliaryOwner=-1;
-            var samples=ranked.Skip(DrawCollapsePolicy.DirectBindings).Take(3)
+            var samples=ranked.Skip(DrawCollapsePolicy.GlobalDirectLimit).Take(3)
                 .Select(id=>textures[id].width+"x"+textures[id].height);
             Lg.I("[GPU 장식] 직접 텍스처 한도 초과 정리: 필요 "+textures.Count
-                +" > 한도 "+DrawCollapsePolicy.DirectBindings+", 내린 텍스처 "+(textures.Count-retained.Count)
+                +" > 한도 "+DrawCollapsePolicy.GlobalDirectLimit+", 내린 텍스처 "+(textures.Count-retained.Count)
                 +"장, 내린 장식 "+cpu.Count+"개, 내린 텍스처 상위 3개 크기: "+string.Join(" | ",samples));
         }
     }

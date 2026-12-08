@@ -15,7 +15,17 @@ namespace StutterFix
         internal const int ArrayBindings=4;
         internal const int DirectBindings=48;
         internal const int FewDirectBindings=8; // DIRECT_FEW: 구간이 쓰는 직접 텍스처가 이 수 이하면 작은 변형
+        // 곡 전체 직접 텍스처 한도(2026-12-09). 구간마다 쓰는 것만 _DirectMap 으로 DirectBindings 칸에 다시 매기므로 곡 전체는 이만큼까지.
+        // 항목 정보 x 의 바인딩 칸은 9비트(ArrayBindings+DirectGlobalMax <= 511). 예전 한도 48 은 HELLO(188장)·Windflower(130장)를 거부했다.
+        internal const int DirectGlobalMax=500;
+        // 곡 전체 직접 텍스처 48장 넘김 허용(기본 끔): HELLO 에서 GPU 장식이 켜지지만 155초 화면이 원래와 최대 34/255 달라(블룸 장면) 정확도 확인 전까지 끔.
+        internal static bool PerSpanDirect=false;
+        internal static int GlobalDirectLimit=>PerSpanDirect?DirectGlobalMax:DirectBindings;
+        internal const int BindingMask=511, PointFlag=512, WrapUFlag=1024, WrapVFlag=2048, BlendShift=12;
         internal static bool FewDirect=true; // 측정: fewdirect on|off
+        // 가벼운 셰이더(SF_LEAN): 구간의 모든 항목이 선형 샘플·섞기 모드 0·그림 안 바뀜이면 진단·점 샘플·특수 섞기 분기 없는 판으로 그린다(같은 출력).
+        // 2026-12-09 tools/roplab: 같은 PS 호출 수에서 큰 셰이더가 1.28~1.37배, 가벼운 판 -20%. 설정 GpuDecoLean.
+        internal static bool Lean=false;   // Arche ABBA -1.28%: 게임의 GPU 비용은 셰이더 계산이 아니라 섞기 대역폭
         internal static bool GlobalDirect=false; // 측정: globaldirect on|off (직접 텍스처를 전역으로)
         // 화면 밖까지 뻗은 초대형 사각형(월드 25 넘음)도 맡는다. 예전 거부 이유는 대각선 경계의 래스터 반올림 차이(최대 5/255, 눈으로 같음)였다. 측정: oversized on|off
         internal static bool AllowOversized=true;

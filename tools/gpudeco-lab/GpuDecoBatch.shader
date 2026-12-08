@@ -26,7 +26,7 @@ Shader "StutterFix/GpuDecoBatch"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_local _ NO_DIRECT_TEXTURES DIRECT_FEW
-            #pragma multi_compile_local _ SF_SIMPLE
+            #pragma multi_compile_local _ SF_SIMPLE SF_LEAN
             #include "UnityCG.cginc"
             Texture2DArray _SfDecoTex0;
             Texture2DArray _SfDecoTex1;
@@ -41,7 +41,7 @@ Shader "StutterFix/GpuDecoBatch"
             Texture2D _Big5;
             Texture2D _Big6;
             Texture2D _Big7;
-            float _DirectMap[48];
+            float _DirectMap[500];
 #elif !defined(NO_DIRECT_TEXTURES)
             Texture2D _Big0;
             Texture2D _Big1;
@@ -91,6 +91,7 @@ Shader "StutterFix/GpuDecoBatch"
             Texture2D _Big45;
             Texture2D _Big46;
             Texture2D _Big47;
+            float _DirectMap[500];
 #endif
             SamplerState sampler_point_clamp;
             SamplerState sampler_linear_clamp;
@@ -151,12 +152,13 @@ Shader "StutterFix/GpuDecoBatch"
                 // 저해상도 RT도 범위 계산과 같은 GPU 투영을 쓴다. SetRenderTarget에 따른 암묵적 Y 반전에 기대지 않는다.
                 o.vertex=_LodMode>1.5?mul(_LodDrawVP,mul(unity_ObjectToWorld,float4(p,1))):UnityObjectToClipPos(float4(p,1));
                 o.color=asfloat(_CollapseVerts.Load4(a+12));o.uv=uvi.xy;o.region=asfloat(_CollapseVerts.Load4(a+44));
-                uint fx=(uint)(uvi.z+0.5);uint binding=fx&127u;
-#if defined(DIRECT_FEW) && !defined(NO_DIRECT_TEXTURES)
+                uint fx=(uint)(uvi.z+0.5);uint binding=fx&511u;
+#if !defined(NO_DIRECT_TEXTURES)
+                // 곡 전체 직접 텍스처 번호 -> 이 구간의 칸(재질 _DirectMap). 2026-12-09 부터 48칸 판도 구간마다 매긴다.
                 if(binding>=4)binding=4+(uint)_DirectMap[binding-4];
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
-                o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                o.info=uint2((fx&~511u)|binding,asuint(uvi.w));
                 uint rank=0;o.slot=(uint)(v.vertex.x+0.5)>>2;o.slotA=o.color.a;
                 if(_SfDepthOn>0.5 && _LodMode<0.5)
                 {
@@ -188,11 +190,289 @@ Shader "StutterFix/GpuDecoBatch"
                 if(v.rank==0u || _LodMode>0.5)discard;
 #endif
                 if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
+#if defined(SF_LEAN) && !defined(SF_DEPTHPASS) && !defined(SF_BLEND)
+                {
+                    // 가벼운 구간: 모든 항목이 선형 샘플·섞기 모드 0 임을 C# 이 확인했다(GpuDecoDrawCollapseRenderer.LeanOk). 아래 일반 경로와 같은 식.
+                    uint fx=v.info.x;int binding=(int)(fx&511u);
+                    float2 uvIn=float2((fx&1024u)!=0?frac(v.uv.x):v.uv.x,(fx&2048u)!=0?frac(v.uv.y):v.uv.y);
+                    float2 uv=clamp(uvIn*v.region.xy,v.region.zw,v.region.xy-v.region.zw);
+                    float4 c=0;
+#ifdef NO_DIRECT_TEXTURES
+                [branch] if(binding<=1) {
+                    [branch] if(binding<=0) {
+                        { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                } else {
+                    [branch] if(binding<=2) {
+                        { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                }
+#elif defined(DIRECT_FEW)
+                [branch] if(binding<=5) {
+                    [branch] if(binding<=2) {
+                        [branch] if(binding<=1) {
+                            [branch] if(binding<=0) {
+                                { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            }
+                        } else {
+                            { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                        }
+                    } else {
+                        [branch] if(binding<=4) {
+                            [branch] if(binding<=3) {
+                                { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=8) {
+                        [branch] if(binding<=7) {
+                            [branch] if(binding<=6) {
+                                { c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    } else {
+                        [branch] if(binding<=10) {
+                            [branch] if(binding<=9) {
+                                { c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                }
+#else
+                [branch] if(binding<=25) {
+                    [branch] if(binding<=12) {
+                        [branch] if(binding<=6) {
+                            [branch] if(binding<=3) {
+                                [branch] if(binding<=1) {
+                                    [branch] if(binding<=0) {
+                                        { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=2) {
+                                        { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=5) {
+                                    [branch] if(binding<=4) {
+                                        { c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=9) {
+                                [branch] if(binding<=8) {
+                                    [branch] if(binding<=7) {
+                                        { c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=11) {
+                                    [branch] if(binding<=10) {
+                                        { c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big8.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=19) {
+                            [branch] if(binding<=16) {
+                                [branch] if(binding<=14) {
+                                    [branch] if(binding<=13) {
+                                        { c=_Big9.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big10.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=15) {
+                                        { c=_Big11.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big12.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=18) {
+                                    [branch] if(binding<=17) {
+                                        { c=_Big13.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big14.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big15.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=22) {
+                                [branch] if(binding<=21) {
+                                    [branch] if(binding<=20) {
+                                        { c=_Big16.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big17.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big18.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=24) {
+                                    [branch] if(binding<=23) {
+                                        { c=_Big19.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big20.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big21.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=38) {
+                        [branch] if(binding<=32) {
+                            [branch] if(binding<=29) {
+                                [branch] if(binding<=27) {
+                                    [branch] if(binding<=26) {
+                                        { c=_Big22.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big23.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=28) {
+                                        { c=_Big24.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big25.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=31) {
+                                    [branch] if(binding<=30) {
+                                        { c=_Big26.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big27.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big28.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=35) {
+                                [branch] if(binding<=34) {
+                                    [branch] if(binding<=33) {
+                                        { c=_Big29.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big30.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big31.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=37) {
+                                    [branch] if(binding<=36) {
+                                        { c=_Big32.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big33.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big34.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=45) {
+                            [branch] if(binding<=42) {
+                                [branch] if(binding<=40) {
+                                    [branch] if(binding<=39) {
+                                        { c=_Big35.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big36.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=41) {
+                                        { c=_Big37.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big38.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=44) {
+                                    [branch] if(binding<=43) {
+                                        { c=_Big39.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big40.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big41.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=48) {
+                                [branch] if(binding<=47) {
+                                    [branch] if(binding<=46) {
+                                        { c=_Big42.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big43.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big44.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=50) {
+                                    [branch] if(binding<=49) {
+                                        { c=_Big45.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big46.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big47.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
+                    if(c.a<=0.0)discard;
+                    c*=v.color;c.rgb*=c.a;return c;
+                }
+#endif
                 // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
                 if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
                 if(_SfDebugMode>2.5)discard;   // 측정 전용 3: 아무것도 안 읽고 버림(픽셀 처리 시작 비용)
-                // info.x = 바인딩 + 점 샘플링 128 + 반복 256. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
-                uint fx=v.info.x;bool usePoint=(fx&128u)!=0;bool wrapU=(fx&256u)!=0;bool wrapV=(fx&512u)!=0;int binding=(int)(fx&127u);
+                // info.x = 바인딩(9비트) + 점 샘플링 512 + 반복 1024/2048 + 섞기 모드<<12. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
+                uint fx=v.info.x;bool usePoint=(fx&512u)!=0;bool wrapU=(fx&1024u)!=0;bool wrapV=(fx&2048u)!=0;int binding=(int)(fx&511u);
                 float2 uvIn=float2(wrapU?frac(v.uv.x):v.uv.x,wrapV?frac(v.uv.y):v.uv.y);
                 // 모든 텍스처가 밉 1단이라 SampleLevel(0) 은 SampleGrad 와 같다(미분·그래디언트 필요 없음).
                 // Clamp to the copied rectangle's texel centres so padded BC blocks never bleed.
@@ -481,7 +761,7 @@ Shader "StutterFix/GpuDecoBatch"
                 // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
                 float d=_SfDepthDebug;
                 float thr=(d>0.0 && d<0.9999)?d:1.0;
-                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                bool modeOk=(fx>>12)==0u || (d>1.5 && d<2.5);
                 float aa=c.a;
                 if(d>3.5 && d<4.5)aa=v.flatA;
                 if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
@@ -494,7 +774,7 @@ Shader "StutterFix/GpuDecoBatch"
                 // 혼합 모드(Blend Modes 에셋의 SpritesDefault/UnifiedGrab 과 같은 식). 화면 복사본은 같은 이름의 GrabPass 를 공유한다.
                 // 모드 번호 = info.x / 1024 (그 에셋의 키워드 순서): 1 Darken 2 Multiply 4 LinearBurn 6 Lighten 7 Screen 9 LinearDodge
                 // 11 Overlay 12 SoftLight 18 Difference 19 Exclusion 20 Subtract 21 Divide. 출력은 (결과*알파, 알파)로 원래와 같다.
-                int bm=(int)(fx>>10);
+                int bm=(int)(fx>>12);
                 if(bm>0)
                 {
                     c*=v.color;
@@ -516,7 +796,7 @@ Shader "StutterFix/GpuDecoBatch"
                 }
 #endif
                 // 더하기(9): 미리 곱한 섞기에 (s*a, 0) = d + a*s (Particles/Additive, Blend Modes LinearDodge 와 같은 값). 화면 복사 없음.
-                if((fx>>10)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
+                if((fx>>12)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
                 c*=v.color;c.rgb*=c.a;return c;
             }
 #else
@@ -551,7 +831,7 @@ Shader "StutterFix/GpuDecoBatch"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_local _ NO_DIRECT_TEXTURES DIRECT_FEW
-            #pragma multi_compile_local _ SF_SIMPLE
+            #pragma multi_compile_local _ SF_SIMPLE SF_LEAN
             #include "UnityCG.cginc"
             Texture2DArray _SfDecoTex0;
             Texture2DArray _SfDecoTex1;
@@ -566,7 +846,7 @@ Shader "StutterFix/GpuDecoBatch"
             Texture2D _Big5;
             Texture2D _Big6;
             Texture2D _Big7;
-            float _DirectMap[48];
+            float _DirectMap[500];
 #elif !defined(NO_DIRECT_TEXTURES)
             Texture2D _Big0;
             Texture2D _Big1;
@@ -616,6 +896,7 @@ Shader "StutterFix/GpuDecoBatch"
             Texture2D _Big45;
             Texture2D _Big46;
             Texture2D _Big47;
+            float _DirectMap[500];
 #endif
             SamplerState sampler_point_clamp;
             SamplerState sampler_linear_clamp;
@@ -676,12 +957,13 @@ Shader "StutterFix/GpuDecoBatch"
                 // 저해상도 RT도 범위 계산과 같은 GPU 투영을 쓴다. SetRenderTarget에 따른 암묵적 Y 반전에 기대지 않는다.
                 o.vertex=_LodMode>1.5?mul(_LodDrawVP,mul(unity_ObjectToWorld,float4(p,1))):UnityObjectToClipPos(float4(p,1));
                 o.color=asfloat(_CollapseVerts.Load4(a+12));o.uv=uvi.xy;o.region=asfloat(_CollapseVerts.Load4(a+44));
-                uint fx=(uint)(uvi.z+0.5);uint binding=fx&127u;
-#if defined(DIRECT_FEW) && !defined(NO_DIRECT_TEXTURES)
+                uint fx=(uint)(uvi.z+0.5);uint binding=fx&511u;
+#if !defined(NO_DIRECT_TEXTURES)
+                // 곡 전체 직접 텍스처 번호 -> 이 구간의 칸(재질 _DirectMap). 2026-12-09 부터 48칸 판도 구간마다 매긴다.
                 if(binding>=4)binding=4+(uint)_DirectMap[binding-4];
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
-                o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                o.info=uint2((fx&~511u)|binding,asuint(uvi.w));
                 uint rank=0;o.slot=(uint)(v.vertex.x+0.5)>>2;o.slotA=o.color.a;
                 if(_SfDepthOn>0.5 && _LodMode<0.5)
                 {
@@ -713,11 +995,289 @@ Shader "StutterFix/GpuDecoBatch"
                 if(v.rank==0u || _LodMode>0.5)discard;
 #endif
                 if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
+#if defined(SF_LEAN) && !defined(SF_DEPTHPASS) && !defined(SF_BLEND)
+                {
+                    // 가벼운 구간: 모든 항목이 선형 샘플·섞기 모드 0 임을 C# 이 확인했다(GpuDecoDrawCollapseRenderer.LeanOk). 아래 일반 경로와 같은 식.
+                    uint fx=v.info.x;int binding=(int)(fx&511u);
+                    float2 uvIn=float2((fx&1024u)!=0?frac(v.uv.x):v.uv.x,(fx&2048u)!=0?frac(v.uv.y):v.uv.y);
+                    float2 uv=clamp(uvIn*v.region.xy,v.region.zw,v.region.xy-v.region.zw);
+                    float4 c=0;
+#ifdef NO_DIRECT_TEXTURES
+                [branch] if(binding<=1) {
+                    [branch] if(binding<=0) {
+                        { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                } else {
+                    [branch] if(binding<=2) {
+                        { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    } else {
+                        { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                    }
+                }
+#elif defined(DIRECT_FEW)
+                [branch] if(binding<=5) {
+                    [branch] if(binding<=2) {
+                        [branch] if(binding<=1) {
+                            [branch] if(binding<=0) {
+                                { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            }
+                        } else {
+                            { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                        }
+                    } else {
+                        [branch] if(binding<=4) {
+                            [branch] if(binding<=3) {
+                                { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                            } else {
+                                { c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=8) {
+                        [branch] if(binding<=7) {
+                            [branch] if(binding<=6) {
+                                { c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    } else {
+                        [branch] if(binding<=10) {
+                            [branch] if(binding<=9) {
+                                { c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            } else {
+                                { c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                            }
+                        } else {
+                            { c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                        }
+                    }
+                }
+#else
+                [branch] if(binding<=25) {
+                    [branch] if(binding<=12) {
+                        [branch] if(binding<=6) {
+                            [branch] if(binding<=3) {
+                                [branch] if(binding<=1) {
+                                    [branch] if(binding<=0) {
+                                        { c=_SfDecoTex0.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { c=_SfDecoTex1.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=2) {
+                                        { c=_SfDecoTex2.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    } else {
+                                        { c=_SfDecoTex3.SampleLevel(sampler_linear_clamp,float3(uv,asfloat(v.info.y)),0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=5) {
+                                    [branch] if(binding<=4) {
+                                        { c=_Big0.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big1.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big2.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=9) {
+                                [branch] if(binding<=8) {
+                                    [branch] if(binding<=7) {
+                                        { c=_Big3.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big4.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big5.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=11) {
+                                    [branch] if(binding<=10) {
+                                        { c=_Big6.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big7.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big8.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=19) {
+                            [branch] if(binding<=16) {
+                                [branch] if(binding<=14) {
+                                    [branch] if(binding<=13) {
+                                        { c=_Big9.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big10.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=15) {
+                                        { c=_Big11.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big12.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=18) {
+                                    [branch] if(binding<=17) {
+                                        { c=_Big13.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big14.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big15.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=22) {
+                                [branch] if(binding<=21) {
+                                    [branch] if(binding<=20) {
+                                        { c=_Big16.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big17.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big18.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=24) {
+                                    [branch] if(binding<=23) {
+                                        { c=_Big19.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big20.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big21.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    [branch] if(binding<=38) {
+                        [branch] if(binding<=32) {
+                            [branch] if(binding<=29) {
+                                [branch] if(binding<=27) {
+                                    [branch] if(binding<=26) {
+                                        { c=_Big22.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big23.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=28) {
+                                        { c=_Big24.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big25.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=31) {
+                                    [branch] if(binding<=30) {
+                                        { c=_Big26.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big27.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big28.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=35) {
+                                [branch] if(binding<=34) {
+                                    [branch] if(binding<=33) {
+                                        { c=_Big29.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big30.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big31.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=37) {
+                                    [branch] if(binding<=36) {
+                                        { c=_Big32.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big33.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big34.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    } else {
+                        [branch] if(binding<=45) {
+                            [branch] if(binding<=42) {
+                                [branch] if(binding<=40) {
+                                    [branch] if(binding<=39) {
+                                        { c=_Big35.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big36.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    [branch] if(binding<=41) {
+                                        { c=_Big37.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big38.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                }
+                            } else {
+                                [branch] if(binding<=44) {
+                                    [branch] if(binding<=43) {
+                                        { c=_Big39.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big40.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big41.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        } else {
+                            [branch] if(binding<=48) {
+                                [branch] if(binding<=47) {
+                                    [branch] if(binding<=46) {
+                                        { c=_Big42.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big43.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big44.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            } else {
+                                [branch] if(binding<=50) {
+                                    [branch] if(binding<=49) {
+                                        { c=_Big45.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    } else {
+                                        { c=_Big46.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                    }
+                                } else {
+                                    { c=_Big47.SampleLevel(sampler_linear_clamp,uvIn,0); }
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
+                    if(c.a<=0.0)discard;
+                    c*=v.color;c.rgb*=c.a;return c;
+                }
+#endif
                 // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
                 if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
                 if(_SfDebugMode>2.5)discard;   // 측정 전용 3: 아무것도 안 읽고 버림(픽셀 처리 시작 비용)
-                // info.x = 바인딩 + 점 샘플링 128 + 반복 256. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
-                uint fx=v.info.x;bool usePoint=(fx&128u)!=0;bool wrapU=(fx&256u)!=0;bool wrapV=(fx&512u)!=0;int binding=(int)(fx&127u);
+                // info.x = 바인딩(9비트) + 점 샘플링 512 + 반복 1024/2048 + 섞기 모드<<12. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
+                uint fx=v.info.x;bool usePoint=(fx&512u)!=0;bool wrapU=(fx&1024u)!=0;bool wrapV=(fx&2048u)!=0;int binding=(int)(fx&511u);
                 float2 uvIn=float2(wrapU?frac(v.uv.x):v.uv.x,wrapV?frac(v.uv.y):v.uv.y);
                 // 모든 텍스처가 밉 1단이라 SampleLevel(0) 은 SampleGrad 와 같다(미분·그래디언트 필요 없음).
                 // Clamp to the copied rectangle's texel centres so padded BC blocks never bleed.
@@ -1006,7 +1566,7 @@ Shader "StutterFix/GpuDecoBatch"
                 // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
                 float d=_SfDepthDebug;
                 float thr=(d>0.0 && d<0.9999)?d:1.0;
-                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                bool modeOk=(fx>>12)==0u || (d>1.5 && d<2.5);
                 float aa=c.a;
                 if(d>3.5 && d<4.5)aa=v.flatA;
                 if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
@@ -1019,7 +1579,7 @@ Shader "StutterFix/GpuDecoBatch"
                 // 혼합 모드(Blend Modes 에셋의 SpritesDefault/UnifiedGrab 과 같은 식). 화면 복사본은 같은 이름의 GrabPass 를 공유한다.
                 // 모드 번호 = info.x / 1024 (그 에셋의 키워드 순서): 1 Darken 2 Multiply 4 LinearBurn 6 Lighten 7 Screen 9 LinearDodge
                 // 11 Overlay 12 SoftLight 18 Difference 19 Exclusion 20 Subtract 21 Divide. 출력은 (결과*알파, 알파)로 원래와 같다.
-                int bm=(int)(fx>>10);
+                int bm=(int)(fx>>12);
                 if(bm>0)
                 {
                     c*=v.color;
@@ -1041,7 +1601,7 @@ Shader "StutterFix/GpuDecoBatch"
                 }
 #endif
                 // 더하기(9): 미리 곱한 섞기에 (s*a, 0) = d + a*s (Particles/Additive, Blend Modes LinearDodge 와 같은 값). 화면 복사 없음.
-                if((fx>>10)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
+                if((fx>>12)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
                 c*=v.color;c.rgb*=c.a;return c;
             }
 #else

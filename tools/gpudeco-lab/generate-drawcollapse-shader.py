@@ -11,8 +11,10 @@ properties = ''
 # 직접 텍스처는 Properties 에 두지 않는다: 재질이 값을 갖지 않으면 전역 텍스처(Shader.SetGlobalTexture)를 쓴다.
 declarations = '\n'.join(f'            Texture2DArray _SfDecoTex{i};' for i in range(arrays))
 few = int(re.search(r'const int FewDirectBindings=(\d+);', policy).group(1))
-declarations += '\n#if defined(DIRECT_FEW)\n' + '\n'.join(f'            Texture2D _Big{i};' for i in range(few)) + f'\n            float _DirectMap[{direct}];'
-declarations += '\n#elif !defined(NO_DIRECT_TEXTURES)\n' + '\n'.join(f'            Texture2D _Big{i};' for i in range(direct)) + '\n#endif'
+global_direct = int(re.search(r'const int DirectGlobalMax=(\d+);', policy).group(1))
+assert arrays + global_direct <= 511, 'binding field is 9 bits'
+declarations += '\n#if defined(DIRECT_FEW)\n' + '\n'.join(f'            Texture2D _Big{i};' for i in range(few)) + f'\n            float _DirectMap[{global_direct}];'
+declarations += '\n#elif !defined(NO_DIRECT_TEXTURES)\n' + '\n'.join(f'            Texture2D _Big{i};' for i in range(direct)) + f'\n            float _DirectMap[{global_direct}];' + '\n#endif'
 def leaf(i):
     texture = f'_SfDecoTex{i}' if i < arrays else f'_Big{i-arrays}'
     coord = 'float3(uv,asfloat(v.info.y))' if i < arrays else 'uvIn'
@@ -26,6 +28,20 @@ def tree(lo, hi, indent):
     right = tree(mid + 1, hi, indent + '    ')
     nl = chr(10)
     return f'{indent}[branch] if(binding<={mid}) {{' + nl + left + nl + f'{indent}}} else {{' + nl + right + nl + f'{indent}}}'
+# SF_LEAN(2026-12-09, tools/roplab): 선형 샘플·보통 섞기만 쓰는 구간 전용. 점 샘플링·특수 섞기·진단 분기를 빼 셰이더를 줄인다(같은 출력, 실험실 -20%).
+def leaf_lean(i):
+    texture = f'_SfDecoTex{i}' if i < arrays else f'_Big{i-arrays}'
+    coord = 'float3(uv,asfloat(v.info.y))' if i < arrays else 'uvIn'
+    return f'c={texture}.SampleLevel(sampler_linear_clamp,{coord},0);'
+def tree_lean(lo, hi, indent):
+    if lo == hi:
+        return f'{indent}{{ {leaf_lean(lo)} }}'
+    mid = (lo + hi) // 2
+    nl = chr(10)
+    return f'{indent}[branch] if(binding<={mid}) {{' + nl + tree_lean(lo, mid, indent + '    ') + nl + f'{indent}}} else {{' + nl + tree_lean(mid + 1, hi, indent + '    ') + nl + f'{indent}}}'
+lean_branches = ['#ifdef NO_DIRECT_TEXTURES', tree_lean(0, arrays - 1, '                '),
+            '#elif defined(DIRECT_FEW)', tree_lean(0, arrays + few - 1, '                '),
+            '#else', tree_lean(0, arrays + direct - 1, '                '), '#endif']
 branches = ['#ifdef NO_DIRECT_TEXTURES', tree(0, arrays - 1, '                '),
             '#elif defined(DIRECT_FEW)',
             f'                // 구간이 쓰는 직접 텍스처만 {few}칸에 다시 매긴다(재질의 _DirectMap). 그림은 같고 바인딩 수·셰이더 크기만 준다.',
@@ -59,7 +75,7 @@ PROPERTIES
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_local _ NO_DIRECT_TEXTURES DIRECT_FEW
-            #pragma multi_compile_local _ SF_SIMPLE
+            #pragma multi_compile_local _ SF_SIMPLE SF_LEAN
             #include "UnityCG.cginc"
 DECLARATIONS
             SamplerState sampler_point_clamp;
@@ -121,12 +137,13 @@ DECLARATIONS
                 // 저해상도 RT도 범위 계산과 같은 GPU 투영을 쓴다. SetRenderTarget에 따른 암묵적 Y 반전에 기대지 않는다.
                 o.vertex=_LodMode>1.5?mul(_LodDrawVP,mul(unity_ObjectToWorld,float4(p,1))):UnityObjectToClipPos(float4(p,1));
                 o.color=asfloat(_CollapseVerts.Load4(a+12));o.uv=uvi.xy;o.region=asfloat(_CollapseVerts.Load4(a+44));
-                uint fx=(uint)(uvi.z+0.5);uint binding=fx&127u;
-#if defined(DIRECT_FEW) && !defined(NO_DIRECT_TEXTURES)
+                uint fx=(uint)(uvi.z+0.5);uint binding=fx&511u;
+#if !defined(NO_DIRECT_TEXTURES)
+                // 곡 전체 직접 텍스처 번호 -> 이 구간의 칸(재질 _DirectMap). 2026-12-09 부터 48칸 판도 구간마다 매긴다.
                 if(binding>=ARRAY_COUNT)binding=ARRAY_COUNT+(uint)_DirectMap[binding-ARRAY_COUNT];
 #endif
                 // info의 두 성분 크기는 그대로. 레이어는 비트 재해석만 하여 원래 float를 정확히 보존한다.
-                o.info=uint2((fx&~127u)|binding,asuint(uvi.w));
+                o.info=uint2((fx&~511u)|binding,asuint(uvi.w));
                 uint rank=0;o.slot=(uint)(v.vertex.x+0.5)>>2;o.slotA=o.color.a;
                 if(_SfDepthOn>0.5 && _LodMode<0.5)
                 {
@@ -158,11 +175,23 @@ DECLARATIONS
                 if(v.rank==0u || _LodMode>0.5)discard;
 #endif
                 if(_LodMode>0.5 && _LodMode<1.5)return _LodTex.SampleLevel(sampler_linear_clamp,v.vertex.xy*_LodTarget.zw,0);
+#if defined(SF_LEAN) && !defined(SF_DEPTHPASS) && !defined(SF_BLEND)
+                {
+                    // 가벼운 구간: 모든 항목이 선형 샘플·섞기 모드 0 임을 C# 이 확인했다(GpuDecoDrawCollapseRenderer.LeanOk). 아래 일반 경로와 같은 식.
+                    uint fx=v.info.x;int binding=(int)(fx&511u);
+                    float2 uvIn=float2((fx&1024u)!=0?frac(v.uv.x):v.uv.x,(fx&2048u)!=0?frac(v.uv.y):v.uv.y);
+                    float2 uv=clamp(uvIn*v.region.xy,v.region.zw,v.region.xy-v.region.zw);
+                    float4 c=0;
+LEAN_BRANCHES
+                    if(c.a<=0.0)discard;
+                    c*=v.color;c.rgb*=c.a;return c;
+                }
+#endif
                 // 측정 전용 전역 값: 1 이면 텍스처 없이 색만(픽셀 셰이더 비용 가르기)
                 if(_SfDebugFlat>0.5){float4 f=v.color;f.rgb*=f.a;return f*0.25;}
                 if(_SfDebugMode>2.5)discard;   // 측정 전용 3: 아무것도 안 읽고 버림(픽셀 처리 시작 비용)
-                // info.x = 바인딩 + 점 샘플링 128 + 반복 256. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
-                uint fx=v.info.x;bool usePoint=(fx&128u)!=0;bool wrapU=(fx&256u)!=0;bool wrapV=(fx&512u)!=0;int binding=(int)(fx&127u);
+                // info.x = 바인딩(9비트) + 점 샘플링 512 + 반복 1024/2048 + 섞기 모드<<12. 반복이면 UV 를 frac 으로 감싼다(게임의 Repeat 랩, 이음매 반 텍셀만 다름).
+                uint fx=v.info.x;bool usePoint=(fx&512u)!=0;bool wrapU=(fx&1024u)!=0;bool wrapV=(fx&2048u)!=0;int binding=(int)(fx&511u);
                 float2 uvIn=float2(wrapU?frac(v.uv.x):v.uv.x,wrapV?frac(v.uv.y):v.uv.y);
                 // 모든 텍스처가 밉 1단이라 SampleLevel(0) 은 SampleGrad 와 같다(미분·그래디언트 필요 없음).
                 // Clamp to the copied rectangle's texel centres so padded BC blocks never bleed.
@@ -184,7 +213,7 @@ BRANCHES
                 // 진단 _SfDepthDebug: 0 정상, 1 모두 가리개, 0~1 = 곱 알파 기준값, 2 = 섞기 모드 비트 무시, 4 = 색 알파만, 10+t = 텍스처 알파만 기준 t
                 float d=_SfDepthDebug;
                 float thr=(d>0.0 && d<0.9999)?d:1.0;
-                bool modeOk=(fx>>10)==0u || (d>1.5 && d<2.5);
+                bool modeOk=(fx>>12)==0u || (d>1.5 && d<2.5);
                 float aa=c.a;
                 if(d>3.5 && d<4.5)aa=v.flatA;
                 if(d>=10.0){aa=c.a/max(v.flatA,1e-6);thr=d-10.0;}
@@ -197,7 +226,7 @@ BRANCHES
                 // 혼합 모드(Blend Modes 에셋의 SpritesDefault/UnifiedGrab 과 같은 식). 화면 복사본은 같은 이름의 GrabPass 를 공유한다.
                 // 모드 번호 = info.x / 1024 (그 에셋의 키워드 순서): 1 Darken 2 Multiply 4 LinearBurn 6 Lighten 7 Screen 9 LinearDodge
                 // 11 Overlay 12 SoftLight 18 Difference 19 Exclusion 20 Subtract 21 Divide. 출력은 (결과*알파, 알파)로 원래와 같다.
-                int bm=(int)(fx>>10);
+                int bm=(int)(fx>>12);
                 if(bm>0)
                 {
                     c*=v.color;
@@ -219,7 +248,7 @@ BRANCHES
                 }
 #endif
                 // 더하기(9): 미리 곱한 섞기에 (s*a, 0) = d + a*s (Particles/Additive, Blend Modes LinearDodge 와 같은 값). 화면 복사 없음.
-                if((fx>>10)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
+                if((fx>>12)==9u){c*=v.color;return float4(c.rgb*c.a,0);}
                 c*=v.color;c.rgb*=c.a;return c;
             }
 #else
@@ -251,7 +280,7 @@ depth_pass = main_pass.replace('        Pass\n        {', '        Pass\n       
 depth_pass = depth_pass.replace('            HLSLPROGRAM\n', '            HLSLPROGRAM\n            #define SF_DEPTHPASS 1\n', 1)
 assert 'SF_DEPTHPASS 1' in depth_pass and 'ColorMask 0' in depth_pass
 shader = shader[:pass_end + len('        }\n')] + depth_pass + shader[pass_end + len('        }\n'):]
-final_text = (shader.replace('TEXTURE_COUNT', str(arrays + direct)).replace('ARRAY_COUNT', str(arrays)).replace('PROPERTIES', properties).replace('DECLARATIONS', declarations).replace('BRANCHES', '\n'.join(branches)))
+final_text = (shader.replace('TEXTURE_COUNT', str(arrays + direct)).replace('ARRAY_COUNT', str(arrays)).replace('PROPERTIES', properties).replace('DECLARATIONS', declarations).replace('LEAN_BRANCHES', '\n'.join(lean_branches)).replace('BRANCHES', '\n'.join(branches)))
 Path(__file__).with_name('GpuDecoBatch.shader').write_text(final_text, encoding='utf-8')
 # 혼합 모드 판: 같은 이름의 GrabPass(_BLENDMODES_UnifiedGrabTexture)로 원래 Blend Modes 셰이더들과 화면 복사본을 공유한다.
 blend_text = final_text.replace('Shader "StutterFix/GpuDecoBatch"', 'Shader "StutterFix/GpuDecoBatchBlend"')

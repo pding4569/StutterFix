@@ -44,6 +44,7 @@
     <Compile Include="DirectRenderVisibilityIndex.cs" />
     <Compile Include="DirectRenderer.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="DrProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
+    <Compile Include="ObjCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="StutterFix.cs" />
     <Compile Include="TwoScale.cs" />
     <Compile Include="ImageOffload.cs" />
@@ -71,6 +72,7 @@
     <Compile Include="ColdOpenProbe.cs" />
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
+    <Compile Include="ObjFloorBatch.cs" />
     <Compile Include="BgCamSkip.cs" />
     <Compile Include="QuartzTitleFix.cs" />
     <Compile Include="GuiProxy.cs" />
@@ -100,6 +102,7 @@
     <Compile Include="GpuDecoPlayerPolicy.cs" />
     <Compile Include="GpuDecoRecordStore.cs" />
     <EmbeddedResource Include="tools/gpudeco-lab/evidence/drawcollapse5/bundle/stutterfix_gpudeco" LogicalName="StutterFix.gpudeco" />
+    <EmbeddedResource Include="tools/gpudeco-lab/evidence/drawcollapse5/bundle/stutterfix_floorinst" LogicalName="StutterFix.floorinst" Condition="Exists('tools/gpudeco-lab/evidence/drawcollapse5/bundle/stutterfix_floorinst')" />
     <EmbeddedResource Include="tools/gpudeco-lab/evidence/runlod/bundle/stutterfix_runlod" LogicalName="StutterFix.runlod" />
     <Compile Include="GpuDecoScene.cs" />
     <Compile Include="HitchHistogram.cs" />
