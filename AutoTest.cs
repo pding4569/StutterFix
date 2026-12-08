@@ -1248,6 +1248,7 @@ namespace StutterFix
                 case "objdeco": Log("[objdeco] " + ObjCensus.Run()); return true;
                 case "objbench": Log("[objbench] " + ObjCensus.Bench()); return true;
                 case "objbatch": Log("[objbatch] " + ObjFloorBatch.State()); return true;
+                case "floorcensus": Log("[floorcensus] " + ObjCensus.Floors()); return true;
                 case "leankw": Log("[leankw] " + DecoBake.LeanKeyword(arg.Trim() != "off")); return true;
                 case "fxstate":
                     Log("[화면효과상태] "+ScreenEffects.Describe());

@@ -31,6 +31,52 @@ namespace StutterFix
             return "n=" + n + " ns/each: crc=" + crc.ToString("F0") + " props4=" + props.ToString("F0") + " matrix=" + mtx.ToString("F0") + " active=" + act.ToString("F0") + " sort=" + sort.ToString("F0")
                 + " total_ms_all=" + ((crc + mtx + act + sort) * n / 1e6).ToString("F3") + " (" + acc + facc + bacc + ")";
         }
+        // 트랙 타일(오브젝트 장식이 아닌 scrFloor)의 FloorMesh 렌더러: 보이는 수, 정렬 순서 종류, 메시·상수 종류,
+        // 그 순서 범위 안에 끼어드는 다른(타일 아닌) 보이는 렌더러 수.
+        internal static string Floors()
+        {
+            var lm = scrLevelMaker.instance; if (lm == null || lm.listFloors == null) return "no level";
+            var vis = new List<MeshRenderer>(); var orders = new HashSet<int>(); var meshes = new HashSet<int>(); var consts = new HashSet<int>();
+            int total = 0, enabled = 0; int layer = 0; bool layerSet = false; int lo = int.MaxValue, hi = int.MinValue; var ids = new HashSet<int>();
+            foreach (var f in lm.listFloors)
+            {
+                if (!f) continue; total++;
+                var fr = f.floorRenderer; var r = fr ? fr.renderer as MeshRenderer : null;
+                if (!r || !r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff) continue; enabled++;
+                if (!r.isVisible) continue;
+                vis.Add(r); ids.Add(r.GetInstanceID()); orders.Add(r.sortingOrder); if (r.sortingOrder < lo) lo = r.sortingOrder; if (r.sortingOrder > hi) hi = r.sortingOrder;
+                if (!layerSet) { layer = r.sortingLayerID; layerSet = true; }
+                var mf = r.GetComponent<MeshFilter>(); if (mf && mf.sharedMesh) meshes.Add(mf.sharedMesh.GetInstanceID());
+                var m = r.sharedMaterial; if (m) { int h = m.renderQueue * 31 + m.shaderKeywords.Length; consts.Add(h ^ (m.GetTexture("_TileTex") ? m.GetTexture("_TileTex").GetInstanceID() : 0)); }
+            }
+            // 끼어드는 렌더러가 실제로 픽셀을 내는지: SpriteRenderer 색 알파·재질 _Color 알파·sprite 유무
+            int zeroOut = 0, nonZeroOut = 0; var nzKinds = new Dictionary<string, int>();
+            foreach (var o in Object.FindObjectsByType<SpriteRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                if (!o || !o.enabled || o.forceRenderingOff || o.sortingLayerID != layer || o.sortingOrder < lo || o.sortingOrder > hi || !o.isVisible) continue;
+                var m = o.sharedMaterial; float ma = m && m.HasProperty("_Color") ? m.color.a : 1f;
+                bool zero = !o.sprite || o.color.a <= 0f || ma <= 0f;
+                if (zero) zeroOut++; else { nonZeroOut++; string k = o.gameObject.name + "|a=" + o.color.a.ToString("F2"); if (k.Length > 30) k = k.Substring(0, 30); int c; nzKinds.TryGetValue(k, out c); nzKinds[k] = c + 1; }
+            }
+            int inter = 0, interVis = 0; var interKinds = new Dictionary<string, int>();
+            if (vis.Count > 0)
+                foreach (var o in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                {
+                    if (!o || !o.enabled || o.forceRenderingOff || ids.Contains(o.GetInstanceID()) || o.sortingLayerID != layer || o.sortingOrder < lo || o.sortingOrder > hi) continue;
+                    inter++; if (!o.isVisible) continue; interVis++;
+                    string k = o.GetType().Name + ":" + o.gameObject.name; if (k.Length > 30) k = k.Substring(0, 30); int c; interKinds.TryGetValue(k, out c); interKinds[k] = c + 1;
+                }
+            var sb = new StringBuilder();
+            sb.Append("floors=").Append(total).Append(" enabled=").Append(enabled).Append(" visible=").Append(vis.Count).Append(" layer=").Append(SortingLayer.IDToName(layer))
+              .Append(" orders=").Append(orders.Count).Append(" range=").Append(lo).Append("..").Append(hi).Append(" meshes=").Append(meshes.Count).Append(" constKinds~=").Append(consts.Count)
+              .Append(" interleaved=").Append(inter).Append(" interleavedVisible=").Append(interVis).Append(" :");
+            var l2 = new List<KeyValuePair<string, int>>(interKinds); l2.Sort((a, b) => b.Value.CompareTo(a.Value));
+            for (int i = 0; i < l2.Count && i < 8; i++) sb.Append(' ').Append(l2[i].Key).Append('=').Append(l2[i].Value);
+            sb.Append(" | sprites zeroOut=").Append(zeroOut).Append(" nonZero=").Append(nonZeroOut).Append(':');
+            var l3 = new List<KeyValuePair<string, int>>(nzKinds); l3.Sort((a, b) => b.Value.CompareTo(a.Value));
+            for (int i = 0; i < l3.Count && i < 8; i++) sb.Append(' ').Append(l3[i].Key).Append('=').Append(l3[i].Value);
+            return sb.ToString();
+        }
         internal static string Run()
         {
             var decos = Object.FindObjectsByType<scrObjectDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None);
