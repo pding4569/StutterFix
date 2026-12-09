@@ -374,12 +374,13 @@ namespace StutterFix
             internal Matrix4x4 L2W; internal bool Vis; internal int Crc; internal Transform T; internal bool Touched;
             internal scrObjectDecoration D; internal scrFloor Fl; internal FloorRenderer FR; internal bool PropDirty; internal bool Out; internal int Seq; internal bool InView; internal float Cx, Cy, Rad; internal bool WouldVis; internal bool OnCache;
             internal Color C, IC; internal Vector4 U; internal float A, F; internal bool AlphaDirty = true, FlashWatch;
+            internal long PT, PR, PG; internal bool NOk;   // 엔진 객체 주소(EngineRead 로 바로 읽기), 쓸 수 있으면 NOk
         }
         sealed class Group
         {
             internal Member[] Ms; internal int Layer, SortLayer, SortOrder, Queue; internal Mesh Base; internal string Key;
             internal GameObject Go; internal MeshRenderer CR; internal Mesh Mesh; internal Material Mat; internal GraphicsBuffer MBuf, PBuf; internal float[] MData, PData;
-            internal int Lo = int.MaxValue, Hi = -1; internal float Flash; internal int AuditPos; internal bool Active; internal float Z, ZT; internal Camera Cam; internal Vector3 LocalCenter; internal float LocalRad; internal int LowFrames, InViewCount; internal int Side; internal int FloorShader; internal float MinGap; internal bool ConflictDirty = true; internal int ConflictUntil;
+            internal int Lo = int.MaxValue, Hi = -1; internal float Flash; internal int AuditPos; internal bool Active; internal float Z, ZT; internal Camera Cam; internal Vector3 LocalCenter; internal float LocalRad; internal int LowFrames, InViewCount; internal int Side; internal int FloorShader; internal float MinGap; internal bool ConflictDirty = true; internal int ConflictUntil; internal int SortLayerRaw;
         }
 
         internal static void SetEnabled(bool on)
@@ -396,10 +397,16 @@ namespace StutterFix
             if (bundle) { try { bundle.Unload(true); } catch { } bundle = null; shader = null; shaderTried = false; }
         }
         internal static void ForgetLevel() { TeardownAll("level"); triedThisSong = false; census = null; }
+#if DEV || AUTOTEST
+        static string NatState() { return " natChecks=" + NatChecks + " natMismatch=" + NatMismatch + (NatFirst.Length > 0 ? " natFirst=" + NatFirst : ""); }
+#else
+        static string NatState() { return ""; }
+#endif
+        static string Per(long v) { return SyncFrames > 0 ? (v / (double)SyncFrames).ToString("F1") : "0"; }
         internal static string State()
         {
             int members = 0, act = 0; foreach (var g in groups) { members += g.Ms.Length; if (g.Active) act++; }
-            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " alphaHooked=" + alphaHooked + " alphaSets=" + AlphaSets + " conflicts=" + Conflicts + "/" + ConflictChecks + " | " + LastBuild;
+            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " alphaHooked=" + alphaHooked + " alphaSets=" + AlphaSets + " conflicts=" + Conflicts + "/" + ConflictChecks + " nat=" + EngineRead.Why + " natFallback=" + EngineRead.Fallbacks + NatState() + " perSync(members=" + Per(MembersN) + " hasChanged=" + Per(HasChangedHits) + " poseDirty=" + Per(PoseDirtyN) + " near=" + Per(NearN) + " inView=" + Per(InViewN) + ") | " + LastBuild;
         }
 
         static Shader LoadShader()
@@ -835,9 +842,12 @@ namespace StutterFix
             for (int i = 0; i < n; i++)
             {
                 var m = g.Ms[i]; m.Slot = i; m.T = m.R.transform; m.Vis = m.R.enabled && m.Go.activeInHierarchy; m.L2W = m.R.localToWorldMatrix; m.T.hasChanged = false; m.Crc = m.M.ComputeCRC();
+                BindNative(m);
                 ReadProps(m); Write(g, m); UpdateCircle(g, m);
                 Register(m);
             }
+            g.SortLayerRaw = g.Ms[0].NOk ? EngineRead.SortLayerRaw(g.Ms[0].PR) : int.MinValue;
+            if (g.SortLayerRaw == int.MinValue) foreach (var mm in g.Ms) mm.NOk = false;
             cr.enabled = false;   // 주차 상태로 시작: 재생이 시작되면 Activate
             g.MBuf.SetData(g.MData); g.PBuf.SetData(g.PData); g.Lo = int.MaxValue; g.Hi = -1;
             TrackFloorBatch.Intrude(cr);
@@ -909,6 +919,44 @@ namespace StutterFix
         static bool Same(Vector4 a, Vector4 b) => Same(a.x, b.x) && Same(a.y, b.y) && Same(a.z, b.z) && Same(a.w, b.w);
         // 매 프레임: 켜짐(활성), 정렬 키, 변환 바뀜 표시(hasChanged: 게임·다른 모드는 안 씀, 확인함), 장식마다 다른 값 4개 + _Flash.
         // 그 밖의 상수(스타일·아이콘·텍스처·키워드·메시·재질 교체)는 그 값을 바꾸는 게임 함수에 건 후처리(Touch)가 표시하면 상수 열쇠를 다시 비교한다.
+        internal static bool NatOff;   // 진단: 바로 읽기 끄기(objbatchdbg natoff)
+        static void BindNative(Member m)
+        {
+            m.NOk = false;
+            if (!EngineRead.Ok) return;
+            m.PT = EngineRead.Ptr(m.T); m.PR = EngineRead.Ptr(m.R); m.PG = EngineRead.Ptr(m.Go);
+            m.NOk = m.PT != 0 && m.PR != 0 && m.PG != 0 && EngineRead.RendererOk(m.PR);
+        }
+        // r.enabled && go.activeInHierarchy 와 같은 값(짧은 평가 순서도 같게)
+        static bool RenderOn(Member m, MeshRenderer r, bool nat)
+        {
+            if (!nat) return r.enabled && m.Go.activeInHierarchy;
+            if (!EngineRead.RendererEnabled(m.PR)) return false;
+            int a = EngineRead.ActiveInHierarchy(m.PG);
+            return a == 1 || (a == -1 && m.Go.activeInHierarchy);
+        }
+#if DEV || AUTOTEST
+        internal static long NatChecks, NatMismatch; internal static string NatFirst = "";
+        // 진단: 모든 장식에 대해 바로 읽은 값과 원래 API 값을 대조한다(비용 큼, 측정 판에서는 쓰지 않는다)
+        internal static bool NatVerify;
+        static void VerifyNative(Group g)
+        {
+            foreach (var m in g.Ms)
+            {
+                if (m.Out || !m.NOk || !m.R || !m.Go) continue;
+                NatChecks++;
+                int hc = EngineRead.HasChanged(m.PT); int a = EngineRead.ActiveInHierarchy(m.PG);
+                string bad = null;
+                if (hc != -1 && (hc == 1) != m.T.hasChanged) bad = "hasChanged";
+                else if (EngineRead.RendererEnabled(m.PR) != m.R.enabled) bad = "enabled";
+                else if (a != -1 && (a == 1) != m.Go.activeInHierarchy) bad = "active";
+                else if (EngineRead.ForceOff(m.PR) != m.R.forceRenderingOff) bad = "forceOff";
+                else if (EngineRead.SortOrder(m.PR) != m.R.sortingOrder) bad = "sortOrder";
+                else if ((EngineRead.SortLayerRaw(m.PR) == g.SortLayerRaw) != (m.R.sortingLayerID == g.SortLayer)) bad = "sortLayer";
+                if (bad != null) { NatMismatch++; if (NatFirst.Length == 0) NatFirst = bad + "@" + Time.frameCount; }
+            }
+        }
+#endif
         static void Sync(Group g, int index)
         {
             if (Solo.Count > 0) return;   // 진단 중에는 버퍼를 건드리지 않는다
@@ -923,6 +971,10 @@ namespace StutterFix
                 hh = cam.orthographicSize * 1.1f + 0.5f; hw = cam.orthographicSize * cam.aspect * 1.1f + 0.5f;
                 hh0 = cam.orthographicSize * 0.98f; hw0 = cam.orthographicSize * cam.aspect * 0.98f;   // 깊숙이 안(2% 여유)
             }
+            int poseCount = 0;
+#if DEV || AUTOTEST
+            if (NatVerify) VerifyNative(g);
+#endif
             for (int i = 0; i < ms.Length; i++)
             {
                 var m = ms[i]; var r = m.R;
@@ -932,17 +984,19 @@ namespace StutterFix
                     if (!r || r.sortingOrder != g.SortOrder || r.sortingLayerID != g.SortLayer) continue;
                     if (ConstKeyFast(m.M) != g.Key || !ReferenceEquals(r.sharedMaterial, m.M)) { Dissolve(index, "returned"); return; }
                     if (!Same(r.localToWorldMatrix.m23, g.ZT)) { Dissolve(index, "returned-z"); return; }
-                    m.Out = false; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true;
+                    m.Out = false; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true; BindNative(m); if (g.SortLayerRaw == int.MinValue) m.NOk = false;
                     m.Vis = r.enabled && m.Go.activeInHierarchy; m.L2W = r.localToWorldMatrix; m.T.hasChanged = false; ReadProps(m); Write(g, m);
                     continue;
                 }
-                if (!r || !m.Go) { Dissolve(index, "gone"); return; }
+                bool nat = m.NOk && !NatOff;
+                if (nat ? (EngineRead.Ptr(r) != m.PR || EngineRead.Ptr(m.Go) != m.PG || EngineRead.Ptr(m.T) != m.PT) : (!r || !m.Go)) { if (!r || !m.Go) { Dissolve(index, "gone"); return; } m.NOk = false; nat = false; }
                 // 위치(바뀐 표시만 확인, 화면 안/밖 판단에 필요)
                 bool poseDirty = false;
-                if (m.T.hasChanged)
+                int hc = nat ? EngineRead.HasChanged(m.PT) : -1;
+                if (hc == 1 || (hc == -1 && m.T.hasChanged))
                 {
                     m.T.hasChanged = false; var l = r.localToWorldMatrix;
-                    if (l != m.L2W) { if (!Same(l.m23, g.ZT)) { Dissolve(index, "z"); return; } m.L2W = l; poseDirty = true; UpdateCircle(g, m); }
+                    HasChangedHits++; if (l != m.L2W) { if (!Same(l.m23, g.ZT)) { Dissolve(index, "z"); return; } m.L2W = l; poseDirty = true; poseCount++; UpdateCircle(g, m); }
                 }
                 // 원래 렌더러가 보였을지: 화면 근처(넉넉한 원 판정)만 정확히 계산, 멀리 밖은 안 보임
                 {
@@ -955,7 +1009,7 @@ namespace StutterFix
                         near = !(lx0 > hw + m.Rad || lx0 < -hw - m.Rad || ly0 > hh + m.Rad || ly0 < -hh - m.Rad);
                         deep = singleCam && Math.Abs(lx0) + m.Rad < hw0 && Math.Abs(ly0) + m.Rad < hh0;
                     }
-                    bool on = near && r.enabled && m.Go.activeInHierarchy; m.OnCache = on;
+                    if (near) NearN++; bool on = near && RenderOn(m, r, nat); m.OnCache = on;
                     if (on && !deep) ExactTests++; else if (deep) DeepHits++;
                     bool wv = on && (deep || WouldBeVisible(m, 1 << m.Go.layer));
                     if (wv != m.WouldVis) { m.WouldVis = wv; CallVis(m, wv); }
@@ -969,7 +1023,7 @@ namespace StutterFix
                 inView++;
                 bool entering = !m.InView; m.InView = true;
                 if (entering && !poseDirty) { var l2 = r.localToWorldMatrix; if (l2 != m.L2W) { if (!Same(l2.m23, g.ZT)) { Dissolve(index, "z"); return; } m.L2W = l2; UpdateCircle(g, m); } }
-                if (r.sortingOrder != g.SortOrder || r.sortingLayerID != g.SortLayer)
+                if (nat ? (EngineRead.SortOrder(m.PR) != g.SortOrder || EngineRead.SortLayerRaw(m.PR) != g.SortLayerRaw) : (r.sortingOrder != g.SortOrder || r.sortingLayerID != g.SortLayer))
                 {
                     // 이 장식만 다른 정렬 키로 떠났으면 그것만 원래 렌더러로 돌려보낸다(묶음의 동점 묶음에서 빠졌으므로 순서가 같다)
                     if (LeftAlone(g, m)) { Eject(g, m); continue; }
@@ -982,8 +1036,8 @@ namespace StutterFix
                         || ConstKeyFast(m.M) != g.Key) { Dissolve(index, "const"); return; }
                     var mf = r.GetComponent<MeshFilter>(); if (!mf || !ReferenceEquals(mf.sharedMesh, g.Base)) { Dissolve(index, "mesh"); return; }
                 }
-                if (!r.forceRenderingOff) r.forceRenderingOff = true;
-                bool vis = m.OnCache || (r.enabled && m.Go.activeInHierarchy);
+                if (nat ? !EngineRead.ForceOff(m.PR) : !r.forceRenderingOff) r.forceRenderingOff = true;
+                bool vis = m.OnCache || RenderOn(m, r, nat);
                 bool dirty = vis != m.Vis || poseDirty || entering; m.Vis = vis;
                 if (entering) m.PropDirty = true;
                 if (vis)
@@ -1015,9 +1069,9 @@ namespace StutterFix
             }
 #endif
             if (g.Hi >= g.Lo) { int a = g.Lo * 16, cnt = (g.Hi - g.Lo + 1) * 16; g.MBuf.SetData(g.MData, a, a, cnt); g.PBuf.SetData(g.PData, a, a, cnt); g.Lo = int.MaxValue; g.Hi = -1; }
-            g.InViewCount = inView;
+            g.InViewCount = inView; InViewN += inView; MembersN += ms.Length; PoseDirtyN += poseCount;
         }
-        internal static long AuditMiss;
+        internal static long AuditMiss, HasChangedHits, NearN, InViewN, MembersN, PoseDirtyN;
 
         // ---------- 상수 변경 후처리 ----------
         static readonly Dictionary<int, Member> byId = new Dictionary<int, Member>();

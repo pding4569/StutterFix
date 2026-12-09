@@ -205,11 +205,20 @@ namespace StutterFix
                 ProfN, ProfScale * 1000 / ProfN, ProfWrite * 1000 / ProfN, ProfEditor * 1000 / ProfN, ProfRest * 1000 / ProfN);
         }
 
+        internal static bool NativeLocal = true;
+#if DEV || AUTOTEST
+        internal static bool NativeVerify; internal static long NativeChecks, NativeMismatch;
+#endif
         public static void SetLocal(UnityEngine.Transform t, UnityEngine.Vector3 v)
         {
             if (profNow && p1 == p0) p1 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (t == null) return;
-            var cur = t.localPosition;
+            // 엔진 메모리에서 바로 읽기(EngineRead, 원래 API 와 같은 자리). 못 읽으면 원래 API.
+            UnityEngine.Vector3 cur;
+            if (!NativeLocal || !EngineRead.LocalOk || !EngineRead.TryLocalPosition(t, out cur)) cur = t.localPosition;
+#if DEV || AUTOTEST
+            else if (NativeVerify) { var c2 = t.localPosition; if (BitConverter.SingleToInt32Bits(c2.x) != BitConverter.SingleToInt32Bits(cur.x) || BitConverter.SingleToInt32Bits(c2.y) != BitConverter.SingleToInt32Bits(cur.y) || BitConverter.SingleToInt32Bits(c2.z) != BitConverter.SingleToInt32Bits(cur.z)) NativeMismatch++; NativeChecks++; }
+#endif
             if (cur.x == v.x && cur.y == v.y && cur.z == v.z) { PosSkips++; return; }
             if (EpsilonSkip && Hitch.Playing && MoveDeltaPolicy.Within(cur.x,cur.y,cur.z,v.x,v.y,v.z)) { EpsilonSkips++; return; }
             PosWrites++;

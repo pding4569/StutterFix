@@ -47,6 +47,26 @@ namespace StutterFix
         private const string WaitUnitySha256 = "7e362b4c6ecee6fb493b1872cda5a5a0caf44f3b131b3c4bad132f0d1309f436";
         private static bool waitApplied;
 
+        // ── 3) 스크립트 호출마다 부르는 MonoBehaviour::IsStateMachineBehaviour 의 원자 연산 4번(약한 참조 잠그기/풀기)을 일반 읽기로 ──
+        // 메인 스레드에서만 부르는 곳이라 결과가 같다: 제어 블록 없음 -> false, 사용 수 0 -> false, 스크립트 정보 없음 -> false, 아니면 [info+0x38].
+        private const int SmbRva = 0x778E60;
+        private static readonly byte[] SmbOriginal = { 0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x33,0xDB,0xBE,0xFF,0xFF,0xFF,0xFF,0x48,0x39,0x99,0xE8,0x00,0x00,0x00,0x74,0x57,0x4C,0x8B,0x89,0xE0,0x00,0x00,0x00 };
+        private static readonly byte[] SmbPatched = { 0x48,0x8B,0x81,0xE8,0,0,0, 0x48,0x85,0xC0, 0x74,0x17, 0x83,0x78,0x08,0x00, 0x74,0x11, 0x48,0x8B,0x81,0xE0,0,0,0, 0x48,0x85,0xC0, 0x74,0x05, 0x0F,0xB6,0x40,0x38, 0xC3, 0x31,0xC0, 0xC3 };
+        private static bool smbApplied;
+        internal static string SmbFast(bool on)
+        {
+            if (on == smbApplied) return "already " + on;
+            if (Application.unityVersion != ExpectedUnityVersion) return "unity version " + Application.unityVersion;
+            IntPtr module = GetModuleHandleW("UnityPlayer.dll");
+            if (module == IntPtr.Zero) return "no module";
+            IntPtr target = (IntPtr)(module.ToInt64() + SmbRva);
+            byte[] want = on ? SmbOriginal : SmbPatched, put = on ? SmbPatched : SmbOriginal;
+            if (!MatchBytes(target, want)) return "byte mismatch";
+            if (!WriteBytes(target, put)) return "write failed";
+            smbApplied = on; Lg.I("[엔진 패치] 스크립트 호출 검사 가볍게(0x778E60) " + (on ? "켬" : "끔"));
+            return "ok " + on;
+        }
+
         internal static void MaskGrow(bool on)
         {
             if (on == maskApplied) return;
