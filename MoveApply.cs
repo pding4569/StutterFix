@@ -205,7 +205,7 @@ namespace StutterFix
                 ProfN, ProfScale * 1000 / ProfN, ProfWrite * 1000 / ProfN, ProfEditor * 1000 / ProfN, ProfRest * 1000 / ProfN);
         }
 
-        internal static bool NativeLocal = true;
+        internal static bool NativeLocal = false;   // 2026-12-10 ABBA: Windflower +0.06%, HELLO -0.08% (비용은 호출 전환이 아니라 캐시 미스) -> 기본 끔, 실험용
 #if DEV || AUTOTEST
         internal static bool NativeVerify; internal static long NativeChecks, NativeMismatch;
 #endif
