@@ -179,7 +179,8 @@ namespace StutterFix
                 var r = f.floorRenderer ? f.floorRenderer.renderer : null; if (r && r.isVisible) rvis++; if (r && r.enabled) ren++;
                 if (f.topGlow && f.topGlow.isVisible) gvis++;
             }
-            return "floors=" + total + " scrFloorEnabled=" + en + " rendererEnabled=" + ren + " unityVisible=" + rvis + " glowVisible=" + gvis;
+            int all = 0, allEn = 0; foreach (var f in UnityEngine.Object.FindObjectsByType<scrFloor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None)) { all++; if (f.enabled) allEn++; }
+            return "allScrFloor=" + all + " allEnabled=" + allEn + " floors=" + total + " scrFloorEnabled=" + en + " rendererEnabled=" + ren + " unityVisible=" + rvis + " glowVisible=" + gvis;
         }
         internal static string State()
         {

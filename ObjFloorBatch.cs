@@ -56,12 +56,19 @@ namespace StutterFix
                 Member mm; bool mem = byId.TryGetValue(o.GetInstanceID(), out mm) && !mm.Out;
                 var om = o.sharedMaterial; string sh = om && om.shader ? om.shader.name : "?";
                 string key = SortingLayer.GetLayerValueFromID(o.sortingLayerID).ToString("D4") + "/" + (o.sortingOrder + 100000).ToString("D7") + "/" + (-b.center.z).ToString("F6");
-                list.Add(new KeyValuePair<string, Renderer>(key + " " + o.gameObject.name + "[" + SortingLayer.IDToName(o.sortingLayerID) + "/" + o.sortingOrder + " z=" + b.center.z.ToString("R") + " sh=" + sh + "#" + (om && om.shader ? om.shader.GetInstanceID() : 0) + " mat=" + (om ? om.GetInstanceID() : 0) + " q=" + (om ? om.renderQueue : 0) + " off=" + o.forceRenderingOff + " vis=" + o.isVisible + (mem ? " MEMBER" : "") + "]", o));
+                list.Add(new KeyValuePair<string, Renderer>(key + " " + o.gameObject.name + "[" + SortingLayer.IDToName(o.sortingLayerID) + "/" + o.sortingOrder + " z=" + b.center.z.ToString("R") + " sh=" + sh + "#" + (om && om.shader ? om.shader.GetInstanceID() : 0) + " mat=" + (om ? om.GetInstanceID() : 0) + " q=" + (om ? om.renderQueue : 0) + " off=" + o.forceRenderingOff + " vis=" + o.isVisible + (mem ? " MEMBER" + MemberInfo(mm) : "") + "]", o));
             }
             list.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
             var sb = new StringBuilder("at " + px + "," + py + " world " + p2 + " n=" + list.Count + ":");
             foreach (var kv in list) sb.Append(" || ").Append(kv.Key.Substring(kv.Key.IndexOf(' ') + 1));
             return sb.ToString();
+        }
+        static string MemberInfo(Member m)
+        {
+            var M = m.M; if (!M) return " nomat";
+            return " slot=" + m.Slot + " vis=" + m.Vis + " inView=" + m.InView + " onCache=" + m.OnCache + " en=" + m.R.enabled + " act=" + m.Go.activeInHierarchy
+                + " C=" + m.C + "/" + M.GetColor(idC) + " IC=" + m.IC + "/" + M.GetColor(idI) + " U=" + m.U + "/" + M.GetVector(idU)
+                + " A=" + m.A.ToString("R") + "/" + M.GetFloat(idA).ToString("R") + " F=" + M.GetFloat(idF).ToString("R") + " poseSame=" + (m.R.localToWorldMatrix == m.L2W) + " crcSame=" + (M.ComputeCRC() == m.Crc);
         }
         static string Comps(Group g)
         {
@@ -157,6 +164,198 @@ namespace StutterFix
             }
             return sb.ToString();
         }
+#if DEV || AUTOTEST
+        // 진단: 원래 렌더러(주차 상태)에서 겹치는 묶음 장식 쌍마다 실제 그리기 순서를 잰다.
+        // 한쪽 sortingOrder 를 +1 로 올려 그린 그림이 원래와 같으면 그쪽이 원래도 위(나중에 그림)다. 두 장식만 겹치는 칸만 본다.
+        // 그다음 여러 후보 규칙(재질/렌더러/GO/장식 ID, 순번, 형제 순서, 위치)이 이 순서를 얼마나 맞히는지 센다.
+        internal static bool StrictMask;
+        static Color32[] tieCap;
+        internal static string TieCap()
+        {
+            Group g = null; foreach (var x in groups) if (x.Cam && x.Active) { g = x; break; }
+            if (g == null) return "no active group";
+            var cam = g.Cam; int W = cam.pixelWidth, H = cam.pixelHeight;
+            var rt = RenderTexture.GetTemporary(W, H, 24, RenderTextureFormat.ARGB32); var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            var prevTarget = cam.targetTexture; var prevClear = cam.clearFlags; var prevBg = cam.backgroundColor; var prevActive = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black; cam.Render();
+                RenderTexture.active = rt; tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply(false); tieCap = tex.GetPixels32();
+            }
+            finally { cam.targetTexture = prevTarget; cam.clearFlags = prevClear; cam.backgroundColor = prevBg; RenderTexture.active = prevActive; RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.Destroy(tex); }
+            return "tiecap " + W + "x" + H + " active group n=" + g.Ms.Length;
+        }
+        internal static string TieProbe(int maxPairs)
+        {
+            Group g = null; foreach (var x in groups) if (x.Cam && !x.Active) { g = x; break; }
+            if (g == null) return "no parked group with camera (objbatchdbg park first)";
+            var cam = g.Cam; int W = cam.pixelWidth, H = cam.pixelHeight;
+            var rt = RenderTexture.GetTemporary(W, H, 24, RenderTextureFormat.ARGB32);
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            var prevTarget = cam.targetTexture; var prevClear = cam.clearFlags; var prevBg = cam.backgroundColor; var prevActive = RenderTexture.active;
+            Func<Color32[]> render = () =>
+            {
+                cam.targetTexture = rt; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black; cam.Render();
+                RenderTexture.active = rt; tex.ReadPixels(new Rect(0, 0, W, H), 0, 0); tex.Apply(false); return tex.GetPixels32();
+            };
+            var sb = new StringBuilder();
+            try
+            {
+                var c0 = render();
+                var vis = new List<Member>(); var rects = new List<RectInt>();
+                foreach (var m in g.Ms)
+                {
+                    if (m.Out || !m.R || !m.R.enabled || !m.Go.activeInHierarchy) continue;
+                    var b = m.R.bounds; float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        var p = cam.WorldToScreenPoint(new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, b.center.z));
+                        x0 = Math.Min(x0, p.x); y0 = Math.Min(y0, p.y); x1 = Math.Max(x1, p.x); y1 = Math.Max(y1, p.y);
+                    }
+                    int ix0 = Math.Max(0, (int)Math.Floor(x0) - 1), iy0 = Math.Max(0, (int)Math.Floor(y0) - 1), ix1 = Math.Min(W, (int)Math.Ceiling(x1) + 1), iy1 = Math.Min(H, (int)Math.Ceiling(y1) + 1);
+                    if (ix1 <= ix0 || iy1 <= iy0) continue;
+                    vis.Add(m); rects.Add(new RectInt(ix0, iy0, ix1 - ix0, iy1 - iy0));
+                }
+                foreach (var m in vis) m.R.forceRenderingOff = true;
+                var cHide = render();
+                foreach (var m in vis) m.R.forceRenderingOff = false;
+                int memberPx = 0; for (int p = 0; p < c0.Length; p++) if (!Eq(c0[p], cHide[p])) memberPx++;
+                sb.Append("cam=").Append(cam.name).Append(" ").Append(W).Append("x").Append(H).Append(" memberPixels=").Append(memberPx).Append(' ');
+                // 운반 렌더러로 그린 그림(켜진 상태에서 tiecap 으로 잡아 둠)과 원래 그림이 다른 픽셀(이음매)을 덮는 쌍만 잰다.
+                var cCar = tieCap;
+                if (cCar == null || cCar.Length != c0.Length) return "no tiecap (run objbatchdbg tiecap while active)";
+                var seam = new List<Vector2Int>(); for (int p = 0; p < c0.Length; p++) if (!Eq(c0[p], cCar[p])) seam.Add(new Vector2Int(p % W, p / W));
+                sb.Append("seamPixels=").Append(seam.Count).Append(' ');
+                var seamPairs = new HashSet<long>();
+                foreach (var sp in seam)
+                {
+                    var cover = new List<int>(); for (int k = 0; k < rects.Count; k++) if (rects[k].Contains(sp)) cover.Add(k);
+                    for (int u = 0; u < cover.Count; u++) for (int v = u + 1; v < cover.Count; v++) seamPairs.Add(((long)cover[u] << 32) | (uint)cover[v]);
+                }
+                sb.Append("seamPairs=").Append(seamPairs.Count).Append(' ');
+                for (int q = 0; q < seam.Count && q < 1000; q += Math.Max(1, seam.Count / 4))
+                {
+                    var sp = seam[q]; int pi = sp.y * W + sp.x;
+                    sb.Append(" ##SEAM ").Append(sp).Append(" orig=").Append(c0[pi]).Append(" car=").Append(cCar[pi]).Append(' ').Append(DebugAt(sp.x + 0.5f, sp.y + 0.5f));
+                }
+                // 쌍 순서 재기 2: 두 장식만 남기고 원래 렌더러로 한 번(P), 운반 렌더러(두 칸만)로 한 번(C). 같으면 운반 순서(칸 오름) = 원래 순서.
+                var pairs2 = new List<int[]>(); int same2 = 0, rev2 = 0, und2 = 0;
+                var hideSave = new bool[vis.Count]; for (int k = 0; k < vis.Count; k++) hideSave[k] = vis[k].R.forceRenderingOff;
+                var mdBack = (float[])g.MData.Clone(); var zeroM = new float[g.MData.Length];
+                foreach (var key in seamPairs)
+                {
+                    if (pairs2.Count + und2 >= Math.Max(maxPairs, 40)) break;
+                    int i = (int)(key >> 32), j = (int)(key & 0xffffffff); var A = vis[i]; var B = vis[j];
+                    var ri = rects[i]; var rj = rects[j];
+                    int ax0 = Math.Max(ri.xMin, rj.xMin), ay0 = Math.Max(ri.yMin, rj.yMin), ax1 = Math.Min(ri.xMax, rj.xMax), ay1 = Math.Min(ri.yMax, rj.yMax);
+                    foreach (var m in vis) m.R.forceRenderingOff = true;
+                    A.R.forceRenderingOff = false; B.R.forceRenderingOff = false;
+                    var P = render();
+                    A.R.forceRenderingOff = true; B.R.forceRenderingOff = true;
+                    Array.Clear(zeroM, 0, zeroM.Length); Array.Copy(mdBack, A.Slot * 16, zeroM, A.Slot * 16, 16); Array.Copy(mdBack, B.Slot * 16, zeroM, B.Slot * 16, 16);
+                    g.MBuf.SetData(zeroM); g.CR.enabled = true;
+                    var C = render();
+                    g.CR.enabled = false;
+                    // 반대 순서: 두 칸을 맞바꿔(행렬·속성) 그린다
+                    int diff = 0, area = 0;
+                    for (int y = ay0; y < ay1; y++) for (int x = ax0; x < ax1; x++) { int p = y * W + x; area++; if (!Eq(P[p], C[p])) diff++; }
+                    if (diff == 0) { same2++; pairs2.Add(new[] { i, j, A.Slot > B.Slot ? 1 : 2 }); }
+                    else
+                    {
+                        // 원래 순서가 운반과 반대인지: 운반에서 두 칸 자리를 맞바꿔 다시 그린다
+                        var swapM = new float[g.MData.Length]; Array.Copy(mdBack, A.Slot * 16, swapM, B.Slot * 16, 16); Array.Copy(mdBack, B.Slot * 16, swapM, A.Slot * 16, 16);
+                        var pBack = (float[])g.PData.Clone(); var swapP = (float[])pBack.Clone();
+                        Array.Copy(pBack, A.Slot * 16, swapP, B.Slot * 16, 16); Array.Copy(pBack, B.Slot * 16, swapP, A.Slot * 16, 16);
+                        g.MBuf.SetData(swapM); g.PBuf.SetData(swapP); g.CR.enabled = true;
+                        var C2 = render();
+                        g.CR.enabled = false; g.PBuf.SetData(pBack);
+                        int diff2 = 0; for (int y = ay0; y < ay1; y++) for (int x = ax0; x < ax1; x++) { int p = y * W + x; if (!Eq(P[p], C2[p])) diff2++; }
+                        if (diff2 == 0) { rev2++; pairs2.Add(new[] { i, j, A.Slot > B.Slot ? 2 : 1 }); } else { und2++; sb.Append(" und(d=").Append(diff).Append('/').Append(diff2).Append('/').Append(area).Append(')'); }
+                    }
+                }
+                g.MBuf.SetData(mdBack);
+                for (int k = 0; k < vis.Count; k++) vis[k].R.forceRenderingOff = hideSave[k];
+                sb.Append(" pair2 same=").Append(same2).Append(" reversed=").Append(rev2).Append(" undecided=").Append(und2).Append(' ');
+                var pairs = pairs2; // 아래 규칙 대조는 이 결과로
+                int tested = 0, noDiff = 0, ambiguous = 0;
+                foreach (var key in new long[0])
+                {
+                    if (tested >= maxPairs) break;
+                    int i = (int)(key >> 32), j = (int)(key & 0xffffffff);
+                    {
+                        var ri = rects[i]; var rj = rects[j];
+                        int ax0 = Math.Max(ri.xMin, rj.xMin), ay0 = Math.Max(ri.yMin, rj.yMin), ax1 = Math.Min(ri.xMax, rj.xMax), ay1 = Math.Min(ri.yMax, rj.yMax);
+                        if (ax1 <= ax0 || ay1 <= ay0) continue;
+                        tested++;
+                        var a = vis[i]; var bm = vis[j];
+                        int oa = a.R.sortingOrder; a.R.sortingOrder = oa + 1; var ca = render(); a.R.sortingOrder = oa;
+                        int ob = bm.R.sortingOrder; bm.R.sortingOrder = ob + 1; var cb = render(); bm.R.sortingOrder = ob;
+                        int da = 0, db = 0;
+                        for (int y = ay0; y < ay1; y++)
+                            for (int x = ax0; x < ax1; x++)
+                            {
+                                if (StrictMask)
+                                {
+                                    bool other = false;
+                                    for (int k = 0; k < rects.Count && !other; k++) if (k != i && k != j && rects[k].Contains(new Vector2Int(x, y))) other = true;
+                                    if (other) continue;
+                                }
+                                int p = y * W + x;
+                                if (!Eq(ca[p], c0[p])) da++;
+                                if (!Eq(cb[p], c0[p])) db++;
+                            }
+                        if (da == 0 && db == 0) { noDiff++; continue; }
+                        if (da == 0) pairs.Add(new[] { i, j, 1 }); else if (db == 0) pairs.Add(new[] { i, j, 2 }); else ambiguous++;
+                    }
+                }
+                sb.Append("tieprobe group n=").Append(g.Ms.Length).Append(" visible=").Append(vis.Count).Append(" pairsTested=").Append(tested)
+                  .Append(" decided=").Append(pairs.Count).Append(" noDiff=").Append(noDiff).Append(" ambiguous=").Append(ambiguous);
+                var rules = new List<KeyValuePair<string, Func<Member, double>>>
+                {
+                    new KeyValuePair<string, Func<Member, double>>("matId", m => m.M.GetInstanceID()),
+                    new KeyValuePair<string, Func<Member, double>>("rendId", m => m.R.GetInstanceID()),
+                    new KeyValuePair<string, Func<Member, double>>("goId", m => m.Go.GetInstanceID()),
+                    new KeyValuePair<string, Func<Member, double>>("decoId", m => m.D ? m.D.GetInstanceID() : 0),
+                    new KeyValuePair<string, Func<Member, double>>("meshId", m => { var f = m.R.GetComponent<MeshFilter>(); return f && f.sharedMesh ? f.sharedMesh.GetInstanceID() : 0; }),
+                    new KeyValuePair<string, Func<Member, double>>("seq", m => m.Seq),
+                    new KeyValuePair<string, Func<Member, double>>("sibling", m => m.T.GetSiblingIndex()),
+                    new KeyValuePair<string, Func<Member, double>>("rootSibling", m => m.T.root.GetSiblingIndex()),
+                    new KeyValuePair<string, Func<Member, double>>("x", m => m.R.bounds.center.x),
+                    new KeyValuePair<string, Func<Member, double>>("y", m => m.R.bounds.center.y),
+                    new KeyValuePair<string, Func<Member, double>>("camDist", m => (m.R.bounds.center - cam.transform.position).sqrMagnitude),
+                    new KeyValuePair<string, Func<Member, double>>("viewZ", m => cam.worldToCameraMatrix.MultiplyPoint(m.R.bounds.center).z),
+                    new KeyValuePair<string, Func<Member, double>>("extent", m => m.R.bounds.extents.sqrMagnitude),
+                };
+                foreach (var rule in rules)
+                {
+                    int up = 0, down = 0, tie = 0;
+                    foreach (var p in pairs)
+                    {
+                        double ka = rule.Value(vis[p[0]]), kb = rule.Value(vis[p[1]]);
+                        if (ka == kb) { tie++; continue; }
+                        bool aTop = p[2] == 1; bool aLater = ka > kb;
+                        if (aTop == aLater) up++; else down++;
+                    }
+                    sb.Append(" | ").Append(rule.Key).Append(" asc=").Append(up).Append(" desc=").Append(down).Append(" tie=").Append(tie);
+                }
+                int shown = 0;
+                foreach (var p in pairs)
+                {
+                    if (shown++ >= 12) break;
+                    var a = vis[p[0]]; var b2 = vis[p[1]]; var top = p[2] == 1 ? a : b2; var bot = p[2] == 1 ? b2 : a;
+                    sb.Append(" || top mat=").Append(top.M.GetInstanceID()).Append(" r=").Append(top.R.GetInstanceID()).Append(" seq=").Append(top.Seq).Append(" c=").Append(top.R.bounds.center.ToString("R"))
+                      .Append(" / bottom mat=").Append(bot.M.GetInstanceID()).Append(" r=").Append(bot.R.GetInstanceID()).Append(" seq=").Append(bot.Seq).Append(" c=").Append(bot.R.bounds.center.ToString("R"));
+                }
+            }
+            finally
+            {
+                cam.targetTexture = prevTarget; cam.clearFlags = prevClear; cam.backgroundColor = prevBg; RenderTexture.active = prevActive;
+                RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.Destroy(tex);
+            }
+            return sb.ToString();
+        }
+        static bool Eq(Color32 a, Color32 b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+#endif
         internal static void DebugParkAll() { HoldPark = true; foreach (var g in groups) Park(g); }
         internal static long Builds, Dissolves, SlotWrites, CrcChecks;
         internal static string LastBuild = "";
@@ -179,7 +378,7 @@ namespace StutterFix
         {
             internal Member[] Ms; internal int Layer, SortLayer, SortOrder, Queue; internal Mesh Base; internal string Key;
             internal GameObject Go; internal MeshRenderer CR; internal Mesh Mesh; internal Material Mat; internal GraphicsBuffer MBuf, PBuf; internal float[] MData, PData;
-            internal int Lo = int.MaxValue, Hi = -1; internal float Flash; internal int AuditPos; internal bool Active; internal float Z, ZT; internal Camera Cam; internal Vector3 LocalCenter; internal float LocalRad; internal int LowFrames, InViewCount; internal int Side; internal int FloorShader; internal float MinGap;
+            internal int Lo = int.MaxValue, Hi = -1; internal float Flash; internal int AuditPos; internal bool Active; internal float Z, ZT; internal Camera Cam; internal Vector3 LocalCenter; internal float LocalRad; internal int LowFrames, InViewCount; internal int Side; internal int FloorShader; internal float MinGap; internal bool ConflictDirty = true; internal int ConflictUntil;
         }
 
         internal static void SetEnabled(bool on)
@@ -198,8 +397,8 @@ namespace StutterFix
         internal static void ForgetLevel() { TeardownAll("level"); triedThisSong = false; census = null; }
         internal static string State()
         {
-            int members = 0; foreach (var g in groups) members += g.Ms.Length;
-            return "enabled=" + Enabled + " groups=" + groups.Count + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " | " + LastBuild;
+            int members = 0, act = 0; foreach (var g in groups) { members += g.Ms.Length; if (g.Active) act++; }
+            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " conflicts=" + Conflicts + "/" + ConflictChecks + " | " + LastBuild;
         }
 
         static Shader LoadShader()
@@ -251,11 +450,17 @@ namespace StutterFix
                     if (!g.Active)
                     {
                         // 주차 중: 원래 렌더러가 그린다. 15프레임마다 유니티가 실제로 그린 수를 보고 많으면 다시 켠다.
-                        if (HoldPark || fc % 15 != 0 || VisibleOriginals(g) < ActivateAt) continue;
+                        if (HoldPark || fc % 15 != 0 || fc < g.ConflictUntil || VisibleOriginals(g) < ActivateAt) continue;
                         if (!Activate(g, i)) continue;
                     }
                     if (i >= groups.Count || !ReferenceEquals(groups[i], g)) continue;
                     Sync(g, i);
+                    if (i < groups.Count && ReferenceEquals(groups[i], g) && g.Active && !NoConflictPark && g.ConflictDirty)
+                    {
+                        // 겹치는 동점 장식의 생김새가 다르면 이 프레임은 원래 렌더러로(유니티 순서를 따라 할 수 없다)
+                        g.ConflictDirty = false;
+                        if (ConflictCount(g, true, true) > 0) { Park(g); Conflicts++; g.ConflictUntil = fc + 30; continue; }
+                    }
                     if (i < groups.Count && ReferenceEquals(groups[i], g) && g.Active)
                     {
                         // 화면 안 장식이 적으면(원래 방식이 컬링으로 더 싸다) 주차
@@ -435,6 +640,59 @@ namespace StutterFix
             m.Cx = c.x; m.Cy = c.y; m.Rad = g.LocalRad * Mathf.Max(sx, Mathf.Max(sy, sz)) * 1.05f + 0.01f;
         }
 
+        // ---------- 겹침 동점 충돌 ----------
+        // 2026-12-09 Lost 290초 측정: 같은 정렬 키(층·순서·셰이더)의 장식끼리 유니티가 그리는 순서는 둘만 남기면 재질 ID 오름차순(43/43)이지만
+        // 전체 장면에서는 같은 쌍이 반대로 그려진다(정렬이 안정적이지 않다: 다른 렌더러 수에 따라 바뀜). 고정 순서로는 따라 할 수 없다.
+        // 그래서 화면 안에서 겹치고(경계 원) 생김새(색·아이콘 색·알파[·노이즈 위치])가 다른 쌍이 있는 프레임은 원래 렌더러로 그린다.
+        static readonly Dictionary<long, List<Member>> conflictGrid = new Dictionary<long, List<Member>>();
+        static readonly Stack<List<Member>> gridPool = new Stack<List<Member>>();
+        internal static long Conflicts, ConflictChecks;
+        internal static bool ConflictUseU, NoConflictPark;
+        // 알파 0(_Alpha 0 또는 색 알파 0)인 장식은 그려도 픽셀을 안 바꾼다(One OneMinusSrcAlpha, 셰이더가 알파를 곱함): 순서와 무관.
+        static bool Shows(Member m) { return !m.Out && m.InView && m.Vis && m.A > 0f && m.C.a > 0f; }
+        static bool Differ(Member a, Member b, bool withU) { return a.C != b.C || a.IC != b.IC || a.A != b.A || (withU && a.U != b.U); }
+        static int ConflictCount(Group g, bool withU, bool stopAtFirst)
+        {
+            ConflictChecks++;
+            float cell = 0; foreach (var m in g.Ms) if (Shows(m) && m.Rad * 2 > cell) cell = m.Rad * 2;
+            if (cell <= 0) return 0;
+            foreach (var l in conflictGrid.Values) { l.Clear(); gridPool.Push(l); }
+            conflictGrid.Clear();
+            float inv = 1f / cell;
+            foreach (var m in g.Ms)
+            {
+                if (!Shows(m)) continue;
+                long k = ((long)Mathf.FloorToInt(m.Cx * inv) << 32) ^ (uint)Mathf.FloorToInt(m.Cy * inv);
+                List<Member> l; if (!conflictGrid.TryGetValue(k, out l)) { l = gridPool.Count > 0 ? gridPool.Pop() : new List<Member>(); conflictGrid[k] = l; }
+                l.Add(m);
+            }
+            int n = 0;
+            foreach (var m in g.Ms)
+            {
+                if (!Shows(m)) continue;
+                int cx = Mathf.FloorToInt(m.Cx * inv), cy = Mathf.FloorToInt(m.Cy * inv);
+                for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++)
+                {
+                    List<Member> l; if (!conflictGrid.TryGetValue(((long)(cx + dx) << 32) ^ (uint)(cy + dy), out l)) continue;
+                    foreach (var o in l)
+                    {
+                        if (o.Slot <= m.Slot) continue;
+                        float ddx = o.Cx - m.Cx, ddy = o.Cy - m.Cy, rr = o.Rad + m.Rad;
+                        if (ddx * ddx + ddy * ddy >= rr * rr) continue;
+                        if (!Differ(m, o, withU)) continue;
+                        n++; if (stopAtFirst) return n;
+                    }
+                }
+            }
+            return n;
+        }
+        internal static string DebugConflicts()
+        {
+            var sb = new StringBuilder("conflicts");
+            foreach (var g in groups) sb.Append(" | n=").Append(g.Ms.Length).Append(" active=").Append(g.Active).Append(" inView=").Append(g.InViewCount)
+                .Append(" CIA=").Append(ConflictCount(g, false, false)).Append(" CIAU=").Append(ConflictCount(g, true, false));
+            return sb.ToString();
+        }
         // 곡이 멈추면(편집기 등) 원래 렌더러로 그리고 운반 렌더러를 끈다. 재생이 다시 시작되면 Activate 가 확인 뒤 켠다.
         static void Park(Group g)
         {
@@ -585,6 +843,7 @@ namespace StutterFix
         // 칸: 행렬 열 4개(원래 unity_ObjectToWorld 와 같은 값), _Color, _IconColor, _UV2Offset, (_Alpha,0,0,0). 꺼진 장식은 행렬 0(그리는 픽셀 없음).
         static void Write(Group g, Member m)
         {
+            g.ConflictDirty = true;
             int o = m.Slot * 16; var d = g.MData; var p = g.PData;
             if (m.Vis)
             {
@@ -668,7 +927,7 @@ namespace StutterFix
                 if (haveCam)
                 {
                     float dx = m.Cx - cx, dy = m.Cy - cy; float lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
-                    if (lx > hw + m.Rad || lx < -hw - m.Rad || ly > hh + m.Rad || ly < -hh - m.Rad) { if (m.InView) { m.InView = false; } if (poseDirty) Write(g, m); continue; }
+                    if (lx > hw + m.Rad || lx < -hw - m.Rad || ly > hh + m.Rad || ly < -hh - m.Rad) { if (m.InView) { m.InView = false; g.ConflictDirty = true; } if (poseDirty) Write(g, m); continue; }
                 }
                 inView++;
                 bool entering = !m.InView; m.InView = true;
