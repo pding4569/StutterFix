@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using HarmonyLib;
 using UnityEngine.Rendering;
 
 namespace StutterFix
@@ -372,7 +373,7 @@ namespace StutterFix
             internal MeshRenderer R; internal GameObject Go; internal Material M; internal int Slot;
             internal Matrix4x4 L2W; internal bool Vis; internal int Crc; internal Transform T; internal bool Touched;
             internal scrObjectDecoration D; internal scrFloor Fl; internal FloorRenderer FR; internal bool PropDirty; internal bool Out; internal int Seq; internal bool InView; internal float Cx, Cy, Rad; internal bool WouldVis; internal bool OnCache;
-            internal Color C, IC; internal Vector4 U; internal float A, F;
+            internal Color C, IC; internal Vector4 U; internal float A, F; internal bool AlphaDirty = true, FlashWatch;
         }
         sealed class Group
         {
@@ -398,7 +399,7 @@ namespace StutterFix
         internal static string State()
         {
             int members = 0, act = 0; foreach (var g in groups) { members += g.Ms.Length; if (g.Active) act++; }
-            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " conflicts=" + Conflicts + "/" + ConflictChecks + " | " + LastBuild;
+            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " alphaHooked=" + alphaHooked + " alphaSets=" + AlphaSets + " conflicts=" + Conflicts + "/" + ConflictChecks + " | " + LastBuild;
         }
 
         static Shader LoadShader()
@@ -863,6 +864,39 @@ namespace StutterFix
         }
 
         // ---------- 매 프레임 ----------
+        static bool alphaHooked;
+        internal static void DebugAlphaPoll() { alphaHooked = false; }
+        internal static long AlphaSets;
+        public static IEnumerable<HarmonyLib.CodeInstruction> AlphaTranspiler(IEnumerable<HarmonyLib.CodeInstruction> instructions)
+        {
+            var list = new List<HarmonyLib.CodeInstruction>(instructions);
+            var setFloat = AccessTools.Method(typeof(Material), "SetFloat", new[] { typeof(int), typeof(float) });
+            var alphaField = AccessTools.Field(typeof(scrFloor), "ShaderProperty_Alpha");
+            int found = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!list[i].Calls(setFloat)) continue;
+                bool alpha = false; for (int k = Math.Max(0, i - 6); k < i; k++) if (list[k].LoadsField(alphaField)) alpha = true;
+                if (!alpha) continue;
+                list.Insert(i + 1, new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0));
+                list.Insert(i + 2, new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Call, AccessTools.Method(typeof(ObjFloorBatch), nameof(AlphaSet))));
+                found++; i += 2;
+            }
+            alphaHooked = found == 1;
+            if (found != 1) Lg.I("[타일 장식 묶기] scrFloor.LateUpdate 의 _Alpha 쓰기 " + found + "곳(1곳이어야 함) -> 매 프레임 읽기");
+            return list;
+        }
+        public static void AlphaSet(scrFloor f)
+        {
+            if (groups.Count == 0 || (object)f == null) return;
+            AlphaSets++;
+            Member m; if (byId.TryGetValue(f.GetInstanceID(), out m)) m.AlphaDirty = true;
+        }
+        public static void FlashTouch(FloorRenderer __instance)
+        {
+            if (groups.Count == 0 || (object)__instance == null) return;
+            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) m.FlashWatch = true;
+        }
         static void ReadProps(Member m)
         {
             var M = m.M; m.C = M.GetColor(idC); m.IC = M.GetColor(idI); m.U = M.GetVector(idU); m.A = M.GetFloat(idA); m.F = M.GetFloat(idF);
@@ -952,9 +986,11 @@ namespace StutterFix
                 if (vis)
                 {
                     // 매 프레임: 알파(scrFloor.LateUpdate 가 씀)와 번쩍임(DOTween 이 재질에 직접 씀). 색·아이콘 색·노이즈 위치는 바꾸는 함수의 후처리(PropDirty)로.
-                    var M = m.M; float a = M.GetFloat(idA), f = M.GetFloat(idF);
-                    if (!Same(f, g.Flash)) { Dissolve(index, "flash"); return; }
-                    if (!Same(a, m.A)) { m.A = a; dirty = true; }
+                    // 알파: scrFloor.LateUpdate 의 SetFloat(_Alpha) 뒤에 넣은 알림(AlphaSet)이 있을 때만 읽는다(게임에서 _Alpha 를 쓰는 곳은 그 한 곳).
+                    // 번쩍임: FloorRenderer.SetFlash/TweenFlash(편집기 FlashTile 만 부름)가 불린 장식만 매 프레임 본다. 그 밖은 감사가 확인.
+                    var M = m.M;
+                    if (m.FlashWatch || !alphaHooked) { float f = M.GetFloat(idF); if (!Same(f, g.Flash)) { Dissolve(index, "flash"); return; } }
+                    if (m.AlphaDirty || entering || !alphaHooked) { m.AlphaDirty = false; float a = M.GetFloat(idA); if (!Same(a, m.A)) { m.A = a; dirty = true; } }
                     if (m.PropDirty || dirty) { m.PropDirty = false; var c = M.GetColor(idC); var ic = M.GetColor(idI); var u = M.GetVector(idU); if (!Same(c, m.C) || !Same(ic, m.IC) || !Same(u, m.U)) { m.C = c; m.IC = ic; m.U = u; dirty = true; } }
                 }
                 else if (dirty) ReadProps(m);
@@ -966,6 +1002,7 @@ namespace StutterFix
             {
                 var m = ms[g.AuditPos++ % ms.Length]; if (m.Out || !m.InView) continue; int crc = m.M.ComputeCRC(); CrcChecks++;
                 if (m.Vis && m.R.localToWorldMatrix != m.L2W) { AuditMiss++; Lg.I("[타일 장식 묶기] 감사: hasChanged 없이 위치가 바뀜 -> 묶음 풀기"); Dissolve(index, "audit-pose"); return; }
+                if (m.Vis && !m.AlphaDirty && (!Same(m.M.GetFloat(idA), m.A) || !Same(m.M.GetFloat(idF), g.Flash))) { AuditMiss++; Lg.I("[타일 장식 묶기] 감사: 알림 없이 알파/번쩍임이 바뀜 -> 묶음 풀기"); Dissolve(index, "audit-alpha"); return; }
                 if (m.Vis && !m.PropDirty && (!Same(m.M.GetColor(idC), m.C) || !Same(m.M.GetColor(idI), m.IC) || !Same(m.M.GetVector(idU), m.U))) { AuditMiss++; Lg.I("[타일 장식 묶기] 감사: 후처리 없이 색/아이콘 색/노이즈 위치가 바뀜 -> 묶음 풀기"); Dissolve(index, "audit-prop"); return; }
                 if (crc != m.Crc)
                 {
@@ -1040,7 +1077,14 @@ namespace StutterFix
                     if (mi.Name != spec.Item2 || mi.IsAbstract) continue;
                     try { touchHarmony.Patch(mi, postfix: prop); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 후처리 실패 " + spec.Item1.Name + "." + spec.Item2 + ": " + e.Message); }
                 }
-            Lg.I("[타일 장식 묶기] 상수 변경 후처리 " + n + "곳");
+            // 알파 쓰기 알림: scrFloor.LateUpdate 안 SetFloat(_Alpha, opacity) 바로 뒤에 AlphaSet(this)
+            try { touchHarmony.Patch(AccessTools.Method(typeof(scrFloor), "LateUpdate"), transpiler: new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(AlphaTranspiler))); n++; }
+            catch (Exception e) { Lg.I("[타일 장식 묶기] 알파 알림 실패(매 프레임 읽기로): " + e.Message); alphaHooked = false; }
+            var flash = new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(FlashTouch));
+            foreach (var name in new[] { "SetFlash", "TweenFlash" })
+                foreach (var mi in typeof(FloorRenderer).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                    if (mi.Name == name && !mi.IsAbstract) { try { touchHarmony.Patch(mi, prefix: flash); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 번쩍임 알림 실패: " + e.Message); alphaHooked = false; } }
+            Lg.I("[타일 장식 묶기] 상수 변경 후처리 " + n + "곳 (알파 알림 " + alphaHooked + ")");
         }
 
         static bool LeftAlone(Group g, Member m)
