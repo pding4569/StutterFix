@@ -1122,6 +1122,7 @@ namespace StutterFix
             BgCamSkip.ScanNow();
             FlashSkip.FindNow();
             ObjFloorBatch.BuildNow();
+            TrackFloorBatch.BuildNow();
             ShaderWarm.LevelChanged = true;   // 새 장식/이벤트가 올라왔다: 다음 곡 시작 때 필터 셰이더를 다시 본다
             ShaderWarm.AfterLoad();           // 필터 셰이더는 곡 시작이 아니라 지금(불러오기 끝) 데운다
             PerfOverlay.MarkLoading(SettingsWindow.T("맵 불러오기", "Level load"));

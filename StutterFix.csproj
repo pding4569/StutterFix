@@ -73,6 +73,8 @@
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
     <Compile Include="ObjFloorBatch.cs" />
+    <Compile Include="TrackFloorBatch.cs" />
+    <Compile Include="TrackFloorBatchPolicy.cs" />
     <Compile Include="BgCamSkip.cs" />
     <Compile Include="QuartzTitleFix.cs" />
     <Compile Include="GuiProxy.cs" />

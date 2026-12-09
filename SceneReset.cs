@@ -43,6 +43,7 @@ namespace StutterFix
             HitMeterShaderAlpha.RestoreAll();
             RunLod.SongEnded(); // Restore layers/composites before game Setup and editor callbacks.
             DecoDetach.OnTransition();
+            TrackFloorBatch.ForgetLevel();
 #if DEV || AUTOTEST
             TileRender.Shutdown();
             MatShare.Stop();

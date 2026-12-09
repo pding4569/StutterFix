@@ -1,4 +1,4 @@
-#if DEV || AUTOTEST
+﻿#if DEV || AUTOTEST
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -91,6 +91,17 @@ namespace StutterFix
             foreach (var r in rs) r.enabled = false;
             for (int i = rs.Count - 1; i >= 0; i--) rs[i].enabled = true;
             return "re-enabled reverse " + rs.Count;
+        }
+        internal static string FloorInfo(int i)
+        {
+            var lm = scrLevelMaker.instance; if (lm == null || i >= lm.listFloors.Count) return "none";
+            var f = lm.listFloors[i]; var fr = f.floorRenderer; var r = fr ? fr.renderer : null;
+            var sb = new StringBuilder("floor " + i + " go=" + f.gameObject.name + " fr=" + (fr ? fr.GetType().Name + "@" + fr.gameObject.name : "null") + " r=" + (r ? r.GetType().Name + "@" + r.gameObject.name + " en=" + r.enabled : "null"));
+            if (r) { var mf = r.GetComponent<MeshFilter>(); sb.Append(" mf=").Append(mf ? "yes mesh=" + (mf.sharedMesh ? mf.sharedMesh.name + " v=" + mf.sharedMesh.vertexCount + " readable=" + mf.sharedMesh.isReadable : "null") : "no");
+                sb.Append(" comps:"); foreach (var c in r.GetComponents<Component>()) sb.Append(' ').Append(c.GetType().Name); }
+            var g = f.topGlow; if (g) { sb.Append(" | glow ").Append(g.GetType().Name).Append(" mpb=").Append(g.HasPropertyBlock()); var mpb = new MaterialPropertyBlock(); g.GetPropertyBlock(mpb); sb.Append(" mpbEmpty=").Append(mpb.isEmpty);
+                var tex = mpb.GetTexture("_MainTex"); sb.Append(" mpbMainTex=").Append(tex ? tex.name : "null").Append(" mpbColor=").Append(mpb.GetColor("_RendererColor")).Append(" flip=").Append(mpb.GetVector("_Flip")); }
+            return sb.ToString();
         }
         internal static string Run()
         {

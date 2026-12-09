@@ -222,6 +222,14 @@ namespace StutterFix
             return shader;
         }
 
+        // 두 운반기는 같은 번들을 공유한다. AssetBundle을 중복 LoadFromMemory 하지 않는다.
+        internal static Shader LoadTrackShader()
+        {
+            LoadShader();
+            return bundle ? bundle.LoadAsset<Shader>("Assets/Shaders/FloorGlowCarrier.shader") : null;
+        }
+        internal static void EnsureTouch() { InstallTouch(); }
+
         static void PreCull(Camera c)
         {
             if (!Enabled) return;
@@ -411,6 +419,7 @@ namespace StutterFix
         internal static long VisCalls, VisBlocked, ExactTests, DeepHits, SyncFrames, SingleCamFrames;
         public static bool BlockVis(scrFloor __instance)
         {
+            if (!TrackFloorBatch.BlockVis(__instance)) return false;
             if (BlockAllVis && !ourCall) { VisBlocked++; return false; }   // 진단: 정직한 숨김 상한(스크립트는 그대로 돌게)
             if (ourCall || groups.Count == 0 || (object)__instance == null) return true;
             Member m; if (!byId.TryGetValue(__instance.GetInstanceID(), out m) || m.Out) return true;
@@ -498,7 +507,10 @@ namespace StutterFix
         }
         static int CountKey(List<List<Member>> cands, int layer, int order) { int n = 0; foreach (var l in cands) foreach (var m in l) if (m.R.sortingLayerID == layer && m.R.sortingOrder == order) n++; return n; }
         // 문자열 없이 상수 값을 비교하기 위한 열쇠(같은 셰이더 안에서만 쓴다): 값 비트를 64비트 해시 두 개로.
-        static string ConstKeyFast(Material m)
+        static readonly int idIconTexK = Shader.PropertyToID("_IconTex"), idIconAngleK = Shader.PropertyToID("_IconAngle"),
+            idIconScaleK = Shader.PropertyToID("_IconScale"), idIconFlipK = Shader.PropertyToID("_IconFlipped");
+        // skipIcons: 트랙 묶기(TrackFloorBatch)는 아이콘 텍스처·각도·크기·뒤집기를 칸별 값으로 넣는다.
+        internal static string ConstKeyFast(Material m, bool skipIcons = false)
         {
             var sh = m.shader; ulong h1 = 1469598103934665603UL, h2 = 0x9E3779B97F4A7C15UL;
             void Mix(int v) { unchecked { h1 = (h1 ^ (uint)v) * 1099511628211UL; h2 = (h2 + (uint)v) * 0xBF58476D1CE4E5B9UL; h2 ^= h2 >> 31; } }
@@ -507,6 +519,7 @@ namespace StutterFix
             {
                 int n = sh.GetPropertyNameId(i);
                 if (n == idC || n == idI || n == idU || n == idA) continue;
+                if (skipIcons && (n == idIconTexK || n == idIconAngleK || n == idIconScaleK || n == idIconFlipK)) continue;
                 Mix(n);
                 switch (sh.GetPropertyType(i))
                 {
@@ -565,6 +578,7 @@ namespace StutterFix
             }
             cr.enabled = false;   // 주차 상태로 시작: 재생이 시작되면 Activate
             g.MBuf.SetData(g.MData); g.PBuf.SetData(g.PData); g.Lo = int.MaxValue; g.Hi = -1;
+            TrackFloorBatch.Intrude(cr);
             return g;
         }
 
@@ -718,6 +732,7 @@ namespace StutterFix
         }
         public static void Touch(UnityEngine.Object __instance)
         {
+            TrackFloorBatch.Touch(__instance);
             if (groups.Count == 0 || (object)__instance == null) return;
             Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) { m.Touched = true; m.PropDirty = true; }
         }
@@ -815,6 +830,7 @@ namespace StutterFix
         // 같은 셰이더면 재질 ID 순서로 섞이므로 묶음을 푼다. 다른 셰이더면 그쪽에 운반 렌더러를 세우고, 양쪽에 생기면 푼다.
         public static void Intrude(Component __instance)
         {
+            TrackFloorBatch.Intrude(__instance);
             if (groups.Count == 0 || (object)__instance == null || !__instance) return;
             Member mm; if (byId.TryGetValue(__instance.GetInstanceID(), out mm)) return;   // 묶음 장식 자신은 Sync 가 본다
             pendingIntruders.Add(__instance); IntrudeCalls++;
@@ -864,6 +880,7 @@ namespace StutterFix
 
         public static void PropTouch(UnityEngine.Object __instance)
         {
+            TrackFloorBatch.PropTouch(__instance);
             if (groups.Count == 0 || (object)__instance == null) return;
             Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) m.PropDirty = true;
         }

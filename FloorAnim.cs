@@ -264,6 +264,7 @@ namespace StutterFix
             return d < (m > e ? m : e);
         }
         private static bool ApproxXY(Vector3 v, Vector3 v2) { return Approx(v.x, v2.x) && Approx(v.y, v2.y); }
+        private static void PinFloor(scrFloor target) { if (PinTileCull) TileCull.PinArg(target); else TrackFloorBatch.MotionFloor(target); }
         private static void TweenFloor(scrFloor target, ref Ctx c)
         {
             if (c.OpaOnly) { OpaOnly(target, ref c); return; }
@@ -274,7 +275,7 @@ namespace StutterFix
             // (2026-11-15 제보: Silentroom - 1KXYZO, 타일 8,053개, 크기 바꾸는 MoveTrack 4,130개에서 큰 타일이 투명해짐).
             // 2026-11-23: 실제로 위치·회전·크기를 바꾸거나 이전 애니메이션을 끝내는 타일만 알린다. 불투명도는 경계 상자를 바꾸지 않는다.
             // Lost Requiem 528.4초(타일 8,171개를 시작 자리로 되돌리는 효과)에서 이미 그 자리인 꺼 둔 타일까지 한 프레임에 다시 켜 48ms 끊겼다.
-            bool pinned = !PinTileCull;
+            bool pinned = !(PinTileCull || TrackFloorBatch.Enabled);
             // scrFloor.Awake 가 넣어 두는 base.transform 과 같은 객체(엔진 호출을 줄인다). 비어 있으면 원래대로.
             Transform tt = (object)target.thisTransform != null ? target.thisTransform : target.transform;
             _ = target.floorRenderer.material;   // 원래 코드도 읽는다 (floorRenderer 가 없으면 같은 자리에서 예외)
@@ -288,10 +289,10 @@ namespace StutterFix
                 if (!float.IsNaN(vector.x))
                 {
                     old = Prev(mt, global::TweenType.PositionX, false);
-                    if ((object)old != null && !pinned) { TileCull.PinArg(target); pinned = true; }
+                    if ((object)old != null && !pinned) { PinFloor(target); pinned = true; }
                     if (!Approx(tt.position.x, vector.x))
                     {
-                        if (!pinned) { TileCull.PinArg(target); pinned = true; } 
+                        if (!pinned) { PinFloor(target); pinned = true; }
                         if (c.Zero) ZeroPos(tt, mt, true, vector.x, ref c);
                         else if (RealOverlap(mt, global::TweenType.Position)) mt[global::TweenType.PositionX] = RealPosX(tt, vector.x, c.Dur, c.Ease);
                         else New(target, tt, mt, PX, global::TweenType.PositionX, old, ref c).FEnd = vector.x;
@@ -300,10 +301,10 @@ namespace StutterFix
                 if (!float.IsNaN(vector.y))
                 {
                     old = Prev(mt, global::TweenType.PositionY, false);
-                    if ((object)old != null && !pinned) { TileCull.PinArg(target); pinned = true; }
+                    if ((object)old != null && !pinned) { PinFloor(target); pinned = true; }
                     if (!Approx(tt.position.y, vector.y))
                     {
-                        if (!pinned) { TileCull.PinArg(target); pinned = true; } 
+                        if (!pinned) { PinFloor(target); pinned = true; }
                         if (c.Zero) ZeroPos(tt, mt, false, vector.y, ref c);
                         else if (RealOverlap(mt, global::TweenType.Position)) mt[global::TweenType.PositionY] = RealPosY(tt, vector.y, c.Dur, c.Ease);
                         else New(target, tt, mt, PY, global::TweenType.PositionY, old, ref c).FEnd = vector.y;
@@ -314,10 +315,10 @@ namespace StutterFix
             if (c.RotUsed)
             {
                 old = Prev(mt, global::TweenType.Rotation, false);
-                if ((object)old != null && !pinned) { TileCull.PinArg(target); pinned = true; }
+                if ((object)old != null && !pinned) { PinFloor(target); pinned = true; }
                 if (!Approx(tt.eulerAngles.z, z))
                 {
-                    if (!pinned) { TileCull.PinArg(target); pinned = true; } 
+                    if (!pinned) { PinFloor(target); pinned = true; }
                     if (c.Zero) ZeroRot(target, tt, mt, (target.startRot + c.Rot).z, ref c);
                     else New(target, tt, mt, ROT, global::TweenType.Rotation, old, ref c).FEnd = (target.startRot + c.Rot).z;
                 }
@@ -329,11 +330,11 @@ namespace StutterFix
                 if (!float.IsNaN(c.Scale.x))
                 {
                     old = Prev(mt, global::TweenType.ScaleX, true);   // 원래: GetValueOrDefault(..)?.Kill(true) (null 이면 안 부름)
-                    if ((object)old != null && !pinned) { TileCull.PinArg(target); pinned = true; }
+                    if ((object)old != null && !pinned) { PinFloor(target); pinned = true; }
                     Vector3 v2 = localScale.WithX(c.Scale.x);
                     if (!ApproxXY(tt.localScale, v2))
                     {
-                        if (!pinned) { TileCull.PinArg(target); pinned = true; } 
+                        if (!pinned) { PinFloor(target); pinned = true; }
                         if (c.Zero) ZeroScale(tt, mt, true, v2, ref c);
                         else if (RealOverlap(mt, global::TweenType.Scale)) mt[global::TweenType.ScaleX] = RealScale(tt, v2, c.Dur, c.Ease, AxisConstraint.X);
                         else New(target, tt, mt, SX, global::TweenType.ScaleX, old, ref c).VEnd = v2;
@@ -342,11 +343,11 @@ namespace StutterFix
                 if (!float.IsNaN(c.Scale.y))
                 {
                     old = Prev(mt, global::TweenType.ScaleY, true);
-                    if ((object)old != null && !pinned) { TileCull.PinArg(target); pinned = true; }
+                    if ((object)old != null && !pinned) { PinFloor(target); pinned = true; }
                     Vector3 v3 = localScale.WithY(c.Scale.y);
                     if (!ApproxXY(tt.localScale, v3))
                     {
-                        if (!pinned) { TileCull.PinArg(target); pinned = true; } 
+                        if (!pinned) { PinFloor(target); pinned = true; }
                         if (c.Zero) ZeroScale(tt, mt, false, v3, ref c);
                         else if (RealOverlap(mt, global::TweenType.Scale)) mt[global::TweenType.ScaleY] = RealScale(tt, v3, c.Dur, c.Ease, AxisConstraint.Y);
                         else New(target, tt, mt, SY, global::TweenType.ScaleY, old, ref c).VEnd = v3;

@@ -29,9 +29,19 @@ public static partial class GpuDecoLab
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64,false);
         PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64,new[]{GraphicsDeviceType.Direct3D11});
         var manifest=BuildPipeline.BuildAssetBundles(output,new[]{new AssetBundleBuild{
-            assetBundleName="stutterfix_gpudeco",assetNames=new[]{"Assets/Shaders/GpuDeco.compute","Assets/Shaders/GpuDecoBatch.shader","Assets/Shaders/GpuDecoBatchBlend.shader","Assets/Shaders/GpuDecoOccluder.shader","Assets/Shaders/GpuTileComposite.shader","Assets/Shaders/GpuDecoLod.compute","Assets/Shaders/GpuDecoLodClear.shader","Assets/Shaders/RunLodComposite.shader"}}},
+            assetBundleName="stutterfix_gpudeco",assetNames=new[]{"Assets/Shaders/GpuDeco.compute","Assets/Shaders/GpuDecoBatch.shader","Assets/Shaders/GpuDecoBatchBlend.shader","Assets/Shaders/GpuDecoOccluder.shader","Assets/Shaders/GpuTileComposite.shader","Assets/Shaders/GpuDecoLod.compute","Assets/Shaders/GpuDecoLodClear.shader","Assets/Shaders/RunLodComposite.shader"}},new AssetBundleBuild{
+            assetBundleName="stutterfix_floorinst",assetNames=new[]{"Assets/Shaders/FloorMeshCarrier.shader","Assets/Shaders/FloorGlowCarrier.shader"}}},
             BuildAssetBundleOptions.ChunkBasedCompression|BuildAssetBundleOptions.ForceRebuildAssetBundle,BuildTarget.StandaloneWindows64);
         Require(manifest,"drawcollapse bundle build failed");
+        var floors=AssetBundle.LoadFromFile(Path.Combine(output,"stutterfix_floorinst"));Require(floors,"floorinst bundle reload failed");
+        try
+        {
+            var floorCarrier=floors.LoadAsset<Shader>("Assets/Shaders/FloorMeshCarrier.shader");
+            var glowCarrier=floors.LoadAsset<Shader>("Assets/Shaders/FloorGlowCarrier.shader");
+            Require(floorCarrier && floorCarrier.isSupported,"FloorMeshCarrier missing/unsupported");
+            Require(glowCarrier && glowCarrier.isSupported,"FloorGlowCarrier missing/unsupported");
+        }
+        finally { floors.Unload(true); }
         var bundle=AssetBundle.LoadFromFile(Path.Combine(output,"stutterfix_gpudeco"));Require(bundle,"drawcollapse bundle reload failed");
         try
         {
