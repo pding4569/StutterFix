@@ -614,9 +614,12 @@ namespace StutterFix
             return false;
         }
         static System.Reflection.MethodInfo becameVis, becameInvis;
+        // 진단(상한, 화면 정확성 아님): 묶음 장식의 scrFloor 스크립트를 꺼 Update/LateUpdate 비용을 뺀다
+        internal static bool ScriptsOffDiag;
+        internal static int DebugScriptsOff() { ScriptsOffDiag = true; int n = 0; foreach (var g in groups) foreach (var m in g.Ms) if (m.Fl && m.Fl.enabled) { m.Fl.enabled = false; n++; } return n; }
         static void CallVis(Member m, bool vis)
         {
-            if (!m.Fl) return;
+            if (!m.Fl || ScriptsOffDiag) return;
             ourCall = true;
             try { (vis ? becameVis : becameInvis)?.Invoke(m.Fl, null); } catch (Exception e) { Lg.I("[타일 장식 묶기] 보임 알림 오류: " + e.Message); }
             finally { ourCall = false; }

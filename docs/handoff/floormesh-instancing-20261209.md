@@ -39,3 +39,9 @@ _CommentColor=0 _IconAngle=0 _IconScale=1 _Flash=0 _FlashColor=0 _TextureRatio=1
 - 곡 전체(켬): 평균 355 FPS, 곡 시작 뒤 최악 43ms(대부분 '게임 바깥'). 같은 날 끔 판은 Minecraft 서버 부하(java 1.7코어)로 끊김 102번이라 비교 불가.
 - 다른 맵 훑기(scam, Exit, Battle Against, HELLO 2024, COFFEE RUN, HALL): 묶음 후보 거의 없음(COFFEE RUN 66개 하나). 사실상 Lost 같은 맵 전용.
 - 기본값: 아직 끔(`ObjFloorBatch=false`). 정확성·무손해 근거는 위와 같음 → 켜기는 사용자 결정.
+
+### 이어서 (같은 밤)
+- 알파·번쩍임 알림(커밋 2e…): Lost 12~60초 ABBA +10.0%(16/16), 0바이트(25/44초), 감사 불일치 0.
+- 기각: 위치 바뀜 확인을 읽기 전용 변환 잡으로(TransformAccessArray.ScheduleReadOnly): +0.23%(9/16) → 되돌림(patches/objfloorbatch-posejob-noGain.txt).
+- 상한(화면 정확성 아님): 묶음 장식 957개의 scrFloor 스크립트를 끄면 Lost 3.65→2.73ms(-25%). 같은 실험을 HELLO 트랙 타일에 하면 0%(원래 켜진 scrFloor 가 적음).
+  → 장식 타일 scrFloor 를 '할 일 없을 때 쉬게' 하면 Lost 앞부분이 더 빨라질 수 있지만, 같은 프레임 안 실행 순서(알파를 쓰는 쪽과 LateUpdate 순서)를 지키기 어려워 보류. 진단 명령: objbatchdbg scriptsoff, floorscriptsoff(+objbatchdbg blockvis).

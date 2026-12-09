@@ -58,6 +58,13 @@ namespace StutterFix
             for (int i = 0; i < l.Count && i < 10; i++) sb.Append(" (").Append(l[i].Key).Append(")=").Append(l[i].Value);
             return sb.ToString();
         }
+        // 진단(상한, 화면 정확성 아님): 트랙 타일 scrFloor 스크립트를 모두 끈다(objbatchdbg blockvis 와 함께: 보임 알림이 다시 켜지 않게)
+        internal static string FloorScriptsOff()
+        {
+            var lm = scrLevelMaker.instance; if (!lm || lm.listFloors == null) return "no level";
+            int n = 0; foreach (var f in lm.listFloors) if (f && f.enabled) { f.enabled = false; n++; }
+            return "floorscriptsoff " + n;
+        }
         internal static string Floors()
         {
             var lm = scrLevelMaker.instance; if (lm == null || lm.listFloors == null) return "no level";
