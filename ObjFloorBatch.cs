@@ -70,6 +70,34 @@ namespace StutterFix
             var sb = new StringBuilder(); foreach (var kv in kinds) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(',');
             return sb.ToString();
         }
+        // 진단: 화면 점을 덮는 묶음 장식만 남기고(운반 버퍼·원래 렌더러 모두) 나머지를 숨긴다. solo 상태에서 a(묶음) / park 후 b(원래) 비교.
+        static readonly HashSet<Member> Solo = new HashSet<Member>();
+        internal static string DebugSolo(float px, float py, int pick)
+        {
+            Solo.Clear(); Camera cam = null; foreach (var g in groups) if (g.Cam) { cam = g.Cam; break; } if (!cam) return "no cam";
+            var rt = cam.targetTexture; float W = rt ? rt.width : Screen.width, H = rt ? rt.height : Screen.height;
+            var wp = cam.ViewportToWorldPoint(new Vector3(px / W, py / H, 0));
+            var hits = new List<Member>();
+            foreach (var g in groups) foreach (var m in g.Ms) { if (m.Out || !m.R) continue; var b = m.R.bounds; if (wp.x >= b.min.x && wp.x <= b.max.x && wp.y >= b.min.y && wp.y <= b.max.y) hits.Add(m); }
+            for (int i = 0; i < hits.Count; i++) if (pick < 0 || i == pick) Solo.Add(hits[i]);
+            foreach (var g in groups)
+            {
+                foreach (var m in g.Ms)
+                {
+                    if (m.Out) continue; int o = m.Slot * 16;
+                    if (!Solo.Contains(m)) for (int q = 0; q < 16; q++) g.MData[o + q] = 0f; else Write(g, m);
+                }
+                g.MBuf.SetData(g.MData); g.PBuf.SetData(g.PData);
+            }
+            var sb = new StringBuilder("solo hits=" + hits.Count + ":");
+            foreach (var m in hits) sb.Append(" [" + m.Go.name + " mat=" + m.M.GetInstanceID() + " r=" + m.R.GetInstanceID() + " a=" + m.M.GetFloat(idA) + " c=" + m.M.GetColor(idC) + " solo=" + Solo.Contains(m) + "]");
+            return sb.ToString();
+        }
+        internal static void DebugSoloPark()
+        {
+            HoldPark = true;
+            foreach (var g in groups) { foreach (var m in g.Ms) if (m.R && !m.Out) m.R.forceRenderingOff = !Solo.Contains(m); if (g.CR) g.CR.enabled = false; g.Active = false; }
+        }
         static string CamDist(Group g)
         {
             var cam = g.Cam; if (!cam) return " cam=null";
@@ -144,7 +172,7 @@ namespace StutterFix
         {
             internal MeshRenderer R; internal GameObject Go; internal Material M; internal int Slot;
             internal Matrix4x4 L2W; internal bool Vis; internal int Crc; internal Transform T; internal bool Touched;
-            internal scrObjectDecoration D; internal scrFloor Fl; internal FloorRenderer FR; internal bool PropDirty; internal bool Out; internal int Seq; internal bool InView; internal float Cx, Cy, Rad; internal bool WouldVis;
+            internal scrObjectDecoration D; internal scrFloor Fl; internal FloorRenderer FR; internal bool PropDirty; internal bool Out; internal int Seq; internal bool InView; internal float Cx, Cy, Rad; internal bool WouldVis; internal bool OnCache;
             internal Color C, IC; internal Vector4 U; internal float A, F;
         }
         sealed class Group
@@ -171,7 +199,7 @@ namespace StutterFix
         internal static string State()
         {
             int members = 0; foreach (var g in groups) members += g.Ms.Length;
-            return "enabled=" + Enabled + " groups=" + groups.Count + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " | " + LastBuild;
+            return "enabled=" + Enabled + " groups=" + groups.Count + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " | " + LastBuild;
         }
 
         static Shader LoadShader()
@@ -356,6 +384,15 @@ namespace StutterFix
             int n = Camera.GetAllCameras(camBuf);
             for (int i = 0; i < n; i++) { var c = camBuf[i]; if (!c || !c.enabled) continue; camPlanes.Add(GeometryUtility.CalculateFrustumPlanes(c)); camMasks.Add(c.cullingMask); }
         }
+        // 이 묶음의 층을 그리는 켜진 카메라가 주 카메라 하나뿐인지(그래야 화면 사각형 판정만으로 보임을 정할 수 있다)
+        static bool SingleCamFor(Group g)
+        {
+            if (!g.Cam || g.Ms.Length == 0 || !g.Ms[0].Go) return false;
+            int bit = 1 << g.Layer, n = 0; bool main = false;
+            int cnt = Camera.GetAllCameras(camBuf);
+            for (int i = 0; i < cnt; i++) { var c = camBuf[i]; if (!c || !c.enabled || (c.cullingMask & bit) == 0) continue; n++; if (c == g.Cam) main = true; }
+            return n == 1 && main;
+        }
         static bool WouldBeVisible(Member m, int layerBit)
         {
             var b = m.R.bounds;
@@ -371,7 +408,7 @@ namespace StutterFix
             finally { ourCall = false; }
             VisCalls++;
         }
-        internal static long VisCalls, VisBlocked;
+        internal static long VisCalls, VisBlocked, ExactTests, DeepHits, SyncFrames, SingleCamFrames;
         public static bool BlockVis(scrFloor __instance)
         {
             if (ourCall || groups.Count == 0 || (object)__instance == null) return true;
@@ -563,13 +600,17 @@ namespace StutterFix
         // 그 밖의 상수(스타일·아이콘·텍스처·키워드·메시·재질 교체)는 그 값을 바꾸는 게임 함수에 건 후처리(Touch)가 표시하면 상수 열쇠를 다시 비교한다.
         static void Sync(Group g, int index)
         {
+            if (Solo.Count > 0) return;   // 진단 중에는 버퍼를 건드리지 않는다
             var ms = g.Ms; int inView = 0; PreparePlanes();
-            var cam = g.Cam; bool haveCam = !NoCull && cam && cam.orthographic; float cx = 0, cy = 0, hw = 0, hh = 0, cs = 1, sn = 0;
+            var cam = g.Cam; bool haveCam = !NoCull && cam && cam.orthographic; float cx = 0, cy = 0, hw = 0, hh = 0, cs = 1, sn = 0, hw0 = 0, hh0 = 0;
+            bool singleCam = SingleCamFor(g);
+            SyncFrames++; if (singleCam) SingleCamFrames++;
             if (haveCam)
             {
                 var ct = cam.transform; var cp = ct.position; cx = cp.x; cy = cp.y;
                 float rz = ct.eulerAngles.z * Mathf.Deg2Rad; cs = Mathf.Cos(rz); sn = Mathf.Sin(rz);
                 hh = cam.orthographicSize * 1.1f + 0.5f; hw = cam.orthographicSize * cam.aspect * 1.1f + 0.5f;
+                hh0 = cam.orthographicSize * 0.98f; hw0 = cam.orthographicSize * cam.aspect * 0.98f;   // 깊숙이 안(2% 여유)
             }
             for (int i = 0; i < ms.Length; i++)
             {
@@ -594,9 +635,18 @@ namespace StutterFix
                 }
                 // 원래 렌더러가 보였을지: 화면 근처(넉넉한 원 판정)만 정확히 계산, 멀리 밖은 안 보임
                 {
-                    bool near = true;
-                    if (haveCam) { float dx0 = m.Cx - cx, dy0 = m.Cy - cy; float lx0 = dx0 * cs + dy0 * sn, ly0 = -dx0 * sn + dy0 * cs; near = !(lx0 > hw + m.Rad || lx0 < -hw - m.Rad || ly0 > hh + m.Rad || ly0 < -hh - m.Rad); }
-                    bool wv = near && r.enabled && m.Go.activeInHierarchy && WouldBeVisible(m, 1 << m.Go.layer);
+                    // 판정 줄이기: 이 층을 그리는 카메라가 주 카메라 하나뿐이면, 원이 화면 안쪽 깊숙이 있으면 보임, 넉넉한 사각형 밖이면 안 보임으로 바로 정한다.
+                    // 가장자리에 걸친 것만 경계 상자 대 절두체로 정확히(전에는 모두 정확히 해서 Lost 0~60초 이득이 +55% -> +15%).
+                    bool near = true, deep = false;
+                    if (haveCam)
+                    {
+                        float dx0 = m.Cx - cx, dy0 = m.Cy - cy; float lx0 = dx0 * cs + dy0 * sn, ly0 = -dx0 * sn + dy0 * cs;
+                        near = !(lx0 > hw + m.Rad || lx0 < -hw - m.Rad || ly0 > hh + m.Rad || ly0 < -hh - m.Rad);
+                        deep = singleCam && Math.Abs(lx0) + m.Rad < hw0 && Math.Abs(ly0) + m.Rad < hh0;
+                    }
+                    bool on = near && r.enabled && m.Go.activeInHierarchy; m.OnCache = on;
+                    if (on && !deep) ExactTests++; else if (deep) DeepHits++;
+                    bool wv = on && (deep || WouldBeVisible(m, 1 << m.Go.layer));
                     if (wv != m.WouldVis) { m.WouldVis = wv; CallVis(m, wv); }
                 }
                 // 화면 밖 장식: 운반 렌더러가 그려도 픽셀이 없다(잘림). 들어올 때 모두 다시 읽는다.
@@ -622,7 +672,7 @@ namespace StutterFix
                     var mf = r.GetComponent<MeshFilter>(); if (!mf || !ReferenceEquals(mf.sharedMesh, g.Base)) { Dissolve(index, "mesh"); return; }
                 }
                 if (!r.forceRenderingOff) r.forceRenderingOff = true;
-                bool vis = r.enabled && m.Go.activeInHierarchy;
+                bool vis = m.OnCache || (r.enabled && m.Go.activeInHierarchy);
                 bool dirty = vis != m.Vis || poseDirty || entering; m.Vis = vis;
                 if (entering) m.PropDirty = true;
                 if (vis)
@@ -766,13 +816,19 @@ namespace StutterFix
         {
             if (groups.Count == 0 || (object)__instance == null || !__instance) return;
             Member mm; if (byId.TryGetValue(__instance.GetInstanceID(), out mm)) return;   // 묶음 장식 자신은 Sync 가 본다
-            pendingIntruders.Add(__instance);
+            pendingIntruders.Add(__instance); IntrudeCalls++;
         }
         static readonly List<Component> pendingIntruders = new List<Component>();
         static readonly List<Renderer> intrBuf = new List<Renderer>();
+        internal static long IntrudeCalls, IntrudeTicks;
         static void CheckIntruders()
         {
             if (pendingIntruders.Count == 0) return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { CheckIntrudersCore(); } finally { IntrudeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; }
+        }
+        static void CheckIntrudersCore()
+        {
             foreach (var c in pendingIntruders)
             {
                 if (!c) continue;

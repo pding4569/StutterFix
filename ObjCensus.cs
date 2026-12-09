@@ -77,6 +77,21 @@ namespace StutterFix
             for (int i = 0; i < l3.Count && i < 8; i++) sb.Append(' ').Append(l3[i].Key).Append('=').Append(l3[i].Value);
             return sb.ToString();
         }
+        // 진단(묶음 끔 상태에서): 타일 모양 장식 렌더러를 모두 끄고 거꾸로 다시 켠다. 유니티 동점 그리기 순서가 켠 순서(내부 목록)에 따르는지 본다.
+        internal static string ReEnableReverse()
+        {
+            var mgr = scrDecorationManager.instance; if (mgr == null) return "no mgr";
+            var rs = new List<Renderer>();
+            foreach (var o0 in mgr.allDecorations)
+            {
+                var d = o0 as scrObjectDecoration; if (!d || d.objectType.ToString() != "Floor") continue;
+                var fl = d.floor; var fr = fl ? fl.floorRenderer : null; var r = fr ? fr.renderer : null;
+                if (r && r.enabled) rs.Add(r);
+            }
+            foreach (var r in rs) r.enabled = false;
+            for (int i = rs.Count - 1; i >= 0; i--) rs[i].enabled = true;
+            return "re-enabled reverse " + rs.Count;
+        }
         internal static string Run()
         {
             var decos = Object.FindObjectsByType<scrObjectDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None);
