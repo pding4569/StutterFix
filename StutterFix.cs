@@ -138,6 +138,10 @@ namespace StutterFix
             // MaxQueuedFrames 가 0(게임 값) 그대로 남는다. 2.8 에서는 설정 창에 없던 값이라 사용자가 고른 것이 아니다. 새로 깐 3.0 과 같게 한 번만 맞춘다.
             if (Config.DefaultsGen < 12) { if (genAtLoad >= 1 && genAtLoad <= 3 && Config.MaxQueuedFrames == 0) Config.MaxQueuedFrames = 4; Config.DefaultsGen = 12; try { Config.Save(modEntry); } catch { } }
 
+            // 13세대(2026-12-10 사용자 결정 "켜도 될듯"): 타일 모양 장식 묶어 그리기 기본 켬. 화면 같음(Lost·COFFEE RUN 여러 시점 0바이트, 곡 전체 감사 불일치 0),
+            // Lost 8~62초 ABBA 끔 대비 +38%, 묶을 장식이 없는 맵 +0.1%. 동점 순서가 갈릴 수 있는 프레임·지원 안 되는 장식은 스스로 원래 렌더러로 돌린다.
+            if (Config.DefaultsGen < 13) { Config.ObjFloorBatch = true; Config.DefaultsGen = 13; try { Config.Save(modEntry); } catch { } }
+
             Resilience.Init();   // 비정상 종료 감지 (안전 모드면 이번 실행 동안 일부 기능을 끔)
 
 
@@ -2556,7 +2560,7 @@ BlendProbe.Tick();
         public bool PlayTurbo = false;        // 곡 중에만: 일시정지 공 카메라 끄기, 입력 없을 때 UI 이벤트·마우스 처리 건너뛰기, 장식 LateUpdate 같은 값 건너뛰기 등(turbo lite)
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
         public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
-        public bool ObjFloorBatch = false;    // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
+        public bool ObjFloorBatch = true;     // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
         public bool TrackFloorBatch = false;  // 트랙 타일과 topGlow를 원래 순서로 묶기. 게임 안 threshold 0 검증 전 기본 끔.
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔
@@ -2623,7 +2627,7 @@ BlendProbe.Tick();
 
         public bool HitSoundBatch = true;   // 2026-10-20: 기본 켬 (Arche 전곡 +6.6%, 막히면 자동으로 원래 방식). 저사양 페이지에 있다
 
-        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4)
+        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬)
 
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 

@@ -1257,6 +1257,10 @@ namespace StutterFix
                     T("더하기(Linear Dodge) 블렌드 장식을 화면 복사 없이 그립니다. 모양은 같고, 블렌드 장식이 많은 맵에서 프레임이 크게 오릅니다.",
                       "Draws additive (Linear Dodge) blend decorations without copying the screen. Looks identical; big FPS gain on maps with many blend decorations."),
                     T("무거운 맵", "Heavy maps"));
+                ch |= Option("objfloorbatch", ref c.ObjFloorBatch, T("타일 모양 장식 묶어 그리기", "Batch tile-shaped decorations"),
+                    T("같은 모양의 타일 장식을 한 번에 그립니다. 모양은 같고, 타일 장식이 많은 맵에서 프레임이 크게 오릅니다.",
+                      "Draws identical tile-shaped decorations in one go. Looks identical; big FPS gain on maps with many tile decorations."),
+                    T("무거운 맵", "Heavy maps"));
                 ch |= Option("jitinline", ref c.JitInline, T("코드 더 빠르게 컴파일", "Faster compiled code"),
                     T("Mono 가 함수를 컴파일할 때 더 많이 합칩니다. 모든 맵에서 프레임이 조금 오릅니다.", "Lets Mono inline more when compiling. Small FPS gain on all maps."),
                     T("무거운 맵", "Heavy maps"));
