@@ -24,7 +24,7 @@ namespace StutterFix
         internal static int ActivateAt = 48, ParkBelow = 24;
         internal static long Parks;
         internal static int OrderMode;   // 진단: 0 재질ID 오름(기본) 1 재질ID 내림 2 렌더러ID 오름 3 렌더러ID 내림
-        internal static bool NoCull, NoPark, HoldPark;   // 진단: 화면 안/밖 판정 끄기, 주차 끄기, 주차 고정(설정 적용 없이 원래 렌더러로)
+        internal static bool NoCull, NoPark, HoldPark, BlockAllVis;   // 진단: 화면 안/밖 판정 끄기, 주차 끄기, 주차 고정(설정 적용 없이 원래 렌더러로)
         // 진단: 주차(원래 렌더러) 뒤 한 프레임 지나 유니티의 실제 보임(isVisible)과 묶음이 흉내 낸 보임(WouldVis)을 대조한다.
         internal static string DebugVisCompare()
         {
@@ -411,6 +411,7 @@ namespace StutterFix
         internal static long VisCalls, VisBlocked, ExactTests, DeepHits, SyncFrames, SingleCamFrames;
         public static bool BlockVis(scrFloor __instance)
         {
+            if (BlockAllVis && !ourCall) { VisBlocked++; return false; }   // 진단: 정직한 숨김 상한(스크립트는 그대로 돌게)
             if (ourCall || groups.Count == 0 || (object)__instance == null) return true;
             Member m; if (!byId.TryGetValue(__instance.GetInstanceID(), out m) || m.Out) return true;
             foreach (var g in groups) if ((g.Active || HoldPark) && Array.IndexOf(g.Ms, m) >= 0) { VisBlocked++; return false; }
