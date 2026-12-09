@@ -33,6 +33,31 @@ namespace StutterFix
         }
         // 트랙 타일(오브젝트 장식이 아닌 scrFloor)의 FloorMesh 렌더러: 보이는 수, 정렬 순서 종류, 메시·상수 종류,
         // 그 순서 범위 안에 끼어드는 다른(타일 아닌) 보이는 렌더러 수.
+        // 진단: 보이는 장식 중 매 프레임 UpdatePosition 으로 위치가 카메라를 따라 바뀌는 것(시차 배율 != 0)을 배율별로 센다.
+        // 같은 배율끼리 공통 부모 하나만 움직이는 방법의 상한을 보려는 것.
+        internal static string Parallax()
+        {
+            var mgr = scrDecorationManager.instance; if (!mgr || mgr.allDecorations == null) return "no manager";
+            int total = 0, visible = 0, withPar = 0, nonzero = 0, clamp = 0, dontAlter = 0, follow = 0, stick = 0;
+            var groups = new Dictionary<string, int>();
+            foreach (var d in mgr.allDecorations)
+            {
+                if (!d) continue; total++;
+                bool vis; try { vis = d.GetVisible(); } catch { continue; }
+                if (!vis) continue; visible++;
+                if (d.followPlanet) follow++;
+                if (d.stickToFloor) stick++;
+                var p = d.parallax; if (!p) continue; withPar++;
+                var m = p.multiplier; if (m == Vector2.zero) continue; nonzero++;
+                if (p.clampToScreen) clamp++;
+                if (p.dontAlterX || p.dontAlterY) dontAlter++;
+                string k = m.x.ToString("R") + "," + m.y.ToString("R"); int c; groups.TryGetValue(k, out c); groups[k] = c + 1;
+            }
+            var l = new List<KeyValuePair<string, int>>(groups); l.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var sb = new StringBuilder("decos=" + total + " visible=" + visible + " parallaxComp=" + withPar + " nonzeroMult=" + nonzero + " clamp=" + clamp + " dontAlter=" + dontAlter + " followPlanet=" + follow + " stickToFloor=" + stick + " groups=" + l.Count + " top:");
+            for (int i = 0; i < l.Count && i < 10; i++) sb.Append(" (").Append(l[i].Key).Append(")=").Append(l[i].Value);
+            return sb.ToString();
+        }
         internal static string Floors()
         {
             var lm = scrLevelMaker.instance; if (lm == null || lm.listFloors == null) return "no level";
