@@ -30,3 +30,12 @@
 
 ## 결과
 `docs/handoff/track-floor-batch-20261209-result.md`(한국어): 구현 요약, 정확성 근거(순서·동점·출력 0 판정), 알려진 한계, Claude 가 게임에서 확인할 명령 목록(화면 비교 시점·맵).
+
+## 추가(오전): 꼭 지켜야 할 것 — 보임 알림
+- 원래 렌더러를 숨기면(forceRenderingOff) 유니티가 OnBecameInvisible 을 보내 scrFloor 가 스스로 꺼지고(글로우도 안 보일 때) 색·알파 갱신이 멈춘다.
+  ObjFloorBatch 에서 Lost 290초 12% 화면 차이의 원인이었다. 해결(ObjFloorBatch.cs 그대로 재사용): 묶음 타일의 유니티 보임 알림은 앞 패치로 막고(BlockVis),
+  원래 렌더러가 보였을지(경계 상자 대 이 층을 그리는 카메라 절두체, 화면 깊숙이 안/멀리 밖은 빠른 판정) 계산해 바뀔 때 게임 원래 OnBecameVisible/OnBecameInvisible 을 부른다(CallVis).
+  OnBecameVisible 은 nextfloor/prevfloor 도 켠다(holdLength). topGlow 는 숨기지 않으면 원래대로 돈다; 글로우를 운반에 넣으면 글로우 렌더러의 보임도 같은 방식으로 흉내 내야 한다(OnBecameInvisible 이 topGlow.isVisible 을 읽는다!).
+- 정직한 숨김 상한(스크립트는 돌게): HELLO 50~80초 +16.3% (3.67 -> 3.16ms).
+- 타일은 정렬 순서가 타일마다 달라 동점은 글로우(+10)와 두 칸 앞 타일 사이에만 생긴다: 셰이더 ID 오름차순(실행 중 실제 ID 를 읽을 것, Sprites/Default 36 < FloorMesh 436 이었다), 그다음 재질 ID.
+- 작업 폴더: E:/StutterFixWork/wt-trackbatch (이 브랜치의 git worktree). 빌드는 거기서. wt-v14prod 는 건드리지 말 것.
