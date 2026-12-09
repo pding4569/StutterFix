@@ -989,7 +989,8 @@ namespace StutterFix
                     continue;
                 }
                 bool nat = m.NOk && !NatOff;
-                if (nat ? (EngineRead.Ptr(r) != m.PR || EngineRead.Ptr(m.Go) != m.PG || EngineRead.Ptr(m.T) != m.PT) : (!r || !m.Go)) { if (!r || !m.Go) { Dissolve(index, "gone"); return; } m.NOk = false; nat = false; }
+                // 파괴 확인은 렌더러 하나로: 게임오브젝트가 파괴되면 그 렌더러·변환도 함께 파괴되어 렌더러의 m_CachedPtr 가 0 이 된다(변환만 따로 파괴할 수 없다).
+                if (nat ? EngineRead.Ptr(r) != m.PR : (!r || !m.Go)) { if (!r || !m.Go) { Dissolve(index, "gone"); return; } m.NOk = false; nat = false; }
                 // 위치(바뀐 표시만 확인, 화면 안/밖 판단에 필요)
                 bool poseDirty = false;
                 int hc = nat ? EngineRead.HasChanged(m.PT) : -1;
