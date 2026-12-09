@@ -1248,6 +1248,7 @@ namespace StutterFix
                 case "objdeco": Log("[objdeco] " + ObjCensus.Run()); return true;
                 case "objbench": Log("[objbench] " + ObjCensus.Bench()); return true;
                 case "objbatch": Log("[objbatch] " + ObjFloorBatch.State()); return true;
+                case "objbatchdbg": { var q = arg.Trim(); if (q == "nocull") ObjFloorBatch.NoCull = true; if (q == "nopark") ObjFloorBatch.NoPark = true; if (q == "park") ObjFloorBatch.DebugParkAll(); if (q == "check") { Log("[objbatchdbg] " + ObjFloorBatch.DebugCheck()); return true; } if (q.StartsWith("at ")) { var xy = q.Substring(3).Split(' '); Log("[objbatchdbg] " + ObjFloorBatch.DebugAt(float.Parse(xy[0]), float.Parse(xy[1]))); return true; } if (q.StartsWith("order ")) { ObjFloorBatch.OrderMode = int.Parse(q.Substring(6)); Log("[objbatchdbg] order=" + ObjFloorBatch.OrderMode); return true; } if (q == "viscmp") { Log("[objbatchdbg] " + ObjFloorBatch.DebugVisCompare()); return true; } if (q == "off") ObjFloorBatch.NoCull = ObjFloorBatch.NoPark = false; Log("[objbatchdbg] nocull=" + ObjFloorBatch.NoCull + " nopark=" + ObjFloorBatch.NoPark); return true; }
                 case "floorcensus": Log("[floorcensus] " + ObjCensus.Floors()); return true;
                 case "leankw": Log("[leankw] " + DecoBake.LeanKeyword(arg.Trim() != "off")); return true;
                 case "fxstate":
