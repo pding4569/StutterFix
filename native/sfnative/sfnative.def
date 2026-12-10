@@ -87,3 +87,5 @@ EXPORTS
     sf_bc7_encode_rows2_c @84
     sf_bc7_encode_rows3 @85
     sf_shape_scan @86
+    sf_alpha_min @87
+    sf_dxt1_psnr100 @88

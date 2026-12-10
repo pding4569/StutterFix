@@ -262,3 +262,33 @@ int sf_bc7_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t* 
     double mse = se / ((double)w * h * 4); if (mse <= 0) return 9900;
     double p = 10.0 * log10(255.0 * 255.0 / mse); return (int)(p * 100.0);
 }
+
+// BC1(DXT1) 결과의 화질(PSNR dB*100, sf_bc7_psnr100 과 같은 보이는 오차). D3D 해독 규칙(c0>c1 이면 4색, 아니면 3색+투명). 차이가 없으면 9900.
+int sf_dxt1_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t* blocks)
+{
+    int bw = (w + 3) / 4, bh = (h + 3) / 4; double se = 0;
+    for (int by = 0; by < bh; by++)
+        for (int bx = 0; bx < bw; bx++)
+        {
+            const uint8_t* blk = blocks + ((size_t)by * bw + bx) * 8;
+            int c[2] = { blk[0] | (blk[1] << 8), blk[2] | (blk[3] << 8) }, pal[4][4];
+            for (int k = 0; k < 2; k++) { int r = (c[k] >> 11) & 31, g = (c[k] >> 5) & 63, b = c[k] & 31; pal[k][0] = (r << 3) | (r >> 2); pal[k][1] = (g << 2) | (g >> 4); pal[k][2] = (b << 3) | (b >> 2); pal[k][3] = 255; }
+            for (int ch = 0; ch < 3; ch++)
+            {
+                if (c[0] > c[1]) { pal[2][ch] = (2 * pal[0][ch] + pal[1][ch]) / 3; pal[3][ch] = (pal[0][ch] + 2 * pal[1][ch]) / 3; }
+                else { pal[2][ch] = (pal[0][ch] + pal[1][ch]) / 2; pal[3][ch] = 0; }
+            }
+            pal[2][3] = 255; pal[3][3] = c[0] > c[1] ? 255 : 0;
+            uint32_t bits = (uint32_t)blk[4] | ((uint32_t)blk[5] << 8) | ((uint32_t)blk[6] << 16) | ((uint32_t)blk[7] << 24);
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
+            {
+                int sx = bx * 4 + x, sy = by * 4 + y; if (sx >= w || sy >= h) continue;
+                int k = (bits >> (2 * (y * 4 + x))) & 3, o[4]; const int* d = pal[k];
+                load_px(src, w, layout, sx, sy, o);
+                for (int ch = 0; ch < 3; ch++) { double a = o[ch] * o[3] / 255.0, b = d[ch] * d[3] / 255.0; se += (a - b) * (a - b); }
+                se += (double)(o[3] - d[3]) * (o[3] - d[3]);
+            }
+        }
+    double mse = se / ((double)w * h * 4); if (mse <= 0) return 9900;
+    double p = 10.0 * log10(255.0 * 255.0 / mse); return (int)(p * 100.0);
+}

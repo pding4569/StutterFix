@@ -58,3 +58,18 @@ int sf_shape_scan(const uint8_t* px, int w, int h, int ao, int FG, int margin, u
     free(rowCells); free(acc); free(cellOf); free(startOf);
     return 0;
 }
+
+// 가장 작은 알파(0~255). 255 가 아닌 픽셀을 만나면 바로 그 값을 돌려준다(불투명 확인용: VRAM 맞춤 압축의 BC1 후보). ao: 알파 바이트 위치(0 또는 3)
+int sf_alpha_min(const uint8_t* px, int w, int h, int ao)
+{
+    size_t n = (size_t)w * h, i = 0;
+    const __m128i am4 = _mm_set1_epi32(ao == 3 ? (int)0xFF000000u : 0xFF);
+    for (; i + 4 <= n; i += 4)
+    {
+        __m128i v = _mm_and_si128(_mm_loadu_si128((const __m128i*)(px + i * 4)), am4);
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(v, am4)) != 0xFFFF) break;
+    }
+    int m = 255;
+    for (; i < n; i++) { int a = px[i * 4 + ao]; if (a < m) { m = a; if (m < 255) return m; } }
+    return m;
+}
