@@ -73,3 +73,45 @@ int sf_alpha_min(const uint8_t* px, int w, int h, int ao)
     for (; i < n; i++) { int a = px[i * 4 + ao]; if (a < m) { m = a; if (m < 255) return m; } }
     return m;
 }
+
+#include <math.h>
+// 줄인 그림(s, sw x sh)을 GPU 처럼 쌍선형으로 원래 크기(w x h)로 늘렸을 때 원본(o)과의 화질(PSNR dB*100, 보이는 오차 = 알파를 곱한 RGB + 알파).
+// bpp 4 = RGBA, 3 = RGB. rowStep 줄마다 하나만 본다(어림, 1 이면 전부). 이미지마다 해상도를 고르는 VRAM 맞춤 압축용(원래 흐린 그림은 줄여도 같다).
+int sf_upsample_psnr100(const uint8_t* o, int w, int h, int bpp, const uint8_t* s, int sw, int sh, int rowStep)
+{
+    if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0 || (bpp != 3 && bpp != 4)) return 0;
+    if (rowStep < 1) rowStep = 1;
+    int* x0 = (int*)malloc(sizeof(int) * (size_t)w * 2); float* fx = (float*)malloc(sizeof(float) * (size_t)w);
+    if (!x0 || !fx) { free(x0); free(fx); return 0; }
+    for (int x = 0; x < w; x++)
+    {
+        float u = (x + 0.5f) * sw / (float)w - 0.5f; int a = (int)floorf(u); float t = u - a;
+        int b = a + 1; if (a < 0) { a = 0; t = 0; } if (b > sw - 1) b = sw - 1; if (a > sw - 1) a = sw - 1;
+        x0[2 * x] = a; x0[2 * x + 1] = b; fx[x] = t;
+    }
+    double se = 0; long long n = 0;
+    for (int y = 0; y < h; y += rowStep)
+    {
+        float v = (y + 0.5f) * sh / (float)h - 0.5f; int a = (int)floorf(v); float t = v - a;
+        int b = a + 1; if (a < 0) { a = 0; t = 0; } if (b > sh - 1) b = sh - 1; if (a > sh - 1) a = sh - 1;
+        const uint8_t* r0 = s + (size_t)a * sw * bpp; const uint8_t* r1 = s + (size_t)b * sw * bpp; const uint8_t* orow = o + (size_t)y * w * bpp;
+        for (int x = 0; x < w; x++)
+        {
+            const uint8_t* p00 = r0 + (size_t)x0[2 * x] * bpp; const uint8_t* p01 = r0 + (size_t)x0[2 * x + 1] * bpp;
+            const uint8_t* p10 = r1 + (size_t)x0[2 * x] * bpp; const uint8_t* p11 = r1 + (size_t)x0[2 * x + 1] * bpp;
+            float tx = fx[x], c[4];
+            for (int ch = 0; ch < bpp; ch++)
+            {
+                float top = p00[ch] + (p01[ch] - p00[ch]) * tx, bot = p10[ch] + (p11[ch] - p10[ch]) * tx;
+                c[ch] = top + (bot - top) * t;
+            }
+            float oa = bpp == 4 ? orow[x * 4 + 3] : 255.0f, ca = bpp == 4 ? c[3] : 255.0f;
+            for (int ch = 0; ch < 3; ch++) { float d = orow[x * bpp + ch] * oa / 255.0f - c[ch] * ca / 255.0f; se += d * d; }
+            se += (oa - ca) * (oa - ca);
+        }
+        n += w;
+    }
+    free(x0); free(fx);
+    double mse = se / ((double)n * 4); if (mse <= 0) return 9900;
+    return (int)(10.0 * log10(255.0 * 255.0 / mse) * 100.0);
+}

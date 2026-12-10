@@ -2655,6 +2655,7 @@ BlendProbe.Tick();
         public bool LowPauseParticles = false; // 화면 밖 파티클 장식 시뮬레이션 멈추기 (2026-10-20 기본 켬 → 2.8.2/DefaultsGen 6 에서 꺼짐: 화면 안 파티클을 멈추는 맵이 있음)
 
         public bool ImageBc7All = false;     // (실험) 넘치지 않아도 조건에 맞는 이미지를 모두 BC7 로(VRAM 을 더 아낌). Windflower 게임 VRAM 6.1 -> 4.8GB, FPS 같음
+        public bool ImageFitResolution = false;   // (실험) 압축할 이미지마다 1/4, 1/2 로 줄여도 화질(ImagePrefetch.FitDownPsnr)이 같으면 줄인 뒤 BC7. 원래 흐린 그림(빛 번짐 등)
         public bool ImageBc1Opaque = false;  // (실험) 압축할 이미지 중 불투명한 것은 BC1(BC7 의 절반). 화질 검사(ImagePrefetch.Bc1MinPsnr) 미달이면 BC7
         public bool ImageFitBc7 = false;     // (실험) 이미지가 VRAM 을 넘을 맵에서 줄이기 대신 큰 이미지부터 BC7 압축으로(원본 해상도, 1/4). ImagePrefetch.Predict
         public bool LowCompressImages = false; // (저사양) 장식 이미지를 DXT 로 압축해서 올리기 (그래픽 메모리 1/4, 여러 코어로 미리 압축)

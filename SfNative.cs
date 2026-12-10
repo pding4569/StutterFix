@@ -41,11 +41,14 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_rebind_count();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows3(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shape_scan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_upsample_psnr100(byte* o, int w, int h, int bpp, byte* s, int sw, int sh, int rowStep);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_alpha_min(byte* px, int w, int h, int ao);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_dxt1_psnr100(byte* src, int w, int h, int layout, byte* blocks);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_bc7_psnr100(byte* src, int w, int h, int layout, byte* blocks);
         // BC7 압축(VRAM 맞춤 압축, 2026-12-10). 예전 DLL 이 올라와 있으면 없다.
         internal static bool Bc7Ready;
+        internal static bool ResReady;   // 해상도 고르기: 줄였다 늘린 화질
+        internal static double UpsamplePsnr(byte* o, int w, int h, int bpp, byte* s, int sw, int sh, int rowStep) { return sf_upsample_psnr100(o, w, h, bpp, s, sw, sh, rowStep) / 100.0; }
         internal static bool Bc1Ready;   // VRAM 맞춤 압축의 BC1(불투명 이미지): 불투명 확인·BC1 화질
         internal static bool Bc1 { get { return Use && Bc1Ready; } }
         internal static int AlphaMin(byte* px, int w, int h, int ao) { return sf_alpha_min(px, w, h, ao); }
@@ -84,6 +87,7 @@ namespace StutterFix
                 FuseReady = GetProcAddress(mod, "sf_unfilter_downscale") != IntPtr.Zero;
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
+                ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
                 Bc1Ready = GetProcAddress(mod, "sf_alpha_min") != IntPtr.Zero && GetProcAddress(mod, "sf_dxt1_psnr100") != IntPtr.Zero;
                 Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;
                 int v = sf_version();

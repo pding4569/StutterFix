@@ -89,3 +89,4 @@ EXPORTS
     sf_shape_scan @86
     sf_alpha_min @87
     sf_dxt1_psnr100 @88
+    sf_upsample_psnr100 @89
