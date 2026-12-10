@@ -58,7 +58,13 @@ namespace StutterFix
         internal static int CapFor(string level)
         {
             int v;
-            return !string.IsNullOrEmpty(level) && Load().TryGetValue(level, out v) ? (v > 0 && v < Floor ? Floor : v) : 0;
+            return !string.IsNullOrEmpty(level) && Load().TryGetValue(level, out v) ? (v < 0 ? 0 : v > 0 && v < Floor ? Floor : v) : 0;
+        }
+        // VRAM 맞춤 압축 단계(저장값이 음수): 1 이면 예산을 한 단계(0.10) 낮춰 더 압축한다. 최대 4.
+        internal static int FitLevelFor(string level)
+        {
+            int v;
+            return !string.IsNullOrEmpty(level) && Load().TryGetValue(level, out v) && v < 0 ? Math.Min(4, -v) : 0;
         }
 
         internal static int Remembered { get { return Load().Count; } }
@@ -95,6 +101,14 @@ namespace StutterFix
             if (total <= 0 || used < total * 0.88f || game < total * 0.5f) return;
             // 이 이유로는 2048 까지만. 대부분의 그림은 이미 압축(DXT)돼 있어 더 줄여도 VRAM 은 거의 안 빠지고 화질만 떨어진다
             // (PLUM: 3072 -> 2048 로 줄인 그림 259장, VRAM 7,468 -> 7,319MB). 더 깊이는 실제 GPU 끊김(GpuHitch)이 날 때만.
+            if (ImagePrefetch.FitActive)
+            {
+                // 줄이지 않고 압축한 맵: 다음에는 줄이기 대신 압축을 한 단계 더
+                int lv = FitLevelFor(Level); if (lv >= 4) return;
+                noted = true; var fd = Load(); fd[Level] = -(lv + 1); Save(fd);
+                Lg.I(string.Format("[이미지] 자동: 맵 연 뒤 VRAM {0:F0}/{1}MB (게임 {2:F0}MB) -> 이 맵은 다음부터 VRAM 맞춤 압축 {3}단계 ({4})", used, total, game, lv + 1, Level));
+                return;
+            }
             if (CurrentCap > 0 && CurrentCap <= 2048) return;
             int next = Next(CurrentCap);
             if (next == CurrentCap) return;

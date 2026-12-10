@@ -48,6 +48,8 @@ namespace StutterFix
             public bool Extra;          // 추가 형식(흑백, 16비트)으로 푼 것: 개발자용에서 유니티 결과와 비교
             public bool Jpg;            // libjpeg-turbo 로 푼 JPG
             public IntPtr Blocks; public long BlockSize; public bool Dxt5;   // 미리 압축한 DXT (없으면 Zero)
+            public bool Bc7;            // VRAM 맞춤 압축: Blocks 가 BC7 (원본 해상도)
+            public bool Bc7Reject;      // 캐시: 화질 미달이라 원본을 쓴다
             // 줄 묶음 압축: 전체 블록 줄, 다음에 나눠 줄 줄, 끝난 줄, 지금 압축 중인 묶음 수, 압축 그만둠(게임이 먼저 가져감), 다 됨
             public int Rows, NextRow, DoneRows, InFlight, Layout; public bool Abandoned, BlocksReady, Urgent;   // Urgent: 게임이 기다리는 중
             public bool PixelsOrphan, BlocksOrphan;
@@ -354,6 +356,11 @@ namespace StutterFix
         // Hello (BPM) 2026: 원본 약 10.9GB, 첫 판에 VRAM 이 가득 차 130ms 씩 멈췄고, 3072 에서는 그 끊김이 없었다(이미지 84장 줄어듦).
         // 크기는 파일 머리(PNG IHDR, JPG SOF)만 읽는다.
         internal const int PredictSide = 3072;
+        // VRAM 맞춤 압축: 예산 = 비어 있는 VRAM x 0.92, 화질 검사로 빠질 몫을 15% 더 잡고, 1MP 미만 이미지는 건드리지 않는다. 45dB 미만이면 원본으로.
+        internal static float FitBudgetRatio = 0.80f, FitMargin = 1.15f; internal const long FitMinPixels = 1024 * 1024; internal static double FitMinPsnr = 45.0;
+        private static HashSet<string> fitPaths; internal static string FitNote = "";
+        internal static bool FitActive { get { return fitPaths != null && Bc7Planned > 0; } }
+        internal static long Bc7Used, Bc7Rejected, Bc7Planned, Bc7Cached; internal static double Bc7PsnrSum, Bc7PsnrMin = 99;
         internal static float PredictRatio = 1.25f;
         // 3072 로 줄여도 이미지 전체가 비어 있는 VRAM 의 몇 배를 넘으면 한 단계 더 (2048 까지).
         // 2026-11-29: 1536/1024 까지 내리면 화질이 눈에 띄게 떨어졌다(사용자). VRAM 이 곡 중에 넘치는 맵은 다 쓴 이미지 맡기기(ImageOffload)가 맡는다.
@@ -384,6 +391,7 @@ namespace StutterFix
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 long bytes = 0; int big = 0, count = 0;
                 var dims = new List<long>();   // 이미지마다 (가로 << 32 | 세로)
+                var byPath = new List<KeyValuePair<string, long>>();
                 Action<ADOFAI.LevelEvent> look = ev =>
                 {
                     if (ev == null || !ev.ContainsKey("decorationImage")) return;
@@ -393,13 +401,41 @@ namespace StutterFix
                     if (!seenPaths.Add(p)) return;
                     int w, h;
                     if (!ReadDims(p, out w, out h)) return;
-                    bytes += (long)w * h * 4; count++; dims.Add(((long)w << 32) | (uint)h);
+                    bytes += (long)w * h * 4; count++; dims.Add(((long)w << 32) | (uint)h); byPath.Add(new KeyValuePair<string, long>(p, ((long)w << 32) | (uint)h));
                     if (Math.Max(w, h) > PredictSide) big++;
                 };
                 foreach (var ev in g.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) look(ev);   // 노이펙 모드로 안 만들 장식은 빼고
                 if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in g.events) if ((int)ev.eventType == 29) look(ev);
                 double needMB = bytes / 1048576.0;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
+                // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
+                fitPaths = null; FitNote = "";
+                if (Main.Config != null && Main.Config.ImageFitBc7 && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
+                {
+                    int fitLevel = VramGuard.FitLevelFor(g.levelPath);
+                    double budget = Math.Max(0, freeMB) * (FitBudgetRatio - 0.10 * fitLevel);
+                    // 지금 규칙이 줄이는 맵(원본 합 > 비어 있는 VRAM x 1.25)에서만 줄이기 대신 압축한다. 원본으로 도는 맵은 바꾸지 않는다.
+                    if (needMB > Math.Max(0, freeMB) * PredictRatio && needMB > budget)
+                    {
+                        byPath.Sort((x, y) => { long bx = (x.Value >> 32) * (x.Value & 0xffffffff), by = (y.Value >> 32) * (y.Value & 0xffffffff); return by.CompareTo(bx); });
+                        double want = (needMB - budget) * FitMargin, saved = 0; var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in byPath)
+                        {
+                            if (saved >= want) break;
+                            long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
+                            if (w0 % 4 != 0 || h0 % 4 != 0 || w0 * h0 < FitMinPixels) continue;
+                            set.Add(kv.Key); saved += w0 * h0 * 3 / 1048576.0;   // RGBA 4바이트 -> BC7 1바이트
+                        }
+                        if (saved >= want)
+                        {
+                            fitPaths = set;
+                            FitNote = string.Format("VRAM 맞춤 압축{3}: {0}장 BC7 예정(약 {1:F0}MB 절약, 예산 {2:F0}MB)", set.Count, saved, budget, fitLevel > 0 ? " " + fitLevel + "단계" : "");
+                            why = info + ", " + FitNote; return 0;
+                        }
+                        FitNote = string.Format("VRAM 맞춤 압축 불가: 모두 압축해도 {0:F0}MB 모자람 -> 줄이기", want - saved);
+                        info += ", " + FitNote;
+                    }
+                }
                 if (needMB > Math.Max(0, freeMB) * PredictRatio && big > 0)
                 {
                     int side = PredictSide;
@@ -524,6 +560,7 @@ namespace StutterFix
                 string dir = Path.GetDirectoryName(__instance.levelPath);
                 UploadBudget.Begin();
                 sideNow = MaxSide > 0 ? MaxSide : MaxSide == Auto ? VramGuard.CapFor(__instance.levelPath) : 0;
+                if (!string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase)) { fitPaths = null; FitNote = ""; }   // 다른 맵의 압축 계획을 쓰지 않는다
                 if (MaxSide == Auto)
                 {
                     AutoNote = sideNow > 0 ? "자동: 전에 VRAM 이 모자라 끊긴 맵이라 긴 변 " + sideNow + " 으로 줄임" : "자동: 원본 그대로 (이 맵에서 VRAM 부족 끊김 기록 없음)";
@@ -590,7 +627,7 @@ namespace StutterFix
                     loadT0 = loadTicks = createTicks = 0; createDepth = createCount = 0;
                 }
                 startTicks = Stopwatch.GetTimestamp();
-                putMs = fallbackMs = 0; fallbackNotes = 0; lateCompress = 0; compressWaitMs = 0;
+                putMs = fallbackMs = 0; fallbackNotes = 0; lateCompress = 0; compressWaitMs = 0; Bc7Used = Bc7Rejected = Bc7Planned = Bc7Cached = 0; Bc7PsnrSum = 0; Bc7PsnrMin = 99;
                 gcAtStart = GC.CollectionCount(0);
                 // 로딩 동안 GC를 꺼 둔다. 지난번 로딩 중 GC가 13번 돌았다. 곡 중 GC 멈춤이 이미 끈 상태면 건드리지 않는다.
                 if (!GcControl.Paused && UnityEngine.Scripting.GarbageCollector.GCMode == UnityEngine.Scripting.GarbageCollector.Mode.Enabled)
@@ -686,13 +723,13 @@ namespace StutterFix
                 if (job != null)
                 {
                     long t0 = Stopwatch.GetTimestamp();
-                    try { unsafe { SfNative.EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, job.Dxt5, (byte*)jbl, r0, r1); } }
+                    try { unsafe { if (job.Bc7) SfNative.Bc7EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, (byte*)jbl, r0, r1); else SfNative.EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, job.Dxt5, (byte*)jbl, r0, r1); } }
                     catch { lock (gate) job.Abandoned = true; }
                     Interlocked.Add(ref TexCompress.EncodeTicks, Stopwatch.GetTimestamp() - t0);
                     byte[] cachedCopy=null;
                     var cache=AssetDiskCache.Store;
                     bool cacheComplete=false;
-                    if(cache!=null&&job.DiskKey!=null&&!job.Extra&&!job.Jpg)
+                    if(cache!=null&&job.DiskKey!=null&&!job.Extra&&!job.Jpg&&!job.Bc7)
                     {
                         lock(gate)cacheComplete=!job.Abandoned&&job.DoneRows+r1-r0>=job.Rows;
                         if(cacheComplete)try
@@ -701,13 +738,40 @@ namespace StutterFix
                             {cachedCopy=new byte[(int)job.BlockSize];Marshal.Copy(jbl,cachedCopy,0,cachedCopy.Length);}
                         }catch{cachedCopy=null;}
                     }
+                    bool checkBc7 = false;
                     lock (gate)
                     {
                         job.InFlight--;
                         job.DoneRows += r1 - r0;
-                        if (job.DoneRows >= job.Rows && !job.Abandoned) job.BlocksReady = true;
+                        if (job.DoneRows >= job.Rows && !job.Abandoned) { if (job.Bc7) { checkBc7 = true; job.InFlight++; } else job.BlocksReady = true; }
                         ReleaseIfDone(job);
                         Monitor.PulseAll(gate);
+                    }
+                    if (checkBc7)
+                    {
+                        // BC7 화질 검사: 보이는 오차(알파를 곱한 RGB + 알파) PSNR 이 기준 미만이면 원본으로 올린다
+                        double ps = 0; try { unsafe { ps = SfNative.Bc7Psnr((byte*)jpx, job.Width, job.Height, job.Layout, (byte*)jbl); } } catch { ps = 0; }
+                        lock (gate)
+                        {
+                            job.InFlight--;
+                            if (ps >= FitMinPsnr && !job.Abandoned) { job.BlocksReady = true; Bc7PsnrSum += ps; if (ps < Bc7PsnrMin) Bc7PsnrMin = ps; }
+                            else { job.Abandoned = true; Bc7Rejected++; }
+                            ReleaseIfDone(job);
+                            Monitor.PulseAll(gate);
+                        }
+                        // 다음 열기를 위해 결과(또는 원본 표시)를 디스크에 남긴다. 블록 복사는 이 스레드가 아직 들고 있을 때만.
+                        var bcache = AssetDiskCache.Store;
+                        if (bcache != null)
+                        {
+                            try
+                            {
+                                byte[] copy = null; bool keep = ps >= FitMinPsnr;
+                                if (keep) lock (gate) { if (job.BlocksReady && job.Blocks != IntPtr.Zero && job.Blocks == jbl && job.BlockSize <= 64L * 1024 * 1024) { copy = new byte[(int)job.BlockSize]; Marshal.Copy(jbl, copy, 0, copy.Length); } }
+                                if (!keep || copy != null)
+                                    if (bcache.Write(AssetDiskCache.Bc7Key(job.Path), AssetDiskCache.PackBc7(job.Width, job.Height, job.Format, keep ? copy : null))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes);
+                            }
+                            catch { }
+                        }
                     }
                     // No gate or native pointer is held during disk I/O.
                     if(cachedCopy!=null)try
@@ -719,6 +783,35 @@ namespace StutterFix
                 }
 
                 var readCache=AssetDiskCache.Store;
+                if(readCache!=null&&fitPaths!=null&&!TexCompress.Planned&&SfNative.Bc7&&fitPaths.Contains(it.Path))
+                {
+                    try
+                    {
+                        byte[] blob;int cw,ch,cf,off,cnt;
+                        if(readCache.TryRead(AssetDiskCache.Bc7Key(it.Path),out blob)&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out off,out cnt))
+                        {
+                            if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
+                            else
+                            {
+                                IntPtr pointer=Marshal.AllocHGlobal(cnt);
+                                try{Marshal.Copy(blob,off,pointer,cnt);}catch{Marshal.FreeHGlobal(pointer);throw;}
+                                lock(gate)
+                                {
+                                    if(!running||it.State!=1||it.Index<consumed)Marshal.FreeHGlobal(pointer);
+                                    else
+                                    {
+                                        it.Width=cw;it.Height=ch;it.Format=cf;it.Factor=1f;it.Bc7=true;
+                                        it.Blocks=pointer;it.BlockSize=cnt;it.BlocksReady=true;it.CachedBlocks=true;
+                                        it.State=2;pendingBytes+=cnt;Interlocked.Increment(ref AssetDiskCache.Bc7Hits);Bc7Planned++;Bc7Cached++;
+                                    }
+                                    Monitor.PulseAll(gate);
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    catch{}
+                }
                 if(readCache!=null&&TexCompress.Planned)
                 {
                     try
@@ -785,6 +878,9 @@ namespace StutterFix
                 }
                 bool d5 = f != PngDecoder.FormatRGB24;
                 long bsize = compress ? DxtEncoder.BlocksSize(w, h, d5) : 0;
+                bool bc7 = !compress && ok && fitPaths != null && factor >= 1f && w % 4 == 0 && h % 4 == 0 && SfNative.Bc7
+                    && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24) && !it.Bc7Reject && fitPaths.Contains(it.Path);
+                if (bc7) { compress = true; bsize = (long)(w / 4) * (h / 4) * 16; Interlocked.Increment(ref Bc7Planned); }
                 IntPtr blocks = IntPtr.Zero;
                 if (compress) { try { blocks = Marshal.AllocHGlobal((IntPtr)bsize); } catch { blocks = IntPtr.Zero; bsize = 0; } }
                 ulong[] cells = null;
@@ -803,7 +899,7 @@ namespace StutterFix
                         it.Opaque = opaque;
                         if (blocks != IntPtr.Zero)
                         {
-                            it.Blocks = blocks; it.BlockSize = bsize; it.Dxt5 = d5; it.Layout = f == PngDecoder.FormatARGB32 ? 1 : f == PngDecoder.FormatRGB24 ? 2 : 0;
+                            it.Blocks = blocks; it.BlockSize = bsize; it.Dxt5 = d5; it.Bc7 = bc7; it.Layout = f == PngDecoder.FormatARGB32 ? 1 : f == PngDecoder.FormatRGB24 ? 2 : 0;
                             it.Rows = h / 4; it.NextRow = 0; it.DoneRows = 0;
                         }
                         it.State = 2;
@@ -814,6 +910,7 @@ namespace StutterFix
                 }
             }
         }
+        internal static bool WaitAllCompress;   // 시험: 압축이 끝날 때까지 기다려 모든 이미지를 압축으로 올린다
         internal static int lateCompress;      // 압축이 절반도 안 됐을 때 게임이 가져간 이미지 수 (그 이미지는 원래대로 유니티가 압축)
         internal static double compressWaitMs; // 절반 넘게 된 압축을 게임이 기다린 시간
 
@@ -870,7 +967,7 @@ namespace StutterFix
                             // 압축이 절반 넘게 됐으면 모든 작업 스레드가 이것부터 마저 하도록 하고 기다린다. 절반도 안 됐으면 그만두고 원래대로(유니티 압축).
                             if (it.State == 2 && it.Blocks != IntPtr.Zero && !it.BlocksReady && !it.Abandoned)
                             {
-                                if (it.DoneRows * 2 >= it.Rows)
+                                if (WaitAllCompress || it.Bc7 || it.DoneRows * 2 >= it.Rows)
                                 {
                                     long w0 = Stopwatch.GetTimestamp();
                                     it.Urgent = true; Monitor.PulseAll(gate);
@@ -970,11 +1067,18 @@ namespace StutterFix
                     fallback++;
                     return ImageConversion.LoadImage(tex, File.ReadAllBytes(it.Path));
                 }
-                if(it.CachedBlocks&&(loadMaxSide!=-1||!TexCompress.Planned))
+                if(it.CachedBlocks&&(it.Bc7?loadMaxSide!=-1:(loadMaxSide!=-1||!TexCompress.Planned)))
                 {
                     fallback++;return ImageConversion.LoadImage(tex,File.ReadAllBytes(it.Path));
                 }
-                if (it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1 && (it.CachedBlocks||TexCompress.DirectAllowed))
+                if (it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1)
+                {
+                    // VRAM 맞춤 압축: 원본 해상도 BC7 을 바로 넣는다(크기 그대로라 스프라이트 크기 기준도 그대로)
+                    tex.Reinitialize(it.Width, it.Height, TextureFormat.BC7, false);
+                    tex.LoadRawTextureData(it.Blocks, (int)it.BlockSize);
+                    Bc7Used++;
+                }
+                else if (it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1 && (it.CachedBlocks||TexCompress.DirectAllowed))
                 {
                     // 곧 압축될 것이 확인된 맵: 원본을 넣지 않고 압축 결과를 바로 (TexCompress.DirectAllowed)
                     tex.Reinitialize(it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, false);
@@ -990,7 +1094,7 @@ namespace StutterFix
                     if (ImageOffload.RecordingEnabled && !TexCompress.Planned && loadMaxSide == -1 && it.Offload != null)
                         ImageOffload.RecordUpload(tex, it.Offload);
                     // 미리 압축한 것은 압축 순간(PACL2 의 Compress, 또는 저사양 옵션의 Apply)에 넣도록 맡긴다
-                    if (it.Blocks != IntPtr.Zero && it.BlocksReady) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
+                    if (it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Bc7) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
                 }
                 if (it.Factor < 1f) shrunk[tex] = it.Factor;   // 스프라이트를 만들 때 크기 기준을 맞춘다
                 ShapeCellsCpu.Register(tex, it.Cells);
@@ -1091,7 +1195,7 @@ namespace StutterFix
                 double total = (Stopwatch.GetTimestamp() - startTicks) * 1000.0 / Stopwatch.Frequency;
                 LastSide = sideNow; LastShrunk = shrunkCount; LastSavedMB = Interlocked.Read(ref savedBytes) / 1048576f; AnyLoad = true;
                 Last = string.Format("미리 푼 것 {0}장(넣기 {5:F0}ms), 원래 방식 {1}장({6:F0}ms, 순서 어긋남 {2}), 기다림 {3:F0}ms, GC {7}번, 전체 {4:F1}초" + (shrunkCount > 0 ? ", 줄인 이미지 " + shrunkCount + "장 (긴 변 " + sideNow + ", VRAM 약 " + LastSavedMB.ToString("F0") + "MB 아낌)" : ""),
-                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
+                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (Bc7Planned > 0 ? string.Format(", VRAM 맞춤 압축 BC7 {0}장 넣음 (그중 디스크 캐시 {4}장, 새로 압축 {5}장 평균 {2:F1}dB 최저 {3:F1}dB, 화질 미달로 원본 {1}장)", Bc7Used, Bc7Rejected, Bc7Planned - Bc7Cached - Bc7Rejected > 0 ? Bc7PsnrSum / (Bc7Planned - Bc7Cached - Bc7Rejected) : 0, Bc7PsnrMin, Bc7Cached, Bc7Planned - Bc7Cached - Bc7Rejected) : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
                     + string.Format(" | 장식 만들기 {0}개 {1:F0}ms, 그중 텍스처 불러오기 {2:F0}ms", createCount, createTicks * 1000.0 / Stopwatch.Frequency, loadTicks * 1000.0 / Stopwatch.Frequency) + (compressWaitMs > 0 ? string.Format(", 압축 마저 기다림 {0:F0}ms", compressWaitMs) : "");
                 Lg.I("[이미지] " + Last);
                 double tk = Stopwatch.Frequency / 1000.0;

@@ -80,3 +80,8 @@ EXPORTS
     sf_ts_status @77
     sf_ts_texture @78
     sf_ts_prepare_texture @79
+    sf_bc7_encode_rows @80
+    sf_bc7_decode_mode6 @81
+    sf_bc7_encode_rows2 @82
+    sf_bc7_psnr100 @83
+    sf_bc7_encode_rows2_c @84

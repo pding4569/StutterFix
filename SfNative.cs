@@ -39,6 +39,13 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_fail_count();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_last_hr();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_rebind_count();
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_bc7_encode_rows2(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_bc7_psnr100(byte* src, int w, int h, int layout, byte* blocks);
+        // BC7 압축(VRAM 맞춤 압축, 2026-12-10). 예전 DLL 이 올라와 있으면 없다.
+        internal static bool Bc7Ready;
+        internal static bool Bc7 { get { return Use && Bc7Ready; } }
+        internal static void Bc7EncodeRows(byte* src, int w, int h, int layout, byte* dst, int by0, int by1) { sf_bc7_encode_rows2(src, w, h, layout, dst, by0, by1); }
+        internal static double Bc7Psnr(byte* src, int w, int h, int layout, byte* blocks) { return sf_bc7_psnr100(src, w, h, layout, blocks) / 100.0; }
 
         // 긴 멈춤 동안 화면 다시 내보내기(WindowGhost.KeepPresenting): 그래픽 스레드에서 부를 함수 주소와 스왑체인, 결과 개수
         internal static bool PresentReady;
@@ -66,6 +73,7 @@ namespace StutterFix
                 DownscaleReady = GetProcAddress(mod, "sf_downscale") != IntPtr.Zero;   // 2.5.1 (예전 DLL 이 올라와 있으면 C# 으로)
                 FuseReady = GetProcAddress(mod, "sf_unfilter_downscale") != IntPtr.Zero;
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
+                Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows2") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;
                 int v = sf_version();
                 if (v != 1) { Status = "버전이 다름 (" + v + ")"; return; }
                 sf_dxt_init();

@@ -31,6 +31,31 @@ namespace StutterFix
             catch(Exception ex){try{Lg.I("[캐시] 사용할 수 없어 기존 방식: "+ex.Message);}catch{}}
         }
         internal static string ImageKey(string path,int side)=>PersistentBlobCache.Key(path,"dxt-v1/"+side+"/"+Codec);
+        // VRAM 맞춤 압축(BC7, 원본 해상도). 압축기가 바뀌면(sfnative 해시) 키가 바뀐다. count 0 = 화질 미달이라 원본을 쓴다는 표시.
+        internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
+        internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v1/"+Codec);
+        internal static byte[] PackBc7(int w,int h,int format,byte[] data)
+        {
+            using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
+            {b.Write(0x37434253);b.Write(w);b.Write(h);b.Write(format);int n=data==null?0:data.Length;b.Write(n);if(n>0)b.Write(data);return m.ToArray();}
+        }
+        internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out int offset,out int count)
+        {
+            w=h=format=offset=count=0;
+            try
+            {
+                using(var m=new MemoryStream(data,false))using(var b=new BinaryReader(m))
+                {
+                    if(b.ReadInt32()!=0x37434253)return false;
+                    w=b.ReadInt32();h=b.ReadInt32();format=b.ReadInt32();count=b.ReadInt32();
+                    if(w<=0||h<=0||w>32768||h>32768||w%4!=0||h%4!=0)return false;
+                    if(format!=PngDecoder.FormatRGBA32&&format!=PngDecoder.FormatARGB32&&format!=PngDecoder.FormatRGB24)return false;
+                    if(count!=0&&count!=(long)(w/4)*(h/4)*16)return false;
+                    offset=(int)m.Position;return data.Length-offset==count;
+                }
+            }
+            catch{return false;}
+        }
         internal static byte[] PackDxt(int w,int h,int format,float factor,bool dxt5,byte[] data)
         {
             using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
