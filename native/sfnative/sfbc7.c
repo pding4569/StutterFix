@@ -73,7 +73,8 @@ static int best_quant(const int px[16][4], const float fe0[4], const float fe1[4
     return assign(px, v0, v1, idx);
 }
 
-static void encode_block(const int px[16][4], uint8_t out[16])
+// 돌려주는 값: 보이는 오차 제곱합(알파를 곱한 RGB 차이^2 + 알파 차이^2*255^2, 255^2 배 단위)
+static long long encode_block(const int px[16][4], uint8_t out[16])
 {
     // 단색 블록
     int same = 1; for (int i = 1; i < 16 && same; i++) for (int c = 0; c < 4; c++) if (px[i][c] != px[0][c]) { same = 0; break; }
@@ -141,6 +142,16 @@ static void encode_block(const int px[16][4], uint8_t out[16])
     put(&b, (uint32_t)idx[0], 3);
     for (int i = 1; i < 16; i++) put(&b, (uint32_t)idx[i], 4);
     memcpy(out, &b.lo, 8); memcpy(out + 8, &b.hi, 8);
+    int e0[4], e1[4]; for (int c = 0; c < 4; c++) { e0[c] = (q0[c] << 1) | p0; e1[c] = (q1[c] << 1) | p1; }
+    long long se = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        int k = W4[idx[i]], d[4];
+        for (int c = 0; c < 4; c++) d[c] = ((64 - k) * e0[c] + k * e1[c] + 32) >> 6;
+        for (int c = 0; c < 3; c++) { long long x = (long long)(px[i][c] * px[i][3] - d[c] * d[3]); se += x * x; }
+        long long a = px[i][3] - d[3]; se += a * a * 65025;
+    }
+    return se;
 }
 
 // 블록 줄 [y0, y1) 를 압축. 너비·높이는 4의 배수가 아니어도 된다(가장자리는 마지막 픽셀을 반복).
@@ -202,13 +213,14 @@ static void load_px(const uint8_t* src, int w, int layout, int sx, int sy, int o
     else { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = p[3]; }
 }
 
-void sf_bc7_encode_rows_ispc(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1);
-// 제품 경로: ISPC 판(SIMD 레인마다 블록 하나, C 판과 같은 결과)
+long long sf_bc7_encode_rows_ispc(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1);
+// 제품 경로: ISPC 판(SIMD 레인마다 블록 하나, C 판과 같은 결과). 돌려주는 값은 그 줄들의 보이는 오차 제곱합(255^2 배)
 void sf_bc7_encode_rows2(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
+long long sf_bc7_encode_rows3(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { return sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
 // 대조용 C 판 (형식을 고를 수 있는 판, 블록 줄 [by0, by1) 을 압축)
-void sf_bc7_encode_rows2_c(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1)
+long long sf_bc7_encode_rows2_c(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1)
 {
-    int bw = (w + 3) / 4;
+    int bw = (w + 3) / 4; long long se = 0;
     for (int by = by0; by < by1; by++)
         for (int bx = 0; bx < bw; bx++)
         {
@@ -219,8 +231,9 @@ void sf_bc7_encode_rows2_c(const uint8_t* src, int w, int h, int layout, uint8_t
                     int sx = bx * 4 + x, sy = by * 4 + y; if (sx >= w) sx = w - 1; if (sy >= h) sy = h - 1;
                     load_px(src, w, layout, sx, sy, px[y * 4 + x]);
                 }
-            encode_block(px, dst + ((size_t)by * bw + bx) * 16);
+            se += encode_block(px, dst + ((size_t)by * bw + bx) * 16);
         }
+    return se;
 }
 
 // 압축 결과의 화질(PSNR dB*100, 보이는 오차 = 알파를 곱한 RGB + 알파). 차이가 없으면 9900.

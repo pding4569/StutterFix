@@ -28,7 +28,7 @@ ispc "%~dp0sfnative\sfbc7.ispc" -O2 --arch=x86-64 --target-os=windows --target=s
 if errorlevel 1 exit /b 1
 ispc "%~dp0sfnative\sfmotion.ispc" -O2 --arch=x86-64 --target-os=windows --target=sse2-i32x4,sse4.1-i32x4,avx2-i32x8,avx512skx-x16 --opt=disable-fma -o sfmotion.obj
 if errorlevel 1 exit /b 1
-cl /nologo /c /O2 /GL /MT /Brepro /W3 "%~dp0sfnative\sfnative.c" "%~dp0sfnative\sfbc7.c" "%~dp0sfnative\sfinflate.c" "%~dp0sfnative\libdeflate\lib\x86\cpu_features.c" "%~dp0sfnative\libdeflate\lib\utils.c"
+cl /nologo /c /O2 /GL /MT /Brepro /W3 "%~dp0sfnative\sfnative.c" "%~dp0sfnative\sfbc7.c" "%~dp0sfnative\sfshape.c" "%~dp0sfnative\sfinflate.c" "%~dp0sfnative\libdeflate\lib\x86\cpu_features.c" "%~dp0sfnative\libdeflate\lib\utils.c"
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX "%~dp0sfnative\framegen.cpp"
 if errorlevel 1 exit /b 1
@@ -40,7 +40,7 @@ cl /nologo /c /std:c++17 /O2 /MT /Brepro /W4 /WX "%~dp0sfnative\offer.cpp"
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX /utf-8 "%~dp0sfnative\twoscale.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfnative.obj sfbc7.obj sfbc7i.obj sfbc7i_sse2.obj sfbc7i_sse4.obj sfbc7i_avx2.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj twoscale.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
+link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfnative.obj sfbc7.obj sfshape.obj sfbc7i.obj sfbc7i_sse2.obj sfbc7i_sse4.obj sfbc7i_avx2.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj twoscale.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
 if errorlevel 1 exit /b 1
 if not "%~5"=="" goto :isolated
 copy /y sfnative.dll "%~dp0sfnative.dll" >nul

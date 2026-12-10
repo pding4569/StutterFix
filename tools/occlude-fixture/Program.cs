@@ -86,3 +86,8 @@ static class Program
         Console.WriteLine($"coverage/order fixture checks={checks-before} PASS (CPU only)");
     }
 }
+namespace StutterFix
+{
+    // 고정 시험에는 네이티브가 없다: ShapeCellsCpu 가 C# 판으로 계산한다
+    internal static unsafe class SfNative { internal static bool ShapeScan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine) { return false; } }
+}

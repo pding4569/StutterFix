@@ -55,8 +55,11 @@ namespace StutterFix
             var fine = new ulong[FG * FG / 64];
             byte* p = (byte*)px;
             // 줄마다 알파>0 인 텍셀의 칸 범위(여백 포함)를 표시한다. 같은 칸을 이미 표시했으면 그 칸 끝까지 건너뛴다.
-            var rowCells = new bool[FG];
-            for (int y = 0; y < h; y++)
+            // 네이티브 판(같은 결과, 투명 구간은 8픽셀씩 건너뜀): Windflower 첫 열기에서 C# 판이 작업 스레드 9.7초를 썼다(2026-12-10)
+            bool native = false;
+            fixed (ulong* fp = fine) native = SfNative.ShapeScan(p, w, h, ao, FG, Margin, fp);
+            var rowCells = native ? null : new bool[FG];
+            if (!native) for (int y = 0; y < h; y++)
             {
                 Array.Clear(rowCells, 0, FG); bool any = false;
                 byte* row = p + (long)y * w * 4 + ao;
