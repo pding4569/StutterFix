@@ -44,7 +44,10 @@ namespace StutterFix
         private static AccessTools.FieldRef<scrDecoration, Collider2D> activeRef;
         internal static long SkippedInactive, VerifyChecks, VerifyMismatch;
         internal static bool Verify;
-        internal static long WhyNullList, WhyBig, WhyNullDeco, WhyActive; internal static string LastActive = "";
+        internal static long WhyNullList, WhyBig, WhyNullDeco, WhyActive;
+        // 진단 글자는 볼 때만 만든다(전에는 활성 충돌체를 만날 때마다 문자열을 새로 만들어 곡 중 할당이 생겼다)
+        static Collider2D lastActiveC; static int lastActiveMask, lastActiveN;
+        internal static string LastActive { get { var c = lastActiveC; return (object)c == null ? "" : (c ? c.GetType().Name + "@" + c.gameObject.layer : "destroyed") + " mask=" + lastActiveMask + " n=" + lastActiveN; } }
         private static bool NoActiveCollider(int layerMask)
         {
             var list = Dormancy.PreparedHitboxes();
@@ -58,7 +61,7 @@ namespace StutterFix
                 if (!d) continue;
                 var c = activeRef(d);
                 if ((object)c == null || !c) continue;
-                if (c.enabled && c.gameObject.activeInHierarchy && (layerMask & (1 << c.gameObject.layer)) != 0) { WhyActive++; LastActive = c.GetType().Name + "@" + c.gameObject.layer + " mask=" + layerMask + " n=" + list.Count; return false; }
+                if (c.enabled && c.gameObject.activeInHierarchy && (layerMask & (1 << c.gameObject.layer)) != 0) { WhyActive++; lastActiveC = c; lastActiveMask = layerMask; lastActiveN = list.Count; return false; }
             }
             return true;
         }

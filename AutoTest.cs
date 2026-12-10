@@ -1252,6 +1252,7 @@ namespace StutterFix
                 case "gamememo": if (arg.Trim() == "on") GameMemo.Enabled = true; else if (arg.Trim() == "off") GameMemo.Enabled = false; else if (arg.Trim() == "guion") GameMemo.GuiGate = true; else if (arg.Trim() == "guioff") GameMemo.GuiGate = false; Log("[gamememo] " + GameMemo.State()); return true;
                 case "ummopen": { var ui = UnityModManagerNet.UnityModManager.UI.Instance; if (ui != null) ui.ToggleWindow(arg.Trim() == "on"); Log("[ummopen] opened=" + (ui != null && ui.Opened) + " " + GameMemo.State()); return true; }
                 case "natlocal": { var q = arg.Trim(); if (q == "on") MoveApply.NativeLocal = true; else if (q == "off") MoveApply.NativeLocal = false; else if (q == "verify") MoveApply.NativeVerify = true; Log("[natlocal] on=" + MoveApply.NativeLocal + " ok=" + EngineRead.LocalOk + " hits=" + EngineRead.LocalHits + " fallbacks=" + EngineRead.LocalFallbacks + " checks=" + MoveApply.NativeChecks + " mismatch=" + MoveApply.NativeMismatch); return true; }
+                case "songpos": { var c = scrConductor.instance; Log("[songpos] " + (c != null ? c.songposition_minusi.ToString("R") : "none") + " frame=" + Time.frameCount); return true; }
                 case "engsmb": Log("[engsmb] " + EnginePatch.SmbFast(arg.Trim() == "on")); return true;
                 case "objbatch": Log("[objbatch] " + ObjFloorBatch.State()); return true;
                 case "trackbatch":

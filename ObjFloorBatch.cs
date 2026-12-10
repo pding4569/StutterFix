@@ -597,13 +597,19 @@ namespace StutterFix
         static bool ourCall;
         static readonly Camera[] camBuf = new Camera[16];
         static readonly List<Plane[]> camPlanes = new List<Plane[]>(); static readonly List<int> camMasks = new List<int>();
-        static int planesFrame = -1;
+        static int planesFrame = -1; static readonly List<Plane[]> planePool = new List<Plane[]>();
         static void PreparePlanes()
         {
             if (planesFrame == Time.frameCount) return; planesFrame = Time.frameCount;
             camPlanes.Clear(); camMasks.Clear();
             int n = Camera.GetAllCameras(camBuf);
-            for (int i = 0; i < n; i++) { var c = camBuf[i]; if (!c || !c.enabled) continue; camPlanes.Add(GeometryUtility.CalculateFrustumPlanes(c)); camMasks.Add(c.cullingMask); }
+            for (int i = 0; i < n; i++)
+            {
+                var c = camBuf[i]; if (!c || !c.enabled) continue;
+                // 카메라마다 평면 배열을 다시 쓴다(매 프레임 새 배열 할당 없음; 곡 중에는 GC 가 멈춰 할당이 곧 비용)
+                while (planePool.Count <= camPlanes.Count) planePool.Add(new Plane[6]);
+                var pl = planePool[camPlanes.Count]; GeometryUtility.CalculateFrustumPlanes(c, pl); camPlanes.Add(pl); camMasks.Add(c.cullingMask);
+            }
         }
         // 이 묶음의 층을 그리는 켜진 카메라가 주 카메라 하나뿐인지(그래야 화면 사각형 판정만으로 보임을 정할 수 있다)
         static bool SingleCamFor(Group g)
