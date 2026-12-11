@@ -1255,6 +1255,9 @@ namespace StutterFix
                 case "songpos": { var c = scrConductor.instance; Log("[songpos] " + (c != null ? c.songposition_minusi.ToString("R") : "none") + " frame=" + Time.frameCount); return true; }
                 case "matprobe": Log("[matprobe] " + MatShareProbe.Command(arg)); return true;
                 case "texneed": Log("[texneed] " + TexNeed.Command(arg)); return true;
+                case "padcheck": Log("[padcheck] " + PadCheck.Run()); return true;
+                case "texmem": Log("[texmem] " + TexMem.Run()); return true;
+                case "bc7gpu": Log("[bc7gpu] " + Bc7GpuCheck.Run(arg)); return true;
                 case "meshcheck": Log("[meshcheck] " + ImagePrefetch.MeshCheck()); return true;
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
                 case "bc7nocache": ImagePrefetch.Bc7CacheRead = arg.Trim() == "off"; Log("[bc7nocache] 캐시 읽기 " + ImagePrefetch.Bc7CacheRead); return true;

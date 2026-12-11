@@ -42,6 +42,11 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows3(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shape_scan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_upsample_psnr100(byte* o, int w, int h, int bpp, byte* s, int sw, int sh, int rowStep);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows2_c(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_bc7_decode(byte* src, int w, int h, byte* dst);
+        internal static long Bc7EncodeRowsRef(byte* src, int w, int h, int layout, byte* dst, int by0, int by1) { return sf_bc7_encode_rows2_c(src, w, h, layout, dst, by0, by1); }   // 시험용 C 판
+        internal static void Bc7Decode(byte* src, int w, int h, byte* dst) { sf_bc7_decode(src, w, h, dst); }   // 시험용 해독(모드 4·5·6)
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_alpha_count(byte* px, int w, int h, int ao);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_alpha_min(byte* px, int w, int h, int ao);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_dxt1_psnr100(byte* src, int w, int h, int layout, byte* blocks);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_bc7_psnr100(byte* src, int w, int h, int layout, byte* blocks);
@@ -52,6 +57,8 @@ namespace StutterFix
         internal static bool Bc1Ready;   // VRAM 맞춤 압축의 BC1(불투명 이미지): 불투명 확인·BC1 화질
         internal static bool Bc1 { get { return Use && Bc1Ready; } }
         internal static int AlphaMin(byte* px, int w, int h, int ao) { return sf_alpha_min(px, w, h, ao); }
+        internal static bool AlphaCountReady;
+        internal static long AlphaCount(byte* px, int w, int h, int ao) { return sf_alpha_count(px, w, h, ao); }
         internal static double Dxt1Psnr(byte* src, int w, int h, int layout, byte* blocks) { return sf_dxt1_psnr100(src, w, h, layout, blocks) / 100.0; }
         internal static bool ShapeReady;   // 형태 칸 픽셀 훑기(ShapeCellsCpu)
         internal static bool ShapeScan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine) { return Use && ShapeReady && sf_shape_scan(px, w, h, ao, fg, margin, fine) == 0; }
@@ -88,6 +95,7 @@ namespace StutterFix
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
+                AlphaCountReady = GetProcAddress(mod, "sf_alpha_count") != IntPtr.Zero;
                 Bc1Ready = GetProcAddress(mod, "sf_alpha_min") != IntPtr.Zero && GetProcAddress(mod, "sf_dxt1_psnr100") != IntPtr.Zero;
                 Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;
                 int v = sf_version();

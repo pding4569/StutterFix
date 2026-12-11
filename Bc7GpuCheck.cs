@@ -1,0 +1,93 @@
+﻿#if AUTOTEST
+using System;
+using System.IO;
+using UnityEngine;
+
+namespace StutterFix
+{
+    // 시험 bc7gpu <png>: 우리 BC7 압축 결과를 실제 GPU 가 해독한 것과 우리 해독기(sf_bc7_decode)가 같은지 픽셀마다 비교한다.
+    // 새 모드(4·5)의 비트 배치가 맞는지 확인하는 용도. 대조: 압축 안 한 RGBA32 를 같은 길로 그려 읽은 것이 원본과 같아야 한다.
+    internal static unsafe class Bc7GpuCheck
+    {
+        internal static string Run(string path)
+        {
+            var src = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            if (!ImageConversion.LoadImage(src, File.ReadAllBytes(path.Trim()), false)) return "읽기 실패";
+            int w = src.width, h = src.height; if (w < 4 || h < 4) return "작음";
+            var raw = src.GetRawTextureData();
+            int bw = (w + 3) / 4, bh = (h + 3) / 4;
+            var blocks = new byte[bw * bh * 16]; var dec = new byte[w * h * 4];
+            fixed (byte* s = raw) fixed (byte* b = blocks) fixed (byte* d = dec) { SfNative.Bc7EncodeRowsRef(s, w, h, 0, b, 0, bh); SfNative.Bc7Decode(b, w, h, d); }
+            int[] modes = new int[9]; for (int i = 0; i < blocks.Length; i += 16) { int m = 8; for (int k = 0; k < 8; k++) if ((blocks[i] >> k & 1) != 0) { m = k; break; } modes[m]++; }
+            Texture2D bc;
+            try { bc = new Texture2D(w, h, TextureFormat.BC7, false, true) { filterMode = FilterMode.Point }; bc.LoadRawTextureData(blocks); bc.Apply(false); }
+            catch (Exception ex) { return w + "x" + h + " BC7 텍스처 만들기 실패: " + ex.Message; }
+            byte[] gpu = Read(bc, w, h);
+            src.filterMode = FilterMode.Point;
+            byte[] ctl = Read(src, w, h);
+            int bad = 0, maxd = 0, ctlBad = 0; int[] badMode = new int[9];
+            for (int i = 0; i < w * h; i++)
+            {
+                bool pb = false; for (int c = 0; c < 4; c++) { int dd = Math.Abs(gpu[i * 4 + c] - dec[i * 4 + c]); if (dd > 0) pb = true; if (dd > maxd) maxd = dd; if (ctl[i * 4 + c] != raw[i * 4 + c]) ctlBad++; }
+                if (pb) { bad++; int x = i % w, y = i / w; int bi = ((y / 4) * bw + x / 4) * 16; int m = 8; for (int k = 0; k < 8; k++) if ((blocks[bi] >> k & 1) != 0) { m = k; break; } badMode[m]++; }
+            }
+            UnityEngine.Object.Destroy(src); UnityEngine.Object.Destroy(bc);
+            return string.Format("{0}x{1} 블록 모드4 {2} 모드5 {3} 모드6 {4} | GPU 와 우리 해독이 다른 픽셀 {5} (최대 차 {6}, 모드별 4:{7} 5:{8} 6:{9}) | 대조(압축 안 한 그림) 다른 값 {10}",
+                w, h, modes[4], modes[5], modes[6], bad, maxd, badMode[4], badMode[5], badMode[6], ctlBad);
+        }
+        static byte[] Read(Texture tex, int w, int h)
+        {
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var prev = RenderTexture.active; Graphics.Blit(tex, rt); RenderTexture.active = rt;
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, false, true); t.ReadPixels(new Rect(0, 0, w, h), 0, 0, false); t.Apply(false);
+            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+            var r = t.GetRawTextureData(); UnityEngine.Object.Destroy(t); return r;
+        }
+    }
+    // 시험 texmem: 올라와 있는 텍스처를 형식별로 개수·메모리(GetRuntimeMemorySizeLong) 합계. VRAM 이 무엇으로 차 있는지 나눠 보기
+    internal static class TexMem
+    {
+        static double Bpp(TextureFormat f)
+        {
+            switch (f) { case TextureFormat.DXT1: case TextureFormat.BC4: return 0.5; case TextureFormat.DXT5: case TextureFormat.BC7: case TextureFormat.BC5: case TextureFormat.Alpha8: case TextureFormat.R8: return 1; case TextureFormat.RGBAHalf: return 8; case TextureFormat.RGBAFloat: return 16; case TextureFormat.R16: case TextureFormat.RHalf: case TextureFormat.RGB565: return 2; default: return 4; }
+        }
+        internal static string Run()
+        {
+            var by = new System.Collections.Generic.Dictionary<string, long[]>();
+            long tot = 0;
+            foreach (var t in Resources.FindObjectsOfTypeAll<Texture>())
+            {
+                long b = 0; try { b = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(t); } catch { }
+                if (b == 0 && t is Texture2D tq) b = (long)(tq.width * (long)tq.height * Bpp(tq.format) * (tq.mipmapCount > 1 ? 4.0 / 3 : 1));   // GPU 전용(읽기 끔) 텍스처는 프로파일러가 0
+                if (t is Texture2DArray ta) b = (long)(ta.width * (long)ta.height * ta.depth * Bpp(ta.format) * (ta.mipmapCount > 1 ? 4.0 / 3 : 1));
+                string k = t is Texture2D t2 ? "T2D " + t2.format + (t2.width * t2.height >= 1 << 20 ? " 큰" : "") : t is RenderTexture rt ? "RT " + rt.format : t.GetType().Name;
+                long[] v; if (!by.TryGetValue(k, out v)) by[k] = v = new long[2];
+                v[0]++; v[1] += b; tot += b;
+            }
+            var sb = new System.Text.StringBuilder("텍스처 합계 " + (tot >> 20) + "MB:");
+            var keys = new System.Collections.Generic.List<string>(by.Keys); keys.Sort((a, b) => by[b][1].CompareTo(by[a][1]));
+            foreach (var k in keys) if (by[k][1] >= 1 << 20) sb.Append(" | ").Append(k).Append(' ').Append(by[k][0]).Append("개 ").Append(by[k][1] >> 20).Append("MB");
+            return sb.ToString();
+        }
+    }
+    // 시험 padcheck: 4의 배수로 채운 그림을 쓰는 장식마다 스프라이트 영역이 원래 크기인지(영역·경계 크기·중심)
+    internal static class PadCheck
+    {
+        internal static string Run()
+        {
+            int n = 0, bad = 0, tex = 0; var seen = new System.Collections.Generic.HashSet<int>(); string ex = "";
+            foreach (var d in UnityEngine.Object.FindObjectsByType<scrVisualDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var sr = d.spriteRenderer; if (sr == null || sr.sprite == null) continue; var sp = sr.sprite; var t = sp.texture;
+                if (!ImagePrefetch.IsPadded(t)) continue;
+                n++; if (seen.Add(t.GetInstanceID())) tex++;
+                int lw = ImagePrefetch.RectTexW(t), lh = ImagePrefetch.RectTexH(t);
+                var r = sp.rect; var bs = sp.bounds.size * sp.pixelsPerUnit; var bc = sp.bounds.center;
+                bool ok = r.x == 0 && r.y == 0 && r.width == lw && r.height == lh && Mathf.Abs(bs.x - lw) < 0.01f && Mathf.Abs(bs.y - lh) < 0.01f && Mathf.Abs(bc.x) < 1e-4f && Mathf.Abs(bc.y) < 1e-4f;
+                if (!ok) { bad++; if (ex.Length == 0) ex = " 예: " + t.width + "x" + t.height + " rect=" + r + " bounds=" + bs + " center=" + bc; }
+            }
+            return "채운 그림 장식 " + n + "개(텍스처 " + tex + "장), 어긋남 " + bad + ex;
+        }
+    }
+}
+#endif

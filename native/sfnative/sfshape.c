@@ -76,7 +76,7 @@ int sf_alpha_min(const uint8_t* px, int w, int h, int ao)
 
 #include <math.h>
 // 줄인 그림(s, sw x sh)을 GPU 처럼 쌍선형으로 원래 크기(w x h)로 늘렸을 때 원본(o)과의 화질(PSNR dB*100, 보이는 오차 = 알파를 곱한 RGB + 알파).
-// bpp 4 = RGBA, 3 = RGB. rowStep 줄마다 하나만 본다(어림, 1 이면 전부). 이미지마다 해상도를 고르는 VRAM 맞춤 압축용(원래 흐린 그림은 줄여도 같다).
+// 오차는 보이는 픽셀(원본이나 결과의 알파>0) 수로 나눈다. bpp 4 = RGBA, 3 = RGB. rowStep 줄마다 하나만 본다(어림, 1 이면 전부). 이미지마다 해상도를 고르는 VRAM 맞춤 압축용(원래 흐린 그림은 줄여도 같다).
 int sf_upsample_psnr100(const uint8_t* o, int w, int h, int bpp, const uint8_t* s, int sw, int sh, int rowStep)
 {
     if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0 || (bpp != 3 && bpp != 4)) return 0;
@@ -108,10 +108,25 @@ int sf_upsample_psnr100(const uint8_t* o, int w, int h, int bpp, const uint8_t* 
             float oa = bpp == 4 ? orow[x * 4 + 3] : 255.0f, ca = bpp == 4 ? c[3] : 255.0f;
             for (int ch = 0; ch < 3; ch++) { float d = orow[x * bpp + ch] * oa / 255.0f - c[ch] * ca / 255.0f; se += d * d; }
             se += (oa - ca) * (oa - ca);
+            if (oa > 0 || ca > 0) n++;   // 보이는 픽셀만 센다(투명 바탕이 화질 값을 부풀리지 않게)
         }
-        n += w;
     }
     free(x0); free(fx);
+    if (n == 0) return 9900;
     double mse = se / ((double)n * 4); if (mse <= 0) return 9900;
     return (int)(10.0 * log10(255.0 * 255.0 / mse) * 100.0);
+}
+
+// 알파>0 픽셀 수(보이는 픽셀 기준 화질 값의 분모). ao: 알파 바이트 위치(0 또는 3)
+long long sf_alpha_count(const uint8_t* px, int w, int h, int ao)
+{
+    size_t n = (size_t)w * h, i = 0; long long c = 0;
+    const __m128i am4 = _mm_set1_epi32(ao == 3 ? (int)0xFF000000u : 0xFF), z = _mm_setzero_si128();
+    for (; i + 4 <= n; i += 4)
+    {
+        int zm = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_and_si128(_mm_loadu_si128((const __m128i*)(px + i * 4)), am4), z)));
+        c += 4 - __popcnt((unsigned)zm);
+    }
+    for (; i < n; i++) if (px[i * 4 + ao]) c++;
+    return c;
 }

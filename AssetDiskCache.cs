@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Security.Cryptography;
 using UnityEngine;
@@ -33,24 +33,26 @@ namespace StutterFix
         internal static string ImageKey(string path,int side)=>PersistentBlobCache.Key(path,"dxt-v1/"+side+"/"+Codec);
         // VRAM 맞춤 압축(BC7, 원본 해상도). 압축기가 바뀌면(sfnative 해시) 키가 바뀐다. count 0 = 화질 미달이라 원본을 쓴다는 표시.
         internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
-        internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v2/"+Codec);
+        internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v3/"+Codec);
         // factor: 해상도를 고른 결과(1 = 원본, 0.5, 0.25), resChecked: 해상도 고르기를 해 본 결과인지(설정을 켰는데 안 해 본 결과면 다시 한다)
-        internal static byte[] PackBc7(int w,int h,int format,float factor,bool resChecked,byte[] data)
+        // logicalW/H: 4의 배수로 채웠으면 원래 크기(0 이면 채우지 않음)
+        internal static byte[] PackBc7(int w,int h,int format,float factor,bool resChecked,int logicalW,int logicalH,byte[] data)
         {
             using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
-            {b.Write(0x38434253);b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?1:0);int n=data==null?0:data.Length;b.Write(n);if(n>0)b.Write(data);return m.ToArray();}
+            {b.Write(0x39434253);b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?1:0);b.Write(logicalW);b.Write(logicalH);int n=data==null?0:data.Length;b.Write(n);if(n>0)b.Write(data);return m.ToArray();}
         }
-        internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out float factor,out bool resChecked,out int offset,out int count)
+        internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out float factor,out bool resChecked,out int logicalW,out int logicalH,out int offset,out int count)
         {
-            w=h=format=offset=count=0;factor=1f;resChecked=false;
+            w=h=format=offset=count=logicalW=logicalH=0;factor=1f;resChecked=false;
             try
             {
                 using(var m=new MemoryStream(data,false))using(var b=new BinaryReader(m))
                 {
                     int magic=b.ReadInt32();
-                    if(magic!=0x37434253&&magic!=0x38434253)return false;
+                    if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253)return false;
                     w=b.ReadInt32();h=b.ReadInt32();format=b.ReadInt32();
-                    if(magic==0x38434253){factor=b.ReadSingle();resChecked=b.ReadInt32()!=0;if(!(factor>0f&&factor<=1f))return false;}
+                    if(magic!=0x37434253){factor=b.ReadSingle();resChecked=b.ReadInt32()!=0;if(!(factor>0f&&factor<=1f))return false;}
+                    if(magic==0x39434253){logicalW=b.ReadInt32();logicalH=b.ReadInt32();if(logicalW<0||logicalH<0||logicalW>w||logicalH>h||(logicalW>0)!=(logicalH>0))return false;}
                     count=b.ReadInt32();
                     if(w<=0||h<=0||w>32768||h>32768||w%4!=0||h%4!=0)return false;
                     if(format!=PngDecoder.FormatRGBA32&&format!=PngDecoder.FormatARGB32&&format!=PngDecoder.FormatRGB24)return false;

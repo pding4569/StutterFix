@@ -76,6 +76,7 @@
     <Compile Include="EngineRead.cs" />
     <Compile Include="GameMemo.cs" />
     <Compile Include="TexNeed.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
+    <Compile Include="Bc7GpuCheck.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="MatShareProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TrackFloorBatch.cs" />
     <Compile Include="TrackFloorBatchPolicy.cs" />
