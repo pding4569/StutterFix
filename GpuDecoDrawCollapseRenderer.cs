@@ -132,7 +132,8 @@ namespace StutterFix
         {
             if(!t || t.mipmapCount!=1 || t.width<=0 || t.height<=0)return false;
             var f=t.graphicsFormat;
-            if(f==GraphicsFormat.RGBA_DXT5_UNorm || f==GraphicsFormat.RGBA_DXT5_SRGB || f==GraphicsFormat.RGBA_DXT1_UNorm || f==GraphicsFormat.RGBA_DXT1_SRGB)
+            if(f==GraphicsFormat.RGBA_DXT5_UNorm || f==GraphicsFormat.RGBA_DXT5_SRGB || f==GraphicsFormat.RGBA_DXT1_UNorm || f==GraphicsFormat.RGBA_DXT1_SRGB
+                || f==GraphicsFormat.RGBA_BC7_UNorm || f==GraphicsFormat.RGBA_BC7_SRGB)   // VRAM 압축(BC7)한 그림도 배열로(12-11 Arche: 직접 텍스처 137 > 한도 48 로 GPU 장식 준비 실패)
                 return t.width%4==0 && t.height%4==0;
             return f==GraphicsFormat.R8G8B8A8_UNorm || f==GraphicsFormat.R8G8B8A8_SRGB || f==GraphicsFormat.B8G8R8A8_UNorm || f==GraphicsFormat.B8G8R8A8_SRGB;
         }

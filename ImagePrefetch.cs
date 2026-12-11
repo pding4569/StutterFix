@@ -499,7 +499,9 @@ namespace StutterFix
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
                 fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false;
-                if (Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
+                bool gpuMap = IsGpuDecoMap(g.levelPath);
+                if (gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)) info += ", GPU 장식이 맡는 맵이라 VRAM 압축 안 함(형식이 갈리면 GPU 장식 배열이 깨진다)";
+                if (!gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
                 {
                     int fitLevel = VramGuard.FitLevelFor(g.levelPath); bool deferred = false;
                     double budget = Math.Max(0, freeMB) * (FitBudgetRatio - 0.10 * fitLevel);
@@ -1222,6 +1224,33 @@ namespace StutterFix
         // ── 뒤에서 BC7 캐시 만들기 ─────────────────────────────────────
         // 캐시가 없는 그림이 많은 맵을 처음 열 때는 압축을 기다리지 않고 원래 방식으로 연다(첫 열기가 압축 끔과 같다).
         // 맵이 열린 뒤 낮은 우선순위 스레드가 그 그림들을 압축해 캐시에 남기고(곡 재생·다른 맵 열기 중에는 쉰다), 다음 열기부터 압축된 그림을 바로 읽는다.
+        // GPU 장식이 켜진 맵: 압축하면 같은 크기 그림이 BC7·BC1·원본으로 갈려 GPU 장식 배열(종류 4개, 직접 48장 한도)이 깨진다(Arche 670 -> 618 FPS).
+        // 이런 맵은 원래 VRAM 이 넉넉했다. 한 번 켜진 맵을 기억해 두고 다음부터 압축하지 않는다.
+        // 맵마다 상태(Config.GpuDecoMaps 줄: 경로\t값): 1 = GPU 장식 켜짐(압축 안 함), 0 = 압축한 판에서 GPU 장식이 배열 문제로 실패(다음 한 번 압축 없이 시험),
+        // -1 = 압축 없이도 GPU 장식이 실패(압축과 무관 -> 압축함). Windflower·HELLO 는 원래부터 배열 문제로 실패하는 맵이라 압축을 탓하면 안 된다.
+        private static Dictionary<string, int> GpuMaps()
+        {
+            var d = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); var s = Main.Config != null ? Main.Config.GpuDecoMaps : null;
+            if (string.IsNullOrEmpty(s)) return d;
+            foreach (var line in s.Split('\n')) { int t = line.LastIndexOf('\t'); int v; if (t > 0 && int.TryParse(line.Substring(t + 1).Trim(), out v)) d[line.Substring(0, t)] = v; else if (line.Trim().Length > 0) d[line.Trim()] = 1; }
+            return d;
+        }
+        private static void SetGpuMap(string level, int v, string why)
+        {
+            if (string.IsNullOrEmpty(level) || Main.Config == null) return; var d = GpuMaps(); int old; if (d.TryGetValue(level, out old) && old == v) return;
+            d[level] = v; var sb = new System.Text.StringBuilder(); foreach (var kv in d) sb.Append(kv.Key).Append('\t').Append(kv.Value).Append('\n');
+            Main.Config.GpuDecoMaps = sb.ToString(); try { Main.Config.Save(Main.Entry); } catch { }
+            if (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) Lg.I("[이미지] " + why);
+        }
+        internal static bool IsGpuDecoMap(string level) { int v; return !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out v) && v >= 0; }
+        internal static void NoteGpuDecoMap(string level) { SetGpuMap(level, 1, "GPU 장식이 켜진 맵으로 기억: 다음부터 VRAM 압축 안 함"); }
+        // GPU 장식이 실패했을 때(배열 문제면 coverage=true). 이번 열기에 압축을 썼는지에 따라 의심/무관으로
+        internal static void NoteGpuDecoSkip(string level, bool coverage)
+        {
+            if (string.IsNullOrEmpty(level)) return; int v; bool has = GpuMaps().TryGetValue(level, out v);
+            if (coverage && FitActive && !has) SetGpuMap(level, 0, "압축한 판에서 GPU 장식이 텍스처 배열 문제로 꺼짐: 다음 한 번 압축 없이 열어 본다");
+            else if (has && v == 0 && !FitActive) SetGpuMap(level, -1, "압축 없이도 GPU 장식이 꺼지는 맵: 다음부터 다시 압축");
+        }
         internal static bool DeferEnabled = true; internal static double DeferMissRatio = 0.05;
         private static readonly object bgGate = new object();
         private static readonly Queue<string> bgQueue = new Queue<string>(); private static readonly HashSet<string> bgQueued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

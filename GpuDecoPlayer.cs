@@ -189,6 +189,7 @@ namespace StutterFix
             cleanupPending = RuntimeInitialized;
             if (reported) return;
             reported = true;
+            try { ImagePrefetch.NoteGpuDecoSkip(VramGuard.Level, reason.Contains("texture coverage") || reason.Contains("직접 텍스처")); } catch { }
             Lg.I("[GPU 장식] 건너뜀: " + reason.Replace('\r', ' ').Replace('\n', ' '));
         }
         internal static void OrderViolation(string reason)
@@ -748,6 +749,7 @@ namespace StutterFix
             ActEnd();
             gpuActivationDeferred = 0;
             long t2 = Stopwatch.GetTimestamp();
+            try { ImagePrefetch.NoteGpuDecoMap(VramGuard.Level); } catch { }
             Lg.I("[GPU 장식] 켜짐: 소유 " + GpuLiveOwned + "개, 그리기 통합 " + (gpuCollapseOn ? "켬" : "끔") + ", 이미지 " + (gpuImageCandidate ? "켬" : "끔") + ", CPU 처리 장식 " + gpuLiveCpuFallbackCount + "개"
                 + " | 시작 " + ((t1 - t0) * 1000.0 / Stopwatch.Frequency).ToString("F1") + "ms, 통합 켜기 " + ((t2 - t1) * 1000.0 / Stopwatch.Frequency).ToString("F1") + "ms");
         }
