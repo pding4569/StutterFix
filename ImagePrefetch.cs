@@ -437,6 +437,7 @@ namespace StutterFix
         internal static int FitRejectSide; internal static bool FitAllPlanned;   // 넘치는 맵: 화질 미달(캐시 표시)인 큰 이미지는 원본 대신 이 긴 변으로 줄여 올린다(0 이면 원본)
         // 낮춘 기준은 넘치는 맵(원래라면 줄일 그림)에서만. 넘치지 않는 맵에서는 대안이 원본이라 45dB
         private static double Bc7Gate(Item job) { return FitLowGate && Math.Max(job.Width, job.Height) > FitBigSide ? FitMinPsnrBig : FitMinPsnr; }
+        internal static bool ProbeEnabled = true; internal static int ProbeStep = 16; internal static double ProbeMargin = 1.5; internal static long ProbeRejects, ProbeBc1Skips;
         internal static bool FitLowGate, FitPad; internal static bool PadEnabled = true; internal static long PadCount;
         private static HashSet<string> fitPaths; internal static string FitNote = "";
         internal static bool FitActive { get { return fitPaths != null && Bc7Planned > 0; } }
@@ -508,16 +509,17 @@ namespace StutterFix
                     if (FitAll || Main.Config.ImageBc7All)
                     {
                         // 전부 압축(설정 ImageBc7All, 시험 fitall): 넘치지 않는 맵이어도 조건에 맞는 이미지를 모두 BC7 로 (VRAM·GPU 읽기 양을 줄였을 때 FPS 가 달라지는지)
-                        var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase); double sv = 0;
+                        var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase); double sv = 0; int knownRej = 0;
                         foreach (var kv in byPath)
                         {
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitAllMinPixels) continue;
-                            all.Add(kv.Key); sv += w0 * h0 * 3 / 1048576.0;
+                            all.Add(kv.Key);
+                            if (AssetDiskCache.IsBc7Reject(kv.Key)) knownRej++; else sv += w0 * h0 * 3 / 1048576.0;   // 지난번 화질 미달은 원본 크기로 센다
                         }
                         // 압축하고도 예산을 넘을 것 같을 때만 압축 대상이 아닌 큰 그림을 원래 규칙처럼 줄인다(넉넉하면 원본 그대로)
                         if (needMB - sv <= budget && fitLevel == 0) rejectSide = 0;
-                        if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약)", all.Count, sv); why = info + ", " + FitNote; return 0; }
+                        if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약{2}{3})", all.Count, sv, knownRej > 0 ? ", 지난번 화질 미달 " + knownRej + "장은 원본으로 셈" : "", rejectSide > 0 ? ", 그래도 넘칠 것 같아 미달·대상 아닌 큰 그림은 긴 변 " + rejectSide + " 으로" : ""); why = info + ", " + FitNote; return 0; }
                     }
                     // 지금 규칙이 줄이는 맵(원본 합 > 비어 있는 VRAM x 1.25)에서만 줄이기 대신 압축한다. 원본으로 도는 맵은 바꾸지 않는다.
                     if (needMB > Math.Max(0, freeMB) * PredictRatio && needMB > budget)
@@ -529,6 +531,7 @@ namespace StutterFix
                             if (saved >= want) break;
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitMinPixels) continue;
+                            if (AssetDiskCache.IsBc7Reject(kv.Key)) continue;   // 지난번 화질 미달: 압축해도 원본으로 올라가니 계획에서 뺀다
                             set.Add(kv.Key); saved += w0 * h0 * 3 / 1048576.0;   // RGBA 4바이트 -> BC7 1바이트
                         }
                         if (saved >= want)
@@ -738,7 +741,7 @@ namespace StutterFix
                     loadT0 = loadTicks = createTicks = 0; createDepth = createCount = 0;
                 }
                 startTicks = Stopwatch.GetTimestamp(); workerIdleTicks = workerFullTicks = firstTakeTicks = wReadTicks = wDecodeTicks = wCellsTicks = 0;
-                putMs = fallbackMs = 0; fallbackNotes = 0; lateCompress = 0; compressWaitMs = 0; Bc7Used = Bc7Rejected = Bc7Planned = Bc7Cached = 0; Bc7EncodeTicks = Bc7SkippedRows = Bc7MainChunks = 0; Bc1Used = Bc1Fallback = 0; PadCount = 0; ResHalf = ResQuarter = ResSavedBytes = 0; Bc1PsnrSum = 0; Bc1PsnrMin = 99; Bc7PsnrSum = 0; Bc7PsnrMin = 99;
+                putMs = fallbackMs = 0; fallbackNotes = 0; lateCompress = 0; compressWaitMs = 0; Bc7Used = Bc7Rejected = Bc7Planned = Bc7Cached = 0; Bc7EncodeTicks = Bc7SkippedRows = Bc7MainChunks = 0; Bc1Used = Bc1Fallback = 0; PadCount = 0; ProbeRejects = ProbeBc1Skips = 0; ResHalf = ResQuarter = ResSavedBytes = 0; Bc1PsnrSum = 0; Bc1PsnrMin = 99; Bc7PsnrSum = 0; Bc7PsnrMin = 99;
                 gcAtStart = GC.CollectionCount(0);
                 // 로딩 동안 GC를 꺼 둔다. 지난번 로딩 중 GC가 13번 돌았다. 곡 중 GC 멈춤이 이미 끈 상태면 건드리지 않는다.
                 if (!GcControl.Paused && UnityEngine.Scripting.GarbageCollector.GCMode == UnityEngine.Scripting.GarbageCollector.Mode.Enabled)
@@ -1125,6 +1128,41 @@ namespace StutterFix
                     try { unsafe { bc1 = f == PngDecoder.FormatRGB24 || SfNative.AlphaMin((byte*)px, w, h, f == PngDecoder.FormatARGB32 ? 0 : 3) == 255; } } catch { bc1 = false; }
                     if (bc1) bsize = (long)(w / 4) * (h / 4) * 8;
                 }
+                // 미리 맛보기: 블록 줄 ProbeStep 개마다 하나만 압축해 화질을 어림한다. 기준보다 확실히 낮으면 전체 압축을 하지 않고(DD: 1,694장을 끝까지 압축하고 버렸다),
+                // BC1 이 기준에 못 미칠 것 같으면 처음부터 BC7 로(BC1 미달 뒤 BC7 다시 압축 267장).
+                if (bc7 && ProbeEnabled && h >= 4 * ProbeStep)
+                {
+                    try
+                    {
+                        int lay = f == PngDecoder.FormatARGB32 ? 1 : f == PngDecoder.FormatRGB24 ? 2 : 0, bppQ = f == PngDecoder.FormatRGB24 ? 3 : 4, bwQ = w / 4;
+                        var tmp = new byte[bwQ * 16]; long se = 0, vis = 0; double m1 = 0; int n1 = 0;
+                        unsafe
+                        {
+                            fixed (byte* tp = tmp)
+                                for (int by = ProbeStep / 2; by < h / 4; by += ProbeStep)
+                                {
+                                    byte* row = (byte*)px + (long)by * 4 * w * bppQ;
+                                    se += SfNative.Bc7EncodeRows(row, w, 4, lay, tp, 0, 1);
+                                    vis += lay == 2 ? (long)w * 4 : SfNative.AlphaCount(row, w, 4, lay == 1 ? 0 : 3);
+                                    if (bc1) { SfNative.EncodeRows(row, w, 4, lay, false, tp, 0, 1); double p1 = SfNative.Dxt1Psnr(row, w, 4, lay, tp); m1 += 65025.0 / Math.Pow(10, p1 / 10.0); n1++; }
+                                }
+                        }
+                        double gateDb = FitLowGate && Math.Max(w, h) > FitBigSide ? FitMinPsnrBig : FitMinPsnr;
+                        if (vis > 0 && se > 0)
+                        {
+                            double est = 10.0 * Math.Log10(65025.0 / (se / 65025.0 / (vis * 4.0)));
+                            if (est < gateDb - ProbeMargin)
+                            {
+                                bc7 = false; bc1 = false; compress = false; bsize = 0; Interlocked.Increment(ref ProbeRejects);
+                                lock (gate) Bc7Rejected++;
+                                var pc = AssetDiskCache.Store;
+                                if (pc != null) try { if (pc.Write(AssetDiskCache.Bc7Key(it.Path), AssetDiskCache.PackBc7(w, h, f, 1f, false, 0, 0, null))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
+                            }
+                        }
+                        if (bc1 && n1 > 0 && 10.0 * Math.Log10(65025.0 / (m1 / n1)) < Bc1MinPsnr - ProbeMargin / 3) { bc1 = false; bsize = (long)(w / 4) * (h / 4) * 16; Interlocked.Increment(ref ProbeBc1Skips); }
+                    }
+                    catch { }
+                }
                 IntPtr blocks = IntPtr.Zero;
                 if (compress) { try { blocks = Marshal.AllocHGlobal((IntPtr)bsize); } catch { blocks = IntPtr.Zero; bsize = 0; } }
                 ulong[] cells = null;
@@ -1445,7 +1483,7 @@ namespace StutterFix
                 double total = (Stopwatch.GetTimestamp() - startTicks) * 1000.0 / Stopwatch.Frequency;
                 LastSide = sideNow; LastShrunk = shrunkCount; LastSavedMB = Interlocked.Read(ref savedBytes) / 1048576f; AnyLoad = true;
                 Last = string.Format("미리 푼 것 {0}장(넣기 {5:F0}ms), 원래 방식 {1}장({6:F0}ms, 순서 어긋남 {2}), 기다림 {3:F0}ms, GC {7}번, 전체 {4:F1}초" + (shrunkCount > 0 ? ", 줄인 이미지 " + shrunkCount + "장 (긴 변 " + (sideNow > 0 ? sideNow : FitRejectSide) + ", VRAM 약 " + LastSavedMB.ToString("F0") + "MB 아낌)" : ""),
-                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (Bc7Planned > 0 ? string.Format(", VRAM 맞춤 압축 BC7 {0}장 넣음 (그중 디스크 캐시 {4}장, 새로 압축 {5}장 평균 {2:F1}dB 최저 {3:F1}dB, 화질 미달로 원본 {1}장, BC7 압축 스레드 합계 {6:F1}초, 메인 스레드가 도운 묶음 {7}개, 미달이 확실해 건너뛴 블록 줄 {8}{9})", Bc7Used, Bc7Rejected, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used > 0 ? Bc7PsnrSum / (Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used) : 0, Bc7PsnrMin, Bc7Cached, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used, Bc7EncodeTicks / (double)Stopwatch.Frequency, Bc7MainChunks, Bc7SkippedRows, Bc1Used + Bc1Fallback > 0 ? string.Format(", 그중 불투명 BC1 {0}장 평균 {1:F1}dB 최저 {2:F1}dB, BC1 화질 미달로 BC7 {3}장", Bc1Used, Bc1Used > 0 ? Bc1PsnrSum / Bc1Used : 0, Bc1PsnrMin, Bc1Fallback) : "") : "") + (PadCount > 0 ? ", 4의 배수로 채움 " + PadCount + "장" : "") + (ResHalf + ResQuarter > 0 ? string.Format(", 해상도 고르기: 1/2 {0}장 1/4 {1}장(픽셀 {2:F0}M 줄임)", ResHalf, ResQuarter, ResSavedBytes / 1e6) : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
+                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (Bc7Planned > 0 ? string.Format(", VRAM 맞춤 압축 BC7 {0}장 넣음 (그중 디스크 캐시 {4}장, 새로 압축 {5}장 평균 {2:F1}dB 최저 {3:F1}dB, 화질 미달로 원본 {1}장, BC7 압축 스레드 합계 {6:F1}초, 메인 스레드가 도운 묶음 {7}개, 미달이 확실해 건너뛴 블록 줄 {8}{9})", Bc7Used, Bc7Rejected, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used > 0 ? Bc7PsnrSum / (Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used) : 0, Bc7PsnrMin, Bc7Cached, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used, Bc7EncodeTicks / (double)Stopwatch.Frequency, Bc7MainChunks, Bc7SkippedRows, Bc1Used + Bc1Fallback > 0 ? string.Format(", 그중 불투명 BC1 {0}장 평균 {1:F1}dB 최저 {2:F1}dB, BC1 화질 미달로 BC7 {3}장", Bc1Used, Bc1Used > 0 ? Bc1PsnrSum / Bc1Used : 0, Bc1PsnrMin, Bc1Fallback) : "") : "") + (PadCount > 0 ? ", 4의 배수로 채움 " + PadCount + "장" : "") + (ProbeRejects + ProbeBc1Skips > 0 ? ", 맛보기로 압축 건너뜀 " + ProbeRejects + "장·BC1 건너뜀 " + ProbeBc1Skips + "장" : "") + (ResHalf + ResQuarter > 0 ? string.Format(", 해상도 고르기: 1/2 {0}장 1/4 {1}장(픽셀 {2:F0}M 줄임)", ResHalf, ResQuarter, ResSavedBytes / 1e6) : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
                     + string.Format(" | 장식 만들기 {0}개 {1:F0}ms, 그중 텍스처 불러오기 {2:F0}ms", createCount, createTicks * 1000.0 / Stopwatch.Frequency, loadTicks * 1000.0 / Stopwatch.Frequency) + (compressWaitMs > 0 ? string.Format(", 압축 마저 기다림 {0:F0}ms", compressWaitMs) : "")
                     + string.Format(" | 작업 스레드 쉼 합계 {0:F1}초(그중 풀어 둔 양 한도 {1:F1}초), 메인이 첫 이미지를 가져간 때 {2:F1}초, 작업 스레드 파일 읽기 {3:F1}초·해독 전체 {4:F1}초·형태 칸 {5:F1}초", workerIdleTicks / (double)Stopwatch.Frequency, workerFullTicks / (double)Stopwatch.Frequency, firstTakeTicks > 0 ? (firstTakeTicks - startTicks) / (double)Stopwatch.Frequency : -1, wReadTicks / (double)Stopwatch.Frequency, wDecodeTicks / (double)Stopwatch.Frequency, wCellsTicks / (double)Stopwatch.Frequency);
                 Lg.I("[이미지] " + Last);

@@ -34,6 +34,8 @@ namespace StutterFix
         // VRAM 맞춤 압축(BC7, 원본 해상도). 압축기가 바뀌면(sfnative 해시) 키가 바뀐다. count 0 = 화질 미달이라 원본을 쓴다는 표시.
         internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
         internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v3/"+Codec);
+        // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
+        internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}
         // factor: 해상도를 고른 결과(1 = 원본, 0.5, 0.25), resChecked: 해상도 고르기를 해 본 결과인지(설정을 켰는데 안 해 본 결과면 다시 한다)
         // logicalW/H: 4의 배수로 채웠으면 원래 크기(0 이면 채우지 않음)
         internal static byte[] PackBc7(int w,int h,int format,float factor,bool resChecked,int logicalW,int logicalH,byte[] data)

@@ -37,6 +37,8 @@ namespace StutterFix
         private static bool Valid(string key)
         {if(key==null||key.Length!=64)return false;foreach(char c in key)if(!(c>='0'&&c<='9'||c>='a'&&c<='f'))return false;return true;}
         private string FilePath(string key)=>Path.Combine(root,key+".sfc");
+        // 파일 크기만(읽지 않음). 없으면 -1
+        internal long Length(string key){if(!Valid(key))return -1;try{var f=new FileInfo(FilePath(key));return f.Exists?f.Length:-1;}catch{return -1;}}
         internal bool TryRead(string key,out byte[] bytes)
         {
             bytes=null;if(!Valid(key))return false;
