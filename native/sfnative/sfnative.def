@@ -92,3 +92,4 @@ EXPORTS
     sf_upsample_psnr100 @89
     sf_alpha_count @90
     sf_bc7_decode @91
+    sf_res_probe100 @92

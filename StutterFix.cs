@@ -1236,6 +1236,7 @@ ParticleTextWatch.Install(harmony);
             Try(EffectBudget.Reset);       // 색 나누기 대기열도 같이 비운다
 
             Try(ImagePrefetch.Stop);       // 이미지 작업 스레드와 풀어 둔 메모리
+            Try(ImagePrefetch.BgStop);     // 뒤에서 BC7 캐시 만드는 스레드
 
 #if DEV || AUTOTEST
 
@@ -1486,7 +1487,7 @@ AutoTest.Tick();
 
             VramGuard.Tick(); Tk(6, ref q);
 
-            ImagePrefetch.LogAfterLoad(); GameScreenButton.Tick(); Tk(7, ref q);
+            ImagePrefetch.LogAfterLoad(); ImagePrefetch.BgTick(); GameScreenButton.Tick(); Tk(7, ref q);
 
 
 
@@ -1848,7 +1849,8 @@ BlendProbe.Tick();
 
             DecoAnim.FastCompact=Config.DecoFastCompact;
 
-            AssetDiskCache.Configure(Config.AssetDiskCache,Config.AssetDiskCacheMB,Config.AssetDiskCachePath);
+            // VRAM 압축(BC7)을 켜면 맵 하나의 결과가 1~3GB 라 3GB 로는 서로 밀어낸다(12-11: PLUM·DD 뒤 Windflower·HELLO 캐시 0장) -> 최소 8GB
+            AssetDiskCache.Configure(Config.AssetDiskCache,(Config.ImageFitBc7||Config.ImageBc7All)?Math.Max(Config.AssetDiskCacheMB,8192):Config.AssetDiskCacheMB,Config.AssetDiskCachePath);
 
             MoveApply.EpsilonSkip=effective("MoveEpsilon",Config.MoveEpsilon);
 

@@ -41,6 +41,9 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_rebind_count();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows3(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shape_scan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_res_probe100(byte* px, int w, int h, int bpp, int k, int step);
+        internal static bool ResProbeReady;
+        internal static double ResProbe(byte* px, int w, int h, int bpp, int k, int step) { return sf_res_probe100(px, w, h, bpp, k, step) / 100.0; }   // 표본 없으면 -0.01
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_upsample_psnr100(byte* o, int w, int h, int bpp, byte* s, int sw, int sh, int rowStep);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows2_c(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_bc7_decode(byte* src, int w, int h, byte* dst);
@@ -95,6 +98,7 @@ namespace StutterFix
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
+                ResProbeReady = GetProcAddress(mod, "sf_res_probe100") != IntPtr.Zero;
                 AlphaCountReady = GetProcAddress(mod, "sf_alpha_count") != IntPtr.Zero;
                 Bc1Ready = GetProcAddress(mod, "sf_alpha_min") != IntPtr.Zero && GetProcAddress(mod, "sf_dxt1_psnr100") != IntPtr.Zero;
                 Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;

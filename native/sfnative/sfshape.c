@@ -130,3 +130,47 @@ long long sf_alpha_count(const uint8_t* px, int w, int h, int ao)
     for (; i < n; i++) if (px[i * 4 + ao]) c++;
     return c;
 }
+
+// 해상도 고르기 어림(빠른 거르기): 32x32 타일을 step 픽셀 간격으로 골라, 타일 안에서만 k 배로 줄이고(알파 가중 평균) GPU 처럼 쌍선형으로 늘린 오차.
+// 보이는 픽셀 기준 PSNR*100, 표본이 없으면 -1. 통과할 것 같은 그림만 실제로 줄여 sf_upsample_psnr100 으로 확인한다(대부분은 떨어져서 전체를 줄일 필요가 없다).
+int sf_res_probe100(const uint8_t* px, int w, int h, int bpp, int k, int step)
+{
+    enum { T = 32 };
+    if ((bpp != 3 && bpp != 4) || (k != 2 && k != 4) || step < T || w < T || h < T) return -1;
+    int nb = T / k; float blk[16][16][4];
+    double se = 0; long long n = 0;
+    for (int ty = (h % step) / 2 / k * k; ty + T <= h; ty += step)
+        for (int tx = (w % step) / 2 / k * k; tx + T <= w; tx += step)
+        {
+            for (int by = 0; by < nb; by++) for (int bx = 0; bx < nb; bx++)
+            {
+                float sa = 0, sc[3] = { 0, 0, 0 }, pc[3] = { 0, 0, 0 };
+                for (int y = 0; y < k; y++) for (int x = 0; x < k; x++)
+                {
+                    const uint8_t* p = px + ((size_t)(ty + by * k + y) * w + tx + bx * k + x) * bpp; float a = bpp == 4 ? p[3] : 255.0f;
+                    sa += a; for (int c = 0; c < 3; c++) { sc[c] += p[c] * a; pc[c] += p[c]; }
+                }
+                for (int c = 0; c < 3; c++) blk[by][bx][c] = sa > 0 ? sc[c] / sa : pc[c] / (k * k);
+                blk[by][bx][3] = sa / (k * k);
+            }
+            for (int y = 0; y < T; y++)
+            {
+                float v = (y + 0.5f) / k - 0.5f; int a0 = (int)floorf(v); float fy = v - a0; int a1 = a0 + 1;
+                if (a0 < 0) { a0 = 0; fy = 0; } if (a1 > nb - 1) a1 = nb - 1; if (a0 > nb - 1) a0 = nb - 1;
+                for (int x = 0; x < T; x++)
+                {
+                    float u = (x + 0.5f) / k - 0.5f; int b0 = (int)floorf(u); float fx = u - b0; int b1 = b0 + 1;
+                    if (b0 < 0) { b0 = 0; fx = 0; } if (b1 > nb - 1) b1 = nb - 1; if (b0 > nb - 1) b0 = nb - 1;
+                    float c[4];
+                    for (int ch = 0; ch < 4; ch++) { float t0 = blk[a0][b0][ch] + (blk[a0][b1][ch] - blk[a0][b0][ch]) * fx, t1 = blk[a1][b0][ch] + (blk[a1][b1][ch] - blk[a1][b0][ch]) * fx; c[ch] = t0 + (t1 - t0) * fy; }
+                    const uint8_t* p = px + ((size_t)(ty + y) * w + tx + x) * bpp; float oa = bpp == 4 ? p[3] : 255.0f;
+                    if (!(oa > 0 || c[3] > 0)) continue;
+                    for (int ch = 0; ch < 3; ch++) { float d = p[ch] * oa / 255.0f - c[ch] * c[3] / 255.0f; se += d * d; }
+                    se += (oa - c[3]) * (oa - c[3]); n++;
+                }
+            }
+        }
+    if (n == 0) return -1;
+    double mse = se / ((double)n * 4); if (mse <= 0) return 9900;
+    return (int)(10.0 * log10(255.0 * 255.0 / mse) * 100.0);
+}

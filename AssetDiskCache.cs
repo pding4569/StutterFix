@@ -19,7 +19,7 @@ namespace StutterFix
                     Codec=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
                 // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
                 if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
-                long quota=Math.Max(64,Math.Min(4096,megabytes))*1048576L;
+                long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;
                 // 남은 공간이 상한 + 4GB 보다 적으면 쓰지 않는다(드라이브가 꽉 차는 것을 막음).
                 try
                 {
@@ -35,30 +35,73 @@ namespace StutterFix
         internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
         internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v3/"+Codec);
         // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
+        internal static bool HasBc7(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))>0;}catch{return false;}}
         internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}
         // factor: 해상도를 고른 결과(1 = 원본, 0.5, 0.25), resChecked: 해상도 고르기를 해 본 결과인지(설정을 켰는데 안 해 본 결과면 다시 한다)
         // logicalW/H: 4의 배수로 채웠으면 원래 크기(0 이면 채우지 않음)
+        // 같은 블록이 연달아 나오면 줄여 쓴다(투명 바탕이 많아 Windflower 1,150MB -> 484MB, 12-11 하드디스크 캐시에서 두 번째 열기 14초를 기다렸다).
+        // 앞머리 바이트 n: n<128 이면 서로 다른 블록 n+1 개가 이어지고, n>=128 이면 다음 블록 하나가 n-127 번 반복된다. 10% 넘게 줄 때만 쓴다.
         internal static byte[] PackBc7(int w,int h,int format,float factor,bool resChecked,int logicalW,int logicalH,byte[] data)
         {
+            byte[] rle=null;int bs=data!=null&&data.Length==(w/4)*(h/4)*8?8:16;
+            if(data!=null&&data.Length>0){rle=Rle(data,bs);if(rle.Length>data.Length*9L/10)rle=null;}
             using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
-            {b.Write(0x39434253);b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?1:0);b.Write(logicalW);b.Write(logicalH);int n=data==null?0:data.Length;b.Write(n);if(n>0)b.Write(data);return m.ToArray();}
+            {
+                b.Write(rle!=null?0x3A434253:0x39434253);b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?1:0);b.Write(logicalW);b.Write(logicalH);int n=data==null?0:data.Length;b.Write(n);
+                if(rle!=null){b.Write(rle.Length);b.Write(rle);}else if(n>0)b.Write(data);
+                return m.ToArray();
+            }
         }
-        internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out float factor,out bool resChecked,out int logicalW,out int logicalH,out int offset,out int count)
+        private static unsafe byte[] Rle(byte[] d,int bs)
         {
-            w=h=format=offset=count=logicalW=logicalH=0;factor=1f;resChecked=false;
+            var o=new MemoryStream(d.Length/2);int nb=d.Length/bs,i=0;
+            fixed(byte* p=d)
+            {
+                while(i<nb)
+                {
+                    int r=1;while(i+r<nb&&r<128&&Same(p+i*bs,p+(i+r)*bs,bs))r++;
+                    if(r>=2){o.WriteByte((byte)(127+r));o.Write(d,i*bs,bs);i+=r;continue;}
+                    int s=i,l=1;i++;
+                    while(i<nb&&l<128&&!(i+1<nb&&Same(p+i*bs,p+(i+1)*bs,bs))){l++;i++;}
+                    o.WriteByte((byte)(l-1));o.Write(d,s*bs,l*bs);
+                }
+            }
+            return o.ToArray();
+        }
+        private static unsafe bool Same(byte* a,byte* b,int bs){ulong* x=(ulong*)a,y=(ulong*)b;return x[0]==y[0]&&(bs==8||x[1]==y[1]);}
+        // 줄여 쓴 블록을 풀어 dst 에(count 바이트). 모자라거나 남으면 false
+        internal static unsafe bool UnRle(byte[] src,int off,int len,IntPtr dst,int count,int bs)
+        {
+            byte* d=(byte*)dst;int o=0,end=off+len;
+            fixed(byte* s0=src)
+            {
+                byte* s=s0+off,e=s0+end;
+                while(s<e)
+                {
+                    int n=*s++;
+                    if(n>=128){int r=n-127;if(s+bs>e||o+r*bs>count)return false;for(int k=0;k<r;k++){Buffer.MemoryCopy(s,d+o,bs,bs);o+=bs;}s+=bs;}
+                    else{int l=(n+1)*bs;if(s+l>e||o+l>count)return false;Buffer.MemoryCopy(s,d+o,l,l);o+=l;s+=l;}
+                }
+            }
+            return o==count;
+        }
+        internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out float factor,out bool resChecked,out int logicalW,out int logicalH,out int offset,out int count,out int packed)
+        {
+            w=h=format=offset=count=logicalW=logicalH=packed=0;factor=1f;resChecked=false;
             try
             {
                 using(var m=new MemoryStream(data,false))using(var b=new BinaryReader(m))
                 {
                     int magic=b.ReadInt32();
-                    if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253)return false;
+                    if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253&&magic!=0x3A434253)return false;
                     w=b.ReadInt32();h=b.ReadInt32();format=b.ReadInt32();
                     if(magic!=0x37434253){factor=b.ReadSingle();resChecked=b.ReadInt32()!=0;if(!(factor>0f&&factor<=1f))return false;}
-                    if(magic==0x39434253){logicalW=b.ReadInt32();logicalH=b.ReadInt32();if(logicalW<0||logicalH<0||logicalW>w||logicalH>h||(logicalW>0)!=(logicalH>0))return false;}
+                    if(magic>=0x39434253){logicalW=b.ReadInt32();logicalH=b.ReadInt32();if(logicalW<0||logicalH<0||logicalW>w||logicalH>h||(logicalW>0)!=(logicalH>0))return false;}
                     count=b.ReadInt32();
                     if(w<=0||h<=0||w>32768||h>32768||w%4!=0||h%4!=0)return false;
                     if(format!=PngDecoder.FormatRGBA32&&format!=PngDecoder.FormatARGB32&&format!=PngDecoder.FormatRGB24)return false;
                     if(count!=0&&count!=(long)(w/4)*(h/4)*16&&count!=(long)(w/4)*(h/4)*8)return false;   // BC7(16바이트/블록) 또는 BC1(8)
+                    if(magic==0x3A434253){packed=b.ReadInt32();offset=(int)m.Position;return packed>0&&data.Length-offset==packed;}   // 줄여 쓴 블록(UnRle 로 푼다)
                     offset=(int)m.Position;return data.Length-offset==count;
                 }
             }
