@@ -15,6 +15,13 @@ namespace StutterFix
             var dependencies=new Dictionary<int,HashSet<int>>();
             var textures=new Dictionary<int,Texture2D>();
             var firstUse=new Dictionary<int,(int Owner,int Selector)>();
+            {
+                // 작은 그림(1024 이하)의 형식이 둘 이상이면 크기 단계를 하나로 합친다(배열 종류 = 형식 수)
+                CollapseOneTier=false; var fmts=new HashSet<UnityEngine.Experimental.Rendering.GraphicsFormat>();
+                foreach(var row in rows){var t=(row.R as SpriteRenderer)?.sprite?.texture;if(t && Math.Max(t.width,t.height)<=1024 && CollapseSupportedFormat(t))fmts.Add(t.graphicsFormat);}
+                CollapseOneTier=MixedFormatTiers && fmts.Count>=2;
+                if(CollapseOneTier)Lg.I("[GPU 장식] 작은 그림 형식 "+fmts.Count+"가지: 배열 크기 단계를 1024 하나로");
+            }
             void Add(int owner,Texture2D texture,int selector=-1)
             {
                 if(!texture || CollapseSize(texture)!=0)return;
@@ -58,12 +65,19 @@ namespace StutterFix
                     if(prior>=0)AddVariant(owner,prior);
                 }
             }
+            int smallKinds=0;
+            {
+                // 배치 단계(PrepareDrawCollapse)와 같은 작은 묶음 종류 수
+                var tiers=new HashSet<string>();
+                foreach(var row in rows){var t=(row.R as SpriteRenderer)?.sprite?.texture;if(t && CollapseSize(t)>0)tiers.Add(CollapseTier(t));}
+                smallKinds=tiers.Count;
+            }
             if(DrawCollapsePolicy.ExactBigArray)
             {
                 var bigGrps=textures.Values.Where(t=>CollapseSize(t)==0 && CollapseSupportedFormat(t) && (long)t.width*t.height<=16777216L)
                     .GroupBy(t=>t.width+"x"+t.height+"/"+t.graphicsFormat)
                     .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
-                    .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(2).ToArray();
+                    .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(ExactGroupLimit(smallKinds)).ToArray();
                 foreach(var bigGrp in bigGrps)
                 {
                     foreach(var bt in bigGrp.Take(SystemInfo.maxTextureArraySlices))

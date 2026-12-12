@@ -137,11 +137,19 @@ namespace StutterFix
                 return t.width%4==0 && t.height%4==0;
             return f==GraphicsFormat.R8G8B8A8_UNorm || f==GraphicsFormat.R8G8B8A8_SRGB || f==GraphicsFormat.B8G8R8A8_UNorm || f==GraphicsFormat.B8G8R8A8_SRGB;
         }
+        // 텍스처 형식이 여러 가지면(VRAM 압축: BC7·BC1·원본) 512/1024 두 단계 x 형식 수가 배열 슬롯 4개를 넘는다 -> 1024 한 단계로(12-13 Windflower)
+        internal static bool CollapseOneTier;
+        // 시험(기본 끔): 압축으로 형식이 섞이면 크기 단계를 합치고 작은 묶음에 슬롯을 먼저 줘 GPU 장식이 켜지게 한다.
+        // 12-13 ABBA: Windflower 0%(427·428 대 428·427), HELLO +1.4%(364·364 대 360·358), 켬 판 끊김 2번씩 -> 이득이 작고 새 맵이라 끔
+        internal static bool MixedFormatTiers;
+        // 같은 크기 큰 그림 묶음에 줄 배열 슬롯: 작은 그림 묶음(형식·크기 단계 종류)에 먼저 준다. 압축으로 형식이 늘면(12-13 Windflower 3종류) 큰 묶음 2개가 슬롯을 먼저 가져가 작은 묶음이 빠졌다.
+        // 형식이 한 가지일 때(원래)는 예전 규칙 그대로(작은 묶음 2개까지는 큰 묶음 2개)
+        internal static int ExactGroupLimit(int smallKinds) { return CollapseOneTier ? Math.Max(0, Math.Min(2, DrawCollapsePolicy.ArrayBindings - smallKinds)) : Math.Max(1, Math.Min(2, DrawCollapsePolicy.ArrayBindings - Math.Min(2, smallKinds))); }
         static int CollapseSize(Texture2D t)
         {
             if(!CollapseSupportedFormat(t))return 0;
             int m=Math.Max(t.width,t.height);
-            if(m<=512)return 512;
+            if(m<=512 && !CollapseOneTier)return 512;
             if(m<=1024)return 1024;
             return 0;
         }
@@ -340,7 +348,7 @@ namespace StutterFix
             var exactGroups=new List<Texture2D[]>();
             if(DrawCollapsePolicy.ExactBigArray)
             {
-                int maxExact=Math.Max(1,Math.Min(2,DrawCollapsePolicy.ArrayBindings-Math.Min(2,smallGroups.Length)));
+                int maxExact=ExactGroupLimit(smallGroups.Length);
                 var bigCandidates=textures.Values.Where(t=>CollapseSize(t)==0 && CollapseSupportedFormat(t) && (long)t.width*t.height<=16777216L)
                     .GroupBy(t=>t.width+"x"+t.height+"/"+t.graphicsFormat)
                     .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
