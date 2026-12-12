@@ -141,6 +141,8 @@ namespace StutterFix
             // 13세대(2026-12-10 사용자 결정 "켜도 될듯"): 타일 모양 장식 묶어 그리기 기본 켬. 화면 같음(Lost·COFFEE RUN 여러 시점 0바이트, 곡 전체 감사 불일치 0),
             // Lost 8~62초 ABBA 끔 대비 +38%, 묶을 장식이 없는 맵 +0.1%. 동점 순서가 갈릴 수 있는 프레임·지원 안 되는 장식은 스스로 원래 렌더러로 돌린다.
             if (Config.DefaultsGen < 13) { Config.ObjFloorBatch = true; Config.DefaultsGen = 13; try { Config.Save(modEntry); } catch { } }
+            // 14: VRAM 압축(보이는 픽셀 45dB 이상만, 12맵 FPS 같거나 높음·PLUM 끊김 77 -> 4)과 다 쓴 그림 내리기를 기본으로(12-13 사용자 결정)
+            if (Config.DefaultsGen < 14) { Config.ImageFitBc7 = Config.ImageBc7All = Config.ImageBc1Opaque = Config.ImageFitResolution = true; Config.ImageOffload = true; Config.DefaultsGen = 14; try { Config.Save(modEntry); } catch { } }
 
             Resilience.Init();   // 비정상 종료 감지 (안전 모드면 이번 실행 동안 일부 기능을 끔)
 
@@ -2552,7 +2554,7 @@ BlendProbe.Tick();
         public bool SkipSameText = true;
 
         public bool ImagePrefetch = true;
-        public bool ImageOffload = false;
+        public bool ImageOffload = true;
         public bool ImageOffloadAhead = false;   // 실험: 한동안(60초 넘게) 안 쓸 그림도 맡기고 쓰기 30초 전에 돌려받음, 맵을 열 때부터 한도를 넘는 맵에도
 
         public bool ShaderWarm = true;
@@ -2632,7 +2634,7 @@ BlendProbe.Tick();
 
         public bool HitSoundBatch = true;   // 2026-10-20: 기본 켬 (Arche 전곡 +6.6%, 막히면 자동으로 원래 방식). 저사양 페이지에 있다
 
-        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬)
+        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬, 14 = VRAM 압축·다 쓴 그림 내리기 켬)
 
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
@@ -2656,11 +2658,11 @@ BlendProbe.Tick();
 
         public bool LowPauseParticles = false; // 화면 밖 파티클 장식 시뮬레이션 멈추기 (2026-10-20 기본 켬 → 2.8.2/DefaultsGen 6 에서 꺼짐: 화면 안 파티클을 멈추는 맵이 있음)
 
-        public bool ImageBc7All = false;     // (실험) 넘치지 않아도 조건에 맞는 이미지를 모두 BC7 로(VRAM 을 더 아낌). Windflower 게임 VRAM 6.1 -> 4.8GB, FPS 같음
+        public bool ImageBc7All = true;     // (실험) 넘치지 않아도 조건에 맞는 이미지를 모두 BC7 로(VRAM 을 더 아낌). Windflower 게임 VRAM 6.1 -> 4.8GB, FPS 같음
         public string GpuDecoMaps = "";   // GPU 장식이 켜진 맵(줄마다 경로). 이 맵에서는 VRAM 압축을 하지 않는다(형식·크기가 갈려 GPU 장식 배열이 깨짐, 12-11 Arche)
-        public bool ImageFitResolution = false;   // (실험) 압축할 이미지마다 1/4, 1/2 로 줄여도 화질(ImagePrefetch.FitDownPsnr)이 같으면 줄인 뒤 BC7. 원래 흐린 그림(빛 번짐 등)
-        public bool ImageBc1Opaque = false;  // (실험) 압축할 이미지 중 불투명한 것은 BC1(BC7 의 절반). 화질 검사(ImagePrefetch.Bc1MinPsnr) 미달이면 BC7
-        public bool ImageFitBc7 = false;     // (실험) 이미지가 VRAM 을 넘을 맵에서 줄이기 대신 큰 이미지부터 BC7 압축으로(원본 해상도, 1/4). ImagePrefetch.Predict
+        public bool ImageFitResolution = true;   // (실험) 압축할 이미지마다 1/4, 1/2 로 줄여도 화질(ImagePrefetch.FitDownPsnr)이 같으면 줄인 뒤 BC7. 원래 흐린 그림(빛 번짐 등)
+        public bool ImageBc1Opaque = true;  // (실험) 압축할 이미지 중 불투명한 것은 BC1(BC7 의 절반). 화질 검사(ImagePrefetch.Bc1MinPsnr) 미달이면 BC7
+        public bool ImageFitBc7 = true;     // (실험) 이미지가 VRAM 을 넘을 맵에서 줄이기 대신 큰 이미지부터 BC7 압축으로(원본 해상도, 1/4). ImagePrefetch.Predict
         public bool LowCompressImages = false; // (저사양) 장식 이미지를 DXT 로 압축해서 올리기 (그래픽 메모리 1/4, 여러 코어로 미리 압축)
 
         public int LowRenderScale = 100;    // 게임 화면(카메라) 해상도 배율 % (10~100), 100 = 원래대로

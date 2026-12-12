@@ -1614,6 +1614,14 @@ namespace StutterFix
                 T("장식 이미지가 많은 맵을 열 때 CPU 여러 코어로 이미지를 동시에 불러옵니다.",
                   "Decodes decoration images on several CPU cores at once when a level opens."),
                 T("예: 67초 → 38초", "e.g. 67s → 38s"));
+            {
+                bool fit = c.ImageBc7All;
+                if (Option("vramfit", ref fit, T("VRAM 압축 (화질 유지)", "VRAM compression (quality kept)"),
+                    T("장식 그림을 그래픽 카드 압축 형식(BC7·BC1)으로 올려 VRAM 을 아낍니다. 보이는 부분이 원본과 거의 같은(45dB 이상) 그림만 압축하고, 원래 흐린 그림은 해상도도 줄입니다. 처음 여는 맵은 원래 방식으로 바로 열고 뒤에서 압축해 두며 다음 열기부터 적용됩니다. GPU 장식이 맡는 맵에서는 쓰지 않습니다.",
+                      "Uploads decoration images in GPU compressed formats (BC7/BC1) to save VRAM. Only images whose visible part stays nearly identical (45 dB+) are compressed; already-blurry images are also downsized. A level opened for the first time loads the usual way while compression runs in the background, and applies from the next open. Not used on levels handled by GPU decoration processing."),
+                    T("예: Windflower VRAM 7.3GB → 3.3GB", "e.g. Windflower VRAM 7.3GB → 3.3GB")))
+                { c.ImageFitBc7 = c.ImageBc7All = c.ImageBc1Opaque = c.ImageFitResolution = fit; ch = true; }
+            }
             ch |= Option("imageoffload", ref c.ImageOffload, T("다 쓴 이미지를 윈도우에 맡기기", "Offer finished images to Windows"),
                 T("켜면 VRAM 이 모자라는 맵에서 다 쓴 그림을 윈도우에 맡깁니다. 다시 할 때 잠깐 기다릴 수 있습니다. 안전하게 복원할 수 있는 PNG 에만 적용됩니다. 편집기에서는 적용하지 않으며 GPU 장식 처리를 꺼야 합니다. 다음 재생 준비부터 적용됩니다.",
                   "Offers finished images to Windows when VRAM is over budget. Restarting may take a moment. Applies only to PNG images with verified exact recovery. Requires GPU decoration processing off and applies outside the editor, from the next play preparation."), null);
