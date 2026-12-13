@@ -1300,6 +1300,18 @@ namespace StutterFix
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
                 case "fitside": ImagePrefetch.FitSideBc7 = arg.Trim() != "off"; Log("[fitside] 줄인 크기 BC7 " + ImagePrefetch.FitSideBc7); return true;
                 case "spritesizes": Log("[spritesizes] " + PadCheck.DumpSizes(arg.Trim())); return true;
+                case "fxcount":
+                    {
+                        // 타일 오브젝트마다 붙은 컴포넌트 수(효과 붙이기 비용이 오브젝트당 개수에 비례하므로): 상위 타일, 개수 제곱 합
+                        var lm = scrLevelMaker.instance; if (lm == null) throw new Exception("타일 없음");
+                        var counts = new List<KeyValuePair<int, int>>(); long sq = 0, total = 0; var comps = new List<Component>();
+                        for (int i = 0; i < lm.listFloors.Count; i++) { var f = lm.listFloors[i]; if (!f) continue; f.GetComponents(comps); counts.Add(new KeyValuePair<int, int>(i, comps.Count)); sq += (long)comps.Count * comps.Count; total += comps.Count; }
+                        counts.Sort((a, b) => b.Value.CompareTo(a.Value));
+                        var sbc = new System.Text.StringBuilder();
+                        for (int i = 0; i < Math.Min(8, counts.Count); i++) sbc.Append(" ").Append(counts[i].Key).Append(":").Append(counts[i].Value);
+                        Log(string.Format("[fxcount] 타일 {0}개, 컴포넌트 합 {1}, 제곱 합 {2} (붙이기 제곱 비용 근사 {3:F2}초), 상위{4}", counts.Count, total, sq, sq * 0.045e-6 / 2, sbc));
+                        return true;
+                    }
                 case "addbench":
                     {
                         // addbench <개수> <게임 형식 이름>: 오브젝트 하나에 컴포넌트를 계속 붙일 때 1000개마다 걸린 시간(AddComponent 가 개수에 따라 느려지는지)
