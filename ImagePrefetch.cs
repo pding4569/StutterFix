@@ -473,6 +473,20 @@ namespace StutterFix
         // 원본으로 잘 돌던 CICADA3302 는 2.2배였다. 그래서 5배를 넘을 때만 더 내린다.
         internal static float PredictDeepRatio = 5f;
         private static readonly int[] DeepSides = { 2048 };
+        private static readonly int[] ExtremeSides = { 1536, 1024, 768 };
+        // 긴 변 side 로 줄였을 때 크기(MB): 압축 대상(cand)은 BC7(1바이트/픽셀, 줄인 크기가 4의 배수일 때), 나머지 RGBA
+        private static double SizeAtBc7(List<KeyValuePair<string, long>> byPath, HashSet<string> cand, int side)
+        {
+            double b = 0;
+            foreach (var kv in byPath)
+            {
+                int w = (int)(kv.Value >> 32), h = (int)(kv.Value & 0xffffffff);
+                double f = Math.Max(w, h) > side ? (double)side / Math.Max(w, h) : 1.0;
+                long ws = Math.Max(1, (int)(w * f)), hs = Math.Max(1, (int)(h * f));
+                b += ws * (double)hs * (cand.Contains(kv.Key) && ws % 4 == 0 && hs % 4 == 0 ? 1 : 4);
+            }
+            return b / 1048576.0;
+        }
         private static int Predict(scnGame g, string dir, out string why)
         {
             why = "";
@@ -587,16 +601,28 @@ namespace StutterFix
                         side = next; atMB = SizeAt(dims, side);
                     }
                     if (side != PredictSide) info += string.Format(", 3072 로도 약 {0:F0}MB 라 더 줄임 -> 긴 변 {1} 에서 약 {2:F0}MB", SizeAt(dims, PredictSide), side, atMB);
-                    // 초대형 맵: 같은 크기로 줄인 뒤 BC7(해상도는 지금과 같고 VRAM 약 1/4). 캐시 키에 크기를 넣는다.
+                    // 2048 이 하한이지만(화질), 그 크기에서도 비어 있는 VRAM 의 5배를 넘으면 맵이 열리지도 않는다
+                    // (ALPHA Arche CDF, 12-13: 2048 원본 형식 약 162GB·BC7 약 40GB, 원래 방식으로 여는 판에서 시스템 메모리가 바닥나 게임이 꺼짐).
+                    // 그때만 1536·1024·768 로 더 내린다. 원래 방식으로 여는 판은 원본 형식으로, 줄인 크기 BC7 은 BC7 로 따로 센다(BC7 이 더 큰 크기에서 멈춘다).
+                    Func<Func<int, double>, int, int> deeper = (mb, s0) =>
+                    {
+                        int sd = s0; double fm = mb(sd);
+                        foreach (int next in ExtremeSides) { if (next >= sd) continue; if (fm <= Math.Max(0, freeMB) * PredictDeepRatio) break; sd = next; fm = mb(sd); }
+                        return sd;
+                    };
+                    int sideRgba = deeper(S => SizeAt(dims, S), side);
+                    if (sideRgba != side) info += string.Format(", {0} 에서도 약 {1:F0}MB 라 맵이 열리지 않을 수 있어 긴 변 {2}", side, SizeAt(dims, side), sideRgba);
+                    // 초대형 맵: 줄인 크기에서 BC7(해상도는 원래 규칙과 같거나 더 크고 VRAM 약 1/4). 캐시 키에 크기를 넣는다.
                     if (sideCand != null && sideCand.Count > 0)
                     {
-                        int rc = VramGuard.CapFor(g.levelPath); if (rc > 0 && rc < side) side = rc;   // 기억된 한도가 더 작으면 그 크기(풀 크기와 캐시 키 크기가 같아야 한다)
-                        FitSide = side; AssetDiskCache.KeySide = side;
+                        int sideBc7 = deeper(S => SizeAtBc7(byPath, sideCand, S), side);
+                        int rc = VramGuard.CapFor(g.levelPath); if (rc > 0 && rc < sideBc7) sideBc7 = rc;   // 기억된 한도가 더 작으면 그 크기(풀 크기와 캐시 키 크기가 같아야 한다)
+                        FitSide = sideBc7; AssetDiskCache.KeySide = sideBc7;
                         string why2 = info;
-                        if (Defer(sideCand, info, ref why2)) { FitDeferred = true; info = why2; }
-                        else { fitPaths = sideCand; FitAllPlanned = true; FitRejectSide = side; FitNote = string.Format("줄인 크기(긴 변 {0})에서 BC7 {1}장", side, sideCand.Count); info += ", " + FitNote; }
+                        if (Defer(sideCand, info, ref why2)) { FitDeferred = true; info = why2 + string.Format("(뒤에서 긴 변 {0} BC7)", sideBc7); }
+                        else { fitPaths = sideCand; FitAllPlanned = true; FitRejectSide = sideBc7; FitNote = string.Format("줄인 크기(긴 변 {0})에서 BC7 {1}장", sideBc7, sideCand.Count); info += ", " + FitNote; why = info; return sideBc7; }
                     }
-                    why = info; return side;
+                    why = info; return sideRgba;
                 }
                 why = info;
                 return 0;
@@ -723,6 +749,7 @@ namespace StutterFix
                         // 예전에 줄이기로 기억된 맵도 맞춤 압축을 먼저 해 본다(줄이기 기록 때문에 압축 계획을 건너뛰던 빈틈, 12-11 HELLO)
                         string why; int pre = Predict(__instance, dir, out why);
                         if (fitPaths != null) { AutoNote = "자동: 줄이기 기록이 있지만 VRAM 맞춤 압축으로 (" + why + ")"; sideNow = FitSide > 0 ? FitSide : 0; }   // 줄인 크기 BC7 이면 그 크기로 풀어야 한다
+                        else if (pre > 0 && pre < sideNow) { sideNow = pre; AutoNote = "자동: 줄이기 기록보다 더 줄여야 함 -> 긴 변 " + pre + " (" + why + ")"; }   // 기록(하한 2048)으로는 열리지 않는 맵
                     }
                     else if (sideNow == 0 && !sameLevel)
                     {
