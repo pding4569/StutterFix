@@ -66,6 +66,13 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | DD 곡 10~40초 180~270 FPS·33·51초 끊김: 맵 연 뒤부터 DXGI 사용량이 예산 초과라 "예산 아래→위" 조건의 맡기기가 362초에야 켜짐 | 공유 2.4GB, 짧은 판 6+6 | 맵 연 뒤 게임 전용 80%↑ 맵(Tight)은 공유 1GB×3초면 맡기기+60초 넘게 안 쓸 그림 미리 맡기기, 돌려받기 프레임당 32MB(`ImageOffload`). 251→425 FPS |
 | DD 남은 큰 멈춤(가끔 76~204ms, 맡기기 활동 없는 순간 = VidMm): 압축하고도 미달 원본 7.6GB 가 VRAM 초과 | 오프라인 BC7 화질 분포 `bc7lab/dd_census.py` | 압축하고도 넘친 맵(1단계↑)만 화질 기준 40dB(큰 그림 35), 예전 45dB 미달 표시는 뒤에서 다시 압축(사용자 승인). 437~442 FPS 끊김 0, PLUM VRAM 7.5→5.5GB |
 | 곡 첫 판정 프레임 18~36ms: 판정 경로·다른 모드(Quartz) 패치 함수와 그 호출 대상·닫힌 제네릭이 처음 컴파일 | profsamp 표본(Mono 컴파일 스택) | 곡 준비 때 세션에 한 번 판정 경로·모든 Harmony 패치 함수의 IL 호출을 3단계까지 따라 컴파일(`JitWarm.PlayPostfix`, 약 1.7초). Arche 27→10, HELLO 30→21, PLUM 26→18ms |
+| 맵 파일 읽기 Arche 7.4초: JSON 결과 디스크 캐시가 열 때마다 지문(SHA-256) 두 번(1.15초씩)·64MB 넘는 맵은 만들다 실패, 작은 맵도 캐시 읽기가 해석보다 느림 | 게임 안 `jsonbench <파일>`(Mono) | 캐시 끔, JSON 문자열·숫자 재사용(DefaultsGen 15). LoadLevel Arche 7.4→2.1초, DD 6.0→2.7초 |
+| 일시정지 메뉴(PauseMenu.GenerateButtons)가 곡 이름을 얻으려고 맵 열기 직전 같은 맵 파일을 통째로 다시 읽고 해석(Arche 1.4초) | 맵 열기 1000Hz 표본(`profsamp`, `profincl.py`) | 이름 조회가 해석한 결과를 바로 뒤 LevelData.LoadLevel 에 넘김(글자열이 같을 때 한 번, `FastJson`). LoadLevel Arche →1.4초 |
+| 곡 준비 미리 컴파일 1.87초 중 1.15초가 Harmony Patch.PatchMethod getter(GetPatchInfo 가 매번 새 Patch, getter 가 모든 어셈블리 FullName·모듈을 훑음) | 같은 표본 | 모듈 표(`HarmonyResolve`) → 0.41초. 남은 미리 컴파일은 메뉴 프레임에 2ms 씩(`JitWarm`, JitWarmBudgetMs) |
+| GPU 장식: 압축한 판은 준비 약 5.5초 뒤 마지막 배열 검사(직접 60 > 48)에서 실패, 성공하는 판(Arche) 준비 9.3초 | `PREP_STAGES`(자동 시험) | 배열 검사를 비싼 준비 전에(LoadBEarlyGpuCheck, 기존 판정과 수치 같음), 단일 항목 재질 서명 생략 등(GpuDecoFastPrepare, PREP_DIGEST 같음) 9.3→8.2초 |
+| 장식 그림 풀기가 장식 만들기 때 시작 | LOADB_IMAGE | LevelData.Decode 때부터 작업 스레드로(LoadBEarlyImages, 그림 바이트 해시 같음) |
+| 효과 붙이기(AddComponent)가 그 오브젝트의 기존 컴포넌트 수에 비례(1000개째 27us → 8000개째 470us), 한 타일에 효과가 몰린 맵은 O(n²)(DD 20만 개 6.8초, Lost 4.5만 개 3.9초) | 게임 안 `addbench` | 미해결. 게임이 곡 중에도 floor.GetComponents<ffxPlusBase>() 로 찾는다 |
+| 사용자 BC7 캐시가 HDD(E:)라 첫 열기에서 흩어진 캐시 파일 읽기 35MB/s(SSD 250~300MB/s), Windflower 16.8초 대기 | FILE_FLAG_NO_BUFFERING 읽기 | 캐시를 D:(게임 SSD)로 옮김(설치 Settings.xml). OS 캐시가 두 번째부터 가린다 |
 | 한 프레임에 효과 수십 개 몰림 | | 프레임당 예산으로 분산 (`EffectBudget`) |
 | 박자마다 60~80ms (28~40초 구간) | PerfView: 끊긴 60ms 동안 게임 전체 CPU 16ms, 메인 스레드는 `RenderOffscreenCameras` → `CullScene` → `ujob_wait_for`에서 잠듦. GPU도 대기. VRAM 7.0/8GB, 게임 공유메모리 599MB로 넘침 | **Steam 실행 옵션 `-force-d3d12 -force-gfx-jobs native` 제거** (D3D11). 그 구간 끊김 사라짐. 모드는 옵션이 있으면 경고만 띄운다 |
 
