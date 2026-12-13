@@ -432,7 +432,7 @@ namespace StutterFix
         // 크기는 파일 머리(PNG IHDR, JPG SOF)만 읽는다.
         internal const int PredictSide = 3072;
         // VRAM 맞춤 압축: 예산 = 비어 있는 VRAM x 0.92, 화질 검사로 빠질 몫을 15% 더 잡고, 1MP 미만 이미지는 건드리지 않는다. 45dB 미만이면 원본으로.
-        internal static float FitBudgetRatio = 0.80f, FitMargin = 1.15f; internal const long FitMinPixels = 1024 * 1024; internal static double FitMinPsnr = 45.0;
+        internal static float FitAllMaxRatio = 2.0f; internal static float FitBudgetRatio = 0.80f, FitMargin = 1.15f; internal const long FitMinPixels = 1024 * 1024; internal static double FitMinPsnr = 45.0;
         // 긴 변이 FitBigSide 를 넘는 이미지는 원래라면 줄일 것이라 BC7 기준을 낮춘다(HELLO: BC7 41~45dB 가 2048 줄이기 32~40dB 보다 낫다, 12-11)
         internal static int FitBigSide = 2048; internal static double FitMinPsnrBig = 35.0;
         internal static int FitRejectSide; internal static bool FitAllPlanned;   // 넘치는 맵: 화질 미달(캐시 표시)인 큰 이미지는 원본 대신 이 긴 변으로 줄여 올린다(0 이면 원본)
@@ -540,7 +540,11 @@ namespace StutterFix
                         // 3072 로 줄여도 예산을 넘으면 처음부터 2048 로(맵 연 뒤 꽉 차서 다음 열기에 1단계로 올리던 것을 미리).
                         // PLUM MEGAMIX(12-13): 3072 는 VRAM 7.9/8GB 에서 곡 시작 1.5~5초에 시스템 램으로 밀린 약 400MB 가 다시 올라오며 50ms 프레임 60개(10판 중 3판), 2048 은 0.
                         if (rejectSide == PredictSide && bc7MB + SizeAt(rest, PredictSide) > budget) rejectSide = 2048;
-                        if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; FitDeferred = true; info = why; }
+                        // 다 압축하고 나머지를 2048 로 줄여도 비어 있는 VRAM 의 2배를 넘는 맵(ALPHA: 원본 약 100GB, BC7 로도 약 25GB)은 원본 크기 BC7 로 올리면 크게 넘치고,
+                        // 뒤에서 원본 크기 그림 수천 장을 압축해야 한다. 이런 맵은 압축하지 않고 예전처럼 깊게 줄인다(아래 줄이기 규칙).
+                        double estAll = bc7MB + SizeAt(rest, 2048);
+                        if (all.Count > 0 && estAll > Math.Max(0, freeMB) * FitAllMaxRatio) info += string.Format(", VRAM 전부 압축으로도 약 {0:F0}MB(비어 있는 VRAM 의 {1:F1}배)라 압축 대신 줄이기", estAll, estAll / Math.Max(1, freeMB));
+                        else if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; FitDeferred = true; info = why; }
                         else if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약{2}{3})", all.Count, sv, knownRej > 0 ? ", 지난번 화질 미달 " + knownRej + "장은 원본으로 셈" : "", rejectSide > 0 ? ", 그래도 넘칠 것 같아 미달·대상 아닌 큰 그림은 긴 변 " + rejectSide + " 으로" : ""); why = info + ", " + FitNote; return 0; }
                     }
                     // 지금 규칙이 줄이는 맵(원본 합 > 비어 있는 VRAM x 1.25)에서만 줄이기 대신 압축한다. 원본으로 도는 맵은 바꾸지 않는다.
