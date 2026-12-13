@@ -20,11 +20,18 @@ namespace StutterFix
                 // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
                 if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
                 long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;
-                // 남은 공간이 상한 + 4GB 보다 적으면 쓰지 않는다(드라이브가 꽉 차는 것을 막음).
+                // 드라이브에 4GB 는 남긴다. 이미 쓰고 있는 캐시는 남은 공간에 더해 센다(예전에는 캐시가 클수록 '공간 부족'으로 꺼졌다).
+                // 모자라면 상한을 줄이고, 0.5GB 도 안 되면 쓰지 않는다.
                 try
                 {
                     var drive=new DriveInfo(Path.GetPathRoot(Path.GetFullPath(directory)));
-                    if(drive.IsReady&&drive.AvailableFreeSpace<quota+(4L<<30)){Lg.I("[캐시] 남은 공간 부족("+(drive.AvailableFreeSpace>>20)+"MB): 디스크 캐시 쓰지 않음");return;}
+                    if(drive.IsReady)
+                    {
+                        long used=0;try{if(Directory.Exists(directory))foreach(var f in new DirectoryInfo(directory).EnumerateFiles("*.sfc"))used+=f.Length;}catch{}
+                        long allowed=drive.AvailableFreeSpace+used-(4L<<30);
+                        if(allowed<(512L<<20)){Lg.I("[캐시] 남은 공간 부족("+(drive.AvailableFreeSpace>>20)+"MB): 디스크 캐시 쓰지 않음");return;}
+                        if(allowed<quota){Lg.I("[캐시] 남은 공간에 맞춰 상한 "+(quota>>20)+" -> "+(allowed>>20)+"MB");quota=allowed;}
+                    }
                 }catch{}
                 Store=new PersistentBlobCache(directory,quota);
             }
@@ -33,7 +40,10 @@ namespace StutterFix
         internal static string ImageKey(string path,int side)=>PersistentBlobCache.Key(path,"dxt-v1/"+side+"/"+Codec);
         // VRAM 맞춤 압축(BC7, 원본 해상도). 압축기가 바뀌면(sfnative 해시) 키가 바뀐다. count 0 = 화질 미달이라 원본을 쓴다는 표시.
         internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
-        internal static string Bc7Key(string path)=>PersistentBlobCache.Key(path,"bc7-v3/"+Codec);
+        // 줄인 크기에서 압축한 결과(초대형 맵, ImagePrefetch.FitSide)는 크기를 키에 넣어 원본 크기 결과와 섞지 않는다.
+        // 뒤에서 만드는 스레드는 대기열 항목의 크기를 ThreadSide(크기+1)로 쓴다.
+        internal static int KeySide; [ThreadStatic] internal static int ThreadSide;
+        internal static string Bc7Key(string path){int s=ThreadSide>0?ThreadSide-1:KeySide;return PersistentBlobCache.Key(path,"bc7-v3/"+Codec+(s>0?"/s"+s:""));}
         // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
         internal static bool HasBc7(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))>0;}catch{return false;}}
         internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}

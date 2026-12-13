@@ -1853,7 +1853,7 @@ BlendProbe.Tick();
             DecoAnim.FastCompact=Config.DecoFastCompact;
 
             // VRAM 압축(BC7)을 켜면 맵 하나의 결과가 1~3GB 라 3GB 로는 서로 밀어낸다(12-11: PLUM·DD 뒤 Windflower·HELLO 캐시 0장) -> 최소 8GB
-            AssetDiskCache.Configure(Config.AssetDiskCache,(Config.ImageFitBc7||Config.ImageBc7All)?Math.Max(Config.AssetDiskCacheMB,8192):Config.AssetDiskCacheMB,Config.AssetDiskCachePath);
+            AssetDiskCache.Configure(Config.AssetDiskCache,(Config.ImageFitBc7||Config.ImageBc7All)?Math.Max(Config.AssetDiskCacheMB,16384):Config.AssetDiskCacheMB,Config.AssetDiskCachePath);
 
             MoveApply.EpsilonSkip=effective("MoveEpsilon",Config.MoveEpsilon);
 

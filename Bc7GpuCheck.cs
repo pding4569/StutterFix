@@ -88,6 +88,19 @@ namespace StutterFix
             }
             return "채운 그림 장식 " + n + "개(텍스처 " + tex + "장), 어긋남 " + bad + ex;
         }
+        // 맵 그림마다 스프라이트의 화면 크기(bounds)·rect·ppu·텍스처 크기와 형식을 파일로. 두 열기를 대조할 때 쓴다.
+        internal static string DumpSizes(string file)
+        {
+            var holder = scnGame.instance != null ? scnGame.instance.imgHolder : null; if (holder == null) return "imgHolder 없음";
+            var sb = new System.Text.StringBuilder(); int n = 0;
+            foreach (var kv in holder.customSprites)
+            {
+                var cs = kv.Value; if (cs == null || cs.sprite == null || cs.texture == null) continue; var sp = cs.sprite; var b = sp.bounds;
+                sb.Append(kv.Key).Append('\t').Append(b.size.x.ToString("R")).Append('\t').Append(b.size.y.ToString("R")).Append('\t').Append(b.center.x.ToString("R")).Append('\t').Append(b.center.y.ToString("R"))
+                  .Append('\t').Append(sp.pixelsPerUnit.ToString("R")).Append('\t').Append(sp.rect.width).Append('\t').Append(sp.rect.height).Append('\t').Append(cs.texture.width).Append('\t').Append(cs.texture.height).Append('\t').Append(cs.texture.format).Append('\n'); n++;
+            }
+            System.IO.File.WriteAllText(file, sb.ToString()); return n + "개 -> " + file;
+        }
     }
 }
 #endif

@@ -452,6 +452,8 @@ namespace StutterFix
         private static void CacheSkip(string why, string path) { if (Interlocked.Increment(ref cacheSkipLogged) <= 40) Lg.I("[이미지] (시험) 캐시 다시 압축: " + why + " " + path); }
         // 이번 열기는 캐시가 모자라 원래 방식(뒤에서 압축 중): 맵 연 뒤 꽉 찬 것으로 압축 단계 기억을 줄이기 한도로 덮지 않는다
         internal static bool FitDeferred;
+        // 초대형 맵(전부 압축해도 VRAM 2배 넘음)을 원래 규칙대로 줄인 크기. 0 이 아니면 그 크기에서 BC7(캐시 키에 크기)
+        internal static int FitSide; internal static bool FitSideBc7 = true;
         internal static bool FitLowGate, FitPad; internal static bool PadEnabled = true; internal static long PadCount;
         private static HashSet<string> fitPaths; internal static string FitNote = "";
         internal static bool FitActive { get { return fitPaths != null && Bc7Planned > 0; } }
@@ -511,7 +513,7 @@ namespace StutterFix
                 double needMB = bytes / 1048576.0;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
-                fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false; FitDeferred = false;
+                fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false; FitDeferred = false; FitSide = 0; AssetDiskCache.KeySide = 0; HashSet<string> sideCand = null;
                 bool gpuMap = IsGpuDecoMap(g.levelPath);
                 if (gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)) info += ", GPU 장식이 맡는 맵이라 VRAM 압축 안 함(형식이 갈리면 GPU 장식 배열이 깨진다)";
                 if (!gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
@@ -543,7 +545,7 @@ namespace StutterFix
                         // 다 압축하고 나머지를 2048 로 줄여도 비어 있는 VRAM 의 2배를 넘는 맵(ALPHA: 원본 약 100GB, BC7 로도 약 25GB)은 원본 크기 BC7 로 올리면 크게 넘치고,
                         // 뒤에서 원본 크기 그림 수천 장을 압축해야 한다. 이런 맵은 압축하지 않고 예전처럼 깊게 줄인다(아래 줄이기 규칙).
                         double estAll = bc7MB + SizeAt(rest, 2048);
-                        if (all.Count > 0 && estAll > Math.Max(0, freeMB) * FitAllMaxRatio) info += string.Format(", VRAM 전부 압축으로도 약 {0:F0}MB(비어 있는 VRAM 의 {1:F1}배)라 압축 대신 줄이기", estAll, estAll / Math.Max(1, freeMB));
+                        if (all.Count > 0 && estAll > Math.Max(0, freeMB) * FitAllMaxRatio) { info += string.Format(", VRAM 전부 압축으로도 약 {0:F0}MB(비어 있는 VRAM 의 {1:F1}배)라 원래 규칙대로 줄이고", estAll, estAll / Math.Max(1, freeMB)); if (FitSideBc7) sideCand = all; }
                         else if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; FitDeferred = true; info = why; }
                         else if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약{2}{3})", all.Count, sv, knownRej > 0 ? ", 지난번 화질 미달 " + knownRej + "장은 원본으로 셈" : "", rejectSide > 0 ? ", 그래도 넘칠 것 같아 미달·대상 아닌 큰 그림은 긴 변 " + rejectSide + " 으로" : ""); why = info + ", " + FitNote; return 0; }
                     }
@@ -585,6 +587,15 @@ namespace StutterFix
                         side = next; atMB = SizeAt(dims, side);
                     }
                     if (side != PredictSide) info += string.Format(", 3072 로도 약 {0:F0}MB 라 더 줄임 -> 긴 변 {1} 에서 약 {2:F0}MB", SizeAt(dims, PredictSide), side, atMB);
+                    // 초대형 맵: 같은 크기로 줄인 뒤 BC7(해상도는 지금과 같고 VRAM 약 1/4). 캐시 키에 크기를 넣는다.
+                    if (sideCand != null && sideCand.Count > 0)
+                    {
+                        int rc = VramGuard.CapFor(g.levelPath); if (rc > 0 && rc < side) side = rc;   // 기억된 한도가 더 작으면 그 크기(풀 크기와 캐시 키 크기가 같아야 한다)
+                        FitSide = side; AssetDiskCache.KeySide = side;
+                        string why2 = info;
+                        if (Defer(sideCand, info, ref why2)) { FitDeferred = true; info = why2; }
+                        else { fitPaths = sideCand; FitAllPlanned = true; FitRejectSide = side; FitNote = string.Format("줄인 크기(긴 변 {0})에서 BC7 {1}장", side, sideCand.Count); info += ", " + FitNote; }
+                    }
                     why = info; return side;
                 }
                 why = info;
@@ -711,7 +722,7 @@ namespace StutterFix
                     {
                         // 예전에 줄이기로 기억된 맵도 맞춤 압축을 먼저 해 본다(줄이기 기록 때문에 압축 계획을 건너뛰던 빈틈, 12-11 HELLO)
                         string why; int pre = Predict(__instance, dir, out why);
-                        if (fitPaths != null) { AutoNote = "자동: 줄이기 기록이 있지만 VRAM 맞춤 압축으로 (" + why + ")"; sideNow = 0; }
+                        if (fitPaths != null) { AutoNote = "자동: 줄이기 기록이 있지만 VRAM 맞춤 압축으로 (" + why + ")"; sideNow = FitSide > 0 ? FitSide : 0; }   // 줄인 크기 BC7 이면 그 크기로 풀어야 한다
                     }
                     else if (sideNow == 0 && !sameLevel)
                     {
@@ -1007,7 +1018,7 @@ namespace StutterFix
                             if(cnt==0&&FitLowGate&&blob.Length!=AssetDiskCache.LowRejectBlob){}   // 1단계 맵인데 예전(45dB) 미달 표시: 낮춘 기준으로 다시 압축
                             else if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
                             else if(cbc1&&!(Main.Config!=null&&Main.Config.ImageBc1Opaque&&SfNative.Bc1)){CacheSkip("bc1",it.Path);}
-                            else if(!cres&&ResWanted||cfac<1f&&!ResWanted){CacheSkip("res cres="+cres+" want="+ResWanted+" fac="+cfac,it.Path);}
+                            else if(!cres&&ResWanted||cfac<1f&&!ResWanted&&FitSide==0){CacheSkip("res cres="+cres+" want="+ResWanted+" fac="+cfac,it.Path);}
                             else if(clw>0&&!FitPad){CacheSkip("pad",it.Path);}   // 채운 결과인데 이번엔 채우지 않는 맵: 다시   // 해상도 고르기 설정과 다른 결과: 다시   // BC1 결과지만 지금은 BC1 을 쓰지 않음: 다시 압축
                             else
                             {
@@ -1101,7 +1112,7 @@ namespace StutterFix
                 }
                 bool d5 = f != PngDecoder.FormatRGB24;
                 long bsize = compress ? DxtEncoder.BlocksSize(w, h, d5) : 0;
-                bool bc7 = !compress && ok && fitPaths != null && factor >= 1f && (w % 4 == 0 && h % 4 == 0 || FitPad) && SfNative.Bc7
+                bool bc7 = !compress && ok && fitPaths != null && (factor >= 1f && (w % 4 == 0 && h % 4 == 0 || FitPad) && (FitSide == 0 || Math.Max(w, h) <= FitSide) || FitSide > 0 && factor < 1f && w % 4 == 0 && h % 4 == 0) && SfNative.Bc7
                     && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24) && !it.Bc7Reject && fitPaths.Contains(it.Path);
                 bool bc1, resChecked; int padW, padH; long visPx;
                 PlanFit(it.Path, f, ref px, ref w, ref h, ref size, ref factor, ref bc7, ref compress, ref bsize, out bc1, out resChecked, out padW, out padH, out visPx);
@@ -1163,7 +1174,7 @@ namespace StutterFix
                         if (okd && pr >= FitDownPsnr)
                         {
                             Interlocked.Add(ref ResSavedBytes, (long)w * h - (long)sw * sh);
-                            Marshal.FreeHGlobal(px); px = sp; sp = IntPtr.Zero; w = sw; h = sh; size = (long)sw * sh * bppR; factor = 1f / k;
+                            Marshal.FreeHGlobal(px); px = sp; sp = IntPtr.Zero; w = sw; h = sh; size = (long)sw * sh * bppR; factor = factor / k;   // 이미 줄인 그림(FitSide)이면 그 비율에 곱한다
                             if (k == 4) Interlocked.Increment(ref ResQuarter); else Interlocked.Increment(ref ResHalf);
                             break;
                         }
@@ -1289,7 +1300,7 @@ namespace StutterFix
             if (!DeferEnabled || AssetDiskCache.Store == null) return false;
             var miss = new List<string>(); foreach (var p in plan) if (!HasUsableBc7(p)) miss.Add(p);
             if (miss.Count <= plan.Count * DeferMissRatio) return false;
-            lock (bgGate) foreach (var p in miss) if (bgQueued.Add(p)) bgQueue.Enqueue(p);
+            lock (bgGate) foreach (var p in miss) { var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); }
             FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
             why = info + ", " + FitNote; fitPaths = null;
             return true;
@@ -1319,14 +1330,16 @@ namespace StutterFix
             // 키를 누르기 전 대기 화면에서도 곡 시계는 흐른다(12-11: 곡 위치 34.8초, 타일 0). 첫 타일을 지난 뒤 재생 중일 때만 쉰다
             var ctrl = scrController.instance; int seq = ctrl != null ? ctrl.currentSeqID : 0;
             if (Hitch.Playing && seq > 0) Interlocked.Exchange(ref songMovingUntil, Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2);
+            loadingNow = PerfOverlay.IsLoadingNow;
         }
+        private static volatile bool loadingNow;
         private static bool BgIdleWait()
         {
             long t0 = Stopwatch.GetTimestamp(); bool song = false;
             while (!bgStop)
             {
                 bool moving = Stopwatch.GetTimestamp() < Interlocked.Read(ref songMovingUntil);
-                if (!running && !moving) break;
+                if (!running && !moving && !loadingNow) break;   // 맵 열기 뒷부분(장식·타일 메시 만들기)과도 겹치지 않게
                 if (moving) song = true;
                 Thread.Sleep(200);
             }
@@ -1342,7 +1355,10 @@ namespace StutterFix
                 {
                     string path; lock (bgGate) { if (bgQueue.Count == 0) break; path = bgQueue.Dequeue(); }
                     long tw = Stopwatch.GetTimestamp();
-                    try { BgBuild(path); } catch (Exception ex) { if (Interlocked.Increment(ref BgErrors) <= 3) Lg.I("[이미지] 뒤에서 압축 실패: " + Path.GetFileName(path) + " - " + ex.GetType().Name + ": " + ex.Message); }
+                    int bar = path.LastIndexOf('|'); int qSide = 0; string qPath = path; if (bar > 0) { int.TryParse(path.Substring(bar + 1), out qSide); qPath = path.Substring(0, bar); }
+                    AssetDiskCache.ThreadSide = qSide + 1;
+                    try { BgBuild(qPath, qSide); } catch (Exception ex) { if (Interlocked.Increment(ref BgErrors) <= 3) Lg.I("[이미지] 뒤에서 압축 실패: " + Path.GetFileName(qPath) + " - " + ex.GetType().Name + ": " + ex.Message); }
+                    finally { AssetDiskCache.ThreadSide = 0; }
                     Interlocked.Add(ref bgWorkTicks, Stopwatch.GetTimestamp() - tw);
                     long dn = Interlocked.Increment(ref BgDone); if (dn % 25 == 0) Lg.I(string.Format("[이미지] 뒤에서 압축 {0}장(압축 {1}, 미달 {2}, 건너뜀 {3}, 실패 {4}), {5:F1}초 (스레드 합: 일 {6:F1}초, 기다림 {7:F1}초 그중 곡 진행 {8:F1}초)", dn, BgKept, BgRejected, BgSkipped, BgErrors, (Stopwatch.GetTimestamp() - bgStartTicks) / (double)Stopwatch.Frequency, bgWorkTicks / (double)Stopwatch.Frequency, bgWaitTicks / (double)Stopwatch.Frequency, bgSongWaitTicks / (double)Stopwatch.Frequency));
                     lock (bgGate) bgQueued.Remove(path);
@@ -1356,22 +1372,29 @@ namespace StutterFix
                         Lg.I(string.Format("[이미지] 뒤에서 BC7 캐시 만들기 끝: {0}장(압축 {1}, 화질 미달 {2}, 건너뜀 {4}, 실패 {5}), {3:F1}초, 줄여 쓰기 대조 맞음 {6} 틀림 {7}", BgDone, BgKept, BgRejected, (Stopwatch.GetTimestamp() - bgStartTicks) / (double)Stopwatch.Frequency, BgSkipped, BgErrors, BgVerifyOk, BgVerifyBad));
             }
         }
-        private static unsafe void BgBuild(string path)
+        private static unsafe void BgBuild(string path, int side)
         {
             var cache = AssetDiskCache.Store; if (cache == null || !SfNative.Bc7 || HasUsableBc7(path)) return;
             int len = ReadInto(path, ref bgBuf);
             int w = 0, h = 0, f = 0, ow = 0, oh = 0; IntPtr px = IntPtr.Zero; long size = 0; bool ok, extra = false; float factor = 1f;
             if (TurboJpeg.IsJpg(bgBuf, len)) { f = PngDecoder.FormatRGB24; ok = TurboJpeg.TryDecode(bgBuf, len, maxTexture, out w, out h, out px, out size); }
-            else ok = len > 0 && PngDecoder.TryDecode(bgBuf, len, ExtraFormats, 0, out w, out h, out f, out px, out size, out extra, out factor, out ow, out oh);
+            else ok = len > 0 && PngDecoder.TryDecode(bgBuf, len, ExtraFormats, side, out w, out h, out f, out px, out size, out extra, out factor, out ow, out oh);
             if (!ok || px == IntPtr.Zero) { if (px != IntPtr.Zero) Marshal.FreeHGlobal(px); return; }
             IntPtr blocks = IntPtr.Zero;
             try
             {
-                bool bc7 = factor >= 1f && (w % 4 == 0 && h % 4 == 0 || FitPad) && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24);
+                if (side > 0 && Math.Max(w, h) > side) { Interlocked.Increment(ref BgSkipped); return; }   // JPG 등 줄이지 못한 큰 그림
+                bool bc7 = (factor >= 1f && (w % 4 == 0 && h % 4 == 0 || FitPad) || side > 0 && factor < 1f && w % 4 == 0 && h % 4 == 0) && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24);
                 bool compress = false; long bsize = 0;
                 bool bc1, resChecked; int padW, padH; long visPx;
                 PlanFit(path, f, ref px, ref w, ref h, ref size, ref factor, ref bc7, ref compress, ref bsize, out bc1, out resChecked, out padW, out padH, out visPx);
-                if (!bc7 || !compress) { Interlocked.Increment(ref BgSkipped); return; }   // 대상 아님, 또는 미리 맛보기가 미달로 표시했다
+                if (!bc7 || !compress)
+                {
+                    // 대상 아님(줄인 뒤 4의 배수 아님 등): 미달 표시를 남겨 다음 열기에서 '캐시 없음'으로 세지 않는다(세면 5% 넘는 맵은 늘 원래 방식으로 열림).
+                    // 미리 맛보기 미달은 PlanFit 이 이미 표시를 남겼다.
+                    if (!AssetDiskCache.HasBc7(path)) try { if (cache.Write(AssetDiskCache.Bc7Key(path), AssetDiskCache.PackBc7Reject(Math.Max(4, (w + 3) / 4 * 4), Math.Max(4, (h + 3) / 4 * 4), f, FitLowGate))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
+                    Interlocked.Increment(ref BgSkipped); return;
+                }
                 int layout = f == PngDecoder.FormatARGB32 ? 1 : f == PngDecoder.FormatRGB24 ? 2 : 0, rows = h / 4, bw = w / 4;
                 blocks = Marshal.AllocHGlobal((IntPtr)bsize);
                 bool keep = false;
