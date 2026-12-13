@@ -17,6 +17,7 @@ namespace StutterFix
 #if AUTOTEST
             prepStages = new StringBuilder("[GPU 장식] PREP_STAGES fast=").Append(fast);
             prepStart = prepLast = Stopwatch.GetTimestamp();
+            prepHeap = GC.GetTotalMemory(false) >> 20;
             prepPhase = "entry_checks";
 #endif
         }
@@ -27,9 +28,11 @@ namespace StutterFix
 #if AUTOTEST
             if (prepStages == null) return;
             long now = Stopwatch.GetTimestamp();
+            long heap = GC.GetTotalMemory(false) >> 20;
             prepStages.Append(' ').Append(prepPhase).Append('=').Append(PrepMilliseconds(now - prepLast));
+            if (heap - prepHeap >= 8) prepStages.Append('/').Append(heap - prepHeap).Append("MB");   // 이 단계에서 늘어난 관리 힙(GC 멈춤 중이라 할당량)
             prepPhase = next;
-            prepLast = now;
+            prepLast = now; prepHeap = heap;
 #endif
         }
 
@@ -48,7 +51,7 @@ namespace StutterFix
 #if AUTOTEST
         static StringBuilder prepStages;
         static string prepPhase;
-        static long prepStart, prepLast;
+        static long prepStart, prepLast, prepHeap;
         static string PrepMilliseconds(long ticks) => (ticks * 1000.0 / Stopwatch.Frequency).ToString("F1", Inv);
 
         // Compare fresh opens of the same chart. Unity instance IDs are used

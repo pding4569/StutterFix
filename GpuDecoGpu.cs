@@ -67,7 +67,8 @@ namespace StutterFix
         ComputeBuffer Buffer<T>(IList<T> source, int stride) where T:struct
         {
             var b = new ComputeBuffer(Math.Max(1,source.Count),stride); resources.Add(b);
-            if(source.Count>0) b.SetData(source.ToArray()); return b;
+            // List 는 SetData(List<T>) 로 복사 없이 올린다(12-14: ToArray 가 GPU 준비 할당을 키워 준비 뒤 GC 790ms). 올리는 내용은 같다.
+            if(source.Count>0) { if(source is List<T> list) b.SetData(list); else if(source is T[] arr) b.SetData(arr); else b.SetData(source.ToArray()); } return b;
         }
         internal GpuDecoGpu(ComputeShader shader, GpuDecoData data, int maxLiveSources = 2048)
         {
@@ -82,9 +83,10 @@ namespace StutterFix
             sourceProgress=new float[Math.Max(Math.Max(1,data.Sources.Length), maxLiveSources)];
             try
             {
-                var segments=new List<Segment>(); var tracks=new List<Track>(); var anchors=new List<Anchor>();
+                int segTotal=0; for(int i=0;i<data.Items.Length;i++) for(int ch=0;ch<16;ch++) segTotal+=data.Items[i].Tracks[ch].Length;   // 미리 크기를 잡아 늘리며 버리는 배열 없앰
+                var segments=new List<Segment>(segTotal); var tracks=new List<Track>(data.Items.Length*16); var anchors=new List<Anchor>(data.Items.Length*16);
                 var liveChannels=new LiveChannel[Math.Max(1, data.Items.Length*16)];
-                var shape=new List<Vector4>(); var uv=new List<Vector2>(); var triangles=new List<int>();
+                var shape=new List<Vector4>(data.Items.Length*10); var uv=new List<Vector2>(data.Items.Length*4); var triangles=new List<int>(data.Items.Length*6);
                 for(int i=0;i<data.Items.Length;i++)
                 {
                     var d=data.Items[i];
