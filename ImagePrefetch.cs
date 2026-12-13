@@ -514,15 +514,19 @@ namespace StutterFix
                     {
                         // 전부 압축(설정 ImageBc7All, 시험 fitall): 넘치지 않는 맵이어도 조건에 맞는 이미지를 모두 BC7 로 (VRAM·GPU 읽기 양을 줄였을 때 FPS 가 달라지는지)
                         var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase); double sv = 0; int knownRej = 0;
+                        var rest = new List<long>(); double bc7MB = 0;   // 압축하지 않고 올라갈 그림(미달·대상 아님)과 BC7 로 올라갈 크기
                         foreach (var kv in byPath)
                         {
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
-                            if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitAllMinPixels) continue;
+                            if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitAllMinPixels) { rest.Add(kv.Value); continue; }
                             all.Add(kv.Key);
-                            if (AssetDiskCache.IsBc7Reject(kv.Key)) knownRej++; else sv += w0 * h0 * 3 / 1048576.0;   // 지난번 화질 미달은 원본 크기로 센다
+                            if (AssetDiskCache.IsBc7Reject(kv.Key)) { knownRej++; rest.Add(kv.Value); } else { sv += w0 * h0 * 3 / 1048576.0; bc7MB += w0 * h0 / 1048576.0; }   // 지난번 화질 미달은 원본 크기로 센다
                         }
                         // 압축하고도 예산을 넘을 것 같을 때만 압축 대상이 아닌 큰 그림을 원래 규칙처럼 줄인다(넉넉하면 원본 그대로)
                         if (needMB - sv <= budget && fitLevel == 0) rejectSide = 0;
+                        // 3072 로 줄여도 예산을 넘으면 처음부터 2048 로(맵 연 뒤 꽉 차서 다음 열기에 1단계로 올리던 것을 미리).
+                        // PLUM MEGAMIX(12-13): 3072 는 VRAM 7.9/8GB 에서 곡 시작 1.5~5초에 시스템 램으로 밀린 약 400MB 가 다시 올라오며 50ms 프레임 60개(10판 중 3판), 2048 은 0.
+                        if (rejectSide == PredictSide && bc7MB + SizeAt(rest, PredictSide) > budget) rejectSide = 2048;
                         if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; info = why; }
                         else if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약{2}{3})", all.Count, sv, knownRej > 0 ? ", 지난번 화질 미달 " + knownRej + "장은 원본으로 셈" : "", rejectSide > 0 ? ", 그래도 넘칠 것 같아 미달·대상 아닌 큰 그림은 긴 변 " + rejectSide + " 으로" : ""); why = info + ", " + FitNote; return 0; }
                     }
