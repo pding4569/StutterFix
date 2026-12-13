@@ -437,9 +437,17 @@ namespace StutterFix
         internal static int FitBigSide = 2048; internal static double FitMinPsnrBig = 35.0;
         internal static int FitRejectSide; internal static bool FitAllPlanned;   // 넘치는 맵: 화질 미달(캐시 표시)인 큰 이미지는 원본 대신 이 긴 변으로 줄여 올린다(0 이면 원본)
         // 낮춘 기준은 넘치는 맵(원래라면 줄일 그림)에서만. 넘치지 않는 맵에서는 대안이 원본이라 45dB
-        private static double Bc7Gate(Item job) { return FitLowGate && Math.Max(job.Width, job.Height) > FitBigSide ? FitMinPsnrBig : FitMinPsnr; }
+        private static double Bc7Gate(Item job) { return GateFor(job.Width, job.Height); }
+        // 압축하고도 넘친 맵(1단계 이상): 큰 그림 35dB, 나머지 40dB(12-13 사용자 승인: DD 45dB 421~426 FPS·가끔 76~204ms -> 40dB 438~441·끊김 0). 그 밖 45dB.
+        internal static double FitMinPsnrLow = 40.0;
+        internal static double GateFor(int w, int h) { return FitLowGate ? (Math.Max(w, h) > FitBigSide ? FitMinPsnrBig : FitMinPsnrLow) : FitMinPsnr; }
+        // 이번 계획에서 확실한 미달: 1단계 이상이면 낮춘 기준의 표시만(예전 45dB 표시는 다시 압축해 본다)
+        internal static bool KnownReject(string p) { return FitLowGate ? AssetDiskCache.IsBc7RejectLow(p) : AssetDiskCache.IsBc7Reject(p); }
+        internal static bool HasUsableBc7(string p) { return AssetDiskCache.HasBc7(p) && !(FitLowGate && AssetDiskCache.IsBc7Reject(p) && !AssetDiskCache.IsBc7RejectLow(p)); }
         private static long tkRes, tkPad, tkProbe, tkBc1;   // 첫 열기 나눠 보기(작업 스레드 합계)
         internal static bool ProbeEnabled = true; internal static int ProbeStep = 16; internal static double ProbeMargin = 1.5; internal static long ProbeRejects, ProbeBc1Skips;
+        // 이번 열기는 캐시가 모자라 원래 방식(뒤에서 압축 중): 맵 연 뒤 꽉 찬 것으로 압축 단계 기억을 줄이기 한도로 덮지 않는다
+        internal static bool FitDeferred;
         internal static bool FitLowGate, FitPad; internal static bool PadEnabled = true; internal static long PadCount;
         private static HashSet<string> fitPaths; internal static string FitNote = "";
         internal static bool FitActive { get { return fitPaths != null && Bc7Planned > 0; } }
@@ -499,7 +507,7 @@ namespace StutterFix
                 double needMB = bytes / 1048576.0;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
-                fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false;
+                fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false; FitDeferred = false;
                 bool gpuMap = IsGpuDecoMap(g.levelPath);
                 if (gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)) info += ", GPU 장식이 맡는 맵이라 VRAM 압축 안 함(형식이 갈리면 GPU 장식 배열이 깨진다)";
                 if (!gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
@@ -521,14 +529,14 @@ namespace StutterFix
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitAllMinPixels) { rest.Add(kv.Value); continue; }
                             all.Add(kv.Key);
-                            if (AssetDiskCache.IsBc7Reject(kv.Key)) { knownRej++; rest.Add(kv.Value); } else { sv += w0 * h0 * 3 / 1048576.0; bc7MB += w0 * h0 / 1048576.0; }   // 지난번 화질 미달은 원본 크기로 센다
+                            if (KnownReject(kv.Key)) { knownRej++; rest.Add(kv.Value); } else { sv += w0 * h0 * 3 / 1048576.0; bc7MB += w0 * h0 / 1048576.0; }   // 지난번 화질 미달은 원본 크기로 센다
                         }
                         // 압축하고도 예산을 넘을 것 같을 때만 압축 대상이 아닌 큰 그림을 원래 규칙처럼 줄인다(넉넉하면 원본 그대로)
                         if (needMB - sv <= budget && fitLevel == 0) rejectSide = 0;
                         // 3072 로 줄여도 예산을 넘으면 처음부터 2048 로(맵 연 뒤 꽉 차서 다음 열기에 1단계로 올리던 것을 미리).
                         // PLUM MEGAMIX(12-13): 3072 는 VRAM 7.9/8GB 에서 곡 시작 1.5~5초에 시스템 램으로 밀린 약 400MB 가 다시 올라오며 50ms 프레임 60개(10판 중 3판), 2048 은 0.
                         if (rejectSide == PredictSide && bc7MB + SizeAt(rest, PredictSide) > budget) rejectSide = 2048;
-                        if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; info = why; }
+                        if (all.Count > 0 && Defer(all, info, ref why)) { deferred = true; FitDeferred = true; info = why; }
                         else if (all.Count > 0) { fitPaths = all; FitRejectSide = rejectSide; FitAllPlanned = true; FitNote = string.Format("VRAM 전부 압축: {0}장 BC7 예정(약 {1:F0}MB 절약{2}{3})", all.Count, sv, knownRej > 0 ? ", 지난번 화질 미달 " + knownRej + "장은 원본으로 셈" : "", rejectSide > 0 ? ", 그래도 넘칠 것 같아 미달·대상 아닌 큰 그림은 긴 변 " + rejectSide + " 으로" : ""); why = info + ", " + FitNote; return 0; }
                     }
                     // 지금 규칙이 줄이는 맵(원본 합 > 비어 있는 VRAM x 1.25)에서만 줄이기 대신 압축한다. 원본으로 도는 맵은 바꾸지 않는다.
@@ -541,10 +549,10 @@ namespace StutterFix
                             if (saved >= want) break;
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitMinPixels) continue;
-                            if (AssetDiskCache.IsBc7Reject(kv.Key)) continue;   // 지난번 화질 미달: 압축해도 원본으로 올라가니 계획에서 뺀다
+                            if (KnownReject(kv.Key)) continue;   // 지난번 화질 미달: 압축해도 원본으로 올라가니 계획에서 뺀다
                             set.Add(kv.Key); saved += w0 * h0 * 3 / 1048576.0;   // RGBA 4바이트 -> BC7 1바이트
                         }
-                        if (saved >= want && Defer(set, info, ref why)) { }
+                        if (saved >= want && Defer(set, info, ref why)) { FitDeferred = true; }
                         else if (saved >= want)
                         {
                             fitPaths = set; FitRejectSide = fitLevel >= 1 ? rejectSide : 0;
@@ -900,7 +908,7 @@ namespace StutterFix
                 // 화질 미달 표시를 남겨 다음 열기에서는 압축하지 않는다
                 var bcache = AssetDiskCache.Store;
                 if (bcache != null)
-                    try { if (bcache.Write(AssetDiskCache.Bc7Key(job.Path), AssetDiskCache.PackBc7(job.Width, job.Height, job.Format, 1f, false, 0, 0, null))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
+                    try { if (bcache.Write(AssetDiskCache.Bc7Key(job.Path), AssetDiskCache.PackBc7Reject(job.Width, job.Height, job.Format, FitLowGate))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
             }
             // No gate or native pointer is held during disk I/O.
             if (cachedCopy != null) try
@@ -986,7 +994,8 @@ namespace StutterFix
                         if(readCache.TryRead(AssetDiskCache.Bc7Key(it.Path),out blob)&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
                         {
                             bool cbc1=cnt==(cw/4)*(ch/4)*8;
-                            if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
+                            if(cnt==0&&FitLowGate&&blob.Length!=AssetDiskCache.LowRejectBlob){}   // 1단계 맵인데 예전(45dB) 미달 표시: 낮춘 기준으로 다시 압축
+                            else if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
                             else if(cbc1&&!(Main.Config!=null&&Main.Config.ImageBc1Opaque&&SfNative.Bc1)){}
                             else if(cres!=ResWanted||cfac<1f&&!ResWanted){}
                             else if(clw>0&&!FitPad){}   // 채운 결과인데 이번엔 채우지 않는 맵: 다시   // 해상도 고르기 설정과 다른 결과: 다시   // BC1 결과지만 지금은 BC1 을 쓰지 않음: 다시 압축
@@ -1207,7 +1216,7 @@ namespace StutterFix
                                 if (bc1) { SfNative.EncodeRows(row, w, 4, lay, false, tp, 0, 1); double p1 = SfNative.Dxt1Psnr(row, w, 4, lay, tp); m1 += 65025.0 / Math.Pow(10, p1 / 10.0); n1++; }
                             }
                     }
-                    double gateDb = FitLowGate && Math.Max(w, h) > FitBigSide ? FitMinPsnrBig : FitMinPsnr;
+                    double gateDb = GateFor(w, h);
                     if (vis > 0 && se > 0)
                     {
                         double est = 10.0 * Math.Log10(65025.0 / (se / 65025.0 / (vis * 4.0)));
@@ -1216,7 +1225,7 @@ namespace StutterFix
                             bc7 = false; bc1 = false; compress = false; bsize = 0; Interlocked.Increment(ref ProbeRejects);
                             lock (gate) Bc7Rejected++;
                             var pc = AssetDiskCache.Store;
-                            if (pc != null) try { if (pc.Write(AssetDiskCache.Bc7Key(path), AssetDiskCache.PackBc7(w, h, f, 1f, false, 0, 0, null))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
+                            if (pc != null) try { if (pc.Write(AssetDiskCache.Bc7Key(path), AssetDiskCache.PackBc7Reject(w, h, f, FitLowGate))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
                         }
                     }
                     if (bc1 && n1 > 0 && 10.0 * Math.Log10(65025.0 / (m1 / n1)) < Bc1MinPsnr - ProbeMargin / 3) { bc1 = false; bsize = (long)(w / 4) * (h / 4) * 16; Interlocked.Increment(ref ProbeBc1Skips); }
@@ -1266,7 +1275,7 @@ namespace StutterFix
         private static bool Defer(HashSet<string> plan, string info, ref string why)
         {
             if (!DeferEnabled || AssetDiskCache.Store == null) return false;
-            var miss = new List<string>(); foreach (var p in plan) if (!AssetDiskCache.HasBc7(p)) miss.Add(p);
+            var miss = new List<string>(); foreach (var p in plan) if (!HasUsableBc7(p)) miss.Add(p);
             if (miss.Count <= plan.Count * DeferMissRatio) return false;
             lock (bgGate) foreach (var p in miss) if (bgQueued.Add(p)) bgQueue.Enqueue(p);
             FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
@@ -1337,7 +1346,7 @@ namespace StutterFix
         }
         private static unsafe void BgBuild(string path)
         {
-            var cache = AssetDiskCache.Store; if (cache == null || !SfNative.Bc7 || AssetDiskCache.HasBc7(path)) return;
+            var cache = AssetDiskCache.Store; if (cache == null || !SfNative.Bc7 || HasUsableBc7(path)) return;
             int len = ReadInto(path, ref bgBuf);
             int w = 0, h = 0, f = 0, ow = 0, oh = 0; IntPtr px = IntPtr.Zero; long size = 0; bool ok, extra = false; float factor = 1f;
             if (TurboJpeg.IsJpg(bgBuf, len)) { f = PngDecoder.FormatRGB24; ok = TurboJpeg.TryDecode(bgBuf, len, maxTexture, out w, out h, out px, out size); }
@@ -1362,7 +1371,7 @@ namespace StutterFix
                 }
                 if (!bc1)
                 {
-                    double gateDb = FitLowGate && Math.Max(w, h) > FitBigSide ? FitMinPsnrBig : FitMinPsnr;
+                    double gateDb = GateFor(w, h);
                     double limit = 65025.0 * 65025.0 * Math.Max(1, visPx) * 4.0 / Math.Pow(10.0, gateDb / 10.0);
                     long se = 0; bool over = false;
                     for (int r = 0; r < rows && !over; r += 32)
@@ -1376,7 +1385,7 @@ namespace StutterFix
                 byte[] copy = null;
                 if (keep && bsize <= 64L * 1024 * 1024) { copy = new byte[(int)bsize]; Marshal.Copy(blocks, copy, 0, copy.Length); }
                 if (keep && copy == null) return;
-                var packedBlob = AssetDiskCache.PackBc7(w, h, f, factor, resChecked, padW, padH, keep ? copy : null);
+                var packedBlob = keep ? AssetDiskCache.PackBc7(w, h, f, factor, resChecked, padW, padH, copy) : AssetDiskCache.PackBc7Reject(w, h, f, FitLowGate);
 #if AUTOTEST
                 // 시험 빌드: 처음 50장은 줄여 쓴 것을 다시 풀어 원래 블록과 같은지 본다
                 if (keep && Interlocked.Increment(ref bgVerify) <= 50)

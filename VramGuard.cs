@@ -97,6 +97,9 @@ namespace StutterFix
         internal static void AfterOpen(float used, float game)
         {
             if (ImagePrefetch.MaxSide != ImagePrefetch.Auto || Level.Length == 0 || noted) return;
+            // 뒤에서 압축하느라 원래 방식으로 연 판: 다음 열기는 압축으로 연다. 여기서 줄이기 한도를 적으면 압축 단계 기억(음수)을 덮어
+            // 1단계 맵이 다시 45dB 로 돌아갔다(12-13 PLUM).
+            if (ImagePrefetch.FitDeferred) return;
             long total = SystemInfo.graphicsMemorySize;
             if (total <= 0 || used < total * 0.88f || game < total * 0.5f) return;
             // 이 이유로는 2048 까지만. 대부분의 그림은 이미 압축(DXT)돼 있어 더 줄여도 VRAM 은 거의 안 빠지고 화질만 떨어진다
@@ -134,6 +137,16 @@ namespace StutterFix
             long total = SystemInfo.graphicsMemorySize;
             if (used <= 0 || total <= 0 || used < total * 0.9f) return;
             if (++events < 2) return;
+            // 압축(VRAM 맞춤)을 쓰는 맵은 줄이기 한도(양수)를 적으면 압축 단계 기억(음수)을 덮는다(12-13 PLUM: 뒤에서 압축하느라 원래 방식으로 연 판의 대기 화면 끊김).
+            // 원래 방식으로 연 판은 다음 열기가 압축이라 적지 않고, 압축으로 연 판은 압축 단계를 한 단계 올린다.
+            if (ImagePrefetch.FitDeferred) { noted = true; return; }
+            if (ImagePrefetch.FitActive)
+            {
+                noted = true; int lv = FitLevelFor(Level); if (lv >= 4) return;
+                var fd = Load(); fd[Level] = -(lv + 1); Save(fd);
+                Lg.I("[이미지] 자동: VRAM 부족으로 끊김 -> 이 맵은 다음부터 VRAM 맞춤 압축 " + (lv + 1) + "단계 (" + Level + ")");
+                return;
+            }
 
             int next = Next(CurrentCap);
             noted = true;

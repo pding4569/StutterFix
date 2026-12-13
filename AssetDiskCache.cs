@@ -37,6 +37,15 @@ namespace StutterFix
         // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
         internal static bool HasBc7(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))>0;}catch{return false;}}
         internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}
+        // 넘친 맵(압축 1단계 이상)의 낮춘 기준(40dB)으로도 미달인 표시. 머리 104 + 28바이트(예전 0x38 형식, 해상도 고르기 칸 없음)라 파일 크기로 가린다.
+        // 예전 표시(45dB, 104+36)는 1단계 맵에서 다시 압축해 본다.
+        internal const int LowRejectBlob=28;
+        internal static bool IsBc7RejectLow(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))==104+LowRejectBlob;}catch{return false;}}
+        internal static byte[] PackBc7Reject(int w,int h,int format,bool low)
+        {
+            if(!low)return PackBc7(w,h,format,1f,false,0,0,null);
+            using(var m=new MemoryStream())using(var b=new BinaryWriter(m)){b.Write(0x38434253);b.Write(w);b.Write(h);b.Write(format);b.Write(1f);b.Write(0);b.Write(0);return m.ToArray();}
+        }
         // factor: 해상도를 고른 결과(1 = 원본, 0.5, 0.25), resChecked: 해상도 고르기를 해 본 결과인지(설정을 켰는데 안 해 본 결과면 다시 한다)
         // logicalW/H: 4의 배수로 채웠으면 원래 크기(0 이면 채우지 않음)
         // 같은 블록이 연달아 나오면 줄여 쓴다(투명 바탕이 많아 Windflower 1,150MB -> 484MB, 12-11 하드디스크 캐시에서 두 번째 열기 14초를 기다렸다).
