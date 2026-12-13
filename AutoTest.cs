@@ -1260,6 +1260,7 @@ namespace StutterFix
                 case "bc7gpu": Log("[bc7gpu] " + Bc7GpuCheck.Run(arg)); return true;
                 case "meshcheck": Log("[meshcheck] " + ImagePrefetch.MeshCheck()); return true;
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
+                case "fitgate": ImagePrefetch.FitMinPsnr = double.Parse(arg.Trim(), System.Globalization.CultureInfo.InvariantCulture); Log("[fitgate] BC7 화질 기준 " + ImagePrefetch.FitMinPsnr + "dB (시험)"); return true;
                 case "bc7nocache": ImagePrefetch.Bc7CacheRead = arg.Trim() == "off"; Log("[bc7nocache] 캐시 읽기 " + ImagePrefetch.Bc7CacheRead); return true;
                 case "compresswait": ImagePrefetch.WaitAllCompress = arg.Trim() != "off"; Log("[compresswait] " + ImagePrefetch.WaitAllCompress); return true;
                 case "engsmb": Log("[engsmb] " + EnginePatch.SmbFast(arg.Trim() == "on")); return true;
