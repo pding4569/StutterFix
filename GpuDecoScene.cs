@@ -82,6 +82,8 @@ namespace StutterFix
             readonly MaterialPropertyBlock rendererBlock = new MaterialPropertyBlock();
             readonly MaterialPropertyBlock slotBlock = new MaterialPropertyBlock();
             readonly Dictionary<int, string[]> shaderNames = new Dictionary<int, string[]>();
+            readonly Dictionary<int, (string Name, int Id)[]> admissionProbes = new Dictionary<int, (string, int)[]>();
+            internal readonly List<Material> Materials = new List<Material>(1);
             internal readonly SortedDictionary<string, int> Names = new SortedDictionary<string, int>(StringComparer.Ordinal);
             internal readonly SortedDictionary<string, int> States = new SortedDictionary<string, int>(StringComparer.Ordinal);
             internal readonly SortedDictionary<string, int> Custom = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -129,16 +131,42 @@ namespace StutterFix
                 if (block.HasConstantBuffer(name)) types += "constant-buffer,";
                 return types.Length == 0 ? "other" : types.TrimEnd(',');
             }
-            internal string Read(SpriteRenderer renderer, Material[] materials)
+            MaterialPropertyBlock ReadEffective(SpriteRenderer renderer, int materialCount, out bool has)
             {
                 rendererBlock.Clear(); slotBlock.Clear(); Nonempty = false;
-                bool has = renderer.HasPropertyBlock();
+                has = renderer.HasPropertyBlock();
                 if (has) renderer.GetPropertyBlock(rendererBlock);
                 // Eligible images have one material. Other images are diagnosed at
                 // slot 0 only and are still rejected by the material-slots guard.
-                if (has && materials.Length != 0) renderer.GetPropertyBlock(slotBlock, 0);
+                if (has && materialCount != 0) renderer.GetPropertyBlock(slotBlock, 0);
                 var effective = slotBlock.isEmpty ? rendererBlock : slotBlock;
                 Nonempty = !effective.isEmpty;
+                return effective;
+            }
+            internal string ReadAdmission(SpriteRenderer renderer, Material material)
+            {
+                var effective = ReadEffective(renderer, 1, out _);
+                if (!Nonempty) return null;
+                var shader = material.shader;
+                int id = shader.GetInstanceID();
+                if (!admissionProbes.TryGetValue(id, out var probes))
+                {
+                    probes = ProbeNames(material).Select(name => (name, Shader.PropertyToID(name))).ToArray();
+                    admissionProbes.Add(id, probes);
+                }
+                bool observed = false;
+                foreach (var probe in probes)
+                {
+                    if (!effective.HasProperty(probe.Id)) continue;
+                    observed = true;
+                    if (!Defaults.Contains(probe.Name) || !DefaultValue(effective, probe.Name, renderer))
+                        return "property-block-custom:" + probe.Name;
+                }
+                return observed ? null : "property-block-unresolved";
+            }
+            internal string Read(SpriteRenderer renderer, Material[] materials)
+            {
+                var effective = ReadEffective(renderer, materials.Length, out bool has);
                 Increment(States, "has=" + has + ",renderer_empty=" + rendererBlock.isEmpty + ",slot0_empty=" + slotBlock.isEmpty
                     + ",effective=" + (slotBlock.isEmpty ? "renderer" : "slot0"));
                 string firstCustom = null; int observed = 0;
@@ -172,7 +200,7 @@ namespace StutterFix
             }
         }
 
-        internal static string Reason(scrVisualDecoration d, SpriteRenderer r, Material[] materials, Camera camera)
+        internal static string Reason(scrVisualDecoration d, SpriteRenderer r, IReadOnlyList<Material> materials, Camera camera)
         {
             if ((camera.cullingMask & (1 << r.gameObject.layer)) == 0) return "camera-layer";
             if (d.GetType() != typeof(scrVisualDecoration)) return "subclass";
@@ -188,7 +216,7 @@ namespace StutterFix
             if ((d.repeatX != 1 || d.repeatY != 1) && !DrawCollapsePolicy.Repeat) return "repeat";
             bool blendOk = DrawCollapsePolicy.BlendModes && GpuDecoBlend.Id(d) > 0;
             if (d.blendModeEffect && d.blendModeEffect.enabled && !blendOk) return "blend-effect";
-            if (materials.Length != 1 || !materials[0] || !materials[0].shader) return "material-slots";
+            if (materials.Count != 1 || !materials[0] || !materials[0].shader) return "material-slots";
             var m = materials[0];
             if (blendOk && GpuDecoBlend.Id(d) == GpuDecoBlend.LinearDodge && m.shader.name == GpuDecoBlend.AddShader)
             {
@@ -235,7 +263,7 @@ namespace StutterFix
             if (!r.sprite || !r.sprite.texture || r.sprite.associatedAlphaSplitTexture) return "sprite-texture";
             return null;
         }
-        internal static string LiveGpuReason(scrVisualDecoration d, Camera cam, scrDecorationManager mgr, BlockCensus blocks)
+        internal static string LiveGpuReason(scrVisualDecoration d, Camera cam, scrDecorationManager mgr, BlockCensus blocks, bool fast = false)
         {
             var r = d.spriteRenderer;
             // At t=0 (gpudeco live prepare), decorations that fade in during 258..276s have alpha==0 (d.GetVisible()==false).
@@ -251,13 +279,20 @@ namespace StutterFix
                 && r.transform.parent == d.childTransform && r.transform.childCount == 0;
             var deps = simpleHierarchy ? null : d.pivotTrans.GetComponentsInChildren<Renderer>(true);
             var image = new Image { D = d, R = r, Dependents = deps };
-            string why = GeometryReason(image, mgr) ?? Reason(d, r, r.sharedMaterials, cam);
+            string why = GeometryReason(image, mgr);
             if (why != null) return why;
-            if (r.HasPropertyBlock())
+            if (fast)
             {
-                why = blocks.Read(r, r.sharedMaterials);
-                if (why != null) return why;
+                r.GetSharedMaterials(blocks.Materials);
+                why = Reason(d, r, blocks.Materials, cam);
+                if (why == null && r.HasPropertyBlock()) why = blocks.ReadAdmission(r, blocks.Materials[0]);
             }
+            else
+            {
+                why = Reason(d, r, r.sharedMaterials, cam);
+                if (why == null && r.HasPropertyBlock()) why = blocks.Read(r, r.sharedMaterials);
+            }
+            if (why != null) return why;
             return simpleHierarchy ? null : LiveDecoScripts.Reason(d.pivotTrans.GetComponentsInChildren<MonoBehaviour>(true), d, r);
         }
     }

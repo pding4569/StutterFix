@@ -262,6 +262,7 @@ namespace StutterFix
         static void PrepareDrawCollapse(List<GpuLiveRow> masterRows)
         {
             if(!gpuCollapsePrepare)return;
+            PrepStage("collapse_checks_and_textures");
             RequireLive(!gpuRenderMergePrepare && gpuScope.WholeSong && gpuLiveSlices.Count==1
                 && gpuLiveSlices[0].Independent && (GpuPlaybackState.Paused || GpuDecoPlayer.Preparing),"drawcollapse needs independent paused song preparation");
             RequireLive(gpuLiveShader.HasKernel("EvaluateCollapse"),"drawcollapse bundle missing EvaluateCollapse");
@@ -336,6 +337,7 @@ namespace StutterFix
                 Lg.I("[GPU 장식] 곡 전체 텍스처 "+all.Length+"개 (배열 후보 "+all.Count(t=>CollapseSize(t)>0)+", 직접 "+all.Count(t=>CollapseSize(t)==0)+", 배열 종류 "+all.Where(t=>CollapseSize(t)>0).Select(CollapseTier).Distinct().Count()+")");
             }
             var addresses=new Dictionary<int,Vector4>();long total=0;int copies=0;
+            PrepStage("array_plan_and_coverage");
             RequireLive(SystemInfo.maxTextureArraySlices>0,"drawcollapse texture array slices unavailable");
             var texUsage=new Dictionary<int,int>();
             for(int i=0;i<source.Data.Items.Length;i++)
@@ -438,6 +440,7 @@ namespace StutterFix
                 "drawcollapse array budget exceeds total VRAM"); // Free VRAM still needs external measurement.
             RequireLive(arrays<=DrawCollapsePolicy.ArrayBindings && direct.Length<=DrawCollapsePolicy.GlobalDirectLimit,
                 "drawcollapse texture binding budget exceeds 4 arrays + 32 borrowed 2D");
+            PrepStage("array_create_and_copy_submit");
             foreach(var tier in small.GroupBy(CollapseTier))
             {
                 var group=tier.ToArray();var t=group[0];
@@ -489,6 +492,7 @@ namespace StutterFix
                     Graphics.CopyTexture(tex,0,0,0,0,tex.width,tex.height,ea,slice,0,0,0);copies++;
                 }
             }
+            PrepStage("array_addresses_and_shapes");
             foreach(var t in direct)
             {
                 addresses.Add(t.GetInstanceID(),new Vector4(DrawCollapsePolicy.ArrayBindings+gpuCollapseDirect.Count,0,1,1));gpuCollapseDirect.Add(t);
@@ -551,7 +555,9 @@ namespace StutterFix
             PrepareShapes(source);
             // 형태 칸을 켜면 기록 자리를 늘 예약해 둔다(칸이 늦게 도착해도 버퍼를 다시 만들지 않고 올리기만 한다)
             if(DrawCollapsePolicy.ShapeCells && DrawCollapsePolicy.GlobalVerts){var ext=new Vector4[info.Length+Math.Max(gpuShapeTable.Length,ShapeReserve)];Array.Copy(info,ext,info.Length);Array.Copy(gpuShapeTable,0,ext,info.Length,gpuShapeTable.Length);info=ext;}
+            PrepStage("collapse_buffer_upload");
             gpuCollapseTexture=new ComputeBuffer(info.Length,16);gpuCollapseTexture.SetData(info);
+            PrepStage("collapse_address_checks");
 #if AUTOTEST || GPUDECO
             RememberGpuImageCollapseAddresses(addresses);
 #endif
@@ -568,6 +574,7 @@ namespace StutterFix
                 gpuCollapseBarriers.Add(new GpuLiveRow{R=renderer,M=material,Key=key,Item=-1});
             }
             SaveCollapseBaseState();
+            PrepStage("collapse_spans_and_uploads");
             BuildDrawCollapseSpans();
             if (GpuDecoPlayer.Product && DrawCollapsePolicy.RecordedDispatch && DrawCollapsePolicy.GlobalVerts)
                 source.Gpu.RecordCollapseAll(gpuCollapseTexture,gpuCollapseAllVerts,gpuCollapseAllMap,gpuCollapseAllCount);
@@ -575,7 +582,6 @@ namespace StutterFix
                 +" arrays="+gpuCollapseArrays.Count+" bytes="+total+" copy_calls="+copies
                 +" texture_fallback_items="+gpuCollapseTextureFallbackCount+" texture_fallback_dispatch="+(gpuCollapseTextureFallbackCount>0)
                 +" submeshes_per_renderer=1 direct_evaluate=True window=260..270 conservative_hidden_barriers=True free_vram=UNVERIFIED");
-            if(GpuDecoPlayer.Product)ReorderCopyForFallback();
         }
         // 동점/텍스처 초과로 독립 렌더러에 남긴 장식이 번호상 흩어져 있으면 "보이는 장식이 든 복사 덩어리(512개)"가 거의 전부 켜져
         // 곡 후반(알파>0 항목이 많을 때) 28,000개를 매 프레임 복사한다(GPU 18ms). 그런 장식을 복사 순서 맨 앞으로 모아 덩어리 몇 개만 복사한다.
@@ -584,14 +590,11 @@ namespace StutterFix
             var slice=gpuLiveSlices[0];
             if(gpuCollapseTextureFallbackCount==0 || slice.NativeCopy==null || slice.CopyMask==null)return;
             long t0=Stopwatch.GetTimestamp();
-            int n=slice.Data.Items.Length;
-            var baseOrder=Enumerable.Range(0,n).OrderBy(i=>CopyLocalityHint(slice.Data.Items[i].Index)).ThenBy(i=>i).ToArray();
-            var order=baseOrder.Where(i=>gpuCollapseTextureFallback[i]).Concat(baseOrder.Where(i=>!gpuCollapseTextureFallback[i])).ToArray();
+            int[] order=LiveCopyOrder(slice,true);
+            PrepStage("native_copy_retire");
             try{slice.NativeCopy.Dispose();}catch{}
             slice.NativeCopy=null;
-            slice.CopyMask=new GpuDecoCopyMask(n,order);
-            slice.NativeCopy=GpuDecoCopy.TryCreate(gpuLiveShader,slice.Gpu.VertexBuffer,slice.Buffers,n*4,order);
-            RequireLive(slice.NativeCopy!=null,"native copy unavailable after reorder: "+GpuDecoCopy.Status);
+            RegisterLiveNativeCopy(slice,order,true);
             if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 독립 렌더러 장식 "+gpuCollapseTextureFallbackCount+"개를 복사 순서 앞으로 모음 "+DcMs(t0).ToString("F0")+"ms");
         }
         static bool PlayerCollapseTextureBudget(IEnumerable<Texture2D> textures)

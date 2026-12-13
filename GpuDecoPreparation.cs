@@ -1,8 +1,114 @@
 #if DEV || AUTOTEST || GPUDECO || GPU_PREPARATION_CHECK
+using System.Diagnostics;
+#if AUTOTEST
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+#endif
+
 namespace StutterFix
 {
     internal static partial class DecoBake
     {
+        [Conditional("AUTOTEST")]
+        internal static void BeginPlayerPrepTiming(bool fast)
+        {
+#if AUTOTEST
+            prepStages = new StringBuilder("[GPU 장식] PREP_STAGES fast=").Append(fast);
+            prepStart = prepLast = Stopwatch.GetTimestamp();
+            prepPhase = "entry_checks";
+#endif
+        }
+
+        [Conditional("AUTOTEST")]
+        internal static void PrepStage(string next)
+        {
+#if AUTOTEST
+            if (prepStages == null) return;
+            long now = Stopwatch.GetTimestamp();
+            prepStages.Append(' ').Append(prepPhase).Append('=').Append(PrepMilliseconds(now - prepLast));
+            prepPhase = next;
+            prepLast = now;
+#endif
+        }
+
+        [Conditional("AUTOTEST")]
+        internal static void EndPlayerPrepTiming(bool ready)
+        {
+#if AUTOTEST
+            PrepStage(null);
+            var result = prepStages.Append(" total_ms=").Append(PrepMilliseconds(prepLast - prepStart))
+                .Append(" ready=").Append(ready).ToString();
+            prepStages = null;
+            Lg.I(result);
+#endif
+        }
+
+#if AUTOTEST
+        static StringBuilder prepStages;
+        static string prepPhase;
+        static long prepStart, prepLast;
+        static string PrepMilliseconds(long ticks) => (ticks * 1000.0 / Stopwatch.Frequency).ToString("F1", Inv);
+
+        // Compare fresh opens of the same chart. Unity instance IDs are used
+        // for lookup only. This command deliberately runs outside timing runs.
+        static void LogPlayerPrepDigest()
+        {
+            RequireLive(GpuDecoPlayer.Product && gpuLivePrepared && !gpuRecoveryBlocked && gpuLiveSlices.Count == 1
+                && gpuImageCollapseAddresses != null && table != null, "prep digest requires successful product preparation");
+            RequireLive(scrConductor.instance && !scrConductor.instance.hasSongStarted, "prep digest requires the start screen");
+
+            var source = gpuLiveSlices[0];
+            using var hash = SHA256.Create();
+            using var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+            using var writer = new BinaryWriter(sink, Encoding.UTF8, true);
+            void Floats(float[] values) { writer.Write(values.Length); foreach (float value in values) writer.Write(value); }
+            void Ints(int[] values) { writer.Write(values?.Length ?? -1); if (values != null) foreach (int value in values) writer.Write(value); }
+            void Address(int textureId)
+            {
+                bool found = gpuImageCollapseAddresses.TryGetValue(textureId, out var address);
+                writer.Write(found);
+                if (found) { writer.Write(address.x); writer.Write(address.y); writer.Write(address.z); writer.Write(address.w); }
+            }
+
+            writer.Write(gpuCollapseArrays.Count);
+            foreach (var array in gpuCollapseArrays)
+            {
+                writer.Write(array.width); writer.Write(array.height); writer.Write(array.depth);
+                writer.Write((int)array.graphicsFormat);
+            }
+            writer.Write(gpuCollapseDirect.Count);
+            foreach (var texture in gpuCollapseDirect)
+            {
+                writer.Write(texture.name); writer.Write(texture.width); writer.Write(texture.height);
+                writer.Write((int)texture.graphicsFormat);
+            }
+            writer.Write(gpuImageVariants?.Length ?? 0);
+            if (gpuImageVariants != null) foreach (var variant in gpuImageVariants)
+            {
+                writer.Write((int)variant.Status);
+                Address(variant.TextureId);
+            }
+            writer.Write(source.Data.Items.Length);
+            for (int i = 0; i < source.Data.Items.Length; i++)
+            {
+                var item = source.Data.Items[i];
+                writer.Write(item.Index); writer.Write(item.Flags); writer.Write(item.BlendMode);
+                writer.Write(item.RepeatX); writer.Write(item.RepeatY); writer.Write(item.WrapU); writer.Write(item.WrapV);
+                writer.Write(gpuCollapseIncluded[i]); writer.Write(gpuCollapseTextureFallback[i]);
+                Floats(item.Constants); Floats(item.Shape); Floats(item.OffsetBasis); Floats(item.UV); Ints(item.Triangles);
+                Address(item.TextureId);
+            }
+            writer.Write(gpuCollapseSpans.Count);
+            foreach (var span in gpuCollapseSpans) { Ints(span.Items); Ints(span.Recs); }
+            writer.Flush(); sink.FlushFinalBlock();
+            GpuLog("PREP_DIGEST fast=" + gpuLivePreparedFast + " owned=" + source.Data.Items.Length
+                + " fallback=" + gpuCollapseTextureFallbackCount + " spans=" + gpuCollapseSpans.Count
+                + " table=" + TableFingerprint() + " layout=" + BitConverter.ToString(hash.Hash).Replace("-", ""));
+        }
+#endif
+
         // Run after all row demotions, before allocating slices or consuming Data.
         // An empty slice intentionally has no Data; it is not a preparation fault.
         static bool AcceptGpuOwnedCount(int owned)
