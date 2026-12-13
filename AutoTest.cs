@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1262,6 +1262,44 @@ namespace StutterFix
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
                 case "fitside": ImagePrefetch.FitSideBc7 = arg.Trim() != "off"; Log("[fitside] 줄인 크기 BC7 " + ImagePrefetch.FitSideBc7); return true;
                 case "spritesizes": Log("[spritesizes] " + PadCheck.DumpSizes(arg.Trim())); return true;
+                case "jsonbench":
+                    {
+                        // jsonbench <파일>: 맵 파일 JSON 해석 방식별 시간·할당(Mono). 원래 해석기는 4MB 이하 파일만
+                        string file = arg.Trim(); string text = System.IO.File.ReadAllText(file);
+                        bool p0 = FastJsonParser.PoolStrings, n0 = FastJsonParser.NumberCache; var pg = FastJsonParser.Progress;
+                        object keep = null; var sb = new System.Text.StringBuilder();
+                        try
+                        {
+                            foreach (var v in new[] { "fast", "pool", "num", "pool+num", "pool+num" })
+                            {
+                                FastJsonParser.PoolStrings = v.Contains("pool"); FastJsonParser.NumberCache = v.Contains("num");
+                                keep = null; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                                long m0 = GC.GetTotalMemory(false); var sw = System.Diagnostics.Stopwatch.StartNew();
+                                keep = FastJsonParser.Parse(text);
+                                sw.Stop(); long m1 = GC.GetTotalMemory(false);
+                                sb.AppendFormat(" | {0} {1}ms {2}MB", v, sw.ElapsedMilliseconds, (m1 - m0) >> 20);
+                            }
+                            FastJsonParser.PoolStrings = true; FastJsonParser.NumberCache = true; object b = FastJsonParser.Parse(text);
+                            FastJsonParser.PoolStrings = false; FastJsonParser.NumberCache = false; object a = FastJsonParser.Parse(text);
+                            sb.Append(" | 결과 대조 ").Append(JsonBenchDiff(a, b, "$") ?? "같음");
+                            {
+                                var sw2 = System.Diagnostics.Stopwatch.StartNew(); JsonSnapshot.Fingerprint(text); long fpMs = sw2.ElapsedMilliseconds;
+                                sw2.Restart(); byte[] snap = null; try { snap = JsonSnapshot.Encode(a); } catch (Exception ex) { sb.Append(" | 스냅샷 만들기 실패(" + ex.GetType().Name + ")"); } long encMs = sw2.ElapsedMilliseconds;
+                                long decMs = -1; if (snap != null) { sw2.Restart(); try { JsonSnapshot.Decode(snap); decMs = sw2.ElapsedMilliseconds; } catch (Exception ex) { sb.Append(" | 스냅샷 읽기 실패(" + ex.GetType().Name + ")"); } }
+                                sb.AppendFormat(" | 지문 {0}ms, 스냅샷 만들기 {1}ms {2}MB, 읽기 {3}ms", fpMs, encMs, snap == null ? -1 : snap.Length >> 20, decMs);
+                                long k0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { PersistentBlobCache.Key(file, "json-v1/x"); } catch { } sb.AppendFormat(", 키 {0:F1}ms", (System.Diagnostics.Stopwatch.GetTimestamp() - k0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                            }
+                            if (text.Length < 4 << 20)
+                            {
+                                var orig = AccessTools.TypeByName("GDMiniJSON.Json").GetNestedTypes(System.Reflection.BindingFlags.NonPublic).First(t => t.Name == "Parser").GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(string) }, null);
+                                var sw = System.Diagnostics.Stopwatch.StartNew(); object o = orig.Invoke(null, new object[] { text }); sw.Stop();
+                                sb.Append(" | 원래 ").Append(sw.ElapsedMilliseconds).Append("ms 대조 ").Append(JsonBenchDiff(o, b, "$") ?? "같음");
+                            }
+                        }
+                        finally { FastJsonParser.PoolStrings = p0; FastJsonParser.NumberCache = n0; keep = null; }
+                        Log("[jsonbench] " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(file)) + " " + (text.Length >> 20) + "MB" + sb);
+                        return true;
+                    }
                 case "fitgate": ImagePrefetch.FitMinPsnr = double.Parse(arg.Trim(), System.Globalization.CultureInfo.InvariantCulture); Log("[fitgate] BC7 화질 기준 " + ImagePrefetch.FitMinPsnr + "dB (시험)"); return true;
                 case "bc7nocache": ImagePrefetch.Bc7CacheRead = arg.Trim() == "off"; Log("[bc7nocache] 캐시 읽기 " + ImagePrefetch.Bc7CacheRead); return true;
                 case "compresswait": ImagePrefetch.WaitAllCompress = arg.Trim() != "off"; Log("[compresswait] " + ImagePrefetch.WaitAllCompress); return true;
@@ -2464,6 +2502,24 @@ namespace StutterFix
             try { if (autoChanged) RDC.auto = prevAuto; } catch { }
             RestartAdvisor.ForceQuitNext();
             Application.Quit();
+        }
+
+        private static string JsonBenchDiff(object a, object b, string path)
+        {
+            if (a == null || b == null) return a == null && b == null ? null : path + " null";
+            if (a.GetType() != b.GetType()) return path + " type " + a.GetType().Name + "/" + b.GetType().Name;
+            var da = a as System.Collections.Generic.Dictionary<string, object>;
+            if (da != null)
+            {
+                var db = (System.Collections.Generic.Dictionary<string, object>)b; if (da.Count != db.Count) return path + " count";
+                var ea = da.GetEnumerator(); var eb = db.GetEnumerator();
+                while (ea.MoveNext()) { eb.MoveNext(); if (!string.Equals(ea.Current.Key, eb.Current.Key, StringComparison.Ordinal)) return path + " key"; var r = JsonBenchDiff(ea.Current.Value, eb.Current.Value, path + "." + ea.Current.Key); if (r != null) return r; }
+                return null;
+            }
+            var la = a as System.Collections.Generic.List<object>;
+            if (la != null) { var lb = (System.Collections.Generic.List<object>)b; if (la.Count != lb.Count) return path + " len"; for (int i = 0; i < la.Count; i++) { var r = JsonBenchDiff(la[i], lb[i], path + "[" + i + "]"); if (r != null) return r; } return null; }
+            if (a is float) return BitConverter.ToInt32(BitConverter.GetBytes((float)a), 0) == BitConverter.ToInt32(BitConverter.GetBytes((float)b), 0) ? null : path + " float";
+            return a.Equals(b) ? null : path + " value";
         }
     }
 }

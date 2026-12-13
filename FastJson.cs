@@ -23,6 +23,7 @@ namespace StutterFix
     internal static class FastJson
     {
         internal static bool Enabled = true;
+        internal static bool Snapshot;   // JSON 결과 디스크 캐시(기본 끔, 12-14: 해석보다 느림)
         internal static int MinLength = 16 * 1024;   // 작은 JSON(설정 등)은 원래대로
         internal static long Parses; internal static double LastMs;
 
@@ -58,7 +59,7 @@ namespace StutterFix
         public static void SourcePrefix(object[] __args,out string __state)
         {
             __state=sourcePath;sourcePath=null;
-            if(AssetDiskCache.Store==null)return;
+            if(!Snapshot||AssetDiskCache.Store==null)return;
             try{foreach(var arg in __args)if(arg is string path&&path.Length<32768&&System.IO.File.Exists(path)){sourcePath=path;break;}}catch{}
         }
         public static Exception SourceFinalizer(string __state,Exception __exception){sourcePath=__state;return __exception;}

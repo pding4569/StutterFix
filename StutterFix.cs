@@ -143,6 +143,8 @@ namespace StutterFix
             if (Config.DefaultsGen < 13) { Config.ObjFloorBatch = true; Config.DefaultsGen = 13; try { Config.Save(modEntry); } catch { } }
             // 14: VRAM 압축(보이는 픽셀 45dB 이상만, 12맵 FPS 같거나 높음·PLUM 끊김 77 -> 4)과 다 쓴 그림 내리기를 기본으로(12-13 사용자 결정)
             if (Config.DefaultsGen < 14) { Config.ImageFitBc7 = Config.ImageBc7All = Config.ImageBc1Opaque = Config.ImageFitResolution = true; Config.ImageOffload = true; Config.DefaultsGen = 14; try { Config.Save(modEntry); } catch { } }
+            // 15: 맵 파일 JSON 해석 문자열·숫자 재사용 켬(12-14 jsonbench 결과 같음, Arche 1318->1114ms·할당 312->122MB)
+            if (Config.DefaultsGen < 15) { Config.JsonStringPool = true; Config.JsonNumberPool = true; Config.DefaultsGen = 15; try { Config.Save(modEntry); } catch { } }
 
             Resilience.Init();   // 비정상 종료 감지 (안전 모드면 이번 실행 동안 일부 기능을 끔)
 
@@ -1849,6 +1851,8 @@ BlendProbe.Tick();
             UploadBudget.Configure(Config.AsyncUploadBudget);
 
             FastJsonParser.PoolStrings=Config.JsonStringPool;
+            FastJsonParser.NumberCache=Config.JsonNumberPool;
+            FastJson.Snapshot=Config.JsonSnapshot;
 
             DecoAnim.FastCompact=Config.DecoFastCompact;
 
@@ -2535,7 +2539,9 @@ BlendProbe.Tick();
 
         public bool AsyncUploadBudget = false;
 
-        public bool JsonStringPool = false;
+        public bool JsonStringPool = true;
+        public bool JsonNumberPool = true;     // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (12-14 결과 같음)
+        public bool JsonSnapshot = false;      // JSON 해석 결과 디스크 캐시. 12-14 jsonbench: 읽기가 해석보다 느림(HELLO 209/127ms)·지문 두 번(Arche 1.15초씩)·64MB 넘는 맵은 만들다 실패 -> 끔
 
         public bool AssetDiskCache = true;  // 기본 켬(내장 드라이브 C: 의 LocalAppData). 두 번째 열기부터 Windflower 11.8 -> 9.7초, HELLO 12.9 -> 11.6초. 첫 열기는 +0.1~1.2초(쓰기). 빈 공간이 모자라면 저절로 꺼진다
 
@@ -2636,7 +2642,7 @@ BlendProbe.Tick();
 
         public bool HitSoundBatch = true;   // 2026-10-20: 기본 켬 (Arche 전곡 +6.6%, 막히면 자동으로 원래 방식). 저사양 페이지에 있다
 
-        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬, 14 = VRAM 압축·다 쓴 그림 내리기 켬)
+        public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬, 14 = VRAM 압축·다 쓴 그림 내리기 켬, 15 = JSON 문자열·숫자 재사용 켬)
 
         public bool JitWarmPlay = true;     // 곡 준비 때 다른 모드가 건 패치 함수도 미리 컴파일 (첫 판정 프레임)
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기

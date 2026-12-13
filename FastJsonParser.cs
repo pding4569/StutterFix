@@ -13,6 +13,7 @@ namespace StutterFix
         internal static int ArrayLimit = int.MaxValue;
         internal const string HangMessage = "FastJsonParser: array limit";
         internal static bool PoolStrings;
+        internal static bool NumberCache;   // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (2026-12-14)
 
         // Json.Deserialize(json) 와 같다 (json 은 null 아님)
         internal static object Parse(string json)
@@ -26,10 +27,12 @@ namespace StutterFix
         {
             private readonly string s; private readonly int len; private int pos;
             internal readonly JsonStringPool Pool;
+            internal readonly JsonNumberPool NumCache;
             internal P(string json)
             {
                 s=json;len=json.Length;if(len>0&&s[0]==(char)0xFEFF)pos=1;
                 if(PoolStrings) { try { Pool=new JsonStringPool(); }catch { Pool=null; } }
+                if(NumberCache) NumCache=new JsonNumberPool();
             }
 
             // StringReader.Peek / Read 와 같은 값. 글자로 바꿀 때 끝(-1)이면 Convert.ToChar(-1) 과 같은 예외.
@@ -166,7 +169,23 @@ namespace StutterFix
 
             private object ParseNumber()
             {
-                string number = NextWord();
+                if (NumCache != null)
+                {
+                    // 같은 낱말은 같은 TryParse 결과: 처음 본 글자열만 원래 함수로 바꾸고 상자에 담은 값을 다시 쓴다(값이 바뀌지 않는 상자)
+                    int start = pos;
+                    while (!IsBreak(PeekChar)) { pos++; if (AtEnd) break; }
+                    object hit = NumCache.Get(s, start, pos - start);
+                    if (hit != null) return hit;
+                    string w = s.Substring(start, pos - start);
+                    object v = ParseNumberText(w);
+                    NumCache.Put(s, start, pos - start, v);
+                    return v;
+                }
+                return ParseNumberText(NextWord());
+            }
+
+            private static object ParseNumberText(string number)
+            {
                 if (number.IndexOf('.') == -1)
                 {
                     int parsedInt;
@@ -177,6 +196,36 @@ namespace StutterFix
                 float.TryParse(number, out parsedFloat);
                 return parsedFloat;
             }
+        }
+    }
+
+    // 숫자 낱말 -> 상자에 담은 int/float. 열린 주소 해시, 글자열 길이 24 이하, 4만 개까지.
+    internal sealed class JsonNumberPool
+    {
+        private const int Slots=1<<16, Max=40000, MaxLen=24;
+        private readonly int[] slot=new int[Slots];
+        private readonly string[] text=new string[Max];
+        private readonly object[] val=new object[Max];
+        private int count;
+        private static uint Hash(string s,int st,int len){uint h=2166136261;for(int i=0;i<len;i++)h=unchecked((h^s[st+i])*16777619);return h;}
+        internal object Get(string s,int st,int len)
+        {
+            if(len>MaxLen||len==0)return null;
+            int k=(int)(Hash(s,st,len)&(Slots-1));
+            for(int probe=0;probe<32;probe++,k=(k+1)&(Slots-1))
+            {
+                int n=slot[k];if(n==0)return null;
+                string t=text[n-1];
+                if(t.Length==len&&string.CompareOrdinal(s,st,t,0,len)==0)return val[n-1];
+            }
+            return null;
+        }
+        internal void Put(string s,int st,int len,object v)
+        {
+            if(len>MaxLen||len==0||count>=Max)return;
+            int k=(int)(Hash(s,st,len)&(Slots-1));
+            for(int probe=0;probe<32;probe++,k=(k+1)&(Slots-1))
+                if(slot[k]==0){text[count]=s.Substring(st,len);val[count]=v;slot[k]=++count;return;}
         }
     }
 }
