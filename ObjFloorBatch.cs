@@ -507,7 +507,13 @@ namespace StutterFix
         internal static void BuildNow()
         {
             if (!Enabled) return;
-            try { TeardownAll("level"); songOwner = scrController.instance; census = null; TakeCensus(); triedThisSong = false; }
+            try
+            {
+                TeardownAll("level"); songOwner = scrController.instance; census = null; triedThisSong = false;
+                // 표(Census)는 묶을 후보(타일 모양 장식 MinMembers 개 이상)가 있을 때만 Build 가 쓴다. 후보가 될 수 없는 맵은 모든 렌더러 훑기를 건너뛴다
+                // (12-14 Arche 열기 표본: TakeCensus 0.3초, 타일 모양 장식 없음). 후보 수는 열기 뒤에 늘지 않는다.
+                if (FloorDecoCount() >= MinMembers) TakeCensus(); else CensusSkips++;
+            }
             catch (Exception e) { Lg.I("[타일 장식 묶기] 열기 끝 만들기 실패: " + e.Message); TeardownAll("error"); }
         }
         static double Ms(long a, long b) => (b - a) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -744,6 +750,14 @@ namespace StutterFix
         struct CensusRow { public int Rid, Sid; public float Z; }
         static Dictionary<long, List<CensusRow>> census;
         static readonly Dictionary<int, long> censusKeyOf = new Dictionary<int, long>();
+        internal static int CensusSkips;
+        static int FloorDecoCount()
+        {
+            var mgr = scrDecorationManager.instance; int n = 0;
+            if (mgr == null || mgr.allDecorations == null) return int.MaxValue;   // 모르면 원래대로 센다
+            foreach (var o0 in mgr.allDecorations) { var d = o0 as scrObjectDecoration; if (d && d.objectType.ToString() == "Floor") n++; }
+            return n;
+        }
         static void TakeCensus()
         {
             census = new Dictionary<long, List<CensusRow>>(); censusKeyOf.Clear();
