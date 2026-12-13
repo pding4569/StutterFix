@@ -378,7 +378,9 @@ namespace StutterFix
         }
         // Offerable: used up for good, or (ahead mode) not needed for at least two horizons.
         // VRAM 이 빡빡한 맵(Tight)도 미리 맡기기. DDONGSSADA(12-13, 곡 60초 짧은 판): 다 쓴 것만 273 FPS -> 미리 맡기기 422 FPS(곡 10~40초 180~270 -> 470~560), 33ms 넘는 프레임 1 -> 0.
-        static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || (Ahead_ || Tight) && e.First > song + 2 * Ahead;
+        // 초대형 맵(줄인 크기 BC7, ImagePrefetch.FitSide)은 미리 맡기지 않는다: 드라이버가 버린 그림을 다시 올리려면 수천 픽셀 원본 PNG 를 다시 풀어야 해
+        // Finale ALPHA(12-13)에서 곡 52~55·73~75·82~83초에 메인 스레드 절반(프레임 약 22ms)을 다시 올리기에 썼다.
+        static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || (Ahead_ || Tight && ImagePrefetch.FitSide == 0) && e.First > song + 2 * Ahead;
         // Take back every offered image needed before the given song time; discarded ones become dirty.
         // 한 번에 돌려받는 양을 나눈다(먼저 필요한 것부터 프레임마다 약 32MB). DDONGSSADA(12-13): 한꺼번에 돌려받은 248.3초에 95ms.
         // 남은 것이 있으면 true(다음 프레임에 이어서).
@@ -544,7 +546,8 @@ namespace StutterFix
                     bool wasRestoring = restoring; restoring = true;
                     try { using (var replay = item.task.Result) { if (item.entry.Texture && dirty.ContainsKey(item.entry.Texture)) { Refill(item.entry, replay); Filled(item.entry); backgroundFills++; NoteFill(item.entry); } } }
                     finally { restoring = wasRestoring; }
-                    if ((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency > 2) break;
+                    // 큰 그림(4MB 넘음)은 한 장 올리는 데만 수 ms 라 프레임당 한 장까지
+                    if ((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency > 2 || Bytes(item.entry) > (4L << 20)) break;
                 }
             }
             catch (Exception e) { Fail(e); }
