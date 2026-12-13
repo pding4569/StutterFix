@@ -48,6 +48,8 @@ namespace StutterFix
                 if(ld!=null)foreach(var load in ld.GetMethods(AccessTools.all))
                     if(load.DeclaringType==ld&&load.Name=="LoadLevel"&&!load.IsAbstract&&!load.ContainsGenericParameters)
                         h.Patch(load,prefix:new HarmonyMethod(typeof(FastJson),nameof(SourcePrefix)),finalizer:new HarmonyMethod(typeof(FastJson),nameof(SourceFinalizer)));
+                var gn=ld==null?null:ld.GetMethod("GetCustomLevelName",BindingFlags.Public|BindingFlags.Static,null,new[]{typeof(string)},null);
+                if(gn!=null&&gn.ReturnType==typeof(string))h.Patch(gn,prefix:new HarmonyMethod(typeof(FastJson),nameof(NamePrefix)),finalizer:new HarmonyMethod(typeof(FastJson),nameof(NameFinalizer)));
                 Lg.I("[맵 파일 읽기] 빠른 JSON 해석기 설치 (" + json.FullName + ")");
             }
             catch (Exception ex) { Lg.I("[맵 파일 읽기] 빠른 해석기 설치 실패: " + ex.Message); }
@@ -58,8 +60,8 @@ namespace StutterFix
         [ThreadStatic] private static string sourcePath;
         public static void SourcePrefix(object[] __args,out string __state)
         {
-            __state=sourcePath;sourcePath=null;
-            if(!Snapshot||AssetDiskCache.Store==null)return;
+            __state=sourcePath;sourcePath=null;rememberedThisLoad=false;
+            if(!(Snapshot&&AssetDiskCache.Store!=null)&&!NameMemo)return;
             try{foreach(var arg in __args)if(arg is string path&&path.Length<32768&&System.IO.File.Exists(path)){sourcePath=path;break;}}catch{}
         }
         public static Exception SourceFinalizer(string __state,Exception __exception){sourcePath=__state;return __exception;}
@@ -68,7 +70,7 @@ namespace StutterFix
         {
             if (!Enabled || __0 == null || __0.Length < MinLength) return true;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            string key=null;var cache=AssetDiskCache.Store;
+            string key=null;var cache=Snapshot?AssetDiskCache.Store:null;
             if(cache!=null&&sourcePath!=null)
             {
                 try
@@ -85,7 +87,20 @@ namespace StutterFix
                 }
                 catch{}
             }
+            if(sourcePath!=null&&handText!=null)
+            {
+                // 이름 조회가 방금 해석한 같은 글자열: 그 결과를 넘긴다(이름 조회는 읽기만 했다). 한 번만.
+                string ht=handText;object hd=handDom;handText=null;handDom=null;
+                if(ht.Length==__0.Length&&string.Equals(ht,__0,StringComparison.Ordinal))
+                {
+                    __result=hd;HandOffs++;
+                    if(NameMemo&&!rememberedThisLoad){rememberedThisLoad=true;RememberName(sourcePath,__result);}
+                    LastMs=(System.Diagnostics.Stopwatch.GetTimestamp()-t0)*1000.0/System.Diagnostics.Stopwatch.Frequency;Parses++;return false;
+                }
+            }
             __result = Parse(__0);   // 예외도 원래처럼 부른 쪽으로 간다
+            if(inNameLookup&&sourcePath==null&&__0.Length>=HandMin){handText=__0;handDom=__result;}else if(handText!=null&&sourcePath==null){handText=null;handDom=null;}
+            if(NameMemo&&sourcePath!=null&&!rememberedThisLoad){rememberedThisLoad=true;RememberName(sourcePath,__result);}
             if(key!=null)try
             {
                 if(key==PersistentBlobCache.Key(sourcePath,"json-v1/"+JsonSnapshot.Fingerprint(__0))&&cache.Write(key,JsonSnapshot.Encode(__result)))System.Threading.Interlocked.Increment(ref AssetDiskCache.JsonWrites);
@@ -139,6 +154,52 @@ namespace StutterFix
             if (a is float) return BitConverter.ToInt32(BitConverter.GetBytes((float)a), 0) == BitConverter.ToInt32(BitConverter.GetBytes((float)b), 0) ? null : path + " 실수";
             if (a is string) return string.Equals((string)a, (string)b, StringComparison.Ordinal) ? null : path + " 문자열";
             return a.Equals(b) ? null : path + " 값";
+        }
+
+        // 일시정지 메뉴(PauseMenu.GenerateButtons)가 곡 이름을 얻으려고 LevelData.GetCustomLevelName(path) 로 맵 파일 전체를 다시 읽고 해석한다
+        // (12-14 Arche 맵 열기 표본 5.1% = 약 1.4초). 맵을 열 때 같은 파일을 해석한 직후(Decode 전) settings 의 song·artist 값을 기억해 두고,
+        // 같은 파일(전체 경로·크기·수정 시각)이면 원래 함수와 같은 계산으로 돌려준다. 키가 없거나 다른 파일이면 원래 함수.
+        internal static bool NameMemo = true; internal static long NameHits, HandOffs;
+        private static string handText; private static object handDom; internal static int HandMin = 1 << 20;
+        internal static void ForgetHandOff() { handText = null; handDom = null; }
+        [ThreadStatic] private static bool rememberedThisLoad;
+        private static string memoPath; private static long memoLen, memoTicks; private static object memoSong, memoArtist;
+        internal static void RememberName(string path, object dom)
+        {
+            memoPath = null;
+            try
+            {
+                var d = dom as Dictionary<string, object>; object so; if (d == null || !d.TryGetValue("settings", out so)) return;
+                var st = so as Dictionary<string, object>; object song, artist; if (st == null || !st.TryGetValue("song", out song) || !st.TryGetValue("artist", out artist)) return;
+                var fi = new System.IO.FileInfo(path); if (!fi.Exists) return;
+                memoLen = fi.Length; memoTicks = fi.LastWriteTimeUtc.Ticks; memoSong = song; memoArtist = artist; memoPath = fi.FullName;
+            }
+            catch { memoPath = null; }
+        }
+        [ThreadStatic] private static bool inNameLookup;
+        public static Exception NameFinalizer(Exception __exception) { inNameLookup = false; return __exception; }
+        public static bool NamePrefix(string __0, ref string __result)
+        {
+            inNameLookup = NameMemo;   // 원래 함수로 갈 때: 그 안의 해석 결과를 곧 이어질 맵 해석에 넘긴다
+            if (!NameMemo || memoPath == null || __0 == null) return true;
+            try
+            {
+                var fi = new System.IO.FileInfo(__0);
+                if (!fi.Exists || !string.Equals(fi.FullName, memoPath, StringComparison.OrdinalIgnoreCase) || fi.Length != memoLen || fi.LastWriteTimeUtc.Ticks != memoTicks) return true;
+                // 원래 LevelData.GetCustomLevelName 의 계산 그대로
+                string text; string text2 = memoSong as string; string text3 = memoArtist as string;
+                if (string.IsNullOrEmpty(text2)) text = "";
+                else if (string.IsNullOrEmpty(text3)) text = text2;
+                else
+                {
+                    string text4 = text3.Trim();
+                    if (text4.EndsWith(")")) { int num = text4.IndexOf("("); if (num > 0) text4 = text4.Substring(0, num).Trim(); }
+                    text = text4 + " - " + text2;
+                }
+                __result = RDUtils.RemoveRichTags(text); NameHits++; inNameLookup = false;
+                return false;
+            }
+            catch { return true; }
         }
 
         internal static object Parse(string json) { return FastJsonParser.Parse(json); }

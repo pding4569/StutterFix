@@ -1240,6 +1240,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(EffectBudget.Reset);       // 색 나누기 대기열도 같이 비운다
 
+            Try(FastJson.ForgetHandOff);
             Try(ImagePrefetch.Stop);       // 이미지 작업 스레드와 풀어 둔 메모리
             Try(ImagePrefetch.BgStop);     // 뒤에서 BC7 캐시 만드는 스레드
 

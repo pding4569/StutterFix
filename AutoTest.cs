@@ -1297,6 +1297,21 @@ namespace StutterFix
                             }
                         }
                         finally { FastJsonParser.PoolStrings = p0; FastJsonParser.NumberCache = n0; keep = null; }
+                        {
+                            // 곡 이름 기억(일시정지 메뉴): 기억한 값으로 낸 이름과 원래 함수(파일 다시 읽기)의 이름 대조
+                            bool nm0 = FastJson.NameMemo; long h0 = FastJson.NameHits;
+                            try
+                            {
+                                FastJson.NameMemo = true; FastJson.RememberName(file, FastJsonParser.Parse(text));
+                                var swn = System.Diagnostics.Stopwatch.StartNew(); string r1 = ADOFAI.LevelData.GetCustomLevelName(file); long ms1 = swn.ElapsedMilliseconds;
+                                bool hit = FastJson.NameHits > h0; FastJson.NameMemo = false;
+                                swn.Restart(); string r2 = ADOFAI.LevelData.GetCustomLevelName(file); long ms2 = swn.ElapsedMilliseconds;
+                                sb.AppendFormat(" | 곡 이름 기억 {0} {1}ms / 원래 {2}ms, {3}", hit ? "씀" : "안 씀", ms1, ms2, string.Equals(r1, r2, StringComparison.Ordinal) ? "같음" : "다름 [" + r1 + "] [" + r2 + "]");
+                            }
+                            catch (Exception ex) { sb.Append(" | 곡 이름 대조 실패 " + ex.GetType().Name + " " + ex.Message); }
+                            finally { FastJson.NameMemo = nm0; }
+                        }
+                        sb.Append(" | 넘겨줌 누적 " + FastJson.HandOffs + ", 이름 기억 누적 " + FastJson.NameHits);
                         Log("[jsonbench] " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(file)) + " " + (text.Length >> 20) + "MB" + sb);
                         return true;
                     }
