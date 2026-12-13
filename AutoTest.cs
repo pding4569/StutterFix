@@ -1308,6 +1308,7 @@ namespace StutterFix
                         GameObject go;
                         if (onFloor) { var fl = scrLevelMaker.instance != null && scrLevelMaker.instance.listFloors.Count > 1 ? scrLevelMaker.instance.listFloors[1] : null; if (fl == null) throw new Exception("타일 없음"); go = fl.gameObject; }
                         else go = new GameObject("sf-addbench");
+                        bool inactive = parts.Length > 3 && parts[3] == "inactive"; if (inactive) go.SetActive(false);
                         var added = new List<Component>(); var sb = new System.Text.StringBuilder(); var sw = System.Diagnostics.Stopwatch.StartNew();
                         try
                         {
@@ -1322,7 +1323,7 @@ namespace StutterFix
                             sb.AppendFormat(" | 50개씩 나눠: 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
                             foreach (var g in gos) UnityEngine.Object.Destroy(g);
                         }
-                        finally { if (onFloor) foreach (var c in added) UnityEngine.Object.Destroy(c); else UnityEngine.Object.Destroy(go); }
+                        finally { if (inactive) { var swA = System.Diagnostics.Stopwatch.StartNew(); go.SetActive(true); sb.AppendFormat(" | 다시 켜기 {0:F1}ms", swA.Elapsed.TotalMilliseconds); } if (onFloor) foreach (var c in added) UnityEngine.Object.Destroy(c); else UnityEngine.Object.Destroy(go); }
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
                     }
@@ -2644,4 +2645,6 @@ namespace StutterFix
             return a.Equals(b) ? null : path + " value";
         }
     }
+    // addbench 용 빈 컴포넌트(Awake 없음): AddComponent 자체 비용만
+    internal sealed class AddBenchProbe : MonoBehaviour { }
 }
