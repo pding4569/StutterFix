@@ -73,9 +73,12 @@ namespace StutterFix
         // 켤 때는 다른 모드가 아직 패치를 다 걸지 않았을 수 있어 곡 준비 때 한다. 한 번 한 함수는 다시 하지 않는다.
         internal static bool PlayEnabled = true;
         private static readonly System.Collections.Generic.HashSet<Type> playDone = new System.Collections.Generic.HashSet<Type>();
+        // 세션에 한 번만. 에디터는 재생·정지·편집 때마다 ApplyEventsToFloors 를 불러, 새로 할 것이 없어도 패치 목록 모으기만 0.55초씩 들었다(12-13 DD 에디터).
+        private static bool playRan;
         internal static void PlayPostfix()
         {
-            if (!PlayEnabled) return;
+            if (!PlayEnabled || playRan) return;
+            playRan = true;
             try
             {
                 var sw = Stopwatch.StartNew(); int n = 0, fail = 0, types = 0;
