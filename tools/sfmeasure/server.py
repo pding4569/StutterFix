@@ -344,6 +344,13 @@ def _run(steps, settings, timeout_min, tag, presentmon):
                 except OSError:
                     pass
                 time.sleep(2)
+            if broken and not game_running():
+                # 45초 안에 시험을 다 끝내고 꺼진 실행을 깨진 실행으로 보고 다시 켜던 것(12-14: 짧은 판이 두 번씩 돌았다)
+                try:
+                    if os.path.getmtime(PLAYER_LOG) >= ta and "[자동 시험] 끝" in read_text(PLAYER_LOG):
+                        broken = False
+                except OSError:
+                    pass
             if not broken:
                 break
         relaunches = attempt
