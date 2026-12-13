@@ -43,6 +43,7 @@ namespace StutterFix
             int gok = 0;
             try
             {
+                bool hitPath = Main.Config == null || Main.Config.JitWarmPlay;
                 Type[] gt;
                 try { gt = typeof(scrFloor).Assembly.GetTypes(); } catch (ReflectionTypeLoadException e) { gt = e.Types; }
                 foreach (var t in gt)
@@ -51,6 +52,8 @@ namespace StutterFix
                     string n = t.Name;
                     bool want = typeof(ffxPlusBase).IsAssignableFrom(t) || n.StartsWith("ffx") || n.StartsWith("scrDecoration") || n.EndsWith("Decoration") || n == "scrFloor" || n == "scrPlanet"
                         || n == "scrConductor" || n == "scrController" || n == "scrVfxPlus" || n == "scnGame" || n == "FloorMesh" || n == "FloorRenderer" || n == "scrHitTextMesh" || n == "scrHitTextManager" || n == "scrCamera"
+                        // 첫 판정 프레임(곡 1~1.5초, 12-13 PLUM 35~60ms·HELLO 18~31ms·Arche 22~26ms)에서 처음 컴파일되던 판정 경로
+                        || hitPath && (n == "scrPlayer" || n == "scrMarginTracker" || n == "HitMarginHelper" || n == "scrHitErrorMeter" || n == "scrMistakesManager")
                         || (t.DeclaringType != null && (typeof(ffxPlusBase).IsAssignableFrom(t.DeclaringType) || t.DeclaringType.Name == "scrFloor" || t.DeclaringType.Name == "scrPlanet" || t.DeclaringType.Name == "scrController"));
                     if (!want) continue;
                     MethodInfo[] ms;
@@ -64,6 +67,43 @@ namespace StutterFix
             }
             catch (Exception ex) { Lg.I("[미리 컴파일] 게임 함수 실패: " + ex.Message); }
             Lg.I("[미리 컴파일] 모드 함수 " + ok + "개 " + modMs + "ms, 게임 함수(효과·장식·타일·행성·지휘자) " + gok + "개 " + (sw.ElapsedMilliseconds - modMs) + "ms" + (fail > 0 ? ", 실패 " + fail : ""));
+        }
+
+        // 곡 준비(ApplyEventsToFloors 뒤) 때: 다른 모드가 게임 함수에 건 Harmony prefix/postfix 와 그 형식의 함수를 컴파일만 해 둔다.
+        // 켤 때는 다른 모드가 아직 패치를 다 걸지 않았을 수 있어 곡 준비 때 한다. 한 번 한 함수는 다시 하지 않는다.
+        internal static bool PlayEnabled = true;
+        private static readonly System.Collections.Generic.HashSet<Type> playDone = new System.Collections.Generic.HashSet<Type>();
+        internal static void PlayPostfix()
+        {
+            if (!PlayEnabled) return;
+            try
+            {
+                var sw = Stopwatch.StartNew(); int n = 0, fail = 0, types = 0;
+                const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                var mine = typeof(JitWarm).Assembly;
+                foreach (var target in HarmonyLib.Harmony.GetAllPatchedMethods())
+                {
+                    var info = HarmonyLib.Harmony.GetPatchInfo(target); if (info == null) continue;
+                    foreach (var list in new[] { info.Prefixes, info.Postfixes, info.Finalizers })
+                        foreach (var p in list)
+                        {
+                            var t = p.PatchMethod != null ? p.PatchMethod.DeclaringType : null;
+                            for (; t != null; t = t.DeclaringType)
+                            {
+                                if (t.Assembly == mine || t.ContainsGenericParameters || !playDone.Add(t)) continue;
+                                types++;
+                                MethodInfo[] ms; try { ms = t.GetMethods(All); } catch { continue; }
+                                foreach (var m in ms)
+                                {
+                                    if (m.IsAbstract || m.ContainsGenericParameters || (m.MethodImplementationFlags & MethodImplAttributes.InternalCall) != 0 || m.GetMethodBody() == null) continue;
+                                    try { m.MethodHandle.GetFunctionPointer(); n++; } catch { fail++; }
+                                }
+                            }
+                        }
+                }
+                if (types > 0) Lg.I("[미리 컴파일] 곡 준비: 다른 모드 패치 형식 " + types + "개 함수 " + n + "개 " + sw.ElapsedMilliseconds + "ms" + (fail > 0 ? ", 실패 " + fail : ""));
+            }
+            catch (Exception ex) { Lg.I("[미리 컴파일] 곡 준비 실패: " + ex.Message); }
         }
     }
 }
