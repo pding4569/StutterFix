@@ -2777,6 +2777,7 @@ BlendProbe.Tick();
         public int GpuDecoMinDecorations = 0;     // (옛 기준) 장식 수. 2026-11-23 부터 맡는 비율(GpuDecoMinOwnedPercent)로 정한다
         public int GpuDecoMinOwnedPercent = 50;   // GPU 장식이 맡는 장식이 전체의 이 % 미만이면 원래 경로(11맵 켬/끔 비교, GpuDecoPreparation.cs)
         public int GpuDecoImages = 1;       // GPU 장식 처리 사용 시 이미지 소유: 기본 켬
+        public bool GpuDecoFastPrepare = true;  // 준비 할당과 반복 등록 절감. 12-14 Arche 2판씩: PrepVfx 9.30·9.44 -> 8.15·8.25초, PREP_DIGEST table·layout 같음
 
         public int ExpFullscreen = 0;       // (실험, 설정 창 그래픽) 1 = 전체 화면일 때 독점 전체 화면 (화면 지연 절반, FPS 약 -10%, 찢어짐)
 

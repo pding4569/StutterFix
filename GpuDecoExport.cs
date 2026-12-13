@@ -1125,31 +1125,30 @@ namespace StutterFix
             GpuLog("prepare_complete stage=live_prepare budget_ms=300000 elapsed_ms="
                 +gpuPrepareWatch.Elapsed.TotalMilliseconds.ToString("F6",Inv));
         }
-        static long gpuPrepMarkT, gpuPcA, gpuPcB, gpuPcC, gpuPcD, gpuPcE;
-        static long PcT(){return Stopwatch.GetTimestamp();}
-        static void PcAdd(ref long acc,long t0){acc+=Stopwatch.GetTimestamp()-t0;}
-        static string PcStr(){double f=1000.0/Stopwatch.Frequency;return "[입장 "+(gpuPcA*f).ToString("F0")+" 사유 "+(gpuPcB*f).ToString("F0")+" 스프라이트 "+(gpuPcC*f).ToString("F0")+" 기하 "+(gpuPcD*f).ToString("F0")+" 항목 "+(gpuPcE*f).ToString("F0")+"]";}
-        static long gpuPrepMarkT0; static readonly System.Text.StringBuilder gpuPrepMarks=new System.Text.StringBuilder();
-        static long gpuPrepHeap;
-        static void PrepMark(string name){long n=Stopwatch.GetTimestamp();long hp=GC.GetTotalMemory(false)>>20;if(gpuPrepMarkT!=0)gpuPrepMarks.Append(name).Append(' ').Append(((n-gpuPrepMarkT)*1000.0/Stopwatch.Frequency).ToString("F0")).Append("ms/").Append(hp-gpuPrepHeap).Append("MB, ");gpuPrepMarkT=Stopwatch.GetTimestamp();gpuPrepHeap=hp;}
+        static bool gpuLivePreparedFast;
         static void PrepareGpuLive()
         {
+            PrepStage("gpu_reuse_check");
+            bool fast = GpuDecoPlayer.Product && Main.Config.GpuDecoFastPrepare;
             CheckGpuPrepareBudget();
             RequireLive(!GpuDecoNativeBatch.StaticCombine,"static_batch_live_not_validated; use paused storage comparison");
             RequireLive(ready && table != null && baselineObjects != null && manager != null, "decobake ready 필요");
             RequireLive(GpuDecoPlayer.Product || !string.IsNullOrEmpty(gpuBundlePath) && File.Exists(gpuBundlePath), "gpudeco bundle <path> 필요");
-            if (!gpuRecoveryBlocked && gpuLivePrepared && gpuRenderMergePrepared==gpuRenderMergePrepare && ReferenceEquals(gpuPreparedScope,gpuScope) && gpuLivePreparedStatic==GpuDecoNativeBatch.StaticCombine && gpuLivePreparedBounds==GpuDecoNativeBatch.RestoreSortBounds && gpuLivePreparedMasked==GpuDecoCopy.MaskedEnabled && gpuLivePreparedEight==GpuDecoCopy.EightUavEnabled && gpuLivePreparedCopy==GpuDecoCopy.Enabled && gpuLivePreparedNative==GpuDecoNativeBatch.Enabled && gpuLiveManager == manager && ReferenceEquals(gpuLiveBaseline, baselineObjects) && gpuLiveBundleKey == gpuBundlePath)
+            if (!gpuRecoveryBlocked && gpuLivePrepared && gpuLivePreparedFast == fast && gpuRenderMergePrepared==gpuRenderMergePrepare && ReferenceEquals(gpuPreparedScope,gpuScope) && gpuLivePreparedStatic==GpuDecoNativeBatch.StaticCombine && gpuLivePreparedBounds==GpuDecoNativeBatch.RestoreSortBounds && gpuLivePreparedMasked==GpuDecoCopy.MaskedEnabled && gpuLivePreparedEight==GpuDecoCopy.EightUavEnabled && gpuLivePreparedCopy==GpuDecoCopy.Enabled && gpuLivePreparedNative==GpuDecoNativeBatch.Enabled && gpuLiveManager == manager && ReferenceEquals(gpuLiveBaseline, baselineObjects) && gpuLiveBundleKey == gpuBundlePath)
             {
                 CompleteGpuLivePreparationBudget();
                 GpuLog("prepare_ms=" + gpuLivePrepareMs.ToString("F6", Inv) + " phase=live_prepare_cached slices=" + gpuLiveSlices.Count
                     + " owned_union=" + gpuLiveOwnedRenderers.Length);
                 return;
             }
+            PrepStage("gpu_reset");
             DisposeGpuLive();
-            var timer = Stopwatch.StartNew();gpuPrepMarks.Clear();gpuPrepMarkT=0;gpuPcA=gpuPcB=gpuPcC=gpuPcD=gpuPcE=0;PrepMark("");
-            LazySprite.FlushAll();PrepMark("스프라이트 지연분");
-            InvisibleSkip.ApplyAllLazy();PrepMark("안 보이는 지연분");
-            ValidateBaseline();PrepMark("기준 검사");
+            var timer = Stopwatch.StartNew();
+            PrepStage("flush_lazy_sprites");
+            LazySprite.FlushAll();
+            InvisibleSkip.ApplyAllLazy();
+            PrepStage("baseline_and_camera");
+            ValidateBaseline();
             RequireLive(SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 && SystemInfo.supportsComputeShaders, "D3D11 compute required");
             var cam = GpuDecoScene.FindMain(); var camy = ADOBase.controller ? ADOBase.controller.camy : null;
             RequireLive(cam && cam.orthographic && camy, "orthographic camera required");
@@ -1162,8 +1161,9 @@ namespace StutterFix
             RequireLive(manager.transform.position == Vector3.zero && manager.transform.rotation == Quaternion.identity && manager.transform.lossyScale == Vector3.one, "manager transform must be identity");
             try
             {
+                PrepStage("bundle_and_compute");
                 gpuLiveBundle = GpuDecoPlayer.Product ? LoadPlayerGpuBundle() : AssetBundle.LoadFromFile(Path.GetFullPath(gpuBundlePath));
-                RequireLive(gpuLiveBundle, "bundle load failed");PrepMark("번들");
+                RequireLive(gpuLiveBundle, "bundle load failed");
                 gpuLiveShader = gpuLiveBundle.LoadAsset<ComputeShader>("Assets/Shaders/GpuDeco.compute");
                 RequireLive(gpuLiveShader, "compute asset missing");
                 gpuLiveRoot = new GameObject("GpuDeco.Live") { hideFlags = HideFlags.HideAndDontSave };
@@ -1177,7 +1177,7 @@ namespace StutterFix
                 float camScale = camy.camobj.orthographicSize * .2f / gpuLiveZoomFactor;
                 float[] camInit = { ct.position.x, ct.position.y, ct.eulerAngles.z, camScale };
                 float ppw = Mathf.Max(cam.pixelHeight / (2 * cam.orthographicSize), cam.pixelWidth / (2 * cam.orthographicSize * cam.aspect));
-                string fp = GpuDecoPlayer.Product ? "player" : TableFingerprint();PrepMark("표 지문"); // 지문은 내보내기·스냅샷 검증용이라 제품에서는 건너뜀(SHA256 스트림 약 5초)
+                string fp = GpuDecoPlayer.Product ? "player" : TableFingerprint(); // 지문은 내보내기·스냅샷 검증용이라 제품에서는 건너뜀(SHA256 스트림 약 5초)
 
 #if DEV || AUTOTEST
                 var blockCensus = new LiveDeco.BlockCensus();
@@ -1189,6 +1189,7 @@ namespace StutterFix
                 var candidateByRenderer = new Dictionary<int, int>();
                 var rejectCounts = new SortedDictionary<string, int>();
                 int sliceCount = gpuScope.Starts.Length, windowCandidates = 0;
+                PrepStage("image_admission_and_trim");
 #if AUTOTEST || GPUDECO
                 PrepareGpuImageAdmission();
                 PrecomputeAllTrimBounds();
@@ -1199,14 +1200,13 @@ namespace StutterFix
                         && baselineObjects.Length < DrawCollapsePolicy.SplitAllDecos;   // 이벤트 대상 수는 DD(20.8만)·Exit(17.1만)도 커서 기준에서 뺐다
                     if (DrawCollapsePolicy.RunLodSplit && Main.Config.RunLod) Lg.I("[GPU 장식] RunLod 와 나눠 맡기: " + (DrawCollapsePolicy.SplitNow ? "나눔" : "전부 맡음") + " (장식 " + baselineObjects.Length + "개, 이벤트 대상 " + refs + ")");
                 }
+                PrepStage("candidate_admission");
                 for (int index = 0; index < baselineObjects.Length; index++)
                 {
                     if (table.Decorations[index].Reasons.Count != 0) continue;
-                    long pcT=PcT();
 #if AUTOTEST || GPUDECO
                     if(!GpuImageAdmit(index))continue;
 #endif
-                    PcAdd(ref gpuPcA,pcT);pcT=PcT();
                     int mask = 0;
                     for (int s = 0; s < sliceCount; s++)
                         if (gpuScope.WholeSong || VisibleInWindow(table, index, gpuScope.Starts[s] - 0.25, gpuScope.Ends[s] + 0.25))
@@ -1223,22 +1223,24 @@ namespace StutterFix
 #if DEV || AUTOTEST
                         !GpuDecoPlayer.Product ? LiveDecoRenderer.LiveGpuReason(d, cam, manager, blockCensus) :
 #endif
-                        GpuDecoScene.LiveGpuReason(d, cam, manager, blockCensus);
-                    PcAdd(ref gpuPcB,pcT);pcT=PcT();
+                        GpuDecoScene.LiveGpuReason(d, cam, manager, blockCensus, fast);
                     if (liveWhy != null)
                     {
                         rejectCounts.TryGetValue(liveWhy, out int rc1); rejectCounts[liveWhy] = rc1 + 1;
                         continue;
                     }
                     var r = d.spriteRenderer; var sp = r.sprite;
-                    if (sp.vertices.Length != 4 || sp.uv.Length != 4 || sp.triangles.Length != 6) continue;
-                    Vector2[] cornerSrc = sp.vertices, uvSrc = sp.uv;
+                    var cornerSrc = sp.vertices;
+                    if (cornerSrc.Length != 4) continue;
+                    var uvSrc = sp.uv;
+                    if (uvSrc.Length != 4) continue;
+                    var triangles = sp.triangles;
+                    if (triangles.Length != 6) continue;
+                    if (!fast) { cornerSrc = sp.vertices; uvSrc = sp.uv; }
 #if AUTOTEST || GPUDECO
                     TryTrimRawQuad(sp.texture, ref cornerSrc, ref uvSrc);
 #endif
-                    PcAdd(ref gpuPcC,pcT);pcT=PcT();
                     var geometry = LiveDecoGeometry.Capture(d.pivotTrans, d.childTransform, r.transform, cornerSrc, r.flipX, r.flipY);
-                    PcAdd(ref gpuPcD,pcT);pcT=PcT();
                     if (geometry == null) continue;
                     var ts = d.scaleMultiplier * d.textureScaleMultiplier;
                     if (ts.x == 0 || ts.y == 0 || d.textureScaleMultiplier.x == 0 || d.textureScaleMultiplier.y == 0) continue;
@@ -1250,7 +1252,7 @@ namespace StutterFix
                             | (DrawCollapsePolicy.ScreenFixed && d.parallax.clampToScreen ? 128 : 0) | (DrawCollapsePolicy.ScreenFixed && d.placementType == DecPlacementType.CameraAspect ? 256 : 0),
                         Constants = new[] { ts.x, ts.y, d.textureScaleMultiplier.x, d.textureScaleMultiplier.y, d.startRot, d.croppedPivotOffset.x, d.croppedPivotOffset.y, d.pivotTrans.position.z },
                         Initial = (float[])table.Decorations[index].Initial.Clone(),
-                        Triangles = sp.triangles.Select(x => (int)x).ToArray(),
+                        Triangles = fast ? Array.ConvertAll(triangles, x => (int)x) : sp.triangles.Select(x => (int)x).ToArray(),
                         RepeatX = GpuDecoBlend.EffectiveRepeat(r, "RepeatX"), RepeatY = GpuDecoBlend.EffectiveRepeat(r, "RepeatY"),
                         WrapU = sp.texture && sp.texture.wrapModeU == TextureWrapMode.Repeat, WrapV = sp.texture && sp.texture.wrapModeV == TextureWrapMode.Repeat, BlendMode = GpuDecoBlend.ItemMode(d, r)
                     };
@@ -1270,11 +1272,14 @@ namespace StutterFix
                     gpuScope.CheckItemBudget(protoItems.Count);
                     sliceMasks.Add(index, mask);
                     candidateByRenderer.Add(r.GetInstanceID(), index);
-                    PcAdd(ref gpuPcE,pcT);
                 }
 
-                PrepMark("후보"+PcStr());
-                var sigCache = new Dictionary<int, string>();
+                PrepStage("renderer_scan_and_signatures");
+                // Native independent runs have one item. Only multi-item runs and
+                // research render merging compare material signatures.
+                bool independentFast = fast && GpuDecoNativeBatch.Enabled && !gpuRenderMergePrepare;
+                var sigCache = independentFast ? null : new Dictionary<int, string>();
+                var sharedMaterials = fast ? new List<Material>(1) : null;
                 var auxiliaryOwners = new Dictionary<int, int>();
                 if (gpuRenderMergePrepare || gpuCollapsePrepare) foreach (int index in protoItems.Keys)
                 {
@@ -1298,15 +1303,21 @@ namespace StutterFix
                     bool isOwned = candidateByRenderer.TryGetValue(r.GetInstanceID(), out candIdx) && r.gameObject.activeInHierarchy;
                     if (!isOwned && r.forceRenderingOff && !(gpuRenderMergePrepare || gpuCollapsePrepare)) continue;
                     if (anySortingGroup && r.GetComponentInParent<SortingGroup>()) continue;
-                    var materials = r.sharedMaterials;
-                    if (materials == null || materials.Length == 0) continue;
-                    for (int slot = 0; slot < materials.Length; slot++)
+                    IReadOnlyList<Material> materials;
+                    if (sharedMaterials != null)
+                    {
+                        r.GetSharedMaterials(sharedMaterials);
+                        materials = sharedMaterials;
+                    }
+                    else materials = r.sharedMaterials;
+                    if (materials == null) continue;
+                    for (int slot = 0; slot < materials.Count; slot++)
                     {
                         var m = materials[slot];
                         if (!m || m.renderQueue <= 2500) continue;
                         if (isOwned && slot > 0) continue;
                         string sig = "";
-                        if (isOwned)
+                        if (isOwned && sigCache != null)
                         {
                             int matId = m.GetInstanceID();
                             if (!sigCache.TryGetValue(matId, out sig)) { sig = MaterialSignature(m); sigCache.Add(matId, sig); }
@@ -1320,9 +1331,9 @@ namespace StutterFix
                             AuxiliaryOwner = auxiliaryOwner, Key = key, Signature = sig });
                     }
                 }
-                PrepMark("렌더러 훑기");
+                PrepStage("painter_sort");
                 masterRows.Sort((a, b) => a.Key.CompareTo(b.Key));
-                PrepMark("정렬");
+                PrepStage("row_demotions_and_compaction");
                 if(gpuCollapsePrepare && DrawCollapsePolicy.PartialMaskAdmit)
                 {
                     DemotePerItemPrepareRows(masterRows,protoItems,null);
@@ -1348,6 +1359,7 @@ namespace StutterFix
                     + " rejects=" + (rejectCounts.Count == 0 ? "none" : string.Join(",", rejectCounts.Select(kv => kv.Key + ":" + kv.Value))));
 
                 if(!AcceptGpuOwnedCount(masterRows.Count(r=>r.Item>=0)))return;
+                PrepStage("master_arrays");
                 var ownedIndices = new List<int>();
                 var ownedRenderers = new List<SpriteRenderer>();
                 var baselineToMaster = new Dictionary<int, int>();
@@ -1389,11 +1401,13 @@ namespace StutterFix
                 }
                 ResetGpuLiveSourcePool();
 
-                PrepMark("소유 배열");
+                bool deferNativeCopy = independentFast && gpuCollapsePrepare && GpuDecoCopy.Enabled && GpuDecoCopy.MaskedEnabled;
+                var runScratch = independentFast ? new IndependentRunScratch() : null;
                 int copyKernel = gpuLiveShader.FindKernel("CopyRun");
                 int totalRuns = 0, totalSubmeshes = 0;
                 for (int s = 0; s < sliceCount; s++)
                 {
+                    PrepStage("slice_items");
                     int bit = 1 << s;
                     var sliceRows = new List<GpuLiveRow>();
                     var sliceItems = new List<GpuDecoData.Item>();
@@ -1446,6 +1460,7 @@ namespace StutterFix
                         for (int k = 0; k < MaxLiveSources; k++)
                             slice.Data.Sources[k] = new GpuDecoData.SourceClock { Id = k + 1, StartFrame = 0, StartSong = 0, Progress = 0f };
                         slice.Gpu = new GpuDecoGpu(gpuLiveShader, slice.Data, MaxLiveSources) { UseAnchors = true, UseLiveMode = true };
+                        PrepStage("independent_meshes");
                         slice.Commands = new CommandBuffer { name = "GpuDeco.Live copy slice " + s };
                         slice.Commands.SetComputeBufferParam(gpuLiveShader, copyKernel, "_CopySource", slice.Gpu.VertexBuffer);
                         slice.Commands.SetComputeIntParam(gpuLiveShader, "_CopyQuantizeColor", 1);
@@ -1456,36 +1471,30 @@ namespace StutterFix
                             while (!GpuDecoNativeBatch.Enabled && b < sliceRows.Count && sliceRows[b].Item >= 0 && sliceRows[a].Key.SameBucket(sliceRows[b].Key)
                                 && sliceRows[a].R.gameObject.layer == sliceRows[b].R.gameObject.layer) b++;
                             float z = slice.Data.Items[sliceRows[a].Item].Constants[7];
-                            slice.SubmeshCount += BuildLiveRun(slice, sliceRows, a, b, copyKernel, z);
+                            slice.SubmeshCount += BuildLiveRun(slice, sliceRows, a, b, copyKernel, z, scratch: runScratch);
                             slice.RunCount++;
                             a = b;
                         }
                         totalRuns += slice.RunCount;
                         totalSubmeshes += slice.SubmeshCount;
-                        if(GpuDecoCopy.Enabled)
-                        {
-                            RequireLive(GpuDecoNativeBatch.Enabled && !GpuDecoNativeBatch.StaticCombine,"native copy requires independent renderers");
-                            int[] copyOrder=null;
-                            if(GpuDecoCopy.MaskedEnabled)
-                            {
-                                copyOrder=Enumerable.Range(0,slice.Data.Items.Length).OrderBy(i=>CopyLocalityHint(slice.Data.Items[i].Index)).ThenBy(i=>i).ToArray();
-                                slice.CopyMask=new GpuDecoCopyMask(slice.Data.Items.Length,copyOrder);
-                            }
-                            slice.NativeCopy=GpuDecoCopy.TryCreate(gpuLiveShader,slice.Gpu.VertexBuffer,slice.Buffers,slice.Data.Items.Length*4,copyOrder);
-                            RequireLive(slice.NativeCopy!=null,"native copy unavailable: "+GpuDecoCopy.Status);
-                        }
+                        if (GpuDecoCopy.Enabled && !deferNativeCopy) PrepareLiveNativeCopy(slice, false);
                     }
                 }
-                PrepMark("조각(독립 렌더러)");
+                PrepStage("merge_setup");
                 PrepareGpuMerge(masterRows);
-                if(collapseRows!=null)PrepareDrawCollapse(collapseRows);
-                PrepMark("그리기 통합");
-                if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] GPU 준비 세부(ms): "+gpuPrepMarks);
+                if (collapseRows != null)
+                {
+                    PrepareDrawCollapse(collapseRows);
+                    if (deferNativeCopy) PrepareLiveNativeCopy(gpuLiveSlices[0], gpuCollapseTextureFallbackCount > 0);
+                    else if (GpuDecoPlayer.Product) ReorderCopyForFallback();
+                }
+                PrepStage("publish_gpu_prepare");
                 CompleteGpuLivePreparationBudget();
                 gpuLiveManager = manager;
                 gpuLiveBaseline = baselineObjects;
                 gpuLiveBundleKey = gpuBundlePath;
                 gpuLivePrepared = true;
+                gpuLivePreparedFast = fast;
 #if DEV || AUTOTEST
                 if(gpuPacketMode!=0)CompileGpuPackets();
 #endif
@@ -1510,10 +1519,53 @@ namespace StutterFix
             }
         }
 
+        static void PrepareLiveNativeCopy(GpuLiveSlice slice, bool fallbackFirst)
+        {
+            RequireLive(GpuDecoNativeBatch.Enabled && !GpuDecoNativeBatch.StaticCombine, "native copy requires independent renderers");
+            RegisterLiveNativeCopy(slice, GpuDecoCopy.MaskedEnabled ? LiveCopyOrder(slice, fallbackFirst) : null, fallbackFirst);
+        }
+
+        static int[] LiveCopyOrder(GpuLiveSlice slice, bool fallbackFirst)
+        {
+            PrepStage(fallbackFirst ? "native_fallback_order" : "native_copy_order");
+            var order = Enumerable.Range(0, slice.Data.Items.Length)
+                .OrderBy(i => CopyLocalityHint(slice.Data.Items[i].Index)).ThenBy(i => i).ToArray();
+            return fallbackFirst
+                ? order.Where(i => gpuCollapseTextureFallback[i]).Concat(order.Where(i => !gpuCollapseTextureFallback[i])).ToArray()
+                : order;
+        }
+
+        static void RegisterLiveNativeCopy(GpuLiveSlice slice, int[] order, bool fallbackFirst)
+        {
+            int count = slice.Data.Items.Length;
+            if (order != null) slice.CopyMask = new GpuDecoCopyMask(count, order);
+            PrepStage(fallbackFirst ? "native_fallback_register" : "native_copy_register");
+            slice.NativeCopy = GpuDecoCopy.TryCreate(gpuLiveShader, slice.Gpu.VertexBuffer, slice.Buffers, count * 4, order);
+            RequireLive(slice.NativeCopy != null, "native copy unavailable: " + GpuDecoCopy.Status);
+        }
+
+        // Unity copies these inputs during mesh and renderer setup. Each run
+        // still has its original mesh, vertex buffer, renderer and sort key.
+        sealed class IndependentRunScratch
+        {
+            internal readonly List<KeyValuePair<int, int>> Groups = new List<KeyValuePair<int, int>>(1);
+            internal readonly VertexAttributeDescriptor[] Layout = {
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 4),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2)
+            };
+            internal readonly Vertex[] Vertices = new Vertex[4];
+            internal readonly int[] Indices = new int[6];
+            internal readonly Material[] Materials = new Material[1];
+            internal readonly MaterialPropertyBlock Properties = new MaterialPropertyBlock();
+            internal readonly int RendererColor = Shader.PropertyToID("_RendererColor"), Flip = Shader.PropertyToID("_Flip");
+        }
+
         static int BuildLiveRun(GpuLiveSlice slice, List<GpuLiveRow> rows, int a, int b, int copyKernel, float z
 #if DEV || AUTOTEST
             , MergeWindow merge=null
 #endif
+            , IndependentRunScratch scratch = null
             )
         {
 #if DEV || AUTOTEST
@@ -1522,7 +1574,8 @@ namespace StutterFix
             const bool mapped = false;
 #endif
             var first = rows[a]; int count = b - a;
-            var groups = new List<KeyValuePair<int, int>>();
+            var groups = scratch?.Groups ?? new List<KeyValuePair<int, int>>();
+            groups.Clear();
             for (int n = 0; n < count;)
             {
                 int start = n;
@@ -1536,16 +1589,16 @@ namespace StutterFix
             }
             var mesh = new Mesh { name = "GpuDeco.Live run", indexFormat = IndexFormat.UInt32, vertexBufferTarget = GraphicsBuffer.Target.Raw };
             slice.Meshes.Add(mesh);
-            mesh.SetVertexBufferParams(count * 4,
+            mesh.SetVertexBufferParams(count * 4, scratch?.Layout ?? new[] {
                 new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                 new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 4),
-                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2));
-            mesh.SetVertexBufferData(new Vertex[count * 4], 0, 0, count * 4);
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2) });
+            mesh.SetVertexBufferData(scratch?.Vertices ?? new Vertex[count * 4], 0, 0, count * 4);
             mesh.subMeshCount = groups.Count;
             for (int g = 0; g < groups.Count; g++)
             {
                 int start = groups[g].Key, len = groups[g].Value;
-                var indices = new int[len * 6];
+                var indices = scratch?.Indices ?? new int[len * 6];
                 for (int k = 0; k < len; k++)
                 {
                     var tri = slice.Data.Items[rows[a + start + k].Item].Triangles;
@@ -1567,7 +1620,12 @@ namespace StutterFix
             var renderer = go.AddComponent<MeshRenderer>();
             renderer.enabled = false;
             slice.Renderers.Add(renderer);
-            renderer.sharedMaterials = groups.Select(g => rows[a + g.Key].M).ToArray();
+            if (scratch == null) renderer.sharedMaterials = groups.Select(g => rows[a + g.Key].M).ToArray();
+            else
+            {
+                scratch.Materials[0] = first.M;
+                renderer.sharedMaterials = scratch.Materials;
+            }
             if(mapped)
             {
                 var mats=renderer.sharedMaterials;
@@ -1581,11 +1639,20 @@ namespace StutterFix
             renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             for (int g = 0; g < groups.Count; g++)
             {
-                var props = new MaterialPropertyBlock();
+                var props = scratch?.Properties ?? new MaterialPropertyBlock();
                 var sprite = (SpriteRenderer)rows[a + groups[g].Key].R;
-                props.SetTexture("_MainTex", sprite.sprite.texture);
-                props.SetColor("_RendererColor", Color.white);
-                props.SetVector("_Flip", Vector4.one);
+                if (scratch == null)
+                {
+                    props.SetTexture("_MainTex", sprite.sprite.texture);
+                    props.SetColor("_RendererColor", Color.white);
+                    props.SetVector("_Flip", Vector4.one);
+                }
+                else
+                {
+                    props.SetTexture(MaterialPropertyIds.P_MainTex, sprite.sprite.texture);
+                    props.SetColor(scratch.RendererColor, Color.white);
+                    props.SetVector(scratch.Flip, Vector4.one);
+                }
                 renderer.SetPropertyBlock(props, g);
             }
 #if DEV || AUTOTEST
@@ -2240,6 +2307,7 @@ namespace StutterFix
             gpuMasterRecOrder=gpuMasterEngineOrder=Array.Empty<long>();
             gpuMasterOrderObserved=Array.Empty<bool>();
             gpuLivePrepared = false;
+            gpuLivePreparedFast = false;
             gpuPreparedScope = null;
             gpuLivePreparedNative=false;
             gpuLivePreparedStatic=gpuLivePreparedBounds=false;
@@ -2512,6 +2580,9 @@ namespace StutterFix
         internal static bool GpuStep(string arg)
         {
             string command = (arg ?? "").Trim();
+#if AUTOTEST
+            if (command == "prep digest") { LogPlayerPrepDigest(); return true; }
+#endif
             if (command == "ready") return Step("ready");
             if (command == "scheduled")
             {

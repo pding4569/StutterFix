@@ -79,6 +79,10 @@ namespace StutterFix
             if (!lifetime.TryPrepare()) return;
             reported = orderReported = cleanupPending = false;
             Preparing = true;
+#if AUTOTEST
+            bool ready = false;
+            DecoBake.BeginPlayerPrepTiming(Main.Config.GpuDecoFastPrepare);
+#endif
             try
             {
                 if (!FastMove.Installed || !FastMove.Enabled || !DecoAnim.Active || !ZeroTween.CanEase)
@@ -117,23 +121,33 @@ namespace StutterFix
                 }
 #endif
                 {
+                    DecoBake.PrepStage("post_prepare_gc");
                     long grown = (GC.GetTotalMemory(false) >> 20) - heapBeforePrep;
                     lifetime.Ready();
                     GcControl.CleanAfterPrepare(grown);
+                    DecoBake.PrepStage("adoption_hook");
                     DecoBake.EnsureNativeAdoptionHook();
                 }
 #if AUTOTEST
+                ready = lifetime.Prepared && !lifetime.Blocked;
                 Lg.I("[GPU 장식] 준비 완료 (막힘 " + lifetime.Blocked + ", 준비됨 " + lifetime.Prepared + ")");
 #endif
             }
             catch (Exception e)
             {
+                DecoBake.PrepStage("failure_cleanup");
 #if AUTOTEST
                 Lg.I("[GPU 장식] 준비 예외: " + e);
 #endif
                 Skip(e.Message); DecoBake.ReleasePlayerLevel(); cleanupPending=false;
             }
-            finally { Preparing = false; }
+            finally
+            {
+                Preparing = false;
+#if AUTOTEST
+                DecoBake.EndPlayerPrepTiming(ready);
+#endif
+            }
         }
 
         static string lastFailKey, lastFailReason;
@@ -523,6 +537,7 @@ namespace StutterFix
 #endif
         internal static void PreparePlayer(List<scrFloor> floors)
         {
+            PrepStage("prep_reuse_check");
             long p0 = Stopwatch.GetTimestamp();
 #if AUTOTEST
             hpSb.Clear(); hpMark = GC.GetTotalMemory(false) >> 20;
@@ -531,6 +546,7 @@ namespace StutterFix
             int deadCount = 0;
             if (initial.Count > 0) { var dead = initial.Keys.Where(k => !k).ToArray(); deadCount = dead.Length; foreach (var k in dead) initial.Remove(k); }
             bool cacheCandidate = gpuLivePrepared && !gpuRecoveryBlocked && gpuLastRestoreComplete && gpuLiveSlices.Count > 0 && gpuScope != null && gpuScope.WholeSong
+                && gpuLivePreparedFast == Main.Config.GpuDecoFastPrepare
                 && gpuPreparedHash != 0 && gpuLiveManager == manager && manager == scrDecorationManager.instance;
             if (!cacheCandidate) { if (gpuLivePrepared || gpuLiveSlices.Count > 0) DisposeGpuLive(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
 #if AUTOTEST
@@ -546,6 +562,7 @@ namespace StutterFix
             bool prepReuse = cacheCandidate && TryReusePlayerPreparation(floors);
             if (!prepReuse)
             {
+                PrepStage("collect");
                 ClearPlayerPrepSnapshot();
                 BeginPrepCollection(floors, true);
                 while (collector != null) { if (!collector.MoveNext()) collector = null; }
@@ -553,6 +570,7 @@ namespace StutterFix
             long p1 = Stopwatch.GetTimestamp();HpMark("수집");
             if (!prepReuse)
             {
+                PrepStage("bake_wait_publish");
                 if (job != null) job.GetAwaiter().GetResult();
                 Tick();
             }
@@ -563,10 +581,12 @@ namespace StutterFix
                 DisposeGpuLive(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0;
             }
 #endif
+            PrepStage("table_checks");
             HpMark("표 만들기");
             long p2 = Stopwatch.GetTimestamp();
             RequireLive(ready && table != null, status);
 #if AUTOTEST
+            if (!prepReuse) Lg.I("[GPU 장식] PREP_BAKE worker_compile_ms=" + table.CompileMs.ToString("F1", Inv));
             {
                 var total = new Dictionary<string, int>(); var only = new Dictionary<string, int>();
                 foreach (var row in table.Decorations)
@@ -593,9 +613,11 @@ namespace StutterFix
                 if (reuse) gpuLiveBaseline = baselineObjects; // 같은 객체·같은 순서라 새 배열로 바꿔 끼운다
                 else { DisposeGpuLive(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
             }
+            PrepStage("image_timeline");
             if (!reuse && gpuImageCandidate) CompilePlayerImages(); // 재사용이면 남겨 둔 이미지 계획(같은 내용)을 그대로 쓴다
             long p3 = Stopwatch.GetTimestamp();HpMark("이미지계획");
             PrepareGpuLive();HpMark("GPU준비");   // 재사용이면 준비 결과가 그대로라 바로 돌아온다
+            PrepStage("workload_and_save_state");
             if(gpuWorkloadGate || Edition.AutoTest)
             {
                 bool admit=CheckGpuWorkload(floors.Max(f=>f.entryTime));
@@ -619,10 +641,12 @@ namespace StutterFix
                 {
                     if (reuse)
                     {
+                        PrepStage("retry_replan");
                         UndoCpuFallbackExclusion(); RestoreCollapseBaseState(); gpuCollapsePlannedFallback = 0;
                         foreach (var sl in gpuLiveSlices) foreach (var rr in sl.Renderers) if (rr && rr.enabled) rr.enabled = false;
                         RebuildDrawCollapse();
                     }
+                    PrepStage("preplan_validate");
                     HpMark("재구성");ValidateDrawCollapse();HpMark("검증");
                     gpuPlanPreBuilt = true;
                 }
@@ -636,6 +660,7 @@ namespace StutterFix
                 }
                 finally { gpuPrePlan = false; }
             }
+            PrepStage("prep_identity");
             RequireLive(gpuLiveOwnedIndices.Length >= GpuDecoPlayerPolicy.MinimumOwned, "GPU 소유가 가능한 장식이 적음 (64개 미만)");
             // Remember only a successfully completed preparation. Release and
             // every full collection invalidate this identity before doing work.

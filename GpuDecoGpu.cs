@@ -71,6 +71,9 @@ namespace StutterFix
         }
         internal GpuDecoGpu(ComputeShader shader, GpuDecoData data, int maxLiveSources = 2048)
         {
+#if AUTOTEST
+            DecoBake.PrepStage("gpu_buffer_data");
+#endif
             this.shader=shader; this.data=data;
             kernel=shader.FindKernel("Evaluate");
             hasLiveKernel=shader.HasKernel("EvaluateLive");
@@ -106,6 +109,9 @@ namespace StutterFix
                     var c=d.Constants; shape.Add(new Vector4(c[0],c[1],c[2],c[3])); shape.Add(new Vector4(c[5],c[6],c[7],d.Flags)); shape.Add(new Vector4(c[4],0,0,0));
                     triangles.AddRange(d.Triangles.Select(x=>i*4+x));
                 }
+#if AUTOTEST
+                DecoBake.PrepStage("gpu_buffer_upload");
+#endif
                 SegmentCount=segments.Count;
                 segmentsBuffer=Buffer(segments,40);
                 tracksBuffer=Buffer(tracks,16);
