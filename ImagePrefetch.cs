@@ -446,6 +446,10 @@ namespace StutterFix
         internal static bool HasUsableBc7(string p) { return AssetDiskCache.HasBc7(p) && !(FitLowGate && AssetDiskCache.IsBc7Reject(p) && !AssetDiskCache.IsBc7RejectLow(p)); }
         private static long tkRes, tkPad, tkProbe, tkBc1;   // 첫 열기 나눠 보기(작업 스레드 합계)
         internal static bool ProbeEnabled = true; internal static int ProbeStep = 16; internal static double ProbeMargin = 1.5; internal static long ProbeRejects, ProbeBc1Skips;
+        // (시험 빌드) 캐시가 있는데도 다시 압축하는 이유와 경로를 처음 40개만 적는다
+        private static int cacheSkipLogged;
+        [System.Diagnostics.Conditional("AUTOTEST")]
+        private static void CacheSkip(string why, string path) { if (Interlocked.Increment(ref cacheSkipLogged) <= 40) Lg.I("[이미지] (시험) 캐시 다시 압축: " + why + " " + path); }
         // 이번 열기는 캐시가 모자라 원래 방식(뒤에서 압축 중): 맵 연 뒤 꽉 찬 것으로 압축 단계 기억을 줄이기 한도로 덮지 않는다
         internal static bool FitDeferred;
         internal static bool FitLowGate, FitPad; internal static bool PadEnabled = true; internal static long PadCount;
@@ -991,14 +995,16 @@ namespace StutterFix
                     try
                     {
                         byte[] blob;int cw,ch,cf,off,cnt,clw,clh,cpk;float cfac;bool cres;
-                        if(readCache.TryRead(AssetDiskCache.Bc7Key(it.Path),out blob)&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
+                        bool rd=readCache.TryRead(AssetDiskCache.Bc7Key(it.Path),out blob);
+                        if(!rd)CacheSkip("miss",it.Path);else if(!AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))CacheSkip("unpack len="+blob.Length,it.Path);
+                        if(rd&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
                         {
                             bool cbc1=cnt==(cw/4)*(ch/4)*8;
                             if(cnt==0&&FitLowGate&&blob.Length!=AssetDiskCache.LowRejectBlob){}   // 1단계 맵인데 예전(45dB) 미달 표시: 낮춘 기준으로 다시 압축
                             else if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
-                            else if(cbc1&&!(Main.Config!=null&&Main.Config.ImageBc1Opaque&&SfNative.Bc1)){}
-                            else if(cres!=ResWanted||cfac<1f&&!ResWanted){}
-                            else if(clw>0&&!FitPad){}   // 채운 결과인데 이번엔 채우지 않는 맵: 다시   // 해상도 고르기 설정과 다른 결과: 다시   // BC1 결과지만 지금은 BC1 을 쓰지 않음: 다시 압축
+                            else if(cbc1&&!(Main.Config!=null&&Main.Config.ImageBc1Opaque&&SfNative.Bc1)){CacheSkip("bc1",it.Path);}
+                            else if(!cres&&ResWanted||cfac<1f&&!ResWanted){CacheSkip("res cres="+cres+" want="+ResWanted+" fac="+cfac,it.Path);}
+                            else if(clw>0&&!FitPad){CacheSkip("pad",it.Path);}   // 채운 결과인데 이번엔 채우지 않는 맵: 다시   // 해상도 고르기 설정과 다른 결과: 다시   // BC1 결과지만 지금은 BC1 을 쓰지 않음: 다시 압축
                             else
                             {
                                 IntPtr pointer=Marshal.AllocHGlobal(cnt);
@@ -1131,7 +1137,9 @@ namespace StutterFix
         private static void PlanFit(string path, int f, ref IntPtr px, ref int w, ref int h, ref long size, ref float factor, ref bool bc7, ref bool compress, ref long bsize,
             out bool bc1, out bool resChecked, out int padW, out int padH, out long visPx)
         {
-            resChecked = false; long tRes0 = Stopwatch.GetTimestamp();
+            // 해상도 고르기를 원하는 설정에서 내린 결과면 그 형식에 해당이 없어도(ARGB32 등) 확인한 것으로 적는다.
+            // 아니면 캐시를 읽을 때 "설정과 다른 결과"로 보고 열 때마다 다시 압축했다(12-13 DD 12장·PLUM 38장).
+            resChecked = ResWanted; long tRes0 = Stopwatch.GetTimestamp();
             if (bc7 && ResWanted && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatRGB24))
             {
                 // 해상도 고르기: 1/4, 1/2 로 줄였다 GPU 처럼 늘린 화질이 FitDownPsnr 이상이면 줄인 것을 BC7 로(원래 흐린 그림). 줄인 크기도 4의 배수일 때만
