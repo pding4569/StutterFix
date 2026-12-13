@@ -18,6 +18,99 @@ namespace StutterFix
     {
         internal static float LogOverMs = 5f;
 
+#if AUTOTEST
+        static bool loadBArmed, loadBHook;
+        static long loadBPressed, loadBConsumed, loadBRetry;
+        static scrController loadBController;
+        static scnGame loadBRetryGame;
+        static bool loadBResetSeen;
+        static string loadBStartResult = "no_sample";
+        static double LoadBMs(long start) => (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+        internal static string LoadBStart(string command)
+        {
+            switch (command)
+            {
+                case "on":
+                    if (!loadBHook)
+                    {
+                        var hit = AccessTools.Method(typeof(scrPlayer), nameof(scrPlayer.Hit), new[] { typeof(long?), typeof(bool) });
+                        if (hit == null) throw new MissingMethodException("scrPlayer.Hit");
+                        var reset = AccessTools.Method(typeof(scnGame), nameof(scnGame.ResetScene), new[] { typeof(bool) });
+                        if (reset == null) throw new MissingMethodException("scnGame.ResetScene");
+                        var h = new Harmony(Main.Entry.Info.Id);
+                        h.Patch(hit, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBFirstHit)));
+                        h.Patch(reset, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBResetScene)));
+                        loadBHook = true;
+                    }
+                    loadBArmed = true;
+                    loadBPressed = loadBConsumed = loadBRetry = 0;
+                    loadBRetryGame = null; loadBResetSeen = false;
+                    loadBStartResult = "pending";
+                    break;
+                case "off":
+                    loadBArmed = false;
+                    loadBController = null;
+                    loadBRetryGame = null;
+                    break;
+                case "status": break;
+                default: throw new ArgumentException("loadb start on|off|status");
+            }
+            return loadBStartResult;
+        }
+        internal static void LoadBRetry()
+        {
+            if (!loadBArmed) return;
+            loadBRetry = Stopwatch.GetTimestamp();
+            loadBRetryGame = ADOBase.customLevel;
+            loadBResetSeen = false;
+            loadBPressed = loadBConsumed = 0;
+            loadBStartResult = "waiting_for_press";
+        }
+        internal static void LoadBPress()
+        {
+            if (!loadBArmed) return;
+            loadBPressed = Stopwatch.GetTimestamp(); loadBConsumed = 0;
+            loadBController = ADOBase.controller;
+            loadBStartResult = "waiting_for_input";
+        }
+        static void LoadBResetScene(scnGame __instance)
+        {
+            if (loadBArmed && __instance == loadBRetryGame && loadBRetry != 0) loadBResetSeen = true;
+        }
+        internal static bool LoadBRetryReady()
+        {
+            if (!loadBArmed || loadBRetry == 0 || !loadBRetryGame || !ADOBase.isScnGame)
+                throw new InvalidOperationException("loadb start on + retry required in scnGame");
+            if (!loadBResetSeen || loadBRetryGame.isLoading) return false;
+            Lg.I(FormattableString.Invariant($"LOADB_RETRY retry_to_ready_ms={LoadBMs(loadBRetry):F3}"));
+            loadBRetry = 0; loadBRetryGame = null;
+            return true;
+        }
+        internal static void LoadBInputConsumed()
+        {
+            if (!loadBArmed || loadBPressed == 0 || loadBController != ADOBase.controller) return;
+            loadBConsumed = Stopwatch.GetTimestamp();
+            loadBStartResult = "waiting_for_hit";
+        }
+        static void LoadBFirstHit(scrPlayer __instance, bool __result)
+        {
+            if (!loadBArmed || loadBConsumed == 0 || !__result || loadBController != ADOBase.controller
+                || !ADOBase.isScnGame || !scrConductor.instance || !scrConductor.instance.hasSongStarted) return;
+            var floor = __instance.currFloor;
+            loadBStartResult = FormattableString.Invariant($"first_hit_floor={(floor ? floor.seqID : -1)} song_time={scrConductor.instance.songposition_minusi:F6} press_to_hit_ms={LoadBMs(loadBPressed):F3} consumed_to_hit_ms={LoadBMs(loadBConsumed):F3}");
+            loadBArmed = false; loadBController = null;
+            Lg.I("LOADB_START " + loadBStartResult);
+        }
+        internal static void ResetLoadB()
+        {
+            loadBHook = loadBArmed = false;
+            loadBController = null;
+            loadBRetryGame = null; loadBResetSeen = false;
+            loadBPressed = loadBConsumed = loadBRetry = 0;
+            loadBStartResult = "no_sample";
+        }
+#endif
+
         private static readonly string[][] Targets =
         {
             new[] { "scnEditor", "Play" }, new[] { "scnEditor", "RemakePath" }, new[] { "scnEditor", "DrawFloorOffsetLines" },

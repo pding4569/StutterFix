@@ -43,7 +43,8 @@ namespace StutterFix
         // 줄인 크기에서 압축한 결과(초대형 맵, ImagePrefetch.FitSide)는 크기를 키에 넣어 원본 크기 결과와 섞지 않는다.
         // 뒤에서 만드는 스레드는 대기열 항목의 크기를 ThreadSide(크기+1)로 쓴다.
         internal static int KeySide; [ThreadStatic] internal static int ThreadSide;
-        internal static string Bc7Key(string path){int s=ThreadSide>0?ThreadSide-1:KeySide;return PersistentBlobCache.Key(path,"bc7-v3/"+Codec+(s>0?"/s"+s:""));}
+        internal static string Bc7Key(string path) => Bc7Key(path, ThreadSide > 0 ? ThreadSide - 1 : KeySide);
+        internal static string Bc7Key(string path, int side) => PersistentBlobCache.Key(path, "bc7-v3/" + Codec + (side > 0 ? "/s" + side : ""));
         // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
         internal static bool HasBc7(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))>0;}catch{return false;}}
         internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}

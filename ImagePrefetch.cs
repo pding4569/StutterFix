@@ -27,7 +27,7 @@ namespace StutterFix
     //      상태값, 이름, Apply, wrapMode 같은 나머지는 게임 코드 그대로 돈다.
     // JPG 는 libjpeg-turbo 로 푼다(TurboJpeg.cs, 유니티 결과와 바이트까지 같음을 확인).
     // 미리 못 푼 것(순서가 어긋난 것, 지원하지 않는 형식, 오류)은 전부 원래 방식으로 처리된다.
-    public static class ImagePrefetch
+    public static partial class ImagePrefetch
     {
         internal static bool Enabled = true;
         internal static int MaxPendingMB = 1500;
@@ -141,6 +141,7 @@ namespace StutterFix
                 harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
                     transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)));
                 LoadNative();
+                try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
 
                 // 게임 버그: 없는 이미지를 장식 여러 개가 쓰면, 두 번째 실패에서 오류 목록 Dictionary.Add 가
                 // "같은 키" 예외를 내고 장식 불러오기가 통째로 멈춘다(DDONGSSADA3302 의 nev_text_-.png, 322/2770 에서 중단).
@@ -729,6 +730,9 @@ namespace StutterFix
 
         public static void Begin(scnGame __instance)
         {
+#if AUTOTEST
+            BeginLoadBAudit();
+#endif
             if (!Enabled || swapped != 2) return;
             try
             {
@@ -820,6 +824,7 @@ namespace StutterFix
                 }
 
                 Compat.Refresh();   // PACL2 손실 압축이 켜져 있는지 (작업 스레드가 미리 압축할지 정한다)
+                AdoptEarly(__instance);
                 Resilience.Phase("맵 이미지 불러오는 중");
                 // 코어 - 1 (최대 8). 메인 스레드가 대부분 기다리는 맵(Hello (BPM) 2026: 전체 11초 중 기다림 5초)은 작업 스레드가 많을수록
                 // 좋지만, 장식이 많거나 미리 압축하는 맵은 메인 스레드도 바쁘다(Arche: 기다림 0.3~0.4초). 6코어 6스레드(i5-9400F)에서
@@ -1037,7 +1042,12 @@ namespace StutterFix
                     try
                     {
                         byte[] blob;int cw,ch,cf,off,cnt,clw,clh,cpk;float cfac;bool cres;
-                        bool rd=readCache.TryRead(AssetDiskCache.Bc7Key(it.Path),out blob);
+                        string key = AssetDiskCache.Bc7Key(it.Path);
+                        blob = earlyForWorkers?.TakeBc7(it.Path, readCache, key);
+#if AUTOTEST
+                        if (blob != null) Interlocked.Increment(ref earlyBc7Hits);
+#endif
+                        bool rd = blob != null || readCache.TryRead(key, out blob);
                         if(!rd)CacheSkip("miss",it.Path);else if(!AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))CacheSkip("unpack len="+blob.Length,it.Path);
                         if(rd&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
                         {
@@ -1094,42 +1104,35 @@ namespace StutterFix
                         }
                     }catch{it.DiskKey=null;}
                 }
-                int w = 0, h = 0, f = 0, ow = 0, oh = 0; IntPtr px = IntPtr.Zero; long size = 0; bool ok = false, extra = false, jpg = false; float factor = 1f;
                 long offloadLength = 0, offloadTicks = 0;
                 bool recordOffload = ImageOffload.RecordingEnabled && !TexCompress.Planned;
                 bool decodeExtra = ExtraFormats;
                 int decodeSide = sideNow;
-                // 넘치는 맵: 화질 미달(캐시 표시)이거나, 전부 압축인데 압축 대상이 아닌(4의 배수 아님 등) 큰 이미지는 원래 규칙처럼 줄인다(12-11 HELLO: 그런 이미지 65장 4.4GB 가 원본으로 올라감)
-                if (fitPaths != null && FitRejectSide > 0 && (it.Bc7Reject || FitAllPlanned && !fitPaths.Contains(it.Path)) && (decodeSide <= 0 || decodeSide > FitRejectSide)) decodeSide = FitRejectSide;   // 넘치는 맵의 화질 미달 큰 이미지: 원래 규칙처럼 줄인다
+                if (fitPaths != null && FitRejectSide > 0 && (it.Bc7Reject || FitAllPlanned && !fitPaths.Contains(it.Path)) && (decodeSide <= 0 || decodeSide > FitRejectSide)) decodeSide = FitRejectSide;
+                bool ok = false;
+                DecodedImage decoded = default;
                 try
                 {
                     if (recordOffload) { var info = new FileInfo(it.Path); offloadLength = info.Length; offloadTicks = info.LastWriteTimeUtc.Ticks; }
-                    long tr0 = Stopwatch.GetTimestamp();
-                    int len = ReadInto(it.Path, ref fileBuf);
-                    long tr1 = Stopwatch.GetTimestamp(); Interlocked.Add(ref wReadTicks, tr1 - tr0);
-                    if (TurboJpeg.IsJpg(fileBuf, len))
-                    {
-                        jpg = true; f = PngDecoder.FormatRGB24;   // 유니티도 JPG 는 RGB24 로 만든다
-                        ok = TurboJpeg.TryDecode(fileBuf, len, maxTexture, out w, out h, out px, out size);
-                    }
-                    else ok = len > 0 && PngDecoder.TryDecode(fileBuf, len, decodeExtra, decodeSide, out w, out h, out f, out px, out size, out extra, out factor, out ow, out oh);
-                    Interlocked.Add(ref wDecodeTicks, Stopwatch.GetTimestamp() - tr1);
-                    long before = (jpg ? (long)w * h : (long)ow * oh) * 4;   // GPU 에는 한 픽셀 4바이트로 올라간다 (PNG 는 해독하며 줄였을 수 있어 원래 크기로)
-                    if (ok && factor < 1f)   // 해독하며 줄임
+                    var speculation = earlyForWorkers;
+                    ok = speculation != null && !TexCompress.Planned && speculation.TakeDecode(it.Path, decodeSide, maxTexture, decodeExtra, out decoded);
+#if AUTOTEST
+                    if (ok) Interlocked.Increment(ref earlyDecodeHits);
+#endif
+                    if (!ok) ok = DecodeFile(it.Path, ref fileBuf, decodeSide, maxTexture, decodeExtra, out decoded, true);
+                    if (ok && decoded.Factor < 1f)
                     {
                         Interlocked.Increment(ref shrunkCount);
-                        Interlocked.Add(ref savedBytes, before - (long)w * h * 4);
-                    }
-                    else if (ok && decodeSide > 0 && PngDecoder.Downscale(ref px, ref w, ref h, f, ref size, decodeSide, out factor))
-                    {
-                        Interlocked.Increment(ref shrunkCount);
-                        Interlocked.Add(ref savedBytes, before - (long)w * h * 4);
+                        Interlocked.Add(ref savedBytes, decoded.OriginalBytes - (long)decoded.Width * decoded.Height * 4);
                     }
                 }
                 catch { ok = false; }
+                int w = decoded.Width, h = decoded.Height, f = decoded.Format, ow = decoded.OrigW, oh = decoded.OrigH;
+                IntPtr px = decoded.Pixels;
+                long size = decoded.Size;
+                bool extra = decoded.Extra, jpg = decoded.Jpg;
+                float factor = decoded.Factor;
 
-                // 압축할 예정이면(PACL2 손실 압축, 저사양 옵션) 압축 결과 자리를 잡고 줄 묶음 압축 거리로 내놓는다(푼 것은 바로 넘긴다).
-                // 유니티 압축처럼 알파 있는 형식은 DXT5, RGB24 는 DXT1. 크기가 4의 배수가 아니면 PACL2 도 압축하지 않는다(IL 확인).
                 bool compress = ok && TexCompress.Planned && w % 4 == 0 && h % 4 == 0 && (f == PngDecoder.FormatRGBA32 || f == PngDecoder.FormatARGB32 || f == PngDecoder.FormatRGB24);
                 if (recordOffload && ImageOffload.RecordingEnabled && ok && !compress && !jpg && f == PngDecoder.FormatRGBA32
                     && it.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
@@ -1307,12 +1310,14 @@ namespace StutterFix
             if (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) Lg.I("[이미지] " + why);
         }
         internal static bool IsGpuDecoMap(string level) { int v; return !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out v) && v >= 0; }
+        internal static int? GpuMapState(string level) => !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out int value) ? value : (int?)null;
         internal static void NoteGpuDecoMap(string level) { SetGpuMap(level, 1, "GPU 장식이 켜진 맵으로 기억: 다음부터 VRAM 압축 안 함"); }
         // GPU 장식이 실패했을 때(배열 문제면 coverage=true). 이번 열기에 압축을 썼는지에 따라 의심/무관으로
         internal static void NoteGpuDecoSkip(string level, bool coverage)
         {
             if (string.IsNullOrEmpty(level)) return; int v; bool has = GpuMaps().TryGetValue(level, out v);
-            if (coverage && FitActive && !has) SetGpuMap(level, 0, "압축한 판에서 GPU 장식이 텍스처 배열 문제로 꺼짐: 다음 한 번 압축 없이 열어 본다");
+            if (!coverage || !string.Equals(level, VramGuard.Level, StringComparison.OrdinalIgnoreCase)) return;
+            if (FitActive && !has) SetGpuMap(level, 0, "압축한 판에서 GPU 장식이 텍스처 배열 문제로 꺼짐: 다음 한 번 압축 없이 열어 본다");
             else if (has && v == 0 && !FitActive) SetGpuMap(level, -1, "압축 없이도 GPU 장식이 꺼지는 맵: 다음부터 다시 압축");
         }
         internal static bool DeferEnabled = true; internal static double DeferMissRatio = 0.05;
@@ -1587,7 +1592,14 @@ namespace StutterFix
         private static int loadMaxSide = -1;
 
         internal static int OffloadWorkerCount => Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
-        public static void LoadTexturePrefix(int maxSideSize) { loadMaxSide = maxSideSize; if (running) loadT0 = Stopwatch.GetTimestamp(); }
+        public static void LoadTexturePrefix(int maxSideSize, string filePath)
+        {
+            loadMaxSide = maxSideSize;
+            if (running) loadT0 = Stopwatch.GetTimestamp();
+#if AUTOTEST
+            auditPath = filePath;
+#endif
+        }
 
         // 맵 열기 나눠 보기: 장식 만들기(CreateDecoration) 전체와 그 안의 텍스처 불러오기(LoadTexture) 시간 (불러오기 중에만, 장식마다 두 번 시각 읽기)
         private static long loadT0, loadTicks, createT0, createTicks; private static int createDepth, createCount;
@@ -1603,6 +1615,14 @@ namespace StutterFix
         }
 
         public static bool LoadImage(Texture2D tex, byte[] data)
+#if AUTOTEST
+        {
+            bool loaded = LoadImageCore(tex, data);
+            AuditUpload(tex, loaded);
+            return loaded;
+        }
+        private static bool LoadImageCore(Texture2D tex, byte[] data)
+#endif
         {
             WindowGhost.Tick();
             Item it;
@@ -1752,7 +1772,11 @@ namespace StutterFix
         // ── 끝 ─────────────────────────────────────────────────────────
         public static Exception End(scnGame __instance, Exception __exception)
         {
+#if AUTOTEST
+            EndLoadBAudit(__exception == null);
+#endif
             UploadBudget.Restore();
+            CloseEarly();
             try { BgStart(); } catch { }   // 이번 열기에서 미룬 BC7 압축을 뒤에서
             if (__exception is NullReferenceException) { try { WhyNull(__instance); } catch (Exception ex) { Lg.I("[장식 불러오기] 원인 찾기 실패: " + ex.Message); } }
             if (running)

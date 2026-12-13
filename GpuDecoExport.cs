@@ -1231,8 +1231,9 @@ namespace StutterFix
                         continue;
                     }
                     var r = d.spriteRenderer; var sp = r.sprite;
-                    if (sp.vertices.Length != 4 || sp.uv.Length != 4 || sp.triangles.Length != 6) continue;
                     Vector2[] cornerSrc = sp.vertices, uvSrc = sp.uv;
+                    var triangles = sp.triangles;
+                    if (cornerSrc.Length != 4 || uvSrc.Length != 4 || triangles.Length != 6) continue;
 #if AUTOTEST || GPUDECO
                     TryTrimRawQuad(sp.texture, ref cornerSrc, ref uvSrc);
 #endif
@@ -1250,7 +1251,7 @@ namespace StutterFix
                             | (DrawCollapsePolicy.ScreenFixed && d.parallax.clampToScreen ? 128 : 0) | (DrawCollapsePolicy.ScreenFixed && d.placementType == DecPlacementType.CameraAspect ? 256 : 0),
                         Constants = new[] { ts.x, ts.y, d.textureScaleMultiplier.x, d.textureScaleMultiplier.y, d.startRot, d.croppedPivotOffset.x, d.croppedPivotOffset.y, d.pivotTrans.position.z },
                         Initial = (float[])table.Decorations[index].Initial.Clone(),
-                        Triangles = sp.triangles.Select(x => (int)x).ToArray(),
+                        Triangles = Array.ConvertAll(triangles, x => (int)x),
                         RepeatX = GpuDecoBlend.EffectiveRepeat(r, "RepeatX"), RepeatY = GpuDecoBlend.EffectiveRepeat(r, "RepeatY"),
                         WrapU = sp.texture && sp.texture.wrapModeU == TextureWrapMode.Repeat, WrapV = sp.texture && sp.texture.wrapModeV == TextureWrapMode.Repeat, BlendMode = GpuDecoBlend.ItemMode(d, r)
                     };
@@ -1274,7 +1275,11 @@ namespace StutterFix
                 }
 
                 PrepMark("후보"+PcStr());
-                var sigCache = new Dictionary<int, string>();
+                // With native independent runs each run has exactly one material.
+                // Only the multi-item layout paths compare material signatures.
+                bool needSignature = !GpuDecoPlayer.Product || !Main.Config.LoadBEarlyGpuCheck
+                    || !GpuDecoNativeBatch.Enabled || gpuRenderMergePrepare;
+                var sigCache = needSignature ? new Dictionary<int, string>() : null;
                 var auxiliaryOwners = new Dictionary<int, int>();
                 if (gpuRenderMergePrepare || gpuCollapsePrepare) foreach (int index in protoItems.Keys)
                 {
@@ -1306,7 +1311,7 @@ namespace StutterFix
                         if (!m || m.renderQueue <= 2500) continue;
                         if (isOwned && slot > 0) continue;
                         string sig = "";
-                        if (isOwned)
+                        if (isOwned && needSignature)
                         {
                             int matId = m.GetInstanceID();
                             if (!sigCache.TryGetValue(matId, out sig)) { sig = MaterialSignature(m); sigCache.Add(matId, sig); }
@@ -1348,6 +1353,10 @@ namespace StutterFix
                     + " rejects=" + (rejectCounts.Count == 0 ? "none" : string.Join(",", rejectCounts.Select(kv => kv.Key + ":" + kv.Value))));
 
                 if(!AcceptGpuOwnedCount(masterRows.Count(r=>r.Item>=0)))return;
+#if AUTOTEST || GPUDECO
+                if(collapseRows!=null)PreflightPlayerImageCoverage(collapseRows);
+#endif
+                PrepMark("texture coverage");
                 var ownedIndices = new List<int>();
                 var ownedRenderers = new List<SpriteRenderer>();
                 var baselineToMaster = new Dictionary<int, int>();
@@ -1505,6 +1514,9 @@ namespace StutterFix
             }
             catch
             {
+#if AUTOTEST
+                if (GpuDecoPlayer.Product) Lg.I("LOADB_GPU_PREP failed stages=" + gpuPrepMarks + "elapsed_ms=" + timer.Elapsed.TotalMilliseconds.ToString("F1", Inv));
+#endif
                 DisposeGpuLive();
                 throw;
             }

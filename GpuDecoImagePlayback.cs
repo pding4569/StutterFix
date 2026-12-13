@@ -53,53 +53,109 @@ namespace StutterFix
         {
             gpuImageCollapseRegisteredTextures=null;
             gpuImageCollapseVariants=null;
-            if(!gpuImageCandidate||!gpuImageOwn||gpuImageVariants==null)return;
-            RequireLive(gpuImageTimeline!=null&&gpuImageTimeline.SelectorCount==gpuImageVariants.Length,
-                "image collapse timeline missing");
-            var selected=gpuImageTimeline.SelectWindowVariants(GpuDecoPlayer.Product ? double.MinValue : GpuImageCollapseStart,GpuDecoPlayer.Product ? double.MaxValue : GpuImageCollapseEnd,gpuLiveOwnedIndices);
-            int retained=0,skipped=0;
-            for(int i=0;i<gpuImageVariants.Length;i++)
-            {
-                var v=gpuImageVariants[i];
-                if(v.Status!=GpuDecoImageVariant.Kind.ReadyQuad)continue;
-                if(!selected[i]){skipped++;continue;}
-                retained++;
-                var sprite=v.Source?.sprite;var t=sprite?sprite.texture:null;
-                RequireLive(t&&t.mipmapCount==1,"image collapse variant texture/mips unsupported");
-                // The original V15 event setter/Defer applies Clamp. Preparation
-                // must not change a shared texture's wrapping ahead of its event.
-                textures[t.GetInstanceID()]=t;
-            }
-            // Keep the initial physical sprites plus entry states and future
-            // variants in this window, including currently hidden owned items:
-            // activation/Flush updates their texture slots as well.
+            var selected=CollectGpuImageCollapseVariants(textures,gpuLiveOwnedIndices);
+            if(selected==null)return;
             gpuImageCollapseVariants=selected;
             gpuImageCollapseRegisteredTextures=textures;
             PrepareGpuTrimBounds(textures);
+#if DEV || AUTOTEST
+            int retained=0,skipped=0;
+            for(int i=0;i<selected.Length;i++)
+            {
+                if(gpuImageVariants[i].Status!=GpuDecoImageVariant.Kind.ReadyQuad)continue;
+                if(selected[i])retained++;else skipped++;
+            }
             GpuLog("GPUIMG_DIAG mode=collapsewindow start="+GpuImageCollapseStart.ToString("R",Inv)
                 +" end="+GpuImageCollapseEnd.ToString("R",Inv)+" owned="+gpuLiveOwnedIndices.Length
                 +" selected_quad_variants="+retained+" skipped_quad_variants="+skipped
                 +" registered="+textures.Count+" initial_physical_textures_retained=True performance=False");
+#endif
         }
-        static void PrecheckGpuImageCollapseCoverage(HashSet<int> planned,HashSet<int> directIds)
+
+        static bool[] CollectGpuImageCollapseVariants(Dictionary<int,Texture2D> textures,int[] owners)
         {
-            if(!gpuImageCandidate||!gpuImageOwn||gpuImageCollapseRegisteredTextures==null||gpuImageCollapseVariants==null)return;
+            if(!gpuImageCandidate||!gpuImageOwn||gpuImageVariants==null)return null;
+            RequireLive(gpuImageTimeline!=null&&gpuImageTimeline.SelectorCount==gpuImageVariants.Length,
+                "image collapse timeline missing");
+            var selected=gpuImageTimeline.SelectWindowVariants(GpuDecoPlayer.Product ? double.MinValue : GpuImageCollapseStart,
+                GpuDecoPlayer.Product ? double.MaxValue : GpuImageCollapseEnd,owners);
+            for(int i=0;i<gpuImageVariants.Length;i++)
+            {
+                var v=gpuImageVariants[i];
+                if(!selected[i]||v.Status!=GpuDecoImageVariant.Kind.ReadyQuad)continue;
+                var sprite=v.Source?.sprite;var t=sprite?sprite.texture:null;
+                RequireLive(t&&t.mipmapCount==1,"image collapse variant texture/mips unsupported");
+                textures[t.GetInstanceID()]=t;
+            }
+            return selected;
+        }
+
+        static bool PrecheckGpuImageCollapseCoverage(Dictionary<int,Texture2D> textures,bool[] variants,
+            CollapseTexturePlan plan,string stage)
+        {
+            if(variants==null)return true;
+            var directIds=new HashSet<int>(plan.Direct.Select(t=>t.GetInstanceID()));
+            var planned=new HashSet<int>(directIds);
+            planned.UnionWith(plan.Small.Select(t=>t.GetInstanceID()));
+            foreach(var group in plan.Exact)planned.UnionWith(group.Select(t=>t.GetInstanceID()));
             int missing=0,directRequired=0,variantMissing=0;
-            foreach(var pair in gpuImageCollapseRegisteredTextures)
+            foreach(var pair in textures)
             {
                 bool has=planned.Contains(pair.Key);
                 if(has?directIds.Contains(pair.Key):CollapseSize(pair.Value)==0)directRequired++;
                 if(!has)missing++;
             }
             for(int i=0;i<gpuImageVariants.Length;i++)
-                if(gpuImageCollapseVariants[i]&&gpuImageVariants[i].Status==GpuDecoImageVariant.Kind.ReadyQuad
+                if(variants[i]&&gpuImageVariants[i].Status==GpuDecoImageVariant.Kind.ReadyQuad
                     &&!planned.Contains(gpuImageVariants[i].TextureId))variantMissing++;
             bool valid=missing==0&&variantMissing==0&&directRequired<=DrawCollapsePolicy.GlobalDirectLimit;
-            GpuLog("GPUIMG_DIAG mode=collapsecoverage_precheck registered="+gpuImageCollapseRegisteredTextures.Count+" planned="+planned.Count
+            GpuLog("GPUIMG_DIAG mode="+stage+" registered="+textures.Count+" planned="+planned.Count
                 +" missing="+missing+" direct_required="+directRequired+" direct_limit="+DrawCollapsePolicy.GlobalDirectLimit
-                +" variant_entries_missing="+variantMissing+" valid="+valid+" performance=False");
-            RequireLive(valid,"image collapse texture coverage incomplete; inspect GPUIMG_DIAG and change texture-bank preparation before retry");
+                +" variant_entries_missing="+variantMissing+" valid="+valid+" "+plan.BudgetLog+" performance=False");
+            return valid;
         }
+
+        const string ImageCoverageFailure="image collapse texture coverage incomplete; inspect GPUIMG_DIAG and change texture-bank preparation before retry";
+#if AUTOTEST
+        internal static bool LoadBGpuCoverageShadow;
+#endif
+        static void PreflightPlayerImageCoverage(List<GpuLiveRow> rows)
+        {
+            if(!GpuDecoPlayer.Product||!Main.Config.LoadBEarlyGpuCheck||!ImagePrefetch.FitActive
+                ||!ADOBase.customLevel||!string.Equals(ADOBase.customLevel.levelPath,VramGuard.Level,StringComparison.OrdinalIgnoreCase)
+                ||!gpuImageCandidate||!gpuImageOwn||gpuImageVariants==null||SystemInfo.maxTextureArraySlices<=0)return;
+            var textures=new Dictionary<int,Texture2D>();
+            var usage=new Dictionary<int,int>();
+            var owners=new List<int>();
+            foreach(var row in rows)
+            {
+                if(row.Item<0)continue;
+                var sr=row.R as SpriteRenderer;
+                var sprite=sr?sr.sprite:null;
+                var t=sprite?sprite.texture:null;
+                // The full validator handles unexpected renderer or texture state.
+                if(!t||t.mipmapCount!=1)return;
+                int id=t.GetInstanceID();
+                textures[id]=t;
+                usage.TryGetValue(id,out int count);
+                usage[id]=count+1;
+                owners.Add(row.Item);
+            }
+            bool valid;
+            try
+            {
+                var variants=CollectGpuImageCollapseVariants(textures,owners.ToArray());
+                long budget=CollapseVramBudget(out var why);
+                var plan=PlanCollapseTextures(textures,usage,budget,why);
+                valid=PrecheckGpuImageCollapseCoverage(textures,variants,plan,"collapsecoverage_early");
+            }
+            catch { return; } // Let the original validator diagnose unexpected texture state.
+#if AUTOTEST
+            if (LoadBGpuCoverageShadow) return;
+#endif
+            RequireLive(valid,ImageCoverageFailure);
+        }
+
         static void RememberGpuImageCollapseAddresses(Dictionary<int,Vector4> addresses)
         {
             gpuImageCollapseAddresses=null;gpuImageCollapseAddressOwner=null;

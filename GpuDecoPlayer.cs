@@ -79,8 +79,19 @@ namespace StutterFix
             if (!lifetime.TryPrepare()) return;
             reported = orderReported = cleanupPending = false;
             Preparing = true;
+#if AUTOTEST
+            long prepStart = Stopwatch.GetTimestamp();
+#endif
             try
             {
+                string level = ADOBase.customLevel ? ADOBase.customLevel.levelPath : null;
+                if (Main.Config.LoadBEarlyGpuCheck && !scnEditor.instance && ImagePrefetch.GpuMapState(level) == -1)
+                {
+                    Skip("맵의 GPU 장식 상태 -1");
+                    DecoBake.ReleasePlayerLevel();
+                    cleanupPending = false;
+                    return;
+                }
                 if (!FastMove.Installed || !FastMove.Enabled || !DecoAnim.Active || !ZeroTween.CanEase)
                     throw new InvalidOperationException("장식 이동 최적화가 꺼져 있음");
                 // Quartz 최적화 모듈은 파티클·히트음·텍스처·카메라만 고친다(장식 setter 0곳, 2026-11-01 Arche 로그). 실제 겹침은 setter 패치 검사로 본다.
@@ -105,7 +116,8 @@ namespace StutterFix
                 // 맵 내용으로 정해지는 거절(G2)은 같은 맵·같은 이미지 한도에서 다시 해도 같다. HELLO 2026·Windflower 는 텍스처 배열을
                 // 다 만든 뒤 마지막 검사(직접 텍스처 81 > 한도 48)에서 거절돼 다시 하기마다 1.5초 + 0.6초 프레임이 생겼다.
                 string failKey = scnEditor.instance != null ? null : ADOBase.levelPath + "|" + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : 0)
-                    + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height;
+                    + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height
+                    + "|" + Main.Config.GpuDecoImages + "|" + ImagePrefetch.FitActive + "|" + Main.Config.LoadBEarlyGpuCheck;
                 if (failKey != null && failKey == lastFailKey) throw new InvalidOperationException(lastFailReason + " (같은 맵 다시: 준비 건너뜀)");
                 try { DecoBake.PreparePlayer(__0); }
                 catch (Exception pe) when (failKey != null && pe.Message.Contains("G2:")) { lastFailKey = failKey; lastFailReason = pe.Message; throw; }
@@ -133,7 +145,13 @@ namespace StutterFix
 #endif
                 Skip(e.Message); DecoBake.ReleasePlayerLevel(); cleanupPending=false;
             }
-            finally { Preparing = false; }
+            finally
+            {
+                Preparing = false;
+#if AUTOTEST
+                Lg.I(FormattableString.Invariant($"LOADB_GPU fit={ImagePrefetch.FitActive} ready={lifetime.Prepared} blocked={lifetime.Blocked} ms={(Stopwatch.GetTimestamp() - prepStart) * 1000.0 / Stopwatch.Frequency:F3}"));
+#endif
+            }
         }
 
         static string lastFailKey, lastFailReason;
@@ -189,7 +207,12 @@ namespace StutterFix
             cleanupPending = RuntimeInitialized;
             if (reported) return;
             reported = true;
-            try { ImagePrefetch.NoteGpuDecoSkip(VramGuard.Level, reason.Contains("texture coverage") || reason.Contains("직접 텍스처")); } catch { }
+            try
+            {
+                if (ADOBase.customLevel && !scnEditor.instance)
+                    ImagePrefetch.NoteGpuDecoSkip(ADOBase.customLevel.levelPath, reason.Contains("texture coverage") || reason.Contains("직접 텍스처"));
+            }
+            catch { }
             Lg.I("[GPU 장식] 건너뜀: " + reason.Replace('\r', ' ').Replace('\n', ' '));
         }
         internal static void OrderViolation(string reason)
@@ -226,6 +249,7 @@ namespace StutterFix
             lastFailKey = null;
 #if AUTOTEST
             DecoBake.ResetMapUploadExperiment();
+            DecoBake.LoadBGpuCoverageShadow = false;
 #endif
             DrawCollapsePolicy.ImageArrayReuse=false;
             DrawCollapsePolicy.ImageArrayGpuOnly=false;
@@ -516,8 +540,14 @@ namespace StutterFix
         }
 #endif
 #if AUTOTEST
-        static long hpMark; internal static readonly System.Text.StringBuilder hpSb = new System.Text.StringBuilder();
-        static void HpMark(string n){ long h = GC.GetTotalMemory(false) >> 20; hpSb.Append(n).Append(' ').Append(h - hpMark).Append("MB | "); hpMark = h; }
+        static long hpMark, prepMarkTicks;
+        internal static readonly System.Text.StringBuilder hpSb = new System.Text.StringBuilder();
+        static void HpMark(string n)
+        {
+            long now = Stopwatch.GetTimestamp(), heap = GC.GetTotalMemory(false) >> 20;
+            hpSb.Append(FormattableString.Invariant($"{n} {(now - prepMarkTicks) * 1000.0 / Stopwatch.Frequency:F1}ms/{heap - hpMark}MB | "));
+            hpMark = heap; prepMarkTicks = now;
+        }
 #else
         static void HpMark(string n){}
 #endif
@@ -525,7 +555,7 @@ namespace StutterFix
         {
             long p0 = Stopwatch.GetTimestamp();
 #if AUTOTEST
-            hpSb.Clear(); hpMark = GC.GetTotalMemory(false) >> 20;
+            hpSb.Clear(); hpMark = GC.GetTotalMemory(false) >> 20; prepMarkTicks = p0;
 #endif
             // 파괴된 장식(맵을 다시 불러온 경우) 항목은 정리한다. 살아 있는 것은 처음 Setup 기록을 그대로 쓴다.
             int deadCount = 0;
@@ -608,6 +638,7 @@ namespace StutterFix
                 if (gpuCollapseIncludedSaved == null) SaveCollapseBaseState();
                 gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
             }
+            HpMark("재사용 기록");
             gpuReusedRound = reuse;
             // 구간 계획 재구성(약 200ms)과 전수 검증(약 35~150ms)은 곡 시작 순간의 장식 상태와 상관없는 장면 구조 계산이라 로딩 때 미리 해 둔다.
             // 곡 중간 시작·CPU 처리 장식·동적 제외 흔적이 있으면 StartPlayer 가 다시 한다. 미리 하다 실패해도 시작 때 하는 길로 간다.
@@ -641,7 +672,7 @@ namespace StutterFix
             // every full collection invalidate this identity before doing work.
             playerPrepGame = ADOBase.customLevel;
             playerPrepLevel = playerPrepGame ? playerPrepGame.levelData : null;
-            try { playerPrepFingerprint = PlayerPrepFingerprint(floors); }
+            try { if (!prepReuse) playerPrepFingerprint = PlayerPrepFingerprint(floors); }
             catch { ForgetPlayerPrepIdentity(); }
             long p4 = Stopwatch.GetTimestamp();
             double f = 1000.0 / Stopwatch.Frequency;
