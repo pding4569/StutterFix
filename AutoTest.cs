@@ -1262,6 +1262,32 @@ namespace StutterFix
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
                 case "fitside": ImagePrefetch.FitSideBc7 = arg.Trim() != "off"; Log("[fitside] 줄인 크기 BC7 " + ImagePrefetch.FitSideBc7); return true;
                 case "spritesizes": Log("[spritesizes] " + PadCheck.DumpSizes(arg.Trim())); return true;
+                case "addbench":
+                    {
+                        // addbench <개수> <게임 형식 이름>: 오브젝트 하나에 컴포넌트를 계속 붙일 때 1000개마다 걸린 시간(AddComponent 가 개수에 따라 느려지는지)
+                        var parts = arg.Trim().Split(' '); int n = int.Parse(parts[0]); var t = AccessTools.TypeByName(parts.Length > 1 ? parts[1] : "ffxMoveFloorPlus");
+                        bool onFloor = parts.Length > 2 && parts[2] == "floor";
+                        GameObject go;
+                        if (onFloor) { var fl = scrLevelMaker.instance != null && scrLevelMaker.instance.listFloors.Count > 1 ? scrLevelMaker.instance.listFloors[1] : null; if (fl == null) throw new Exception("타일 없음"); go = fl.gameObject; }
+                        else go = new GameObject("sf-addbench");
+                        var added = new List<Component>(); var sb = new System.Text.StringBuilder(); var sw = System.Diagnostics.Stopwatch.StartNew();
+                        try
+                        {
+                            for (int i = 1; i <= n; i++)
+                            {
+                                added.Add(go.AddComponent(t));
+                                if (i % 1000 == 0 || i == n) { sb.AppendFormat(" {0}:{1:F1}us", i, sw.Elapsed.TotalMilliseconds * 1000.0 / (i % 1000 == 0 ? 1000 : i % 1000)); sw.Restart(); }
+                            }
+                            // 오브젝트 여러 개에 나눠 붙이기(같은 총 개수, 오브젝트당 50개)
+                            var gos = new List<GameObject>(); sw.Restart();
+                            for (int i = 0; i < n; i++) { if (i % 50 == 0) gos.Add(new GameObject("sf-addbench2")); gos[gos.Count - 1].AddComponent(t); }
+                            sb.AppendFormat(" | 50개씩 나눠: 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            foreach (var g in gos) UnityEngine.Object.Destroy(g);
+                        }
+                        finally { if (onFloor) foreach (var c in added) UnityEngine.Object.Destroy(c); else UnityEngine.Object.Destroy(go); }
+                        Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
+                        return true;
+                    }
                 case "jsonbench":
                     {
                         // jsonbench <파일>: 맵 파일 JSON 해석 방식별 시간·할당(Mono). 원래 해석기는 4MB 이하 파일만
