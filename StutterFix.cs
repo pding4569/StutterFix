@@ -623,7 +623,7 @@ UiProf.Install(harmony);
                 Try(() => MeshWarm.Install(harmony));   // 색 바꾸기가 곡 중에 만들 타일 메시 미리 만들기 (MeshWarm.cs)
 
                 Try(() => SoundWarm.Install(harmony));   // 곡 중에 처음 쓰는 효과음 미리 불러오기 (SoundWarm.cs)
-                Try(() => { var aetf = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(ADOFAI.LevelData), typeof(scrLevelMaker), typeof(List<ADOFAI.LevelEvent>) }); if (aetf != null) harmony.Patch(aetf, postfix: new HarmonyMethod(typeof(JitWarm), nameof(JitWarm.PlayPostfix)) { priority = Priority.Last }); });   // 다른 모드 패치 함수 미리 컴파일 (JitWarm.cs)
+                Try(() => JitWarm.Install(harmony));
                 Try(() => TwoScale.Install(harmony));
 
                 Try(() => RunLod.Install(harmony));   // 묶음 LOD: 재생 준비 때 한 번 모으기 (RunLod.cs)
@@ -737,7 +737,7 @@ ParticleTextWatch.Install(harmony);
 
                 GpuDecoPlayer.Configure();
 
-                if (Config.JitWarm && !Resilience.Off("JitWarm")) Try(JitWarm.Run);   // 모드 함수 미리 컴파일 (곡 초반 처음 쓰는 효과의 JIT, JitWarm.cs)
+                Try(JitWarm.Initialize);
 
                 Lg.I("켜짐: 패치 설치 완료 (" + Edition.Name + ")");
 
@@ -1241,6 +1241,11 @@ ParticleTextWatch.Install(harmony);
             Try(EffectBudget.Reset);       // 색 나누기 대기열도 같이 비운다
 
             Try(FastJson.ForgetHandOff);
+            Try(JitWarm.Shutdown);
+#if AUTOTEST
+            Try(StartProbe.ResetLoadB);
+#endif
+            Try(ImagePrefetch.StopEarly);
             Try(ImagePrefetch.Stop);       // 이미지 작업 스레드와 풀어 둔 메모리
             Try(ImagePrefetch.BgStop);     // 뒤에서 BC7 캐시 만드는 스레드
 
@@ -1481,6 +1486,7 @@ AutoTest.Tick();
 
 #endif
 
+            JitWarm.Tick();
             GpuDecoPlayer.Tick();
 
             EffectBudget.Tick(); Tk(2, ref q);
@@ -1493,7 +1499,7 @@ AutoTest.Tick();
 
             VramGuard.Tick(); Tk(6, ref q);
 
-            ImagePrefetch.LogAfterLoad(); ImagePrefetch.BgTick(); GameScreenButton.Tick(); Tk(7, ref q);
+            ImagePrefetch.LogAfterLoad(); ImagePrefetch.TickEarly(); ImagePrefetch.BgTick(); GameScreenButton.Tick(); Tk(7, ref q);
 
 
 
@@ -2646,6 +2652,9 @@ BlendProbe.Tick();
         public int DefaultsGen = 0;         // 기본값을 바꿔 한 번 덮어쓴 세대 (1 = 히트음 묶기·화면 밖 파티클 멈추기 켬, 2 = 앞서 준비 프레임 4·화면 대기 건너뛰기 켬, 3 = 확대 장식 묶어 그리기 켬, 4 = 그것을 저사양 기능으로 되돌려 끔, 5 = GPU 장식 처리 켬, 6 = 화면 밖 파티클 멈추기 끔·타이머 0.5ms 켬, 7 = 히트박스 질의 건너뛰기 켬, 8 = 엔진 마스크 패치 켬, 9 = 막대 셰이더 알파 켬, 10 = GPU 장식을 장식 수 대신 맡는 비율 50%로, 11 = 자동 해상도 켬·목표 주사율, 12 = 2.8.x 에서 올라온 설정의 앞서 준비 프레임 4, 13 = 타일 모양 장식 묶기 켬, 14 = VRAM 압축·다 쓴 그림 내리기 켬, 15 = JSON 문자열·숫자 재사용 켬)
 
         public bool JitWarmPlay = true;     // 곡 준비 때 다른 모드가 건 패치 함수도 미리 컴파일 (첫 판정 프레임)
+        public float JitWarmBudgetMs = 2f;  // 메뉴 프레임 예산. 0이면 기존 동기 시점.
+        public bool LoadBEarlyImages = true;
+        public bool LoadBEarlyGpuCheck = true;
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
         // 저사양 (화면·동작이 아주 조금 달라질 수 있어 기본 꺼짐)

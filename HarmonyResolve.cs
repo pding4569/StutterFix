@@ -11,41 +11,51 @@ namespace StutterFix
     // 같은 두 값(methodToken, moduleGUID)으로 한 번 만든 모듈 표에서 찾고 결과를 기억한다. 못 찾으면 원래 getter.
     internal static class HarmonyResolve
     {
-        private static readonly AccessTools.FieldRef<Patch, int> tokenRef = Field<int>("methodToken");
-        private static readonly AccessTools.FieldRef<Patch, string> guidRef = Field<string>("moduleGUID");
-        private static AccessTools.FieldRef<Patch, T> Field<T>(string name)
-        {
-            try { return AccessTools.FieldRefAccess<Patch, T>(name); } catch { return null; }
-        }
+        private const BindingFlags PatchFields = BindingFlags.NonPublic | BindingFlags.Instance;
+        private static readonly FieldInfo tokenField = typeof(Patch).GetField("methodToken", PatchFields);
+        private static readonly FieldInfo guidField = typeof(Patch).GetField("moduleGUID", PatchFields);
+        private static readonly FieldInfo cachedField = typeof(Patch).GetField("patchMethod", PatchFields);
         private static Dictionary<string, Module> modules;
         private static int moduleAsmCount = -1;
         private static readonly Dictionary<long, MethodInfo> memo = new Dictionary<long, MethodInfo>();
         private static readonly Dictionary<string, int> guidIds = new Dictionary<string, int>(StringComparer.Ordinal);
         internal static long Fast, Slow;
 
+        internal static void Reset()
+        {
+            modules = null;
+            moduleAsmCount = -1;
+            memo.Clear();
+            guidIds.Clear();
+            Fast = Slow = 0;
+        }
+
         internal static MethodInfo Method(Patch p)
         {
             if (p == null) return null;
-            if (tokenRef == null || guidRef == null) { Slow++; return p.PatchMethod; }
             try
             {
-                int token = tokenRef(p); string guid = guidRef(p);
-                if (guid == null) { Slow++; return p.PatchMethod; }
-                int gid; if (!guidIds.TryGetValue(guid, out gid)) { gid = guidIds.Count + 1; guidIds[guid] = gid; }
-                long key = ((long)gid << 32) | (uint)token;
-                MethodInfo m;
-                if (memo.TryGetValue(key, out m)) { Fast++; return m; }
-                Module mod = FindModule(guid);
-                m = mod != null ? mod.ResolveMethod(token) as MethodInfo : null;
-                if (m == null) { Slow++; m = p.PatchMethod; } else Fast++;
-                memo[key] = m;
-                return m;
+                if (cachedField?.GetValue(p) is MethodInfo cached) { Fast++; return cached; }
+                if (tokenField?.GetValue(p) is int token && guidField?.GetValue(p) is string guid)
+                {
+                    if (!guidIds.TryGetValue(guid, out int gid)) { gid = guidIds.Count + 1; guidIds[guid] = gid; }
+                    long key = ((long)gid << 32) | (uint)token;
+                    if (!memo.TryGetValue(key, out var method))
+                    {
+                        method = FindModule(guid)?.ResolveMethod(token) as MethodInfo;
+                        if (method != null) memo[key] = method;
+                    }
+                    if (method != null) { Fast++; return method; }
+                }
             }
-            catch { Slow++; return p.PatchMethod; }
+            catch { }
+            Slow++;
+            return p.PatchMethod;
         }
 
         private static Module FindModule(string guid)
         {
+            if (modules != null && modules.TryGetValue(guid, out var known)) return known;
             var asms = AppDomain.CurrentDomain.GetAssemblies();
             if (modules == null || asms.Length != moduleAsmCount)
             {

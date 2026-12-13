@@ -273,7 +273,16 @@ namespace StutterFix
         private static int openPhase, gamePhase; private static scnGame gameOld;
         private static bool endSeen; private static float endAt;
         private static Harmony pressHarmony; private static bool pressPending;
-        public static bool PressPrefix(ref bool __result) { if (!pressPending) return true; pressPending = false; __result = true; return false; }
+        public static bool PressPrefix(ref bool __result)
+        {
+            if (!pressPending) return true;
+            pressPending = false;
+#if AUTOTEST
+            StartProbe.LoadBInputConsumed();
+#endif
+            __result = true;
+            return false;
+        }
         private static System.Reflection.MethodInfo pickMethod; private static int pickDone, pickHits; private static readonly List<float> pickMs = new List<float>();
 
         // 끝났으면 true
@@ -291,6 +300,28 @@ namespace StutterFix
             var ed = ADOBase.isLevelEditor ? scnEditor.instance : null;
             switch (cmd)
             {
+#if AUTOTEST
+                case "loadb":
+                    if (arg == "retryready") return StartProbe.LoadBRetryReady();
+                    if (arg == "" || arg == "status")
+                    {
+                        Log("LOADB_JIT " + JitWarm.Status);
+                        var level = ADOBase.customLevel ? ADOBase.customLevel.levelPath : null;
+                        Log("LOADB_GPU map_state=" + (ImagePrefetch.GpuMapState(level)?.ToString() ?? "unknown")
+                            + " fit=" + ImagePrefetch.FitActive + " active=" + GpuDecoPlayer.Active);
+                    }
+                    else if (arg.StartsWith("audit ", StringComparison.Ordinal))
+                        Log("LOADB_IMAGE_AUDIT " + ImagePrefetch.LoadBAudit(arg.Substring(6)));
+                    else if (arg.StartsWith("start ", StringComparison.Ordinal))
+                        Log("LOADB_START " + StartProbe.LoadBStart(arg.Substring(6)));
+                    else if (arg == "coverage shadow" || arg == "coverage apply")
+                    {
+                        DecoBake.LoadBGpuCoverageShadow = arg == "coverage shadow";
+                        Log("LOADB_GPU coverage_shadow=" + DecoBake.LoadBGpuCoverageShadow);
+                    }
+                    else throw new ArgumentException("loadb status|audit <on|off|status>|start <on|off|status>|coverage <shadow|apply>|retryready");
+                    return true;
+#endif
 #if DEV || AUTOTEST
                 case "pause": FrameCompare.Pause(); return true;
                 case "resume": FrameCompare.Resume(); return true;
@@ -789,6 +820,9 @@ namespace StutterFix
                             pressHarmony.Patch(AccessTools.Method(typeof(scrPlayerManager), "AnyValidInputWasTriggered"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PressPrefix)));
                         }
                         if (autoChanged) RDC.auto = desiredAuto;
+#if AUTOTEST
+                        StartProbe.LoadBPress();
+#endif
                         pressPending = true; Log("키 누름");
                         BeginRun("게임 화면");
                         return true;
@@ -800,6 +834,9 @@ namespace StutterFix
                         if (ctrl == null) throw new Exception("scrController 없음");
                         if (ed != null && !ed.playMode) throw new Exception("재생 중이 아님");
                         if (autoChanged) RDC.auto = desiredAuto;
+#if AUTOTEST
+                        StartProbe.LoadBRetry();
+#endif
                         ctrl.StartCoroutine(ctrl.ResetCustomLevel());
 #if AUTOTEST
                         DecoBake.ObserveGpuMergeRetry();

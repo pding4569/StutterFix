@@ -253,6 +253,72 @@ namespace StutterFix
             why="total="+total.ToString("F0",Inv)+" used="+used.ToString("F0",Inv)+" reserve="+DrawCollapsePolicy.VramReserveMB;
             return Math.Max(0L,(long)(free*1048576.0));
         }
+        sealed class CollapseTexturePlan
+        {
+            internal List<Texture2D[]> Exact;
+            internal Texture2D[] Small, Direct;
+            internal string BudgetLog;
+        }
+
+        static CollapseTexturePlan PlanCollapseTextures(Dictionary<int,Texture2D> textures, Dictionary<int,int> texUsage,
+            long vramBudget, string budgetWhy)
+        {
+            var smallGroups=textures.Values.Where(t=>CollapseSize(t)>0).GroupBy(CollapseTier)
+                .OrderByDescending(g=>g.Sum(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)).ToArray();
+            var exactGroups=new List<Texture2D[]>();
+            if(DrawCollapsePolicy.ExactBigArray)
+            {
+                int maxExact=ExactGroupLimit(smallGroups.Length);
+                var bigCandidates=textures.Values.Where(t=>CollapseSize(t)==0 && CollapseSupportedFormat(t) && (long)t.width*t.height<=16777216L)
+                    .GroupBy(t=>t.width+"x"+t.height+"/"+t.graphicsFormat)
+                    .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
+                    .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(maxExact);
+                foreach(var bg in bigCandidates)exactGroups.Add(bg.Take(SystemInfo.maxTextureArraySlices).ToArray());
+            }
+            // VRAM 예산: 배열은 원본 텍스처의 사본이라 VRAM 을 그만큼 더 쓴다. 남은 VRAM 을 넘기면 판마다 밀어내기·다시 올리기가
+            // 일어나 GPU 가 크게 흔들린다(Windflower 3440: 배열 2.8GB, VRAM 7.7/7.9GB -> 212/158/119 FPS, 끔 217/223).
+            // 예산 밖 텍스처의 장식은 기존 대체 경로(유니티 렌더러가 원래대로 그림)로 간다.
+            long budgetUsed=0;int budgetDropped=0;
+            if(vramBudget!=long.MaxValue)
+            {
+                var keptExact=new List<Texture2D[]>();
+                foreach(var g in exactGroups)
+                {
+                    long cost=CollapseArrayBytes(g[0].width,g[0].height,g.Length,g[0].graphicsFormat);
+                    if(budgetUsed+cost<=vramBudget){keptExact.Add(g);budgetUsed+=cost;}else budgetDropped+=g.Length;
+                }
+                exactGroups=keptExact;
+            }
+            var exactIds=new HashSet<int>(exactGroups.SelectMany(g=>g.Select(t=>t.GetInstanceID())));
+            var admittedSmall=new List<Texture2D>();
+            int availArraySlots=Math.Max(0,DrawCollapsePolicy.ArrayBindings-exactGroups.Count);
+            int remSlots=availArraySlots;
+            for(int group=0;group<smallGroups.Length && remSlots>0;group++)
+            {
+                var ordered=smallGroups[group].OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0).ToArray();
+                int take=(int)Math.Min(ordered.Length,(long)remSlots*SystemInfo.maxTextureArraySlices);
+                if(vramBudget!=long.MaxValue && take>0)
+                {
+                    // 같은 묶음의 조각은 묶음 안 가장 큰 크기로 잡힌다. 묶음 크기 상한(512/1024)으로 보수적으로 센다.
+                    int tier=CollapseSize(ordered[0]);
+                    long slice=CollapseArrayBytes(tier,tier,1,ordered[0].graphicsFormat);
+                    int fit=(int)Math.Min(take,Math.Max(0,(vramBudget-budgetUsed)/Math.Max(1,slice)));
+                    budgetDropped+=take-fit;take=fit;budgetUsed+=slice*take;
+                }
+                if(take<=0)continue;
+                admittedSmall.AddRange(ordered.Take(take));
+                remSlots-=(take+SystemInfo.maxTextureArraySlices-1)/SystemInfo.maxTextureArraySlices;
+            }
+            string budgetLog="vram_budget_mb="+(vramBudget==long.MaxValue?"off":(vramBudget/1048576).ToString(Inv))+" planned_mb="+(budgetUsed/1048576).ToString(Inv)
+                +" dropped_textures="+budgetDropped+" basis="+budgetWhy;
+            var small=admittedSmall.ToArray();
+            var smallIds=new HashSet<int>(small.Select(t=>t.GetInstanceID()));
+            var direct=textures.Values.Where(t=>!smallIds.Contains(t.GetInstanceID()) && !exactIds.Contains(t.GetInstanceID()))
+                .OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)
+                .Take(DrawCollapsePolicy.GlobalDirectLimit).ToArray();
+            return new CollapseTexturePlan { Exact=exactGroups, Small=small, Direct=direct, BudgetLog=budgetLog };
+        }
+
         static void ValidateDrawCollapseItem(int item)
         {
             if(gpuCollapseIncluded!=null && !gpuCollapseIncluded[item] && !DrawCollapseTextureFallback(item))
@@ -345,68 +411,13 @@ namespace StutterFix
                 int tid=source.Data.Items[i].TextureId;
                 texUsage.TryGetValue(tid,out int uc);texUsage[tid]=uc+1;
             }
-            var smallGroups=textures.Values.Where(t=>CollapseSize(t)>0).GroupBy(CollapseTier)
-                .OrderByDescending(g=>g.Sum(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)).ToArray();
-            var exactGroups=new List<Texture2D[]>();
-            if(DrawCollapsePolicy.ExactBigArray)
-            {
-                int maxExact=ExactGroupLimit(smallGroups.Length);
-                var bigCandidates=textures.Values.Where(t=>CollapseSize(t)==0 && CollapseSupportedFormat(t) && (long)t.width*t.height<=16777216L)
-                    .GroupBy(t=>t.width+"x"+t.height+"/"+t.graphicsFormat)
-                    .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
-                    .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(maxExact);
-                foreach(var bg in bigCandidates)exactGroups.Add(bg.Take(SystemInfo.maxTextureArraySlices).ToArray());
-            }
-            // VRAM 예산: 배열은 원본 텍스처의 사본이라 VRAM 을 그만큼 더 쓴다. 남은 VRAM 을 넘기면 판마다 밀어내기·다시 올리기가
-            // 일어나 GPU 가 크게 흔들린다(Windflower 3440: 배열 2.8GB, VRAM 7.7/7.9GB -> 212/158/119 FPS, 끔 217/223).
-            // 예산 밖 텍스처의 장식은 기존 대체 경로(유니티 렌더러가 원래대로 그림)로 간다.
-            long vramBudget=CollapseVramBudget(out string budgetWhy);long budgetUsed=0;int budgetDropped=0;
-            if(vramBudget!=long.MaxValue)
-            {
-                var keptExact=new List<Texture2D[]>();
-                foreach(var g in exactGroups)
-                {
-                    long cost=CollapseArrayBytes(g[0].width,g[0].height,g.Length,g[0].graphicsFormat);
-                    if(budgetUsed+cost<=vramBudget){keptExact.Add(g);budgetUsed+=cost;}else budgetDropped+=g.Length;
-                }
-                exactGroups=keptExact;
-            }
-            var exactIds=new HashSet<int>(exactGroups.SelectMany(g=>g.Select(t=>t.GetInstanceID())));
-            var admittedSmall=new List<Texture2D>();
-            int availArraySlots=Math.Max(0,DrawCollapsePolicy.ArrayBindings-exactGroups.Count);
-            int remSlots=availArraySlots;
-            for(int group=0;group<smallGroups.Length && remSlots>0;group++)
-            {
-                var ordered=smallGroups[group].OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0).ToArray();
-                int take=(int)Math.Min(ordered.Length,(long)remSlots*SystemInfo.maxTextureArraySlices);
-                if(vramBudget!=long.MaxValue && take>0)
-                {
-                    // 같은 묶음의 조각은 묶음 안 가장 큰 크기로 잡힌다. 묶음 크기 상한(512/1024)으로 보수적으로 센다.
-                    int tier=CollapseSize(ordered[0]);
-                    long slice=CollapseArrayBytes(tier,tier,1,ordered[0].graphicsFormat);
-                    int fit=(int)Math.Min(take,Math.Max(0,(vramBudget-budgetUsed)/Math.Max(1,slice)));
-                    budgetDropped+=take-fit;take=fit;budgetUsed+=slice*take;
-                }
-                if(take<=0)continue;
-                admittedSmall.AddRange(ordered.Take(take));
-                remSlots-=(take+SystemInfo.maxTextureArraySlices-1)/SystemInfo.maxTextureArraySlices;
-            }
-            gpuCollapseBudgetLog="vram_budget_mb="+(vramBudget==long.MaxValue?"off":(vramBudget/1048576).ToString(Inv))+" planned_mb="+(budgetUsed/1048576).ToString(Inv)
-                +" dropped_textures="+budgetDropped+" basis="+budgetWhy;
+            long vramBudget=CollapseVramBudget(out string budgetWhy);
+            var plan=PlanCollapseTextures(textures,texUsage,vramBudget,budgetWhy);
+            var exactGroups=plan.Exact; var small=plan.Small; var direct=plan.Direct;
+            gpuCollapseBudgetLog=plan.BudgetLog;
             if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 배열 VRAM 예산: "+gpuCollapseBudgetLog);
-            var small=admittedSmall.ToArray();
-            var smallIds=new HashSet<int>(small.Select(t=>t.GetInstanceID()));
-            var direct=textures.Values.Where(t=>!smallIds.Contains(t.GetInstanceID()) && !exactIds.Contains(t.GetInstanceID()))
-                .OrderByDescending(t=>texUsage.TryGetValue(t.GetInstanceID(),out int u)?u:0)
-                .Take(DrawCollapsePolicy.GlobalDirectLimit).ToArray();
 #if AUTOTEST || GPUDECO
-            {
-                // Same coverage rule as RememberGpuImageCollapseAddresses, decided from the plan before any array is allocated:
-                // HELLO 2026/Windflower dropped 33 textures for the VRAM budget and only failed after ~1.2GB of arrays (1.5 s).
-                var planned=new HashSet<int>(smallIds);planned.UnionWith(exactIds);
-                var directIds=new HashSet<int>(direct.Select(t=>t.GetInstanceID()));planned.UnionWith(directIds);
-                PrecheckGpuImageCollapseCoverage(planned,directIds);
-            }
+            RequireLive(PrecheckGpuImageCollapseCoverage(textures,gpuImageCollapseVariants,plan,"collapsecoverage_precheck"),ImageCoverageFailure);
 #endif
             int arrays=0;
             var exactPlans=new Dictionary<Texture2D[],ImageArrayLeasePlan>();

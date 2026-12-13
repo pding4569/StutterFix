@@ -39,6 +39,16 @@ namespace StutterFix
         private string FilePath(string key)=>Path.Combine(root,key+".sfc");
         // 파일 크기만(읽지 않음). 없으면 -1
         internal long Length(string key){if(!Valid(key))return -1;try{var f=new FileInfo(FilePath(key));return f.Exists?f.Length:-1;}catch{return -1;}}
+        internal (long Length, long Ticks) Stamp(string key)
+        {
+            if (!Valid(key)) return default;
+            try
+            {
+                var file = new FileInfo(FilePath(key));
+                return (file.Length, file.LastWriteTimeUtc.Ticks);
+            }
+            catch { return default; }
+        }
         internal bool TryRead(string key,out byte[] bytes)
         {
             bytes=null;if(!Valid(key))return false;

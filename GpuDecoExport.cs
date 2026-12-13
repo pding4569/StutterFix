@@ -1,4 +1,4 @@
-﻿#if DEV || AUTOTEST || GPUDECO
+#if DEV || AUTOTEST || GPUDECO
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1359,6 +1359,10 @@ namespace StutterFix
                     + " rejects=" + (rejectCounts.Count == 0 ? "none" : string.Join(",", rejectCounts.Select(kv => kv.Key + ":" + kv.Value))));
 
                 if(!AcceptGpuOwnedCount(masterRows.Count(r=>r.Item>=0)))return;
+#if AUTOTEST || GPUDECO
+                if(collapseRows!=null)PreflightPlayerImageCoverage(collapseRows);
+#endif
+                PrepStage("texture_coverage");
                 PrepStage("master_arrays");
                 var ownedIndices = new List<int>();
                 var ownedRenderers = new List<SpriteRenderer>();
@@ -1514,6 +1518,9 @@ namespace StutterFix
             }
             catch
             {
+#if AUTOTEST
+                if (GpuDecoPlayer.Product) Lg.I("LOADB_GPU_PREP failed stages=(see PREP_STAGES) elapsed_ms=" + timer.Elapsed.TotalMilliseconds.ToString("F1", Inv));
+#endif
                 DisposeGpuLive();
                 throw;
             }
