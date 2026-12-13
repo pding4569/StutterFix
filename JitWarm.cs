@@ -90,7 +90,7 @@ namespace StutterFix
                     foreach (var list in new[] { info.Prefixes, info.Postfixes, info.Finalizers })
                         foreach (var p in list)
                         {
-                            var t = p.PatchMethod != null ? p.PatchMethod.DeclaringType : null;
+                            var pm = HarmonyResolve.Method(p); var t = pm != null ? pm.DeclaringType : null;
                             for (; t != null; t = t.DeclaringType)
                             {
                                 if (t.Assembly == mine || t.ContainsGenericParameters || !playDone.Add(t)) continue;
@@ -104,7 +104,7 @@ namespace StutterFix
                             }
                         }
                 }
-                if (types > 0) Lg.I("[미리 컴파일] 곡 준비: 다른 모드 패치 형식 " + types + "개 함수 " + n + "개 " + sw.ElapsedMilliseconds + "ms" + (fail > 0 ? ", 실패 " + fail : ""));
+                if (types > 0) Lg.I("[미리 컴파일] 곡 준비: 다른 모드 패치 형식 " + types + "개 함수 " + n + "개 " + sw.ElapsedMilliseconds + "ms" + (fail > 0 ? ", 실패 " + fail : "") + " (패치 함수 찾기 표 " + HarmonyResolve.Fast + "/원래 " + HarmonyResolve.Slow + ")");
                 WalkHitPath();
             }
             catch (Exception ex) { Lg.I("[미리 컴파일] 곡 준비 실패: " + ex.Message); }
@@ -135,7 +135,7 @@ namespace StutterFix
             {
                 var info = HarmonyLib.Harmony.GetPatchInfo(target); if (info == null) continue;
                 foreach (var list in new[] { info.Prefixes, info.Postfixes, info.Finalizers })
-                    foreach (var p in list) if (p.PatchMethod != null) roots.Add(p.PatchMethod);
+                    foreach (var p in list) { var pm = HarmonyResolve.Method(p); if (pm != null) roots.Add(pm); }
             }
             var level = new System.Collections.Generic.List<MethodBase>();
             foreach (var r in roots) if (walked.Add(r)) level.Add(r);
