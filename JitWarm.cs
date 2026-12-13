@@ -102,8 +102,93 @@ namespace StutterFix
                         }
                 }
                 if (types > 0) Lg.I("[미리 컴파일] 곡 준비: 다른 모드 패치 형식 " + types + "개 함수 " + n + "개 " + sw.ElapsedMilliseconds + "ms" + (fail > 0 ? ", 실패 " + fail : ""));
+                WalkHitPath();
             }
             catch (Exception ex) { Lg.I("[미리 컴파일] 곡 준비 실패: " + ex.Message); }
+        }
+
+        // 첫 판정 프레임에서 아직 컴파일되던 것(12-13 HELLO 28ms 프레임 표본: scrHitTextMesh.Show 패치 아래 Mono 컴파일):
+        // 판정 경로 함수와 모든 Harmony 패치 함수에서 IL 의 call/callvirt/newobj/ldftn 을 3단계까지 따라가 컴파일한다.
+        // 제네릭 함수의 닫힌 형태(DOTween DOFade, Enumerable.Sum<HitMargin> 등)도 여기서 잡힌다. 실행하지 않고 컴파일만.
+        private static readonly System.Collections.Generic.HashSet<MethodBase> walked = new System.Collections.Generic.HashSet<MethodBase>();
+        private static System.Collections.Generic.Dictionary<short, System.Reflection.Emit.OpCode> opcodes;
+        private static void WalkHitPath()
+        {
+            var sw = Stopwatch.StartNew(); int compiled = 0, fail = 0, visited0 = walked.Count;
+            const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            if (opcodes == null)
+            {
+                opcodes = new System.Collections.Generic.Dictionary<short, System.Reflection.Emit.OpCode>();
+                foreach (var f in typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+                    if (f.GetValue(null) is System.Reflection.Emit.OpCode op) opcodes[op.Value] = op;
+            }
+            var roots = new System.Collections.Generic.List<MethodBase>();
+            foreach (var name in new[] { "scrPlayer", "scrHitTextMesh", "scrHitTextManager", "scrHitErrorMeter", "scrMarginTracker", "HitMarginHelper", "scrMistakesManager" })
+            {
+                var t = typeof(scrFloor).Assembly.GetType(name); if (t == null) continue;
+                try { roots.AddRange(t.GetMethods(All)); } catch { }
+            }
+            foreach (var target in HarmonyLib.Harmony.GetAllPatchedMethods())
+            {
+                var info = HarmonyLib.Harmony.GetPatchInfo(target); if (info == null) continue;
+                foreach (var list in new[] { info.Prefixes, info.Postfixes, info.Finalizers })
+                    foreach (var p in list) if (p.PatchMethod != null) roots.Add(p.PatchMethod);
+            }
+            var level = new System.Collections.Generic.List<MethodBase>();
+            foreach (var r in roots) if (walked.Add(r)) level.Add(r);
+            for (int depth = 0; depth <= 3 && level.Count > 0 && walked.Count - visited0 < 20000; depth++)
+            {
+                var next = new System.Collections.Generic.List<MethodBase>();
+                foreach (var m in level)
+                {
+                    if (m.IsAbstract || m.ContainsGenericParameters || (m.MethodImplementationFlags & MethodImplAttributes.InternalCall) != 0) continue;
+                    MethodBody body; try { body = m.GetMethodBody(); } catch { continue; }
+                    if (body == null) continue;
+                    try { m.MethodHandle.GetFunctionPointer(); compiled++; } catch { fail++; }
+                    if (depth == 3 || !Expand(m)) continue;
+                    byte[] il; try { il = body.GetILAsByteArray(); } catch { continue; }
+                    if (il == null) continue;
+                    Type[] ta = null, ma = null;
+                    try { var dt = m.DeclaringType; if (dt != null && dt.IsGenericType) ta = dt.GetGenericArguments(); if (m.IsGenericMethod) ma = m.GetGenericArguments(); } catch { }
+                    int i = 0;
+                    while (i < il.Length)
+                    {
+                        short v = il[i] == 0xFE && i + 1 < il.Length ? (short)(0xFE00 | il[i + 1]) : il[i];
+                        System.Reflection.Emit.OpCode op;
+                        if (!opcodes.TryGetValue(v, out op)) break;
+                        i += op.Size;
+                        int operand;
+                        switch (op.OperandType)
+                        {
+                            case System.Reflection.Emit.OperandType.InlineNone: operand = 0; break;
+                            case System.Reflection.Emit.OperandType.ShortInlineBrTarget: case System.Reflection.Emit.OperandType.ShortInlineI: case System.Reflection.Emit.OperandType.ShortInlineVar: operand = 1; break;
+                            case System.Reflection.Emit.OperandType.InlineVar: operand = 2; break;
+                            case System.Reflection.Emit.OperandType.InlineI8: case System.Reflection.Emit.OperandType.InlineR: operand = 8; break;
+                            case System.Reflection.Emit.OperandType.InlineSwitch: operand = 4 + (i + 4 <= il.Length ? BitConverter.ToInt32(il, i) * 4 : 0); break;
+                            default: operand = 4; break;
+                        }
+                        if (op.OperandType == System.Reflection.Emit.OperandType.InlineMethod && i + 4 <= il.Length)
+                        {
+                            MethodBase callee = null;
+                            try { callee = m.Module.ResolveMethod(BitConverter.ToInt32(il, i), ta, ma); } catch { }
+                            if (callee != null && walked.Add(callee)) next.Add(callee);
+                        }
+                        i += operand;
+                    }
+                }
+                level = next;
+            }
+            Lg.I(string.Format("[미리 컴파일] 곡 준비: 판정 경로·패치 함수에서 따라간 함수 {0}개 중 컴파일 {1}개 {2}ms{3}", walked.Count - visited0, compiled, sw.ElapsedMilliseconds, fail > 0 ? ", 실패 " + fail : ""));
+        }
+        // 안쪽까지 따라갈 함수: 게임·DOTween·다른 모드(·이 모드) 코드. 닷넷·유니티 기본 어셈블리는 그 함수만 컴파일하고 더 들어가지 않는다.
+        private static readonly System.Collections.Generic.Dictionary<Assembly, bool> expandAsm = new System.Collections.Generic.Dictionary<Assembly, bool>();
+        private static bool Expand(MethodBase m)
+        {
+            var asm = m.DeclaringType != null ? m.DeclaringType.Assembly : null; if (asm == null) return false;
+            bool r; if (expandAsm.TryGetValue(asm, out r)) return r;
+            var a = asm.GetName().Name;
+            return expandAsm[asm] = !(a == "mscorlib" || a == "netstandard" || a.StartsWith("System", StringComparison.Ordinal) || a.StartsWith("UnityEngine", StringComparison.Ordinal)
+                || a.StartsWith("Unity.", StringComparison.Ordinal) || a.StartsWith("Mono.", StringComparison.Ordinal) || a == "0Harmony" || a.StartsWith("MonoMod", StringComparison.Ordinal));
         }
     }
 }
