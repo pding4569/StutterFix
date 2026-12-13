@@ -270,6 +270,7 @@ namespace StutterFix
         public static void PanInvis() { panInvis++; panInvisFrame++; }
         private static int cullPhase, cullFrames; private static float cullAt; private static readonly List<Renderer> cullList = new List<Renderer>();
         private static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
+        private static int clsPhase; private static float clsAt; private static string clsKey, clsPath;
         private static int openPhase, gamePhase; private static scnGame gameOld;
         private static bool endSeen; private static float endAt;
         private static Harmony pressHarmony; private static bool pressPending;
@@ -1324,6 +1325,49 @@ namespace StutterFix
                         finally { if (onFloor) foreach (var c in added) UnityEngine.Object.Destroy(c); else UnityEngine.Object.Destroy(go); }
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
+                    }
+                case "cls":
+                    {
+                        // 커스텀 맵 고르기 화면(scnCLS)으로 가서 목록이 찰 때까지 기다린다
+                        if (clsPhase == 0)
+                        {
+                            string sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+                            if (ADOBase.controller == null || sc == "" || sc == "scnSplash" || sc == "scnLoading" || sc == "scnIntro" || now - stepStart < 3f) return false;
+                            ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight, "scnCLS"); clsPhase = 1; clsAt = now; return false;
+                        }
+                        var c0 = UnityEngine.Object.FindAnyObjectByType<scnCLS>();
+                        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "scnCLS" || c0 == null || c0.loadedLevels == null || c0.loadedLevels.Count == 0 || now - clsAt < 4f) return false;
+                        clsPhase = 0; Log("[cls] 맵 고르기 화면, 목록 " + c0.loadedLevels.Count + "개"); return true;
+                    }
+                case "clsshow":
+                    {
+                        // clsshow big | clsshow <폴더 이름 일부>: 그 맵을 고른 것처럼 DisplayLevel
+                        var c = UnityEngine.Object.FindAnyObjectByType<scnCLS>(); if (c == null) throw new Exception("scnCLS 없음");
+                        var dirs = AccessTools.FieldRefAccess<scnCLS, Dictionary<string, string>>("loadedLevelDirs")(c);
+                        string best = null, bestPath = null; long bestLen = -1;
+                        foreach (var kv in dirs)
+                        {
+                            if (string.IsNullOrEmpty(kv.Value)) continue;
+                            ADOFAI.GenericDataCLS g; if (!c.loadedLevels.TryGetValue(kv.Key, out g) || g == null || g.isFolder) continue;
+                            if (arg.Trim() != "big" && kv.Value.IndexOf(arg.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            var r = AdoPackageInstaller.FindLevelFile(kv.Value); if (r == null || string.IsNullOrEmpty(r.Value)) continue;
+                            long len = new FileInfo(r.Value).Length; if (len > bestLen) { bestLen = len; best = kv.Key; bestPath = r.Value; }
+                        }
+                        if (best == null) throw new Exception("맞는 맵 없음");
+                        c.DisplayLevel(best); clsKey = best; clsPath = bestPath;
+                        Log("[cls] 고름 " + best + " " + bestPath + " (" + (bestLen >> 20) + "MB)"); return true;
+                    }
+                case "clsgame":
+                    {
+                        // 고른 맵을 게임 화면으로 연다(게임 화면 열기 명령과 같은 기다림)
+                        if (clsPath == null) throw new Exception("clsshow 먼저");
+                        arg = clsPath; goto case "game";
+                    }
+                case "prefetch":
+                    {
+                        // prefetch <맵 경로> | prefetch status: 맵 고르기 화면에서 고른 것처럼 미리 해석 시작 / 상태
+                        if (arg.Trim() == "status") { Log("[prefetch] " + FastJson.PrefetchStatus()); return true; }
+                        FastJson.PrefetchFor(arg.Trim()); Log("[prefetch] 시작 요청 " + arg.Trim()); return true;
                     }
                 case "jsonbench":
                     {

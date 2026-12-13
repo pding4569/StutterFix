@@ -1241,6 +1241,7 @@ ParticleTextWatch.Install(harmony);
             Try(EffectBudget.Reset);       // 색 나누기 대기열도 같이 비운다
 
             Try(FastJson.ForgetHandOff);
+            Try(FastJson.ForgetPrefetch);
             Try(JitWarm.Shutdown);
 #if AUTOTEST
             Try(StartProbe.ResetLoadB);
@@ -1486,6 +1487,7 @@ AutoTest.Tick();
 
 #endif
 
+            FastJson.PrefetchTick();
             JitWarm.Tick();
             GpuDecoPlayer.Tick();
 
@@ -1860,6 +1862,7 @@ BlendProbe.Tick();
             FastJsonParser.PoolStrings=Config.JsonStringPool;
             FastJsonParser.NumberCache=Config.JsonNumberPool;
             FastJson.Snapshot=Config.JsonSnapshot;
+            FastJson.Prefetch=Config.LevelPrefetch;
 
             DecoAnim.FastCompact=Config.DecoFastCompact;
 
@@ -2548,6 +2551,7 @@ BlendProbe.Tick();
 
         public bool JsonStringPool = true;
         public bool JsonNumberPool = true;     // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (12-14 결과 같음)
+        public bool LevelPrefetch = true;      // 맵 고르기 화면에서 0.5초 머문 맵(1MB 이상)을 작업 스레드가 미리 읽고 해석(열 때 같은 글자열이면 그 결과)
         public bool JsonSnapshot = false;      // JSON 해석 결과 디스크 캐시. 12-14 jsonbench: 읽기가 해석보다 느림(HELLO 209/127ms)·지문 두 번(Arche 1.15초씩)·64MB 넘는 맵은 만들다 실패 -> 끔
 
         public bool AssetDiskCache = true;  // 기본 켬(내장 드라이브 C: 의 LocalAppData). 두 번째 열기부터 Windflower 11.8 -> 9.7초, HELLO 12.9 -> 11.6초. 첫 열기는 +0.1~1.2초(쓰기). 빈 공간이 모자라면 저절로 꺼진다

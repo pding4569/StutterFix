@@ -49,6 +49,8 @@ namespace StutterFix
                     if(load.DeclaringType==ld&&load.Name=="LoadLevel"&&!load.IsAbstract&&!load.ContainsGenericParameters)
                         h.Patch(load,prefix:new HarmonyMethod(typeof(FastJson),nameof(SourcePrefix)),finalizer:new HarmonyMethod(typeof(FastJson),nameof(SourceFinalizer)));
                 var gn=ld==null?null:ld.GetMethod("GetCustomLevelName",BindingFlags.Public|BindingFlags.Static,null,new[]{typeof(string)},null);
+                var dl=AccessTools.Method(typeof(scnCLS),"DisplayLevel",new[]{typeof(string)});
+                if(dl!=null)h.Patch(dl,postfix:new HarmonyMethod(typeof(FastJson),nameof(DisplayLevelPostfix)));
                 if(gn!=null&&gn.ReturnType==typeof(string))h.Patch(gn,prefix:new HarmonyMethod(typeof(FastJson),nameof(NamePrefix)),finalizer:new HarmonyMethod(typeof(FastJson),nameof(NameFinalizer)));
                 Lg.I("[맵 파일 읽기] 빠른 JSON 해석기 설치 (" + json.FullName + ")");
             }
@@ -86,6 +88,17 @@ namespace StutterFix
                     }
                 }
                 catch{}
+            }
+            {
+                // 맵 고르기 화면에서 미리 해석한 같은 글자열이면 그 결과(아직 아무도 쓰지 않음)를 쓴다. 해석 중이면 끝날 때까지 기다린다.
+                object pd;
+                if(TakePrefetched(__0,out pd))
+                {
+                    __result=pd;PrefetchHits++;
+                    if(inNameLookup&&sourcePath==null&&__0.Length>=HandMin){handText=__0;handDom=__result;}   // 이름 조회는 읽기만: 맵 읽기에 넘긴다
+                    if(NameMemo&&sourcePath!=null&&!rememberedThisLoad){rememberedThisLoad=true;RememberName(sourcePath,__result);}
+                    LastMs=(System.Diagnostics.Stopwatch.GetTimestamp()-t0)*1000.0/System.Diagnostics.Stopwatch.Frequency;Parses++;return false;
+                }
             }
             if(sourcePath!=null&&handText!=null)
             {
@@ -162,6 +175,79 @@ namespace StutterFix
         internal static bool NameMemo = true; internal static long NameHits, HandOffs;
         private static string handText; private static object handDom; internal static int HandMin = 1 << 20;
         internal static void ForgetHandOff() { handText = null; handDom = null; }
+
+        // ── 맵 고르기 화면에서 미리 해석 ──
+        // scnCLS.DisplayLevel 로 맵이 0.5초 넘게 선택돼 있으면 작업 스레드가 게임과 같은 방식(File.ReadAllText + PlayerPrefsJson.DefaultLevelEncoding)으로
+        // 읽고 같은 해석기로 해석해 둔다. 맵을 열 때 Json.Deserialize 글자열이 완전히 같으면 그 결과를 한 번만 쓴다(이름 조회 -> 맵 읽기로 이어짐).
+        internal static bool Prefetch = true; internal static long PrefetchHits, PrefetchRuns, PrefetchWaitMs; internal static int PrefetchMin = 1 << 20;
+        private static readonly object pfGate = new object();
+        private static string pfWantPath; private static float pfWantAt; private static string pfRunPath; private static bool pfBusy;
+        private static string pfText; private static object pfDom; private static float pfDoneAt;
+        private static AccessTools.FieldRef<scnCLS, Dictionary<string, string>> clsDirs;
+        private static scnCLS pfCls; private static string pfKey;
+        // 고를 때마다는 열쇠만 적는다(목록을 빠르게 넘길 때 비용 0). 경로 찾기는 0.5초 머문 뒤 PrefetchTick 에서 한 번.
+        public static void DisplayLevelPostfix(scnCLS __instance, string levelKey)
+        {
+            if (!Prefetch || levelKey == null) return;
+            pfCls = __instance; pfKey = levelKey; pfWantAt = UnityEngine.Time.realtimeSinceStartup;
+        }
+        private static string ResolveClsPath(scnCLS cls, string key)
+        {
+            try
+            {
+                if (cls == null || key == null) return null;
+                if (clsDirs == null) clsDirs = AccessTools.FieldRefAccess<scnCLS, Dictionary<string, string>>("loadedLevelDirs");
+                ADOFAI.GenericDataCLS g; if (cls.loadedLevels == null || !cls.loadedLevels.TryGetValue(key, out g) || g == null || g.isFolder) return null;
+                string dir; if (!clsDirs(cls).TryGetValue(key, out dir) || string.IsNullOrEmpty(dir)) return null;
+                var r = AdoPackageInstaller.FindLevelFile(dir); if (r == null || string.IsNullOrEmpty(r.Value)) return null;
+                var fi = new System.IO.FileInfo(r.Value); if (!fi.Exists || fi.Length < PrefetchMin) return null;
+                return fi.FullName;
+            }
+            catch { return null; }
+        }
+        // 메인 스레드 매 프레임(가벼움): 선택이 0.5초 머물면 시작, 오래 안 쓴 결과는 버린다
+        internal static void PrefetchTick()
+        {
+            if (!Prefetch) return;
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            lock (pfGate)
+            {
+                if (!pfBusy && pfDom != null && now - pfDoneAt > 180f) { pfText = null; pfDom = null; }
+                if (pfKey != null && now - pfWantAt >= 1.0f) { var cls = pfCls; var key = pfKey; pfKey = null; pfCls = null; string cpath = cls ? ResolveClsPath(cls, key) : null; if (cpath != null) pfWantPath = cpath; }
+                if (pfWantPath == null || pfBusy) return;
+                if (pfWantPath == pfRunPath && (pfDom != null || pfText != null)) { pfWantPath = null; return; }
+                pfRunPath = pfWantPath; pfWantPath = null; pfBusy = true; pfText = null; pfDom = null;
+            }
+            string path = pfRunPath; var enc = PlayerPrefsJson.DefaultLevelEncoding;
+            var th = new System.Threading.Thread(() =>
+            {
+                string text = null; object dom = null;
+                try { text = System.IO.File.ReadAllText(path, enc); lock (pfGate) pfText = text; dom = FastJsonParser.Parse(text); }
+                catch { text = null; dom = null; }
+                lock (pfGate) { if (pfRunPath == path) { pfText = dom != null ? text : null; pfDom = dom; pfDoneAt = UnityEngine.Time.realtimeSinceStartup; } pfBusy = false; System.Threading.Monitor.PulseAll(pfGate); }
+                System.Threading.Interlocked.Increment(ref PrefetchRuns);
+            }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal, Name = "SF 맵 미리 해석" };
+            th.Start();
+        }
+        private static bool TakePrefetched(string text, out object dom)
+        {
+            dom = null;
+            if (!Prefetch) return false;
+            lock (pfGate)
+            {
+                if (pfText == null || pfText.Length != text.Length) return false;
+                if (!string.Equals(pfText, text, StringComparison.Ordinal)) return false;
+                long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (pfBusy && pfDom == null) System.Threading.Monitor.Wait(pfGate, 100);
+                PrefetchWaitMs += (System.Diagnostics.Stopwatch.GetTimestamp() - w0) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+                if (pfDom == null || pfText == null) return false;
+                dom = pfDom; pfDom = null; pfText = null; pfRunPath = null;   // 한 번만
+                return true;
+            }
+        }
+        internal static void PrefetchFor(string path) { var fi = new System.IO.FileInfo(path); pfWantPath = fi.FullName; pfWantAt = UnityEngine.Time.realtimeSinceStartup - 1f; }   // 자동 시험: 맵 고르기에서 고른 것처럼
+        internal static string PrefetchStatus() { lock (pfGate) return "runs=" + PrefetchRuns + " hits=" + PrefetchHits + " wait_ms=" + PrefetchWaitMs + " busy=" + pfBusy + " ready=" + (pfDom != null); }
+        internal static void ForgetPrefetch() { lock (pfGate) { pfText = null; pfDom = null; pfWantPath = null; pfRunPath = null; pfKey = null; pfCls = null; } }
         [ThreadStatic] private static bool rememberedThisLoad;
         private static string memoPath; private static long memoLen, memoTicks; private static object memoSong, memoArtist;
         internal static void RememberName(string path, object dom)
