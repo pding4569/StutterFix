@@ -208,7 +208,7 @@ namespace StutterFix
                 holder = scnGame.instance?.imgHolder;
                 if (holder == null) return;
                 plan++;
-                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = 0; loggedActive = loggedCensus = loggedOffers = false; lastSong = double.NegativeInfinity;
+                roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = spillPolls = syncLogged = fillLogged = 0; loggedActive = loggedCensus = loggedOffers = false; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
                 foreach (var kv in holder.customSprites)
                 {
@@ -336,7 +336,7 @@ namespace StutterFix
         static void OnRestart(MethodBase __originalMethod)
         {
             Count(__originalMethod); Replan(); lastSong = double.NegativeInfinity;
-            ReclaimDue(StartWindow, 0);  // one render-thread round trip
+            ReclaimDue(StartWindow, 0, true);  // one render-thread round trip
             FillDirty(StartWindow);   // parallel decode, before the decorations are set up again one by one
         }
         // Needed again: first use inside the window and not already past its last use (those stay offered).
@@ -347,7 +347,23 @@ namespace StutterFix
 #else
         static long VerifySkipped => 0;
 #endif
-        internal static bool NeedsMonitor => enabled && !draining && Ahead_;
+        internal static bool NeedsMonitor => enabled && !draining && (Ahead_ || Tight);
+        // 맵을 연 뒤 게임 전용 VRAM 이 80% 넘게 찬 맵: 공유(시스템 램)로 밀린 양도 본다.
+        // DDONGSSADA(12-13, 압축 켬): 맵 연 뒤 공유 2.7GB 인데 DXGI 사용량은 예산 아래라 다 쓴 그림 내리기가 362초에야 켜졌고,
+        // 그 전 33·51·147·183초에 30~42ms(두 판 같은 자리). 다 쓴 그림만 내리므로 되감기 전에는 다시 올릴 일이 없다.
+        static string tightLevel;
+        static bool Tight => tightLevel != null && tightLevel == VramGuard.Level;
+        internal static void NoteOpen(float gameMB)
+        {
+            long total = SystemInfo.graphicsMemorySize;
+            tightLevel = enabled && total > 0 && gameMB >= total * 0.80f ? VramGuard.Level : null;
+        }
+        static int spillPolls;
+        static bool SpillPressure()
+        {
+            spillPolls = Tight && SystemMonitor.SharedGameMB > 1024 ? spillPolls + 1 : 0;
+            return spillPolls >= 3;
+        }
         // DXGI CurrentUsage can stay under Budget while the process holds gigabytes in system memory
         // (PLUM MEGAMIX at 2048: DXGI 5.3/7.2GB, counters dedicated 7.5GB + shared 10.9GB, PCIe 9GB/s, 3~22 s at 50~120 FPS).
         // The ahead mode therefore also reads the per-process GPU memory counters.
@@ -361,15 +377,32 @@ namespace StutterFix
             return sharedPolls >= 3;   // polled once a second
         }
         // Offerable: used up for good, or (ahead mode) not needed for at least two horizons.
-        static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || Ahead_ && e.First > song + 2 * Ahead;
+        // VRAM 이 빡빡한 맵(Tight)도 미리 맡기기. DDONGSSADA(12-13, 곡 60초 짧은 판): 다 쓴 것만 273 FPS -> 미리 맡기기 422 FPS(곡 10~40초 180~270 -> 470~560), 33ms 넘는 프레임 1 -> 0.
+        static bool Offerable(Entry e, double song) => ImageOffloadPolicy.Due(e.Last, song) || (Ahead_ || Tight) && e.First > song + 2 * Ahead;
         // Take back every offered image needed before the given song time; discarded ones become dirty.
-        static void ReclaimDue(double before, double song)
+        // 한 번에 돌려받는 양을 나눈다(먼저 필요한 것부터 프레임마다 약 32MB). DDONGSSADA(12-13): 한꺼번에 돌려받은 248.3초에 95ms.
+        // 남은 것이 있으면 true(다음 프레임에 이어서).
+        const long ReclaimBytesPerFrame = 32L << 20;
+        static long Bytes(Entry e)
         {
-            if (liveOffers == 0 || restoring || quitting || entries == null) return;
-            var due = entries.Values.Where(e => e.Offered && Upcoming(e, before, song) && e.Texture).ToArray();
-            if (due.Length == 0) return;
+            var f = e.Texture ? e.Texture.format : TextureFormat.RGBA32;
+            int bits = f == TextureFormat.DXT1 || f == TextureFormat.BC4 ? 4 : f == TextureFormat.DXT5 || f == TextureFormat.BC7 || f == TextureFormat.BC5 ? 8 : 32;
+            return (long)e.Width * e.Height * bits / 8;
+        }
+        static bool ReclaimDue(double before, double song, bool whole = false)
+        {
+            if (liveOffers == 0 || restoring || quitting || entries == null) return false;
+            var all = entries.Values.Where(e => e.Offered && !e.Reclaimed && Upcoming(e, before, song) && e.Texture).OrderBy(e => e.First).ToArray();
+            if (all.Length == 0) return false;
+            int n = 0; long bytes = 0;
+            while (n < all.Length && (whole || n == 0 || bytes + Bytes(all[n]) <= ReclaimBytesPerFrame)) bytes += Bytes(all[n++]);
+            var due = n == all.Length ? all : all.Take(n).ToArray();
             Reclaim(due);
+#if AUTOTEST
+            if (!whole && Hitch.Playing) Lg.I(string.Format("[offload] reclaim song={0:F2} n={1} MB={2:F0} lost={3} left={4}", song, n, bytes / 1048576.0, due.Count(e => e.NeedsUpload), all.Length - n));
+#endif
             foreach (var e in due) if (e.NeedsUpload) MarkDirty(e); else FinishRestore(e);
+            return n < all.Length;
         }
         static void Ensure(Texture2D texture)
         {
@@ -377,9 +410,34 @@ namespace StutterFix
             // A setter can run after its renderer's scan slice. Retain that
             // binding until the next complete scan, including before first Offer.
             scanBound?.Add(texture);
-            if (dirty.TryGetValue(texture, out var pending)) { syncFills++; FillNow(pending); return; }
+            long t0 = Stopwatch.GetTimestamp();
+            if (dirty.TryGetValue(texture, out var pending)) { syncFills++; FillNow(pending); NoteSync("fill", pending, t0); return; }
             if (!entries.TryGetValue(texture, out var e) || !e.Offered) return;
-            safety++; Restore(e, true);
+            safety++; Restore(e, true); NoteSync("safety", e, t0);
+        }
+        // 뒤에서 다시 올린 양을 1초마다 모아 64MB 넘는 초만 적는다(처음 40줄). 끊김 시각과 맞춰 보기용.
+        static float fillSecond = -1; static long fillSecondBytes; static int fillSecondCount, fillLogged;
+        static void NoteFill(Entry e)
+        {
+            float now = Mathf.Floor(Time.unscaledTime);
+            if (now != fillSecond)
+            {
+                if (fillSecondBytes > (64L << 20) && fillLogged < 40)
+                {
+                    fillLogged++; var cond = scrConductor.instance; double song = cond && cond.hasSongStarted ? cond.songposition_minusi : 0;
+                    Lg.I(string.Format("[offload] refill second song~{0:F1} n={1} MB={2:F0}", song, fillSecondCount, fillSecondBytes / 1048576.0));
+                }
+                fillSecond = now; fillSecondBytes = 0; fillSecondCount = 0;
+            }
+            fillSecondBytes += Bytes(e); fillSecondCount++;
+        }
+        // 예측보다 일찍 필요해 그 자리에서 돌려받은 그림(곡 중 끊김 후보). 처음 30개만.
+        static int syncLogged;
+        static void NoteSync(string kind, Entry e, long t0)
+        {
+            if (syncLogged >= 30) return; syncLogged++;
+            var cond = scrConductor.instance; double song = cond && cond.hasSongStarted ? cond.songposition_minusi : 0;
+            Lg.I(string.Format("[offload] {0} song={1:F2} ms={2:F1} first={3:F1} last={4:F1} {5}x{6} {7}", kind, song, (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency, e.First, e.Last, e.Width, e.Height, e.Key));
         }
         static void MarkDirty(Entry e)
         {
@@ -470,7 +528,7 @@ namespace StutterFix
             {
                 var cond = scrConductor.instance;
                 double song = prepared && cond && cond.hasSongStarted ? cond.songposition_minusi : 0, horizon = song + Ahead;
-                if (prepared && liveOffers > 0 && Time.unscaledTime >= nextAhead) { nextAhead = Time.unscaledTime + 1; ReclaimDue(horizon, song); }
+                if (prepared && liveOffers > 0 && Time.unscaledTime >= nextAhead) { if (!ReclaimDue(horizon, song)) nextAhead = Time.unscaledTime + 1; }
                 if (dirtyOrderStale) { dirtyOrder.Clear(); dirtyOrder.AddRange(dirty.Values.Where(e => e.Texture).OrderByDescending(e => e.First)); dirtyOrderStale = false; }
                 for (int i = dirtyOrder.Count - 1; i >= 0 && inFlight.Count < SongWorkers; i--)
                 {
@@ -484,7 +542,7 @@ namespace StutterFix
                     if (!inFlight[i].task.IsCompleted) continue;
                     var item = inFlight[i]; inFlight.RemoveAt(i--);
                     bool wasRestoring = restoring; restoring = true;
-                    try { using (var replay = item.task.Result) { if (item.entry.Texture && dirty.ContainsKey(item.entry.Texture)) { Refill(item.entry, replay); Filled(item.entry); backgroundFills++; } } }
+                    try { using (var replay = item.task.Result) { if (item.entry.Texture && dirty.ContainsKey(item.entry.Texture)) { Refill(item.entry, replay); Filled(item.entry); backgroundFills++; NoteFill(item.entry); } } }
                     finally { restoring = wasRestoring; }
                     if ((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency > 2) break;
                 }
@@ -564,7 +622,7 @@ namespace StutterFix
                 // Ahead mode only on a real spill to system memory: DXGI usage over budget at load alone fired on Windflower
                 // (shared 12MB) and its later refills cost 15 small hitches.
                 budgetAllows |= force || budgetArmed && ImageOffloadPolicy.Pressure(dxgi.Usage, dxgi.Budget)
-                    || Ahead_ && CounterPressure(); // latches for this round
+                    || Ahead_ && CounterPressure() || SpillPressure(); // latches for this round
                 if (budgetAllows && !loggedActive)
                 {
                     loggedActive = true; censusStartFrame = Time.frameCount;
