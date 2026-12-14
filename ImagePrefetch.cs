@@ -508,6 +508,7 @@ namespace StutterFix
                 if (used <= 0) used = 1500f;   // 아직 못 읽었으면 게임 화면·메뉴 몫으로 어림
                 double freeMB = totalMB * 0.9 - used;
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var rawSeenP = new HashSet<string>(StringComparer.Ordinal);
                 long bytes = 0; int big = 0, count = 0;
                 var dims = new List<long>();   // 이미지마다 (가로 << 32 | 세로)
                 var byPath = new List<KeyValuePair<string, long>>();
@@ -516,6 +517,7 @@ namespace StutterFix
                     if (ev == null || !ev.ContainsKey("decorationImage")) return;
                     var img = ev["decorationImage"] as string;
                     if (string.IsNullOrEmpty(img) || img.StartsWith("prefab:", StringComparison.OrdinalIgnoreCase)) return;
+                    if (!rawSeenP.Add(img)) return;
                     string p = Path.Combine(dir, img);
                     if (!seenPaths.Add(p)) return;
                     int w, h;
@@ -778,6 +780,7 @@ namespace StutterFix
                 var unload = reload ? AccessTools.Method(typeof(TextureManager), "UnloadSprite") : null;
                 int unloaded = 0;
 
+                var rawSeenB = new HashSet<string>(StringComparer.Ordinal);   // 같은 이름 글자열은 경로 계산 한 번(12-14 Arche 장식 만들기 표본 4~9%)
                 Action<ADOFAI.LevelEvent> add = ev =>
                 {
                     if (ev == null || !ev.ContainsKey("decorationImage")) return;
@@ -788,6 +791,7 @@ namespace StutterFix
                         if (unload == null) return;
                         try { unload.Invoke(__instance.imgHolder, new object[] { img }); unloaded++; } catch { return; }
                     }
+                    if (!rawSeenB.Add(img)) return;   // 같은 글자열이면 같은 경로 -> 아래에서 이미 본 것
                     string path = Path.Combine(dir, img);
                     if (seen.ContainsKey(path)) return;
                     // PNG 와 JPG 만 (어느 쪽으로 풀지는 파일 머리로 정한다. 이름만 .jpg 인 PNG 도 있다)
