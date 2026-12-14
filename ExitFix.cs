@@ -25,7 +25,7 @@ namespace StutterFix
     //     위치(SetPosition: 카메라·시차·회전·크기까지 다시 계산), 색(ApplyColor), 보임(SetVisible), 필터 목록, 에디터 클릭 상자.
     //   바뀐 장식, 그 밖의 종류(글자, 오브젝트, 파티클), 히트박스·블렌드·마스크·타일에 붙음·행성 따라감·"components" 가 있는 장식은 원래 Setup.
     //   장식 순서대로 섞어서 부르므로 태그 목록 순서, 마스크 캐시 알림 순서도 원래와 같다.
-    // 개발자용 검증(exit-verify.txt 가 있으면 나가기마다): 가볍게 한 결과를 넓게 찍고(StateDump), 같은 프레임에 원래 방식으로 전부
+    // 개발자용/자동 시험 검증(exit-verify.txt): 가볍게 한 결과를 넓게 찍고(StateDump), 같은 프레임에 원래 방식으로 전부
     // 다시 설정해 다시 찍어 이름별로 비교한다(끝 상태는 원래 방식 결과).
     // 2026-09-27 자동 시험(재생 -> 나가기, 재생 -> 다시 하기 -> 나가기): Arche, Windflower, DDONGSSADA3302, HELLO (BPM) 2026, QuomodocunquizE,
     //   Battle Against A True Hero, 7777, Plum - Timeline 에서 가볍게 한 장식 전부 원래 방식과 같음, 매니저 목록도 같음.
@@ -70,17 +70,112 @@ namespace StutterFix
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrVisualDecoration) && (m.Name == "SetDepth" || m.Name == "SetMaskingDepth" || m.Name == "UpdateHitbox"))
                         h.Patch(m, prefix: touch);
-                if (Edition.Dev)
+                if (Edition.AutoTest)
                 {
                     Verify = System.IO.File.Exists(System.IO.Path.Combine(Main.Entry.Path, "exit-verify.txt"));
                     Sabotage = Verify && System.IO.File.ReadAllText(System.IO.Path.Combine(Main.Entry.Path, "exit-verify.txt")).Contains("sabotage");
-                    if (Verify) Lg.I("[나가기] (개발자용) 나가기마다 원래 방식과 비교함");
+                    if (Verify) Lg.I("[나가기] 가볍게 다시 설정할 때 원래 방식과 비교함");
                 }
                 foreach (var m in typeof(scnGame).GetMethods(AccessTools.all))
                     if (m.Name == "LoadLevel" && m.DeclaringType == typeof(scnGame) && !m.IsAbstract) h.Patch(m, prefix: new HarmonyMethod(typeof(ExitFix), nameof(LoadLevelPrefix)));
+                InstallFirstReset(h);
                 Lg.I("[나가기] 설치");
             }
             catch (Exception ex) { Lg.I("[나가기] 설치 실패: " + ex.Message); }
+        }
+
+        private static void InstallFirstReset(Harmony h)
+        {
+            var load = AccessTools.Method(typeof(scnGame), "LoadLevel", new[] { typeof(string), typeof(LoadResult).MakeByRefType() });
+            var create = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects", new[] { typeof(bool) });
+            var clear = AccessTools.Method(typeof(scrDecorationManager), "ClearDecorations", Type.EmptyTypes);
+            var destroy = AccessTools.DeclaredMethod(typeof(scnGame), "OnDestroy", Type.EmptyTypes);
+            if (load == null || load.ReturnType != typeof(bool) || create == null || clear == null || destroy == null)
+            {
+                Lg.I("[첫 재생] 게임 코드 모양이 달라 끔");
+                return;
+            }
+            h.Patch(clear, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ClearFirstBase)));
+            h.Patch(destroy, prefix: new HarmonyMethod(typeof(ExitFix), nameof(DestroyFirstBase)));
+            // DecoBatch와 ImagePrefetch의 정리 finalizer까지 지난 뒤 장식 목록을 읽는다.
+            h.Patch(create, finalizer: new HarmonyMethod(typeof(ExitFix), nameof(CaptureFirstBase)) { priority = Priority.Last });
+            h.Patch(load, postfix: new HarmonyMethod(typeof(ExitFix), nameof(FirstLevelLoaded)));
+        }
+
+        private static bool firstResetLight, baseFromOpen;
+        private static scnGame firstLevel;
+        private static long firstFingerprint;
+        private static float firstTileSize;
+
+        internal static void ConfigureFirstReset(bool enabled)
+        {
+            firstResetLight = enabled;
+            if (enabled) return;
+            if (baseFromOpen) Forget();
+            firstLevel = null;
+        }
+
+        public static void FirstLevelLoaded(scnGame __instance, bool __result, bool __runOriginal)
+        {
+#if AUTOTEST
+            Lg.I("[첫 재생] (시험) LoadLevel 뒤: 결과 " + __result + ", 원래 실행 " + __runOriginal + ", 켬 " + (Enabled && firstResetLight));
+#endif
+            if (Enabled && firstResetLight && __runOriginal && __result)
+                firstLevel = __instance;
+        }
+
+        internal static bool CheckingFirstOpen(scnGame level) =>
+            Verify && !baseFromOpen && ReferenceEquals(firstLevel, level);
+
+        public static void ClearFirstBase(scrDecorationManager __instance)
+        {
+            if (baseFromOpen && firstLevel && ReferenceEquals(firstLevel.decManager, __instance)) Forget();
+        }
+
+        public static void DestroyFirstBase(scnGame __instance)
+        {
+            if (ReferenceEquals(firstLevel, __instance)) Forget();
+        }
+
+        public static void CaptureFirstBase(scnGame __instance, bool reloadDecorations, bool __runOriginal, Exception __exception)
+        {
+#if AUTOTEST
+            Lg.I("[첫 재생] (시험) 장식 생성 뒤: reload " + reloadDecorations + ", 같은 판 " + ReferenceEquals(firstLevel, __instance) + ", 기록있음 " + baseFromOpen + ", 원래 실행 " + __runOriginal + ", 예외 " + (__exception != null ? __exception.Message : "없음"));
+#endif
+            if (!reloadDecorations || !ReferenceEquals(firstLevel, __instance) || baseFromOpen) return;
+            firstLevel = null;
+            if (!__runOriginal || __exception != null || !Enabled || !firstResetLight) return;
+            try
+            {
+                var mgr = __instance.decManager;
+                var ctrl = ADOBase.controller;
+#if AUTOTEST
+                Lg.I("[첫 재생] (시험) 조건: customLevel " + (__instance == ADOBase.customLevel) + ", mgr " + (bool)mgr + ", mgr==instance " + (mgr == scrDecorationManager.instance) + ", ctrl " + (bool)ctrl + ", v15끔 " + (ctrl ? ctrl.disableV15Features : false) + ", 화질 " + (ctrl ? ctrl.visualQuality.ToString() : "-") + ", 목록 " + (allRef(mgr) == null ? -1 : allRef(mgr).Count) + ", foreign " + Foreign(recheck: true) + "/" + ForeignFirstReset());
+#endif
+                if (!__instance || __instance != ADOBase.customLevel || !mgr || mgr != scrDecorationManager.instance || !ctrl
+                    || !ctrl.disableV15Features || (ctrl.visualQuality == VisualQuality.Low && (ADOBase.isOfficialLevel || Persistence.forceVisualSettings)
+                        && !ADOBase.levelIsMikoSkip)) return;
+                var all = allRef(mgr);
+                if (all == null || all.Count == 0) return;
+                if (Foreign(recheck: true) || ForeignFirstReset())
+                {
+                    Lg.I("[첫 재생] 다른 모드가 장식 생성·재생 준비를 패치해 원래대로");
+                    return;
+                }
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                firstFingerprint = LoadFix.FirstResetFingerprint();
+                firstTileSize = ctrl.tileSize;
+                Capture(mgr, fromOpen: true);
+                firstLevel = __instance;
+                baseFromOpen = true;
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                Lg.I($"[첫 재생] 장식 {all.Count}개 생성 직후 기록 {ms:F0}ms");
+            }
+            catch (Exception ex)
+            {
+                Forget();
+                Lg.I("[첫 재생] 값 찍기 실패: " + ex.Message);
+            }
         }
 
         internal static bool Exiting, PlayStarting;
@@ -96,9 +191,9 @@ namespace StutterFix
         // ResetScene 쪽을 건너뛰고(TransitionFix) 재생 준비 끝에서 재생 시작 때 찍은 값으로 가볍게 하면, 그 사이에 바뀐 장식 변환(회전·위치·크기)을
         // 놓쳤다(2026-10-04 검증: Windflower 10개, HELLO 2026 180~190개). 그래서 가볍게 할 수 있으면 TransitionFix 는 건너뛰지 않는다(LightReady).
         private static bool baseAtSceneReset;   // 지금 값이 이번 다시 하기의 ResetScene 안에서 찍은 것인가
-        internal static bool LightReady { get { return Enabled && haveBase && ADOBase.isLevelEditor; } }
+        internal static bool LightReady { get { return Enabled && haveBase && !baseFromOpen && ADOBase.isLevelEditor; } }
         // 게임 화면에서 죽고 다시 하기: 장식 다시 설정은 ResetScene 안의 한 번뿐이다(Arche 1.2초). 첫 다시 하기는 원래대로 하고 끝에서 값을 찍어,
-        // 두 번째부터 가볍게 한다(나가기와 같은 자리, 같은 판단). 재생 시작에는 다시 설정이 없어서 맵을 연 직후 값은 쓰지 않는다.
+        // 두 번째부터 가볍게 한다. 첫 재생 설정을 켜면 맵을 연 직후 기록으로 이 자리의 첫 리셋도 시도한다.
         internal static bool GameRestartReset { get { return TransitionFix.InRestartGame && SceneReset.Resetting && !ADOBase.isLevelEditor; } }
         private static string Label { get { return Exiting ? "[나가기]" : TransitionFix.InRestart || TransitionFix.InRestartGame ? "[다시 하기]" : "[재생 시작]"; } }
 
@@ -108,6 +203,8 @@ namespace StutterFix
             public scrVisualDecoration D;
             public bool Ok;   // 가볍게 할 수 있는 종류
             public Vector2 PivotPos, PivotOff, ParOff, Scale, StartPos, TexScale;
+            public Vector2 Crop;
+            public int SortingLayer;
             public float Rot, StartRot, ScaleMul, Opa, RepX, RepY, MulX, MulY;
             public Color Col;
             public bool RendEn, ForceHide, LockRot, LockScale, Smooth;
@@ -128,7 +225,15 @@ namespace StutterFix
         {
             if (filled > 0) Array.Clear(bases, 0, filled);
             filled = 0; baseList = null; baseCount = 0; haveBase = false;
+            firstLevel = null; baseFromOpen = false; baseAtSceneReset = false;
             touched.Clear();
+        }
+        internal static void Unload()
+        {
+            Forget();
+            bases = Array.Empty<Base>();
+            cfpTmp.Clear();
+            firstResetLight = Verify = Sabotage = lightRan = foreignChecked = false;
         }
         public static void LoadLevelPrefix() { try { Forget(); } catch { } try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } }
         private static int baseCount;
@@ -149,13 +254,22 @@ namespace StutterFix
             lightRan = false;
             if (!__runOriginal) return false;
             bool restartOk = TransitionFix.InRestart && (SceneReset.Resetting || baseAtSceneReset);
-            if (((Exiting || PlayStarting || restartOk) && ADOBase.isLevelEditor || GameRestartReset) && Enabled && haveBase)
+            bool first = baseFromOpen;
+            bool canLight = first
+                ? firstResetLight && firstLevel == ADOBase.customLevel && firstLevel && firstLevel.decManager == __instance
+                    && (GameRestartReset || (ADOBase.isLevelEditor && PlayStarting && !Exiting))
+                : ((Exiting || PlayStarting || restartOk) && ADOBase.isLevelEditor || GameRestartReset);
+#if AUTOTEST
+            if (first) Lg.I("[첫 재생] (시험) 리셋: haveBase " + haveBase + ", canLight " + canLight + ", GameRestartReset " + GameRestartReset + ", InRestartGame " + TransitionFix.InRestartGame + ", InRestart " + TransitionFix.InRestart + ", Resetting " + SceneReset.Resetting + ", editor " + ADOBase.isLevelEditor + ", PlayStarting " + PlayStarting + ", 같은판 " + (firstLevel == ADOBase.customLevel));
+#endif
+            if (Enabled && haveBase && canLight)
             {
-                try { if (Light(__instance)) { lightRan = true; haveBase = false; return false; } }
-                catch (Exception ex) { Fallbacks++; Lg.I("[나가기] 가볍게 다시 설정 실패, 원래대로: " + ex.Message); }
+                try { lightRan = Light(__instance, first); }
+                catch (Exception ex) { Fallbacks++; Lg.I((first ? "[첫 재생]" : Label) + " 가볍게 다시 설정 실패, 원래대로: " + ex.Message); }
             }
+            if (first) Forget();
             haveBase = false;   // 원래 다시 설정 중에는 표시하지 않는다(끝나면 새로 찍는다)
-            return true;
+            return !lightRan;
         }
 
         public static void ResetPostfix(scrDecorationManager __instance, bool __runOriginal)
@@ -167,7 +281,7 @@ namespace StutterFix
             try { Capture(__instance); } catch (Exception ex) { haveBase = false; Lg.I("[나가기] 값 찍기 실패: " + ex.Message); }
         }
 
-        private static void Capture(scrDecorationManager mgr)
+        private static void Capture(scrDecorationManager mgr, bool fromOpen = false)
         {
             var all = allRef(mgr);
             if (all == null || !ADOBase.customLevel) { haveBase = false; return; }
@@ -187,7 +301,16 @@ namespace StutterFix
                     && blendRef(v) == DecorationBlendMode.None && maskRef(v) == MaskingType.None && !v.stickToFloor && !v.syncFloorDepth
                     && (object)v.followPlanet == null && spriteRef(v) != null && v.tags != null && (object)v.parallax != null && !HasComponents(ev);
                 if (!b.Ok) { if (Edition.Dev) Why(v, ev); continue; }
-                try { Read(v, ref b); } catch { b.Ok = false; }   // 읽다 실패한 장식만 원래대로
+                try
+                {
+                    Read(v, ref b);
+                    if (fromOpen)
+                    {
+                        b.Crop = CropField.Get(v);
+                        b.SortingLayer = v.spriteRenderer.sortingLayerID;
+                    }
+                }
+                catch { b.Ok = false; }   // 읽다 실패한 장식만 원래대로
             }
             baseList = all; baseCount = all.Count;
             touched.Clear();
@@ -252,9 +375,9 @@ namespace StutterFix
         private static bool Eq(Vector2 a, Vector2 b) { return Eq(a.x, b.x) && Eq(a.y, b.y); }
 
         // 다른 모드가 Setup 이나 건너뛰는 설정 함수를 고쳤으면 가볍게 하지 않는다(그 모드가 할 일이 빠지므로)
-        private static bool Foreign()
+        private static bool Foreign(bool recheck = false)
         {
-            if (foreignChecked) return foreign;
+            if (foreignChecked && !recheck) return foreign;
             foreignChecked = true;
             var names = new[] { "Setup", "SetBlendMode", "SetSprite", "SetTile", "SetTextureScaleMultiplier", "SetMaskingType", "SetMaskingTarget", "SetMaskingDepth",
                                 "UpdateHitbox", "SetScale", "SetDepth", "SetParallax", "SetColor", "SetOpacity", "SetRotation" };
@@ -272,6 +395,37 @@ namespace StutterFix
             foreign = who.Count > 0;
             if (foreign) Lg.I("[나가기] 다른 모드가 장식 설정을 고쳐서 가볍게 다시 설정은 끔: " + string.Join(", ", who.ToArray()));
             return foreign;
+        }
+
+        private static bool ForeignFirstReset()
+        {
+            // 외부 패치가 생성·재생 준비 사이에 어떤 장식 상태를 바꿀지는 알 수 없다.
+            foreach (var type in new[] { typeof(scnGame), typeof(scrDecorationManager) })
+                foreach (var m in type.GetMethods(AccessTools.all))
+                {
+                    if (m.DeclaringType != type) continue;
+                    switch (m.Name)
+                    {
+                        case "UpdateDecorationObjects": case "CreateDecoration": case "ClearDecorations":
+                        case "ApplyEventsToFloors": case "FinishUpdateDecorations": case "PrepVfx": case "ResetDecorations":
+                            var info = Harmony.GetPatchInfo(m);
+                            if (info == null) continue;
+                            foreach (var owner in info.Owners)
+                            {
+                                // Quartz Visual Tweaks 의 ApplyEventsToFloors 뒤 패치는 타일 위 BPM 글자만 다시 만든다(장식 안 건드림, Quartz 3.0.7 확인)
+                                if (m.Name == "ApplyEventsToFloors" && owner == "quartz.feature.visualtweaks") continue;
+                                // Quartz Optimizer 의 UpdateDecorationObjects 앞 패치는 미리 불러온 그림을 넘겨줄 뿐(DecorationPreloader.Claim, 장식 만들기 전)
+                                if (m.Name == "UpdateDecorationObjects" && owner == "quartz.feature.optimizer") continue;
+                                if (!owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) {
+#if AUTOTEST
+                                    Lg.I("[첫 재생] (시험) 다른 패치: " + m.Name + " <- " + owner);
+#endif
+                                    return true; }
+                            }
+                            break;
+                    }
+                }
+            return false;
         }
 
         private static readonly Dictionary<Type, bool> cfpType = new Dictionary<Type, bool>();
@@ -294,16 +448,19 @@ namespace StutterFix
 
         // 나가기의 ResetDecorations 대신. 원래: 태그·히트박스 목록 비우고, 장식 목록 순서대로 Setup(ev) + hitOnce = false.
         // false 면 아무것도 안 했으니 원래대로 하면 된다.
-        private static bool Light(scrDecorationManager mgr)
+        private static bool Light(scrDecorationManager mgr, bool first)
         {
             var all = allRef(mgr);
             var cl = ADOBase.customLevel;
+            string label = first ? "[첫 재생]" : Label;
             string why = null;
             if (all == null || !cl) why = "맵 없음";
             else if (!ReferenceEquals(all, baseList) || all.Count != baseCount) why = "장식 목록이 바뀜";
-            else if (Foreign()) why = "다른 모드";
-            else if (!LoadFix.SameDecorationData()) why = "장식 데이터가 바뀜";
-            if (why != null) { Lg.I(Label + " 장식 다시 설정 원래대로 (" + why + ")"); return false; }
+            else if (Foreign(recheck: first) || (first && ForeignFirstReset())) why = "다른 모드";
+            else if (first && (GpuDecoPlayer.Active || !ADOBase.controller.disableV15Features
+                || !Eq(ADOBase.controller.tileSize, firstTileSize))) why = "장식 렌더러 또는 타일 크기가 바뀜";
+            else if (first ? LoadFix.FirstResetFingerprint() != firstFingerprint : !LoadFix.SameDecorationData()) why = "장식 데이터가 바뀜";
+            if (why != null) { Lg.I(label + " 장식 다시 설정 원래대로 (" + why + ")"); return false; }
 
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Exits++;
@@ -325,7 +482,7 @@ namespace StutterFix
                 var d = all[i];
                 bool done = false;
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d))
-                    done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
+                    done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor, first);
                 if (done) { light++; if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
                 else { d.Setup(d.sourceLevelEvent, out _); full++; }
                 d.hitOnce = false;
@@ -333,14 +490,14 @@ namespace StutterFix
             try { Dormancy.MarkHitboxDirty(); } catch { }
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             LightTotal += light; FullTotal += full;
-            LastLine = string.Format("장식 {0}개 중 판 중에 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms);
-            Lg.I(Label + " " + LastLine);
-            if (Verify) RunVerify(mgr, all, lightIdx, alphaBefore, tileBefore, refreshBefore);
+            LastLine = string.Format("장식 {0}개 중 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms);
+            Lg.I(label + " " + LastLine);
+            if (Verify) RunVerify(mgr, all, lightIdx, alphaBefore, tileBefore, refreshBefore, first);
             return true;
         }
 
         private static bool LightOne(scrDecorationManager mgr, scrVisualDecoration v, ref Base b, List<scrFloor> floors, string dir,
-            Dictionary<string, TextureManager.CustomSprite> sprites, Dictionary<string, List<scrDecoration>> tagged, bool editor)
+            Dictionary<string, TextureManager.CustomSprite> sprites, Dictionary<string, List<scrDecoration>> tagged, bool editor, bool first)
         {
             var ev = v.sourceLevelEvent;
             // 판단 (아무것도 바꾸기 전)
@@ -354,6 +511,16 @@ namespace StutterFix
             var sm = sr.sharedMaterial;
             if (v.blendModeEffect.enabled || v.meshBlendModeEffect.enabled || sm == null || sm.shader != scrDecorationManager.tileShader
                 || meshMatRef(v) == null || v.meshRenderer.sharedMaterial != meshMatRef(v)) return false;
+            if (first)
+            {
+                int depth = (int)ev["depth"];
+                int layer = depth >= 0 ? 9 : 7;
+                // SetDepth를 거치지 않은 렌더러 변경과 Setup의 crop·mask 초기화가 필요한 장식도 제외한다.
+                if (!Eq(CropField.Get(v), b.Crop) || sr.maskInteraction != SpriteMaskInteraction.None
+                    || sr.sortingOrder != -depth || v.meshRenderer.sortingOrder != -depth
+                    || sr.sortingLayerID != b.SortingLayer || v.meshRenderer.sortingLayerID != b.SortingLayer
+                    || sr.gameObject.layer != layer || v.meshRendererObj.layer != layer) return false;
+            }
             // Setup 의 첫 일: 이미지 확인(파일이 바뀌었으면 다시 부름). 그 결과가 지금 그림과 다르면 원래 Setup (다시 불러도 같은 결과)
             ADOBase.customLevel.imgHolder.GetOrAddSprite(img, System.IO.Path.Combine(dir, img), out _);
             TextureManager.CustomSprite cs;
@@ -407,8 +574,9 @@ namespace StutterFix
 
         // ── (개발자용) 검증 ──
         private static void RunVerify(scrDecorationManager mgr, List<scrDecoration> all, List<int> lightIdx,
-            HashSet<scrVisualDecoration> alphaBefore, HashSet<string> tileBefore, bool refreshBefore)
+            HashSet<scrVisualDecoration> alphaBefore, HashSet<string> tileBefore, bool refreshBefore, bool firstReset)
         {
+            string label = firstReset ? "[첫 재생 검증]" : Exiting ? "[나가기 검증]" : "[재생 시작 검증]";
             try
             {
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -439,11 +607,11 @@ namespace StutterFix
                 int gd = StateDump.Compare(ga, StateDump.Manager(mgr), gKeys, null);
                 VerifyRuns++; VerifyDiffDecos += diffDecos; VerifyDiffGlobal += gd;
                 double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                Lg.I(string.Format((Exiting ? "[나가기 검증]" : "[재생 시작 검증]") + " 가볍게 한 장식 {0}개 중 원래 방식과 다른 것 {1}개{2}{3} | 매니저 {4} | 검증 {5:F0}ms",
+                Lg.I(string.Format(label + " 가볍게 한 장식 {0}개 중 원래 방식과 다른 것 {1}개{2}{3} | 매니저 {4} | 검증 {5:F0}ms",
                     lightIdx.Count, diffDecos, diffDecos > 0 ? " (" + StateDump.Top(byKey, 8) + ")" : "", ex,
                     gd == 0 ? "같음" : "다름 (" + StateDump.Top(gKeys, 6) + ")", ms));
             }
-            catch (Exception e) { Lg.I("[나가기 검증] 실패: " + e); }
+            catch (Exception e) { Lg.I(label + " 실패: " + e); }
         }
     }
 }

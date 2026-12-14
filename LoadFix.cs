@@ -223,6 +223,9 @@ namespace StutterFix
             return ReuseFingerprint() == lastFp;   // 재생 시작은 같은 프레임 ReloadAssets 앞에서 이미 쟀다
         }
 
+        // 첫 리셋은 같은 프레임에 후속 패치나 효과 준비가 데이터를 바꿀 수 있으므로 항상 새로 잰다.
+        internal static long FirstResetFingerprint() => Fingerprint(firstReset: true);
+
         // 이번 프레임에 잰 지문 기억: 같은 장식 목록 객체, 같은 개수, 처음·끝 장식이 같은 객체일 때만 다시 쓴다(장식을 새로 만들면 객체가 바뀐다)
         private static long memoFp; private static int memoFrame = -1, memoCount; private static List<scrDecoration> memoList; private static scrDecoration memoFirst, memoLast;
         private static long FingerprintMemo()
@@ -255,7 +258,7 @@ namespace StutterFix
         private static bool fpFromOpen, openSkipOff;
         internal static long OpenSkips;
         private static readonly HashSet<string> verifiedOpen = new HashSet<string>();
-        public static void CreatedPostfix(bool reloadDecorations)
+        public static void CreatedPostfix(scnGame __instance, bool reloadDecorations)
         {
             if (!SkipDoubleReset || !reloadDecorations || inEditorPlay || openSkipOff) return;
             try
@@ -264,7 +267,9 @@ namespace StutterFix
                 var mgr = scrDecorationManager.instance;
                 var all = mgr == null ? null : allRef(mgr);
                 if (all == null) return;
-                if (Edition.Dev && all.Count > 0 && verifiedOpen.Add(ADOBase.levelPath ?? "")) VerifyOpen(mgr, all);
+                // exit-verify로 첫 재생을 비교할 때는 진단용 리셋이 생성 직후 상태를 먼저 바꾸지 않게 한다.
+                if (Edition.Dev && all.Count > 0 && !ExitFix.CheckingFirstOpen(__instance)
+                    && verifiedOpen.Add(ADOBase.levelPath ?? "")) VerifyOpen(mgr, all);
                 if (openSkipOff) return;
                 lastFp = Fingerprint(); haveFp = true; fpFromOpen = true;
             }
@@ -370,7 +375,7 @@ namespace StutterFix
         }
 
         // 장식 목록(순서, 객체), 각 장식의 이벤트 객체와 그 모든 값
-        private static long Fingerprint()
+        private static long Fingerprint(bool firstReset = false)
         {
             var mgr = scrDecorationManager.instance;
             var all = mgr == null ? null : allRef(mgr);
@@ -385,26 +390,41 @@ namespace StutterFix
                     var ev = d.sourceLevelEvent;
                     if (ev == null) continue;
                     h = (h ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev)) * 1099511628211L;
+                    if (firstReset)
+                    {
+                        h = (h ^ (int)ev.eventType) * 1099511628211L;
+                        h = (h ^ ev.floor) * 1099511628211L;
+                        h = (h ^ (ev.active ? 1 : 0) ^ (ev.visible ? 2 : 0)) * 1099511628211L;
+                    }
                     object raw = dataField.GetValue(ev);
                     long eh;
                     var typed = raw as Dictionary<string, object>;   // 박싱 없이 (Arche 2만 8천 개 x 값 30개)
                     if (typed != null)
                     {
                         eh = typed.Count;
-                        foreach (var kv in typed) eh += (long)(kv.Key == null ? 0 : kv.Key.GetHashCode()) * 31 + ValueHash(kv.Value);   // 순서와 상관없게 더한다
+                        foreach (var kv in typed) eh += FingerprintEntry(kv.Key, kv.Value, firstReset);
                     }
                     else
                     {
                         var data = raw as System.Collections.IDictionary;
                         if (data == null) continue;
                         eh = data.Count;
-                        foreach (System.Collections.DictionaryEntry kv in data) eh += (long)(kv.Key == null ? 0 : kv.Key.GetHashCode()) * 31 + ValueHash(kv.Value);
+                        foreach (System.Collections.DictionaryEntry kv in data) eh += FingerprintEntry(kv.Key, kv.Value, firstReset);
                     }
                     h = (h ^ eh) * 1099511628211L;
                 }
                 return h;
             }
         }
+
+        private static long FingerprintEntry(object key, object value, bool firstReset)
+        {
+            long kh = key?.GetHashCode() ?? 0;
+            long vh = ValueHash(value);
+            // 첫 리셋은 값 두 개가 서로 바뀌어도 잡도록 항목의 키와 값을 함께 섞는다.
+            return unchecked(firstReset ? (kh * 1099511628211L ^ vh) * 1099511628211L : kh * 31 + vh);
+        }
+
         private static long ValueHash(object v)
         {
             if (v == null) return 7;

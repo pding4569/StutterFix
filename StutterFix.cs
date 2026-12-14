@@ -1072,6 +1072,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(BeatFix.Shutdown);
             Try(DecoBatch.Stop);
+            Try(ExitFix.Unload);
 
             EndDisplayTransition();
 
@@ -2090,6 +2091,7 @@ BlendProbe.Tick();
             ParticleFix.SkipIdle = E("SkipIdleParticles", Config.SkipIdleParticles); ParticleFix.PauseOffscreen = E("LowPauseParticles", Config.LowPauseParticles); LeakGuard.Enabled = E("LeakFix", Config.LeakFix); MatReuse.Enabled = LeakGuard.Enabled;
 
             bool lc = E("LoadCache", Config.LoadCache); LoadFix.CacheFileTimes = lc; LoadFix.SkipDoubleReset = lc; LoadFix.ReverseToggle = lc; LoadFix.RetryColliders = lc; LoadFix.FastTextureDict = lc; FastJson.Enabled = lc; DecodeFix.Enabled = lc; TransitionFix.KeepImages = TransitionFix.SkipRestartReset = lc; BigLevel.Enabled = lc; ExitFix.Enabled = lc; FfxReuse.Enabled = lc; AllocFix.Enabled = E("GcPause", Config.GcPause);
+            ExitFix.ConfigureFirstReset(lc && E("FirstResetLight", Config.FirstResetLight));
 
             TexCompress.OwnOption = E("ImagePrefetch", Config.LowCompressImages) && !Resilience.SafeMode;   // 안전 모드: 미리 풀기는 줄이기에만 쓰고 저사양 압축은 끈다
 
@@ -2515,6 +2517,7 @@ BlendProbe.Tick();
         public bool LeakFix = true;            // 게임 메모리 누수 막기 (사용자 지정 FPS 화면 버퍼)
 
         public bool LoadCache = true;          // 맵 열기·재생 시작 때 이미지 파일 수정 시각을 한 프레임에 한 번만 읽기
+        public bool FirstResetLight = false;   // 첫 장식 리셋 경량화. 맵별 게임 검증 전에는 직접 켜서 시험한다.
         public bool SplitFloorEffects = true;  // 효과가 128개 넘게 몰린 타일의 새 타일·장식 이동/타일 색 효과를 자식 오브젝트에 50개씩(12-14 Lost 열기 17.6->14.0초, DD 25.1->21.0초, 효과 비교 다름 0)
 
         public bool LegacyGfxJobs = true;   // boot.config 로 그래픽 작업 분산(legacy)을 켠다
