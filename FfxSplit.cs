@@ -14,8 +14,8 @@ namespace StutterFix
     {
         // Child GameObjects are owned by the floor. These types have no removal callbacks
         // and only use the logical floor (MoveFloor's Start initializes a value on itself).
-        private const int SplitThreshold = 128;
-        private const int SplitCapacity = 50;
+        internal static int SplitThreshold = 128;
+        internal static int SplitCapacity = 50;
         private static readonly Guid SplitGame = new Guid("fb63caec-cafd-4f16-b465-a2f54fd038b5");
         private static bool splitReady, splitPass;
         private static Harmony splitHarmony;

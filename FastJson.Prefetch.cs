@@ -17,7 +17,8 @@ namespace StutterFix
     {
         internal static bool Prefetch = true;
         internal static int PrefetchMin = 1 << 20;
-        internal static int ParseWorkers => Math.Max(1, Math.Min(4, Environment.ProcessorCount - 1));
+        internal static int ParseWorkersMax = 4;
+        internal static int ParseWorkers => Math.Max(1, Math.Min(ParseWorkersMax, Environment.ProcessorCount - 1));
         private static Request pending;
         private static readonly List<Task> retiring = new List<Task>();
         private static scnCLS selectedCls;
