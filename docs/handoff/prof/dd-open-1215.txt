@@ -1,0 +1,131 @@
+# dd 맵 열기 1000Hz 표본(시간 순서 500개씩 묶음, 대략 0.5초)
+     0-   500 250 scnSplash/<ShowAlphaWarningCoroutine>d__11:MoveNext > scnSplash:GoToMenu | 188 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 11 UnityModManagerNet.UnityModManager/UI:Update > StutterFix.Main:OnUpdate > StutterFix.Main:OnUpdateBody
+   500-  1000 213 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 151 scrController:Awake | 12 UnityEngine.Object:Instantiate<T_REF> > UnityEngine.Object:Instantiate > UnityEngine.Object:Internal_CloneSingleWithParent
+  1000-  1500 95 scrController:Awake | 61 (native only) U:5B34AE | 57 (native only) X:[A Dance of Fire and Ice.exe+0x11F6]
+  1500-  2000 208 UnityModManagerNet.UnityModManager/UI:Update > StutterFix.Main:OnUpdate > StutterFix.Main:OnUpdateBody | 107 StutterFix.JitWarm/<StartupWork>d__45:MoveNext | 52 (native only) X:[A Dance of Fire and Ice.exe+0x11F6]
+  2000-  2500 455 UnityModManagerNet.UnityModManager/UI:Update > StutterFix.Main:OnUpdate > StutterFix.Main:OnUpdateBody | 12 StutterFix.Main:OnUpdate > StutterFix.Main:OnUpdateBody > StutterFix.TileCull:Tick | 10 StutterFix.Main:OnUpdateBody > StutterFix.TileCull:Tick > HarmonyLib.Harmony:Patch
+  2500-  3000 180 StutterFix.JitWarm/<StartupWork>d__45:MoveNext | 115 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 58 UnityEngine.Canvas:SendWillRenderCanvases > TMPro.TMP_UpdateManager:DoRebuilds > TMPro.TextMeshPro:Rebuild
+  3000-  3500 220 scrController:Awake | 108 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 58 UnityEngine.Canvas:SendWillRenderCanvases > TMPro.TMP_UpdateManager:DoRebuilds > TMPro.TextMeshPro:Rebuild
+  3500-  4000 286 PauseMenu:Awake | 214 scrController:Awake
+  4000-  4500 305 PauseMenu:Awake | 195 scrController:Awake
+  4500-  5000 347 PauseMenu:Awake | 153 scrController:Awake
+  5000-  5500 143 PauseMenu:Awake | 138 RDFile_Default:InternalReadAllText > System.IO.File:ReadAllText > System.IO.File:InternalReadAllText | 134 scrController:Awake
+  5500-  6000 285 StutterFix.ParallelDecode:DecodePrefix > System.Threading.Thread:Sleep | 136 StutterFix.FastJson:Prefix > string:Equals > System.SpanHelpers:SequenceEqual | 22 StutterFix.FastJson:Prefix > string:Equals > uintptr:op_Inequality
+  6000-  6500 500 StutterFix.ParallelDecode:DecodePrefix > System.Threading.Thread:Sleep
+  6500-  7000 497 StutterFix.ParallelDecode:DecodePrefix > System.Threading.Thread:Sleep | 1 StutterFix.ParallelDecode:DecodePrefix > System.Collections.Generic.Dictionary`2<TKey_REF, TValue_REF>:.ctor > System.Collections.Generic.Di | 1 StutterFix.ParallelDecode:DecodePrefix > System.Collections.Ge
+  7000-  7500 255 StutterFix.BigLevel:InstMaybe > UnityEngine.Object:Instantiate<T_REF> > UnityEngine.Object:Instantiate | 32 StutterFix.BigLevel:SetParentMaybe > UnityEngine.Transform:set_parent > UnityEngine.Transform:SetParent | 29 UnityEngine.Object:Instantiate > UnityEngine.Object:Internal_Inst
+  7500-  8000 310 StutterFix.BigLevel:InstMaybe > UnityEngine.Object:Instantiate<T_REF> > UnityEngine.Object:Instantiate | 73 StutterFix.BigLevel:SetParentMaybe > UnityEngine.Transform:set_parent > UnityEngine.Transform:SetParent | 59 FloorMeshRenderer:Awake
+  8000-  8500 213 scnGame:UpdateBackgroundSprites > StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.ImageConversion:LoadImage | 203 StutterFix.ImagePrefetch:Begin > StutterFix.ImagePrefetch:Predict > StutterFix.ImagePrefetch/<>c__DisplayClass152_0:<Predict>b__0 | 10 (native only) X:[A Dance of 
+  8500-  9000 89 StutterFix.ImagePrefetch:Begin > StutterFix.ImagePrefetch:Predict > StutterFix.ImagePrefetch:Defer | 85 StutterFix.ImagePrefetch:Begin > StutterFix.ImagePrefetch:Predict > StutterFix.ImagePrefetch:KnownReject | 82 StutterFix.DecoBatch:Instantiate > UnityEngine.AsyncInstantiateOperat
+  9000-  9500 80 StutterFix.DecoBatch:Instantiate > UnityEngine.AsyncInstantiateOperation:WaitForCompletion | 38 BlendModes.BlendModeEffect:Awake | 35 StutterFix.DecoBatch:Instantiate > UnityEngine.Object:Instantiate<T_REF> > UnityEngine.Object:Instantiate
+  9500- 10000 139 StutterFix.DecoBatch:Instantiate > UnityEngine.AsyncInstantiateOperation:WaitForCompletion | 56 BlendModes.BlendModeEffect:Awake | 28 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl
+ 10000- 10500 154 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 78 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl | 72 StutterFix.ImagePrefetch:LoadImageCore
+ 10500- 11000 74 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 42 System.IO.Path:GetDirectoryName > System.IO.Path:GetPathRoot > System.IO.Path:IsPathRooted | 41 StutterFix.ImagePrefetch:LoadImageCore
+ 11000- 11500 235 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 84 StutterFix.ImagePrefetch:LoadImageCore | 68 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl
+ 11500- 12000 253 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 112 StutterFix.ImagePrefetch:LoadImageCore | 63 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl
+ 12000- 12500 243 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 112 StutterFix.ImagePrefetch:LoadImageCore | 71 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl
+ 12500- 13000 264 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:LoadRawTextureData > UnityEngine.Texture2D:LoadRawTextureDataImpl | 120 StutterFix.ImagePrefetch:LoadImageCore | 48 StutterFix.ImagePrefetch:LoadImageCore > UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl
+ 13000- 13500 120 StutterFix.FfxReuse:Add<T_REF> > StutterFix.FfxReuse:AddMeasured<T_REF> > UnityEngine.GameObject:AddComponent<T_REF> | 45 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 34 StutterFix.ImagePrefetch:End > StutterFix.BgCamSkip:ScanNow > StutterFix.BgCamSkip:Scan
+ 13500- 14000 287 StutterFix.FfxReuse:Add<T_REF> > StutterFix.FfxReuse:AddMeasured<T_REF> > UnityEngine.GameObject:AddComponent<T_REF> | 24 ffxMoveDecorationsPlus:Awake | 14 StutterFix.FfxReuse:DecodeMeasured > StutterFix.MoveDecoPreDecode:DecodePrefix > StutterFix.MoveDecoPreDecode/Values:Apply
+ 14000- 14500 281 StutterFix.FfxReuse:Add<T_REF> > StutterFix.FfxReuse:AddMeasured<T_REF> > UnityEngine.GameObject:AddComponent<T_REF> | 22 StutterFix.FfxReuse:DecodeMeasured > StutterFix.MoveDecoPreDecode:DecodePrefix > StutterFix.MoveDecoPreDecode/Values:Apply | 16 ADOFAI.LevelEvent:TryGet<T_REF> 
+ 14500- 15000 206 StutterFix.FfxReuse:Add<T_REF> > StutterFix.FfxReuse:AddMeasured<T_REF> > UnityEngine.GameObject:AddComponent<T_REF> | 76 StutterFix.MeshWarm:Postfix > StutterFix.MeshWarm:Run > StutterFix.MeshWarm:Warm | 23 StutterFix.JitWarm/<StartupWork>d__45:MoveNext
+ 15000- 15500 498 StutterFix.JitWarm/<StartupWork>d__45:MoveNext | 1 (native only) X:[mono-2.0-bdwgc.dll+0x273C79] | 1 StutterFix.JitWarm:Compile > StutterFix.DecoSig:.cctor > HarmonyLib.AccessTools:FieldRefAccess<T_REF, F_REF>
+ 15500- 16000 494 StutterFix.JitWarm/<StartupWork>d__45:MoveNext | 6 StutterFix.JitWarm:PlayPostfix > StutterFix.JitWarm:Drain > StutterFix.JitWarm/<PlayWork>d__49:MoveNext
+ 16000- 16500 412 StutterFix.JitWarm:PlayPostfix > StutterFix.JitWarm:Drain > StutterFix.JitWarm/<PlayWork>d__49:MoveNext | 11 UnityEngine.MonoBehaviour:StartCoroutine | 9 UnityModManagerNet.UnityModManager/UI:Update > StutterFix.Main:OnUpdate > StutterFix.Main:OnUpdateBody
+ 16500- 17000 242 scnGame:PrepVfx | 99 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 96 SpriteAlphaMaskUtils:RefreshMaskCache > UnityEngine.Object:FindObjectsByType<T_REF>
+ 17000- 17500 500 scnGame:PrepVfx
+ 17500- 18000 194 scnGame:PrepVfx | 152 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 16 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > scrParallax:SetTrans
+ 18000- 18500 239 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 25 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.Dormancy:WakePost | 17 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.MoveApply:SetLocal
+ 18500- 19000 251 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 24 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.Dormancy:WakePost | 20 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.MoveApply:SetLocal
+ 19000- 19500 250 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 21 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.Dormancy:WakePost | 18 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > scrParallax:SetTrans
+ 19500- 20000 109 (native only) X:[A Dance of Fire and Ice.exe+0x11F6] | 10 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.MoveApply:SetLocal | 9 StutterFix.MoveApply:LogicMaybe > scrDecoration:LogicUpdate > StutterFix.Dormancy:WakePost
+## PauseMenu:Awake
+samples 1835
+== CHILD (바로 안쪽 관리 함수)
+  1832  99.8%  PauseMenu:GenerateButtons
+     2   0.1%  UnityEngine.GameObject:SetActive
+     1   0.1%  (self/native) [?]
+== LEAF
+   436  23.8%  StutterFix.FastJsonParser/P:ParseByToken
+   199  10.8%  StutterFix.FastJsonParser/P:ParseArray
+   142   7.7%  StutterFix.FastJsonParser/P:ParseObject
+    92   5.0%  single:TryParse
+    76   4.1%  [mono-2.0-bdwgc.dll+0x4D2422]
+    67   3.7%  [mono-2.0-bdwgc.dll+0x4D3E87]
+    65   3.5%  string:InternalSubString
+    53   2.9%  StutterFix.FastJsonParser/P:ParseNumber
+    48   2.6%  [mono-2.0-bdwgc.dll+0x13A6DD]
+    46   2.5%  [mono-2.0-bdwgc.dll+0x1D2732]
+## ParallelDecode:DecodePrefix
+samples 1291
+== CHILD (바로 안쪽 관리 함수)
+  1281  99.2%  System.Threading.Thread:Sleep
+     6   0.5%  (self/native) 
+     1   0.1%  (self/native) [?]
+     1   0.1%  StutterFix.ParallelDecode:OthersPatched
+     1   0.1%  System.Threading.Thread:Start
+     1   0.1%  System.Collections.Generic.Dictionary`2<TKey_REF, TValue_REF>:.ctor
+== LEAF
+  1259  97.5%  [mono-2.0-bdwgc.dll+0x13DD8F]
+    19   1.5%  [mono-2.0-bdwgc.dll+0x83EA3]
+     6   0.5%  StutterFix.ParallelDecode:DecodePrefix
+     2   0.2%  (wrapper managed-to-native) System.Threading.Thread:SleepInternal
+     1   0.1%  [mono-2.0-bdwgc.dll+0x27BD80]
+     1   0.1%  [ntdll.dll+0x2FCB4]
+     1   0.1%  [mono-2.0-bdwgc.dll+0x1F9254]
+     1   0.1%  System.Threading.Thread:Sleep
+     1   0.1%  [mono-2.0-bdwgc.dll+0x264590]
+## ImagePrefetch:LoadImageCore
+samples 2485
+== CHILD (바로 안쪽 관리 함수)
+  1297  52.2%  UnityEngine.Texture2D:LoadRawTextureData
+   555  22.3%  (wrapper managed-to-native) System.Runtime.InteropServices.Marshal:FreeHGlobal
+   380  15.3%  UnityEngine.Texture2D:ReinitializeWithTextureFormatImpl
+   232   9.3%  UnityEngine.ImageConversion:LoadImage
+    11   0.4%  (wrapper managed-to-native) object:__icall_wrapper_mono_monitor_enter_v4_internal
+     4   0.2%  (self/native) 
+     2   0.1%  (self/native) [?]
+     2   0.1%  (wrapper managed-to-native) System.Threading.Monitor:Exit
+     1   0.0%  StutterFix.ImageOffload:RecordUpload
+     1   0.0%  StutterFix.ShapeCellsCpu:Register
+== LEAF
+  1296  52.2%  UnityEngine.Texture2D:LoadRawTextureData
+   544  21.9%  [ntdll.dll+0x247B1]
+   374  15.1%  A9C90
+   113   4.5%  D7BAD1
+    57   2.3%  D693BE
+## FfxReuse:AddMeasured
+samples 971
+== CHILD (바로 안쪽 관리 함수)
+   969  99.8%  UnityEngine.GameObject:AddComponent<T_REF>
+     2   0.2%  (self/native) 
+== LEAF
+   180  18.5%  597278
+    97  10.0%  596289
+    82   8.4%  596204
+    64   6.6%  597A51
+    63   6.5%  6F4479
+    43   4.4%  5962C5
+    40   4.1%  76ACA1
+    37   3.8%  (wrapper managed-to-native) UnityEngine.GameObject:Internal_AddComponentWithType_Injected
+    27   2.8%  BE4CD
+    25   2.6%  780D30
+## ImagePrefetch:End
+samples 106
+== CHILD (바로 안쪽 관리 함수)
+    34  32.1%  StutterFix.FlashSkip:FindNow
+    33  31.1%  StutterFix.BgCamSkip:ScanNow
+    16  15.1%  StutterFix.ShaderWarm:AfterLoad
+    10   9.4%  (self/native) 
+     9   8.5%  (wrapper managed-to-native) System.GC:InternalCollect
+     2   1.9%  (self/native) [?]
+     1   0.9%  StutterFix.ImagePrefetch:Stop
+     1   0.9%  StutterFix.ObjFloorBatch:BuildNow
+== LEAF
+    34  32.1%  UnityEngine.Object:FindObjectsByType<T_REF>
+    12  11.3%  StutterFix.BgCamSkip:Scan
+    10   9.4%  StutterFix.ImagePrefetch:End
+     9   8.5%  StutterFix.FlashSkip:Find
+     7   6.6%  StutterFix.BgCamSkip:ScanNow
+     4   3.8%  (wrapper managed-to-native) System.GC:InternalCollect
+     4   3.8%  [mono-2.0-bdwgc.dll+0x4DA9A5]

@@ -1381,17 +1381,23 @@ namespace StutterFix
                         if (clsPath == null) throw new Exception("clsshow 먼저");
                         arg = clsPath; goto case "game";
                     }
+#if AUTOTEST
+                case "loadp": Log("LOADP " + FastJson.LoadPAuditCommand(arg.Trim())); return true;
                 case "prefetch":
                     {
                         // prefetch <맵 경로> | prefetch status: 맵 고르기 화면에서 고른 것처럼 미리 해석 시작 / 상태
                         if (arg.Trim() == "status") { Log("[prefetch] " + FastJson.PrefetchStatus()); return true; }
                         FastJson.PrefetchFor(arg.Trim()); Log("[prefetch] 시작 요청 " + arg.Trim()); return true;
                     }
+#endif
                 case "jsonbench":
                     {
                         // jsonbench <파일>: 맵 파일 JSON 해석 방식별 시간·할당(Mono). 원래 해석기는 4MB 이하 파일만
-                        string file = arg.Trim(); string text = System.IO.File.ReadAllText(file);
-                        bool p0 = FastJsonParser.PoolStrings, n0 = FastJsonParser.NumberCache; var pg = FastJsonParser.Progress;
+                        string file = arg.Trim();
+                        bool forceOriginal = file.StartsWith("orig ", StringComparison.Ordinal);
+                        if (forceOriginal) file = file.Substring(5).TrimStart();
+                        string text = System.IO.File.ReadAllText(file, PlayerPrefsJson.DefaultLevelEncoding);
+                        bool p0 = FastJsonParser.PoolStrings, n0 = FastJsonParser.NumberCache;
                         object keep = null; var sb = new System.Text.StringBuilder();
                         try
                         {
@@ -1407,6 +1413,23 @@ namespace StutterFix
                             FastJsonParser.PoolStrings = true; FastJsonParser.NumberCache = true; object b = FastJsonParser.Parse(text);
                             FastJsonParser.PoolStrings = false; FastJsonParser.NumberCache = false; object a = FastJsonParser.Parse(text);
                             sb.Append(" | 결과 대조 ").Append(JsonBenchDiff(a, b, "$") ?? "같음");
+#if AUTOTEST
+                            var serial = p0 && n0 ? b : !p0 && !n0 ? a : null;
+                            int lanes = FastJson.ParseWorkers;
+                            foreach (int workers in new[] { 1, 2, lanes }.Where(x => x <= lanes).Distinct())
+                            {
+                                var timer = System.Diagnostics.Stopwatch.StartNew();
+                                var parallel = FastJsonParser.ParseParallel(text, workers, p0, n0, default, out int chunks);
+                                timer.Stop();
+                                if (workers == 1 && serial == null)
+                                {
+                                    FastJsonParser.PoolStrings = p0; FastJsonParser.NumberCache = n0;
+                                    serial = FastJsonParser.Parse(text);
+                                }
+                                sb.AppendFormat(" | 배경 {0}코어 {1}ms 조각 {2} 대조 {3}",
+                                    workers, timer.ElapsedMilliseconds, chunks, JsonBenchDiff(serial, parallel, "$") ?? "같음");
+                            }
+#endif
                             {
                                 var sw2 = System.Diagnostics.Stopwatch.StartNew(); JsonSnapshot.Fingerprint(text); long fpMs = sw2.ElapsedMilliseconds;
                                 sw2.Restart(); byte[] snap = null; try { snap = JsonSnapshot.Encode(a); } catch (Exception ex) { sb.Append(" | 스냅샷 만들기 실패(" + ex.GetType().Name + ")"); } long encMs = sw2.ElapsedMilliseconds;
@@ -1414,7 +1437,7 @@ namespace StutterFix
                                 sb.AppendFormat(" | 지문 {0}ms, 스냅샷 만들기 {1}ms {2}MB, 읽기 {3}ms", fpMs, encMs, snap == null ? -1 : snap.Length >> 20, decMs);
                                 long k0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { PersistentBlobCache.Key(file, "json-v1/x"); } catch { } sb.AppendFormat(", 키 {0:F1}ms", (System.Diagnostics.Stopwatch.GetTimestamp() - k0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                             }
-                            if (text.Length < 4 << 20)
+                            if (forceOriginal || text.Length < 4 << 20)
                             {
                                 var orig = AccessTools.TypeByName("GDMiniJSON.Json").GetNestedTypes(System.Reflection.BindingFlags.NonPublic).First(t => t.Name == "Parser").GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(string) }, null);
                                 var sw = System.Diagnostics.Stopwatch.StartNew(); object o = orig.Invoke(null, new object[] { text }); sw.Stop();

@@ -15,6 +15,7 @@ namespace StutterFix
         internal static bool Enabled = true;
         private static object doneFor, doneSettings;
         internal static int Keys, Infos;
+        internal static bool EventsReady => GCS.levelEventsInfo != null && ReferenceEquals(GCS.levelEventsInfo, doneFor);
 
         // 메인 스레드, 이벤트를 만들기 전(맵 읽기 시작)에 부른다
         internal static void Ensure()

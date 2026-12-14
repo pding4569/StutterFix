@@ -30,3 +30,36 @@ using(var pool=new JsonStringPool()){for(int i=0;i<20000;i++){string k="tag-"+i;
 long Allocation(bool mode){FastJsonParser.PoolStrings=mode;long start=GC.GetAllocatedBytesForCurrentThread();GC.KeepAlive(FastJsonParser.Parse(bulk));return GC.GetAllocatedBytesForCurrentThread()-start;}
 Allocation(false);Allocation(true);long off=Allocation(false),on=Allocation(true);Check(on<off,"Repeated string allocations reduced");
 Console.WriteLine($"JSON pool checks {tests}, errors 0, allocated off {off}, on {on}");
+
+string chart = "\uFEFF{\"settings\":{\"song\":\"a\\\\b\\\"c[{}]\"},\"actions\":" + bulk
+    + ",\"decorations\":" + bulk + ",\"settings\":{\"song\":\"\\ud55c\\uae00\",\"float\":-0.0}}";
+foreach (bool pool in new[] { false, true })
+foreach (bool numbers in new[] { false, true })
+{
+    FastJsonParser.PoolStrings = pool;
+    FastJsonParser.NumberCache = numbers;
+    var serial = FastJsonParser.Parse(chart);
+    var parallel = FastJsonParser.ParseParallel(chart, 4, pool, numbers, default, out int chunks);
+    Check(chunks >= 4 && Equal(serial, parallel), "Split both top-level arrays with parser options");
+    var actions = (List<object>)((Dictionary<string, object>)parallel)["actions"];
+    var first = (Dictionary<string, object>)actions[0];
+    var second = (Dictionary<string, object>)actions[1];
+    Check(ReferenceEquals(first["tag"], second["tag"]) == pool, "Keep string pool mode inside a shard");
+    Check(ReferenceEquals(first["floor"], second["floor"]) == numbers, "Keep number pool mode inside a shard");
+}
+string weird = "{\"actions\":[0," + bulk.Substring(1, bulk.Length - 2) + ",],\"other\":[{}]}";
+Check(Equal(FastJsonParser.Parse(weird), FastJsonParser.ParseParallel(weird, 4, true, true, default, out int fallback))
+    && fallback == 0, "Mixed array and trailing comma fall back to sequential parser");
+string trickyEvent = "{\"tag\":\"escaped\\\\\\\"{[ ]},\\u0061\",\"values\":[-0.0,1e3,1.0e3,[{}]],\"dup\":4,\"dup\":9}";
+string trickyChart = "{\"actions\":[" + string.Join(",", Enumerable.Repeat(trickyEvent, 8000)) + "]}";
+Check(Equal(FastJsonParser.Parse(trickyChart), FastJsonParser.ParseParallel(trickyChart, 4, true, true, default, out int tricky))
+    && tricky > 0, "Quoted boundaries, escapes, nested containers, and duplicate keys");
+using (var cancel = new System.Threading.CancellationTokenSource())
+{
+    cancel.Cancel();
+    try { FastJsonParser.ParseParallel(chart, 4, true, true, cancel.Token, out _); Check(false, "Canceled parse"); }
+    catch (OperationCanceledException) { Check(true, "Canceled parse"); }
+}
+try { FastJsonParser.ParseParallel("{\"actions\":[ : ]}", 4, true, true, default, out _); Check(false, "Background invalid array"); }
+catch (Exception ex) when (ex.GetType().Name == "SplitRejected") { Check(true, "Background invalid array"); }
+Console.WriteLine($"JSON pool and split checks {tests}, errors 0");

@@ -1260,7 +1260,7 @@ ParticleTextWatch.Install(harmony);
             Try(EffectBudget.Reset);       // 색 나누기 대기열도 같이 비운다
 
             Try(FastJson.ForgetHandOff);
-            Try(FastJson.ForgetPrefetch);
+            Try(FastJson.StopPrefetch);
             Try(JitWarm.Shutdown);
 #if AUTOTEST
             Try(StartProbe.ResetLoadB);
@@ -2585,7 +2585,7 @@ BlendProbe.Tick();
         public bool DecoLoadBlend = false;     // 셰이더 찾기 재사용: 결과 같지만 Arche 시간 차이 없음(7.43/7.48초) -> 끔
         public bool DecoLoadPipeline = true;   // 장식 묶음 복제를 2048개씩 나눠 다음 묶음을 미리 요청(12-14 Arche 장식 8.21->7.44초, 10맵 장식 상태 해시 같음)
 
-        public bool LevelPrefetch = true;      // 맵 고르기 화면에서 0.5초 머문 맵(1MB 이상)을 작업 스레드가 미리 읽고 해석(열 때 같은 글자열이면 그 결과)
+        public bool LevelPrefetch = true;      // 큰 로컬 맵의 읽기·JSON 해석·이벤트 준비를 맵을 열기 전에 시작
         public bool JsonSnapshot = false;      // JSON 해석 결과 디스크 캐시. 12-14 jsonbench: 읽기가 해석보다 느림(HELLO 209/127ms)·지문 두 번(Arche 1.15초씩)·64MB 넘는 맵은 만들다 실패 -> 끔
 
         public bool AssetDiskCache = true;  // 기본 켬(내장 드라이브 C: 의 LocalAppData). 두 번째 열기부터 Windflower 11.8 -> 9.7초, HELLO 12.9 -> 11.6초. 첫 열기는 +0.1~1.2초(쓰기). 빈 공간이 모자라면 저절로 꺼진다

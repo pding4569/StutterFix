@@ -70,6 +70,7 @@ namespace StutterFix
         // 작업 스레드(ParallelDecode)는 스레드마다 따로 둔 캐시를 먼저 본다(잠금 하나를 여러 스레드가 다투지 않게)
         [ThreadStatic] private static Dictionary<Type, Dictionary<int, object>> tInt;
         [ThreadStatic] private static Dictionary<Type, Dictionary<string, object>> tName;
+        internal static void ClearWorkerCache() { tInt = null; tName = null; }
 
         public static object ToObject(Type enumType, int value)
         {

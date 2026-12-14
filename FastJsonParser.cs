@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace StutterFix
 {
@@ -18,21 +21,44 @@ namespace StutterFix
         // Json.Deserialize(json) 와 같다 (json 은 null 아님)
         internal static object Parse(string json)
         {
-            var parser=new P(json);
+            var parser = new P(json, 0, json.Length, PoolStrings, NumberCache);
             try { return parser.ParseValue(); }
             finally { parser.Pool?.Dispose(); }
         }
 
+        internal static object ParseParallel(string json, int workers, bool pool, bool numbers,
+            CancellationToken cancellation, out int chunks)
+        {
+            var parser = new P(json, 0, json.Length, pool, numbers, cancellation, background: true, workers: workers);
+            try { return parser.ParseRoot(); }
+            finally { chunks = parser.Chunks; parser.Pool?.Dispose(); }
+        }
+
+        private static readonly char[] Boundaries = { '"', '{', '}', '[', ']' };
+        private static readonly char[] StringBoundaries = { '"', '\\' };
+        private sealed class SplitRejected : Exception { }
+
         private sealed class P
         {
             private readonly string s; private readonly int len; private int pos;
+            private readonly bool poolStrings, numberCache, background;
+            private readonly CancellationToken cancellation;
+            private readonly int workers;
+            internal int Chunks;
             internal readonly JsonStringPool Pool;
             internal readonly JsonNumberPool NumCache;
-            internal P(string json)
+            internal P(string json, int start, int end, bool pool, bool numbers,
+                CancellationToken cancellation = default, bool background = false, int workers = 1)
             {
-                s=json;len=json.Length;if(len>0&&s[0]==(char)0xFEFF)pos=1;
-                if(PoolStrings) { try { Pool=new JsonStringPool(); }catch { Pool=null; } }
-                if(NumberCache) NumCache=new JsonNumberPool();
+                s = json; pos = start; len = end;
+                if (start == 0 && len > 0 && s[0] == (char)0xFEFF) pos = 1;
+                this.cancellation = cancellation;
+                this.background = background;
+                this.workers = workers;
+                poolStrings = pool;
+                numberCache = numbers;
+                if (pool) { try { Pool = new JsonStringPool(); } catch { Pool = null; } }
+                if (numbers) NumCache = new JsonNumberPool();
             }
 
             // StringReader.Peek / Read 와 같은 값. 글자로 바꿀 때 끝(-1)이면 Convert.ToChar(-1) 과 같은 예외.
@@ -79,23 +105,38 @@ namespace StutterFix
             }
 
             internal object ParseValue() { return ParseByToken(NextToken()); }
+            internal object ParseRoot()
+            {
+                int token = NextToken();
+                return token == 1 && workers > 1 ? ParseObject(0, root: true) : ParseByToken(token);
+            }
 
-            private object ParseByToken(int t)
+            private object ParseByToken(int t, int depth = 0)
             {
                 switch (t)
                 {
                     case 7: return ParseString();
                     case 8: return ParseNumber();
-                    case 1: return ParseObject();
-                    case 3: return ParseArray();
+                    case 1: return ParseObject(depth);
+                    case 3: return ParseArray(depth);
                     case 9: return true;
                     case 10: return false;
                     default: return null;
                 }
             }
 
-            private Dictionary<string, object> ParseObject()
+            private void CheckDepth(int depth)
             {
+                if (!background) return;
+                cancellation.ThrowIfCancellationRequested();
+                // A speculative job may see a malformed map that the user
+                // never opens. Avoid unrecoverable recursion before fallback.
+                if (depth >= 256) throw new SplitRejected();
+            }
+
+            private Dictionary<string, object> ParseObject(int depth, bool root = false)
+            {
+                CheckDepth(depth);
                 var table = new Dictionary<string, object>();
                 Read();   // '{'
                 while (true)
@@ -104,16 +145,22 @@ namespace StutterFix
                     if (t == 0) return null;
                     if (t == 2) return table;
                     if (t == 6) continue;
-                    var pg = Progress; if (pg != null) pg();
+                    var pg = background ? null : Progress; if (pg != null) pg();
                     string name = ParseString();
                     if (NextToken() != 5) return null;
                     Read();   // ':'
-                    table[name] = ParseValue();
+                    int valueToken = NextToken();
+                    if (root && valueToken == 3 && len - pos >= 256 * 1024
+                        && (name == "actions" || name == "decorations") && TrySplitArray(out var split))
+                        table[name] = split;
+                    else
+                        table[name] = ParseByToken(valueToken, depth + 1);
                 }
             }
 
-            private List<object> ParseArray()
+            private List<object> ParseArray(int depth)
             {
+                CheckDepth(depth);
                 var array = new List<object>();
                 Read();   // '['
                 while (true)
@@ -122,10 +169,135 @@ namespace StutterFix
                     if (t == 0) return null;
                     if (t == 4) return array;
                     if (t == 6) continue;
-                    var pg = Progress; if (pg != null) pg();
-                    array.Add(ParseByToken(t));
+                    if (background && t == 5) throw new SplitRejected();
+                    if (background && (array.Count & 255) == 0) cancellation.ThrowIfCancellationRequested();
+                    var pg = background ? null : Progress; if (pg != null) pg();
+                    array.Add(ParseByToken(t, depth + 1));
                     if (array.Count > ArrayLimit) throw new InvalidOperationException(HangMessage);   // 검증 도구용 (기본은 한도 없음)
                 }
+            }
+
+            // Only split arrays of complete chart objects. Leave MiniJSON's permissive
+            // input and exception behavior to the original parser if either pass rejects.
+            private bool TrySplitArray(out List<object> merged)
+            {
+                merged = null;
+                int cursor = pos + 1, end = 0, count = 0, total = 0;
+                int goal = Math.Max(64 * 1024, s.Length / (workers * 8));
+                var ranges = new List<(int Start, int End, int Count)>();
+                SkipSpace(ref cursor);
+                int start = cursor;
+                while (cursor < len && s[cursor] == '{')
+                {
+                    if ((total & 255) == 0) cancellation.ThrowIfCancellationRequested();
+                    if (!ScanObject(ref cursor)) return false;
+                    end = cursor;
+                    count++; total++;
+                    SkipSpace(ref cursor);
+                    if (cursor == len) return false;
+                    if (s[cursor] == ']') break;
+                    if (s[cursor++] != ',') return false;
+                    SkipSpace(ref cursor);
+                    if (cursor == len || s[cursor] != '{') return false;
+                    if (end - start >= goal)
+                    {
+                        ranges.Add((start, end, count));
+                        start = cursor; count = 0;
+                    }
+                }
+                if (count == 0 || cursor == len || s[cursor] != ']' || ranges.Count == 0 || total > ArrayLimit) return false;
+                ranges.Add((start, end, count));
+
+                var parsed = new List<object>[ranges.Count];
+                var culture = CultureInfo.CurrentCulture;
+                try
+                {
+                    Parallel.For(0, ranges.Count, new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = cancellation },
+                        i =>
+                        {
+                            var previous = CultureInfo.CurrentCulture;
+                            var range = ranges[i];
+                            var shard = new P(s, range.Start, range.End, poolStrings, numberCache, cancellation, background: true);
+                            try
+                            {
+                                CultureInfo.CurrentCulture = culture;
+                                parsed[i] = shard.ParseChunk(range.Count);
+                            }
+                            finally
+                            {
+                                CultureInfo.CurrentCulture = previous;
+                                shard.Pool?.Dispose();
+                            }
+                        });
+                }
+                catch (AggregateException)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    return false;
+                }
+
+                merged = new List<object>(total);
+                foreach (var part in parsed) merged.AddRange(part);
+                Chunks += ranges.Count;
+                pos = cursor + 1;
+                return true;
+            }
+
+            private List<object> ParseChunk(int count)
+            {
+                var values = new List<object>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (pos >= len || s[pos] != '{') throw new SplitRejected();
+                    var value = ParseObject(2);
+                    if (value == null) throw new SplitRejected();
+                    values.Add(value);
+                    if (i == count - 1) break;
+                    SkipSpace(ref pos);
+                    if (pos >= len || s[pos++] != ',') throw new SplitRejected();
+                    SkipSpace(ref pos);
+                }
+                if (pos != len) throw new SplitRejected();
+                return values;
+            }
+
+            private void SkipSpace(ref int cursor)
+            {
+                while (cursor < len && IsWs(s[cursor])) cursor++;
+            }
+
+            private bool ScanObject(ref int cursor)
+            {
+                int depth = 1;
+                while (++cursor < len)
+                {
+                    cursor = s.IndexOfAny(Boundaries, cursor, len - cursor);
+                    if (cursor < 0) return false;
+                    switch (s[cursor])
+                    {
+                        case '"':
+                            do
+                            {
+                                cursor++;
+                                if (cursor >= len) return false;
+                                cursor = s.IndexOfAny(StringBoundaries, cursor, len - cursor);
+                                if (cursor < 0) return false;
+                                if (s[cursor] == '"') break;
+                                cursor++;
+                            } while (true);
+                            break;
+                        case '{': case '[': depth++; break;
+                        case '}': case ']':
+                            if (--depth == 0)
+                            {
+                                if (s[cursor] != '}') return false;
+                                cursor++;
+                                return true;
+                            }
+                            break;
+                    }
+                }
+                return false;
             }
 
             private string ParseString()

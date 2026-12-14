@@ -290,7 +290,10 @@
     <Compile Include="PcTune.cs" />
     <Compile Include="GfxProbe.cs" />
     <Compile Include="FastJson.cs" />
+    <Compile Include="FastJson.Prefetch.cs" />
+    <Compile Include="FastJson.LoadPAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="FastJsonParser.cs" />
+    <Compile Include="LevelFileStamp.cs" />
     <Compile Include="JsonStringPool.cs" />
     <Compile Include="PersistentBlobCache.cs" />
     <Compile Include="JsonSnapshot.cs" />
