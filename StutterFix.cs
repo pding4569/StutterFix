@@ -504,6 +504,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 ParallelDecode.Install(harmony);
 
                 DecoBatch.Install(harmony);
+                Try(() => UndoCopySkip.Install(harmony));
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
                 Try(() => DecoLoadAudit.Install(harmony));
@@ -2114,6 +2115,7 @@ BlendProbe.Tick();
 
             ImagePrefetch.Enabled = E("ImagePrefetch", Config.ImagePrefetch);
             KeyIntern.Enabled = E("InternEventKeys", Config.InternEventKeys);
+            UndoCopySkip.Enabled = E("UndoCopySkip", Config.UndoCopySkip);
             DecoBatch.Enabled = E("DecoBatch", Config.DecoBatch);
             DecoBatch.PipelineEnabled = E("DecoLoadPipeline", Config.DecoLoadPipeline);
             DecoLoadBlend.Enabled = E("DecoLoadBlend", Config.DecoLoadBlend);
@@ -2572,6 +2574,7 @@ BlendProbe.Tick();
         public bool AsyncUploadBudget = false;
 
         public bool JsonStringPool = true;
+        public bool UndoCopySkip = true;      // 에디터 되돌리기 상태 저장에서 버려질 맵 복사 건너뛰기(타일 선택마다 맵 전체 복사)
         public bool InternEventKeys = true;   // 이벤트 사전 키를 글자 상수와 같은 문자열로(사전 조회가 글자 비교 없이 끝남)
         public bool JsonNumberPool = true;     // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (12-14 결과 같음)
         public bool DecoBatch = true;
