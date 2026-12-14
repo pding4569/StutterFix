@@ -37,6 +37,7 @@ namespace StutterFix
         internal static bool Verify;   // (개발자용) ffx-verify.txt
         internal static bool ForceOff;  // (개발자용 자동 시험 ffxreuse off) 비교 측정용
         private static bool installed, inPass, verifying;
+        internal static bool Verifying => verifying;
 
         // 원래라면 지워졌을 효과 (게임의 효과 찾기에서 뺀다)
         private static readonly HashSet<Component> pending = new HashSet<Component>(RefEq<Component>.I);
@@ -61,7 +62,7 @@ namespace StutterFix
         private static readonly HashSet<ffxPlusBase> checkpointHeld = new HashSet<ffxPlusBase>(RefEq<ffxPlusBase>.I);
         internal static int Reused, Fresh, Dropped;
 
-        private sealed class RefEq<T> : IEqualityComparer<T> where T : class
+        internal sealed class RefEq<T> : IEqualityComparer<T> where T : class
         {
             internal static readonly RefEq<T> I = new RefEq<T>();
             public bool Equals(T a, T b) { return ReferenceEquals(a, b); }
@@ -515,6 +516,7 @@ namespace StutterFix
         public static Exception PassFinalizer(Exception __exception, object[] __args)
         {
             if (verifying) return __exception;
+            MoveDecoPreDecode.EndPass((LevelData)__args[1]);
             bool was = inPass;
             inPass = false;
             // 쓰지 않은 것은 지우지 않고 남겨 둔다(게임에는 없는 것으로 보인다). 편집 화면의 효과 붙이기는 재생 때 쓰는 효과의 일부만 붙이므로

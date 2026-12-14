@@ -130,6 +130,7 @@
     <Compile Include="ThumbCam.cs" />
     <Compile Include="FfxReuse.cs" />
     <Compile Include="FfxSplit.cs" />
+    <Compile Include="MoveDecoPreDecode.cs" />
     <Compile Include="MeshWarm.cs" />
     <Compile Include="DecoDiag.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="SoundWarm.cs" />

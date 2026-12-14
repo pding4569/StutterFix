@@ -589,6 +589,7 @@ UiProf.Install(harmony);
                 Try(() => ExitFix.Install(harmony));   // 편집으로 나가기 멈춤 (ExitFix.cs)
 
                 Try(() => { FfxReuse.Install(harmony); FfxReuse.InstallMakeLevel(harmony); });   // 효과 컴포넌트 다시 쓰기 (FfxReuse.cs)
+                Try(() => MoveDecoPreDecode.Install(harmony));
 
                 GcControl.Install();
 
@@ -1090,6 +1091,7 @@ ParticleTextWatch.Install(harmony);
 
 #endif
             FfxReuse.UninstallSplit();
+            MoveDecoPreDecode.Forget();
 
             Try(DirectDeco.Uninstall);
 
@@ -1645,6 +1647,7 @@ BlendProbe.Tick();
 
         {
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
+            if (!Config.PreDecodeMoveDeco) MoveDecoPreDecode.Forget();
 
             if (Config.ShowOverlay) { Config.ShowOverlay = false; Config.OverlayMode = 1; }   // 예전 "모니터 켜짐" 은 아이콘으로
 
@@ -2518,6 +2521,7 @@ BlendProbe.Tick();
         public bool LeakFix = true;            // 게임 메모리 누수 막기 (사용자 지정 FPS 화면 버퍼)
 
         public bool LoadCache = true;          // 맵 열기·재생 시작 때 이미지 파일 수정 시각을 한 프레임에 한 번만 읽기
+        public bool PreDecodeMoveDeco = true;   // 장식 이동 효과 값 읽기를 맵 읽기 뒤 작업 스레드에서 미리(12-14 DD 효과 붙이기 3.67->3.02초, Arche 2.68->2.28초, 6맵 효과 비교 다름 0)
         public bool SplitFloorEffects = true;  // 효과가 128개 넘게 몰린 타일의 새 타일·장식 이동/타일 색 효과를 자식 오브젝트에 50개씩(12-14 Lost 열기 17.6->14.0초, DD 25.1->21.0초, 효과 비교 다름 0)
 
         public bool LegacyGfxJobs = true;   // boot.config 로 그래픽 작업 분산(legacy)을 켠다
