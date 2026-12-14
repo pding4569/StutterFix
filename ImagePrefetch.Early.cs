@@ -65,6 +65,8 @@ namespace StutterFix
                 string prefix = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var paths = new List<string>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // 같은 그림 이름 글자열은 한 번만 경로 계산(12-14 DD: 이벤트 17만 개마다 GetFullPath(Combine) 로 맵 읽기 표본의 60%). 처음 나온 순서·결과 목록 같음
+                var rawSeen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string key in new[] { "decorations", "actions" })
                 {
                     if (!__0.TryGetValue(key, out var raw) || !(raw is IList entries)) continue;
@@ -72,7 +74,7 @@ namespace StutterFix
                     {
                         if (paths.Count >= EarlyPaths) break;
                         if (!(entry is Dictionary<string, object> item) || !item.TryGetValue("decorationImage", out var name)
-                            || !(name is string image) || image.Length == 0 || Path.IsPathRooted(image)
+                            || !(name is string image) || image.Length == 0 || !rawSeen.Add(image) || Path.IsPathRooted(image)
                             || image.StartsWith("prefab:", StringComparison.OrdinalIgnoreCase)) continue;
                         string ext = Path.GetExtension(image);
                         if (!ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
