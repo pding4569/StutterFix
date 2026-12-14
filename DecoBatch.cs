@@ -21,7 +21,9 @@ namespace StutterFix
     internal static class DecoBatch
     {
         internal static bool Enabled = true;
+        internal static bool PipelineEnabled;
         private const int MinRun = 64;
+        private const int PipelineBatchSize = 2048;
 
         private static bool active;
         private static scrDecorationManager mgr;
@@ -30,6 +32,13 @@ namespace StutterFix
         private static byte[] kind;          // 0 복제 안 함, 1 이미지 장식, 2 다른 프리팹
         private static int cur = -1;
         private static GameObject[] pool; private static int poolPos;
+        private static bool pipeline;
+        private static int poolNext, pendingStart;
+        private static AsyncInstantiateOperation<GameObject> pending;
+#if AUTOTEST
+        internal static int PreparedAhead, ReadyAhead;
+        internal static long WaitTicks;
+#endif
         internal static int Batches, Batched, Leftover, DevChecks, DevDiff; internal static string DevFirst;
 
         private static System.Reflection.PropertyInfo decorationsProp;
@@ -70,6 +79,12 @@ namespace StutterFix
         public static void UpdatePrefix(scnGame __instance, bool reloadDecorations)
         {
             active = false; pool = null; poolPos = 0; cur = -1; Batches = Batched = Leftover = 0;
+#if AUTOTEST
+            PreparedAhead = ReadyAhead = 0; WaitTicks = 0;
+#endif
+            bool customGame = reloadDecorations && __instance == ADOBase.customLevel && !ADOBase.isLevelEditor;
+            if (customGame) DecoLoadBlend.Begin();
+            pipeline = customGame && PipelineEnabled;
             if (!Enabled || !reloadDecorations) return;
             try
             {
@@ -111,23 +126,104 @@ namespace StutterFix
 
         public static GameObject Instantiate(GameObject original, Transform parent)
         {
-            if (!active || cur < 0 || mgr == null || (object)parent != mgr.transform)
+            if (!active || mgr == null || !ReferenceEquals(parent, mgr.transform))
                 return UnityEngine.Object.Instantiate(original, parent);
-            if ((object)original == imagePrefab)
+            if (cur >= 0 && ReferenceEquals(original, imagePrefab))
             {
-                if (pool != null && poolPos < pool.Length) return pool[poolPos++];
-                // 지금부터 다른 프리팹이 나오기 전까지의 이미지 장식 수
-                int n = 0;
-                for (int j = cur; j < kind.Length && kind[j] != 2; j++) if (kind[j] == 1 || j == cur) n++;
+                if (pipeline && pool != null && poolPos < pool.Length && cur != poolNext) EndRun();
+                if (pool != null && poolPos < pool.Length) return Take();
+                int n = RunSize(cur, pipeline ? PipelineBatchSize : int.MaxValue, out int next);
+                if (pending != null && pendingStart != cur) CancelPending();
                 if (n < 2) return UnityEngine.Object.Instantiate(original, parent);
-                var op = UnityEngine.Object.InstantiateAsync(original, n, parent);
-                op.WaitForCompletion();
+                bool prepared = pending != null;
+                var op = pending ?? UnityEngine.Object.InstantiateAsync(original, n, parent);
+                pending = null;
+                try
+                {
+#if AUTOTEST
+                    if (prepared && op.IsWaitingForSceneActivation()) ReadyAhead++;
+#endif
+                    if (prepared) op.allowSceneActivation = true;
+#if AUTOTEST
+                    long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+                    op.WaitForCompletion();
+#if AUTOTEST
+                    WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - waitStart;
+#endif
+                }
+                catch
+                {
+                    Discard(op);
+                    throw;
+                }
                 pool = op.Result; poolPos = 0; Batches++; Batched += n;
                 if (Edition.Dev && Batches <= 3) DevCompare(original, parent, pool[0]);
-                return pool[poolPos++];
+                poolNext = cur;
+                if (pipeline) PrepareAhead(next, parent);
+                return Take();
             }
             EndRun();
+            CancelPending();
             return UnityEngine.Object.Instantiate(original, parent);
+        }
+
+        private static GameObject Take()
+        {
+            if (pipeline) poolNext = FirstImage(poolNext + 1);
+            return pool[poolPos++];
+        }
+
+        private static int FirstImage(int start)
+        {
+            for (int i = start; i < kind.Length && kind[i] != 2; i++)
+                if (kind[i] == 1) return i;
+            return -1;
+        }
+
+        private static int RunSize(int start, int limit, out int next)
+        {
+            int count = 0, i = start;
+            for (; i < kind.Length && kind[i] != 2 && count < limit; i++)
+                if (kind[i] == 1 || i == start) count++;
+            next = FirstImage(i);
+            return count;
+        }
+
+        private static void PrepareAhead(int start, Transform parent)
+        {
+            if (start < 0 || pending != null) return;
+            int count = RunSize(start, PipelineBatchSize, out _);
+            if (count < 2) return;
+            try
+            {
+                pending = UnityEngine.Object.InstantiateAsync(imagePrefab, count, parent);
+                pending.allowSceneActivation = false;
+                pendingStart = start;
+#if AUTOTEST
+                PreparedAhead++;
+#endif
+            }
+            catch (Exception ex)
+            {
+                CancelPending();
+                pipeline = false;
+                Lg.I("[장식 한 번에 복제] 사전 요청 실패: " + ex.Message);
+            }
+        }
+
+        private static void CancelPending()
+        {
+            var op = pending;
+            pending = null;
+            if (op != null) Discard(op);
+        }
+
+        private static void Discard(AsyncInstantiateOperation<GameObject> op)
+        {
+            if (!op.isDone) { op.Cancel(); return; }
+            foreach (var obj in op.Result)
+                if (obj != null) UnityEngine.Object.DestroyImmediate(obj);
         }
 
         // 구간 끝: 쓰지 않은 것은 지운다 (그 뒤에 복제하는 오브젝트가 원래 순서 자리에 오도록)
@@ -146,8 +242,24 @@ namespace StutterFix
                 if (Batches > 0) Lg.I(string.Format("[장식 한 번에 복제] {0}번에 {1}개 (안 쓰고 지움 {2}개){3}", Batches, Batched, Leftover,
                     Edition.Dev ? string.Format(" | 원래 방식과 비교 {0}번 다름 {1}{2}", DevChecks, DevDiff, DevFirst != null ? " (" + DevFirst + ")" : "") : ""));
             }
-            active = false; indexOf = null; kind = null; mgr = null; imagePrefab = null; cur = -1;
+            try { Stop(); }
+            catch (Exception ex) { Lg.I("[장식 한 번에 복제] 정리 실패: " + ex.Message); if (__exception == null) __exception = ex; }
             return __exception;
+        }
+
+        internal static void Stop()
+        {
+            active = pipeline = false;
+            try { CancelPending(); }
+            finally
+            {
+                try { EndRun(); }
+                finally
+                {
+                    pool = null; poolPos = 0; indexOf = null; kind = null; mgr = null; imagePrefab = null; cur = -1;
+                    DecoLoadBlend.Stop();
+                }
+            }
         }
 
         // 블렌드 모드 스크립트가 오브젝트마다 재질을 새로 만들므로(원래 방식으로 둘을 만들어도 번호가 다르다) 이름·셰이더로 비교

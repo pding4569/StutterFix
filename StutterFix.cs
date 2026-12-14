@@ -503,6 +503,10 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 ParallelDecode.Install(harmony);
 
                 DecoBatch.Install(harmony);
+                Try(() => DecoLoadBlend.Install(harmony));
+#if AUTOTEST
+                Try(() => DecoLoadAudit.Install(harmony));
+#endif
 
                 HitTextFade.Install(harmony);
 
@@ -1058,6 +1062,7 @@ ParticleTextWatch.Install(harmony);
             installed = false;
 
             Try(BeatFix.Shutdown);
+            Try(DecoBatch.Stop);
 
             EndDisplayTransition();
 
@@ -1066,6 +1071,7 @@ ParticleTextWatch.Install(harmony);
 
 #if AUTOTEST
 
+            Try(DecoLoadAudit.Stop);
             Try(LightProbe.Uninstall);
             Try(ScriptPath.Stop);
             Try(GpuExactCensus.Stop);
@@ -2096,6 +2102,9 @@ BlendProbe.Tick();
             global::StutterFix.HitSoundBatch.Enabled = E("HitSoundBatch", Config.HitSoundBatch);
 
             ImagePrefetch.Enabled = E("ImagePrefetch", Config.ImagePrefetch);
+            DecoBatch.Enabled = E("DecoBatch", Config.DecoBatch);
+            DecoBatch.PipelineEnabled = E("DecoLoadPipeline", Config.DecoLoadPipeline);
+            DecoLoadBlend.Enabled = E("DecoLoadBlend", Config.DecoLoadBlend);
             if (installed) ImageOffload.Configure(Config.ImageOffload && !Resilience.SafeMode);
 
             ShaderWarm.Enabled = E("ShaderWarm", Config.ShaderWarm);
@@ -2551,6 +2560,10 @@ BlendProbe.Tick();
 
         public bool JsonStringPool = true;
         public bool JsonNumberPool = true;     // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (12-14 결과 같음)
+        public bool DecoBatch = true;
+        public bool DecoLoadBlend = false;     // 셰이더 찾기 재사용: 결과 같지만 Arche 시간 차이 없음(7.43/7.48초) -> 끔
+        public bool DecoLoadPipeline = true;   // 장식 묶음 복제를 2048개씩 나눠 다음 묶음을 미리 요청(12-14 Arche 장식 8.21->7.44초, 10맵 장식 상태 해시 같음)
+
         public bool LevelPrefetch = true;      // 맵 고르기 화면에서 0.5초 머문 맵(1MB 이상)을 작업 스레드가 미리 읽고 해석(열 때 같은 글자열이면 그 결과)
         public bool JsonSnapshot = false;      // JSON 해석 결과 디스크 캐시. 12-14 jsonbench: 읽기가 해석보다 느림(HELLO 209/127ms)·지문 두 번(Arche 1.15초씩)·64MB 넘는 맵은 만들다 실패 -> 끔
 

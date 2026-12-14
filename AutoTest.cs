@@ -302,6 +302,7 @@ namespace StutterFix
             switch (cmd)
             {
 #if AUTOTEST
+                case "decoload": DecoLoadAudit.Command(arg); return true;
                 case "loadb":
                     if (arg == "retryready") return StartProbe.LoadBRetryReady();
                     if (arg == "" || arg == "status")
@@ -2565,6 +2566,7 @@ namespace StutterFix
         private static void EndBatch(string why)
         {
 #if AUTOTEST
+            DecoLoadAudit.Stop();
             GpuExactCensus.Stop();
             EngineKnob.Stop();
             PresentPath.Stop();
