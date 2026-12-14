@@ -172,7 +172,7 @@ namespace StutterFix
                     var hash = ImageOffloadHash.Compute(ptr, data.Length);
                     shrunk.TryGetValue(texture, out var factor);
                     texLogical.TryGetValue(texture, out var logical);
-                    row += FormattableString.Invariant($"\0{texture.width}/{texture.height}/{texture.format}/{data.Length}/{hash:x16}/{factor:R}");
+                    row += FormattableString.Invariant($"\0{texture.width}/{texture.height}/{texture.format}/{texture.graphicsFormat}/{texture.mipmapCount}/{texture.isReadable}/{texture.filterMode}/{texture.wrapModeU}/{texture.wrapModeV}/{texture.anisoLevel}/{texture.mipMapBias:R}/{data.Length}/{hash:x16}/{factor:R}");
                     if (logical != null) row += "/" + string.Join("/", logical);
                 }
                 uploadAudit.AppendData(System.Text.Encoding.UTF8.GetBytes(row + "\n"));
