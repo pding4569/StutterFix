@@ -134,8 +134,25 @@ namespace StutterFix
                 if (depth >= 256) throw new SplitRejected();
             }
 
+            // 12-15: 사전·목록을 다 모은 뒤 정확한 크기로 한 번에 만든다(넣는 순서·같은 키 덮어쓰기·열거 순서 같음, 늘리기 할당만 없음).
+            internal static bool ExactSize = true;
+            private List<KeyValuePair<string, object>>[] kvStack = new List<KeyValuePair<string, object>>[0];
+            private List<object>[] arrStack = new List<object>[0];
+            private List<KeyValuePair<string, object>> KvScratch(int depth)
+            {
+                if (depth >= kvStack.Length) Array.Resize(ref kvStack, Math.Max(depth + 1, kvStack.Length * 2 + 4));
+                var l = kvStack[depth]; if (l == null) kvStack[depth] = l = new List<KeyValuePair<string, object>>(16); else l.Clear();
+                return l;
+            }
+            private List<object> ArrScratch(int depth)
+            {
+                if (depth >= arrStack.Length) Array.Resize(ref arrStack, Math.Max(depth + 1, arrStack.Length * 2 + 4));
+                var l = arrStack[depth]; if (l == null) arrStack[depth] = l = new List<object>(16); else l.Clear();
+                return l;
+            }
             private Dictionary<string, object> ParseObject(int depth, bool root = false)
             {
+                if (ExactSize && !root) return ParseObjectExact(depth);
                 CheckDepth(depth);
                 var table = new Dictionary<string, object>();
                 Read();   // '{'
@@ -158,8 +175,60 @@ namespace StutterFix
                 }
             }
 
+            private Dictionary<string, object> ParseObjectExact(int depth)
+            {
+                CheckDepth(depth);
+                var kv = KvScratch(depth);
+                Read();   // '{'
+                while (true)
+                {
+                    int t = NextToken();
+                    if (t == 0) return null;
+                    if (t == 2) break;
+                    if (t == 6) continue;
+                    var pg = background ? null : Progress; if (pg != null) pg();
+                    string name = ParseString();
+                    if (NextToken() != 5) return null;
+                    Read();   // ':'
+                    int valueToken = NextToken();
+                    var value = ParseByToken(valueToken, depth + 1);
+                    kv = kvStack[depth];   // 안쪽 해석이 배열을 키웠을 수 있음(같은 깊이 목록은 그대로)
+                    kv.Add(new KeyValuePair<string, object>(name, value));
+                }
+                var table = new Dictionary<string, object>(kv.Count);
+                for (int i = 0; i < kv.Count; i++) table[kv[i].Key] = kv[i].Value;
+                kv.Clear();
+                return table;
+            }
+
+            private List<object> ParseArrayExact(int depth)
+            {
+                CheckDepth(depth);
+                var items = ArrScratch(depth);
+                Read();   // '['
+                while (true)
+                {
+                    int t = NextToken();
+                    if (t == 0) return null;
+                    if (t == 4) break;
+                    if (t == 6) continue;
+                    if (background && t == 5) throw new SplitRejected();
+                    if (background && (items.Count & 255) == 0) cancellation.ThrowIfCancellationRequested();
+                    var pg = background ? null : Progress; if (pg != null) pg();
+                    var value = ParseByToken(t, depth + 1);
+                    items = arrStack[depth];
+                    items.Add(value);
+                    if (items.Count > ArrayLimit) throw new InvalidOperationException(HangMessage);
+                }
+                var array = new List<object>(items.Count);
+                array.AddRange(items);
+                items.Clear();
+                return array;
+            }
+
             private List<object> ParseArray(int depth)
             {
+                if (ExactSize) return ParseArrayExact(depth);
                 CheckDepth(depth);
                 var array = new List<object>();
                 Read();   // '['
