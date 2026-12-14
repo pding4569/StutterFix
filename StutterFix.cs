@@ -330,6 +330,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 
         {
 #if AUTOTEST
+            if (!value && !FfxReuse.CanUninstallSplit()) return false;
             if (!value) ScriptPath.Stop();
             if (!value) EngineKnob.Stop();
             if (!value) PresentPath.Stop();
@@ -1029,6 +1030,7 @@ ParticleTextWatch.Install(harmony);
         private static bool Unload(UnityModManager.ModEntry modEntry)
 
         {
+            if (!FfxReuse.CanUninstallSplit()) return false;
 
             Lg.I("내리는 중 (다시 불러오기)");
 
@@ -1042,7 +1044,14 @@ ParticleTextWatch.Install(harmony);
 
 
 #if AUTOTEST
-        internal static void UninstallForBaseline() { UninstallAll(); SystemMonitor.Keep = true; SystemMonitor.Start(); }
+        internal static bool UninstallForBaseline()
+        {
+            if (!FfxReuse.CanUninstallSplit()) return false;
+            UninstallAll();
+            SystemMonitor.Keep = true;
+            SystemMonitor.Start();
+            return true;
+        }
 #endif
 
         private static void UninstallAll()
@@ -1073,6 +1082,7 @@ ParticleTextWatch.Install(harmony);
             Try(PresentPath.Stop);
 
 #endif
+            FfxReuse.UninstallSplit();
 
             Try(DirectDeco.Uninstall);
 
@@ -1362,6 +1372,7 @@ Try(RenderCallbackScan.Shutdown);
         internal static void RequestReload()
 
         {
+            if (!FfxReuse.CanUninstallSplit()) return;
 
             try
 
@@ -2495,6 +2506,7 @@ BlendProbe.Tick();
         public bool LeakFix = true;            // 게임 메모리 누수 막기 (사용자 지정 FPS 화면 버퍼)
 
         public bool LoadCache = true;          // 맵 열기·재생 시작 때 이미지 파일 수정 시각을 한 프레임에 한 번만 읽기
+        public bool SplitFloorEffects = true;  // 효과가 128개 넘게 몰린 타일의 새 타일·장식 이동/타일 색 효과를 자식 오브젝트에 50개씩(12-14 Lost 열기 17.6->14.0초, DD 25.1->21.0초, 효과 비교 다름 0)
 
         public bool LegacyGfxJobs = true;   // boot.config 로 그래픽 작업 분산(legacy)을 켠다
 

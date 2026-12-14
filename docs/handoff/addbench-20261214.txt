@@ -1,0 +1,29 @@
+Claude 게임 안 측정 (자동 시험 addbench, PlayerAuto, 게임 화면에서 2022 맵 연 뒤):
+- 실제 타일 오브젝트(listFloors[1])에 ffxMoveFloorPlus 를 계속 붙일 때 1000개 구간마다 하나 평균:
+  1000:26.8us 2000:75.2 3000:119.1 4000:163.9 5000:207.9 6000:271.8 7000:435.9 8000:471.4us
+- ffxMoveDecorationsPlus: 26.3 74.3 119.9 163.2 205.9 250.7 295.2 349.9us
+- 같은 총 개수를 오브젝트당 50개씩 나눠 붙이면 평균 4.0~5.5us
+=> AddComponent 하나의 비용이 그 오브젝트에 이미 붙은 컴포넌트 수에 비례(약 0.045us x 개수). 한 타일에 효과가 몰린 맵은 O(n^2).
+   (빈 오브젝트도 같은 기울기 -> GetComponent<scrFloor> 탓이 아니라 유니티 AddComponent 자체)
+   메뉴 화면에서는 ffxPlusBase.Awake 의 scrCamera.instance 등이 null 이라 FindAnyObjectByType 이 매번 돌아 더 비쌌다(400us~5ms) — 게임 화면에서는 해당 없음.
+AutoTest.cs 의 addbench 명령: wt-v14prod(claude/v3-282port) 에 있음.
+
+게임이 타일의 효과를 찾는 곳(디컴파일 grep, 2026-12-14): floor.GetComponents<ffxPlusBase>() — scnGame 294/1654/2013/2228, scrPlanet 1185(곡 중 착지), scrLevelMaker 430, scnCLS 1164;
+GetComponent<ffxCheckpoint/ffxSetHitsound/ffxSetHoldsound/ffxButterflyCircle/ffxTractorbeamFloors>, TryGetComponent<ffxChangeTrack>, scrController 1338 GetComponents<ffxSetFilterPlus>, 1385 GetComponentsInChildren<ffxPlusBase>.
+효과를 자식 오브젝트로 옮기려면 이 모든 곳이 같은 결과(같은 순서)를 내야 한다. 다른 길: 빈 오브젝트에서 기울기가 같았으니 유니티 AddComponent 자체의 O(n) 인지(Awake 가 빈 모드 MonoBehaviour 로도 같은지) 먼저 확인.
+
+추가 측정(07:30): 빈 MonoBehaviour(Awake 없음, AddBenchProbe)도 같은 기울기(1000개째 25us -> 8000개째 343us) => 유니티 AddComponent 자체가 그 오브젝트의 컴포넌트 수에 비례.
+오브젝트를 꺼 두고(SetActive(false)) 붙여도 같은 기울기, 다시 켜기에 8000개 982ms 가 더 든다 => 꺼 두기는 해결책 아님.
+남는 길: 한 오브젝트에 붙는 컴포넌트 수를 줄이기(효과를 여러 오브젝트에 나눠 두고, 게임이 효과를 찾는 모든 곳을 같은 결과로).
+
+게임 안 타일별 컴포넌트 수(자동 시험 fxcount, 맵 연 뒤):
+- Lost Requiem: 타일 15001, 컴포넌트 합 187,799, 최다 13695번 타일 10,847개(5125:4106, 14045:3053, 13305:2627), 제곱 비용 근사 3.6초
+- DDONGSSADA: 타일 5318, 합 254,779, 최다 1:3644 1095:3631 2:3622 3525:3034, 근사 4.4초
+- Arche: 타일 4139, 합 144,329, 최다 3377:1925 2485:808, 근사 0.46초
+=> 효과를 한 타일 오브젝트에 몰지 않고 나누면 DD·Lost 에서 각 3~4초가 사라진다. (맵 파일의 이벤트 floor 만 세면 Lost 는 몰림이 없어 보인다 — 범위 효과가 여러 타일에 붙인다)
+
+설계 힌트(Claude, 디컴파일 grep): ffx*.cs 82개 중 29개가 자기 transform/gameObject 를 쓴다. 대부분 공식 레벨 전용(ffxMD*, ffxPA*, ffxMenuFool*, ffxColdTile/HotTile, ffxButterflyCircle)이고
+base.transform.position(월드 위치 — 타일 아래 localPosition 0 자식이면 같음) 위주. 예외: ffxMDGhosts 는 localPosition, ffxChangeTrack 은 base.gameObject.AddComponent(타일에 새 효과),
+ffxMenuFool* 는 gameObject.SetActive. => 개수가 많은 커스텀 맵 효과 형식(맵 이벤트로 만드는 Plus 계열)만, 한 타일 컴포넌트가 많을 때(예 >200)만 자식 오브젝트(여러 개, 각 수십~수백)에 붙이고,
+게임이 타일에서 효과를 찾는 모든 곳(GetComponents<ffxPlusBase>, GetComponent<특정 형식>, GetComponentsInChildren)이 원래와 같은 형식·같은 순서를 내는지 형식별로 확인하는 방향.
+각 효과의 floor 필드(Awake 의 GetComponent<scrFloor>())는 붙인 직후 바로잡아야 한다.

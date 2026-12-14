@@ -31,7 +31,7 @@ namespace StutterFix
     //     붙이기 8번 연속 쓰이지 않으면 지운다.
     // 개발자용 검증(ffx-verify.txt): ApplyEventsToFloors 마다, 다시 쓴 결과를 찍어 두고 같은 프레임에 원래 방식(전부 지우고 새로 붙임)으로
     //   한 번 더 해서 타일별 효과 순서·종류·모든 필드(목록·사전·델리게이트 안까지)를 비교한다(끝 상태는 원래 방식 결과).
-    internal static class FfxReuse
+    internal static partial class FfxReuse
     {
         internal static bool Enabled = true;
         internal static bool Verify;   // (개발자용) ffx-verify.txt
@@ -199,6 +199,7 @@ namespace StutterFix
             var pht = AccessTools.Method(typeof(scrConductor), "PlayHitTimes");
             h.Patch(pht, prefix: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesPrefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesFinalizer)));
             installed = true;
+            InstallSplit(h, tr);
             if (Edition.Dev) Lg.I("[효과 재사용] 함수 " + n + "개, 바꾼 호출 " + replaced + "개");
         }
 
@@ -219,6 +220,11 @@ namespace StutterFix
             foreach (var ins in instructions)
             {
                 var mi = ins.operand as MethodInfo;
+                if (mi != null && PatchSplitPassCall(ins, mi, destroyHere, __originalMethod))
+                {
+                    yield return ins;
+                    continue;
+                }
                 if (mi != null && (ins.opcode == OpCodes.Call || ins.opcode == OpCodes.Callvirt))
                 {
                     if (destroyHere && mi == destroyImm) { ins.opcode = OpCodes.Call; ins.operand = typeof(FfxReuse).GetMethod(nameof(Destroy)); replaced++; }
@@ -300,7 +306,10 @@ namespace StutterFix
         public static T Add<T>(GameObject go) where T : Component
         {
             if (typeof(T) == typeof(ffxSetHoldsound)) holdAdded = true;
-            if (!inPass) return go.AddComponent<T>();
+            if (!inPass)
+            {
+                return AddMeasured<T>(go);
+            }
             var s = SlotOf(go);
             T r;
             List<ffxPlusBase> q;
@@ -318,8 +327,13 @@ namespace StutterFix
                 touched.Add(go);
                 r = (T)(Component)c;
             }
-            else { r = go.AddComponent<T>(); Fresh++; }
-            ours.Add(r);
+            else
+            {
+                var host = SplitHost<T>(go, s);
+                r = AddMeasured<T>(host);
+                if (ReferenceEquals(host, go)) ours.Add(r);
+                Fresh++;
+            }
             logicalIndex[r] = s.logical.Count;
             s.logical.Add(r);
             return r;
@@ -331,6 +345,7 @@ namespace StutterFix
         private static bool Plain { get { return pending.Count == 0 && logicalIndex.Count == 0; } }
         public static T GoGet<T>(GameObject go) where T : Component
         {
+            if (TrySplitGet(go, out T[] split)) return split.Length > 0 ? split[0] : null;
             if (Plain) return go.GetComponent<T>();
             if (!touched.Contains(go)) { var q = go.GetComponent<T>(); if (Edition.Dev) CheckQuick(q, go); return q; }
             var a = GoGets<T>(go);
@@ -365,6 +380,7 @@ namespace StutterFix
         public static T CGet<T>(Component x) where T : Component
         {
             if (hitTimesNoHold && typeof(T) == typeof(ffxSetHoldsound)) return null;
+            if (splitFloors.Count != 0 && TrySplitGet(x.gameObject, out T[] split)) return split.Length > 0 ? split[0] : null;
             if (Plain) return x.GetComponent<T>();
             if (!touched.Contains(x.gameObject)) { var q = x.GetComponent<T>(); if (Edition.Dev) CheckQuick(q, x.gameObject); return q; }
             var a = GoGets<T>(x.gameObject);
@@ -379,9 +395,23 @@ namespace StutterFix
             var old = a.Length > 0 ? a[0] : null;
             if (!ReferenceEquals(old, q)) { QuickDiff++; if (QuickDiff <= 5) Lg.I("[효과 재사용] (개발자용) 빠른 길이 다름: " + go.name + " " + typeof(T).Name + " " + (q == null ? "null" : q.GetType().Name) + " / " + (old == null ? "null" : old.GetType().Name)); }
         }
-        public static T[] GoGets<T>(GameObject go) where T : Component { return Arrange(go.GetComponents<T>()); }
-        public static T[] CGets<T>(Component x) where T : Component { return Arrange(x.GetComponents<T>()); }
-        public static T[] CKids<T>(Component x) where T : Component { return Arrange(x.GetComponentsInChildren<T>()); }
+        public static T[] GoGets<T>(GameObject go) where T : Component
+        {
+            if (TrySplitGet(go, out T[] split)) return split;
+            return Arrange(go.GetComponents<T>());
+        }
+        public static T[] CGets<T>(Component x) where T : Component
+        {
+            if (splitFloors.Count != 0 && TrySplitGet(x.gameObject, out T[] split)) return split;
+            return Arrange(x.GetComponents<T>());
+        }
+        public static T[] CKids<T>(Component x) where T : Component
+        {
+            var children = x.GetComponentsInChildren<T>();
+            if (splitFloors.Count != 0 && TrySplitGet(x.gameObject, out T[] root))
+                return SplitChildren(x.gameObject, root, children);
+            return Arrange(children);
+        }
 
         private static T[] Arrange<T>(T[] a) where T : Component
         {
@@ -430,7 +460,7 @@ namespace StutterFix
         // ── ApplyEventsToFloors 앞뒤 ──
         private static readonly Stopwatch passSw = new Stopwatch();
         private const int MaxAge = 8;   // 붙이기 8번 연속 안 쓰인 남겨 둔 효과는 지운다(편집을 되풀이하며 쌓이지 않게)
-        public static void PassPrefix(List<scrFloor> floors)
+        public static void PassPrefix(List<scrFloor> floors, List<LevelEvent> events)
         {
             if (verifying) return;
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
@@ -439,6 +469,7 @@ namespace StutterFix
             slots.Clear();
             Reused = Fresh = Dropped = 0;
             passSw.Restart();
+            BeginSplitPass(events);
             if (!inPass) return;
             // 지워진 물체(타일째 없어진 것)는 목록에서 뺀다
             Prune();
@@ -455,6 +486,7 @@ namespace StutterFix
         // 지워진 것(맵을 바꾸면 타일째 없어짐)을 모든 기록에서 뺀다. age 에서 안 빼서 맵을 바꿔도 지난 맵 효과 10만 개(와 그 타일)를 붙잡고 있었다.
         internal static void Prune()
         {
+            PruneSplit();
             if (pending.Count > 0) pending.RemoveWhere(c => c == null);
             if (ours.Count > 0) ours.RemoveWhere(c => c == null);
             if (touched.Count > 0) touched.RemoveWhere(g => g == null);
@@ -504,6 +536,7 @@ namespace StutterFix
                 }
             slots.Clear();
             passSw.Stop();
+            EndSplitPass();
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
                 Lg.I("[효과 재사용] 다시 씀 " + Reused + "개, 새로 붙임 " + Fresh + "개, 지움 " + Dropped + "개, 남겨 둔 것 " + pending.Count + "개, 순서가 다를 수 있는 오브젝트 " + touched.Count + "개 | " + passSw.ElapsedMilliseconds + "ms" + (Edition.Dev ? " | (개발자용) 빠른 찾기 " + QuickN + "번 중 다름 " + QuickDiff : ""));
             if (was && Edition.Dev && pending.Count > 0)
@@ -516,7 +549,9 @@ namespace StutterFix
                 for (int i = 0; i < l.Count && i < 8; i++) sb.Append(' ').Append(l[i].Key).Append('=').Append(l[i].Value);
                 Lg.I(sb.ToString());
             }
-            if (was && Verify && __exception == null) VerifyPass(__args);
+            if (was && __exception == null && (Verify
+                || dumpSplit
+                )) VerifyPass(__args);
             return __exception;
         }
 
@@ -548,6 +583,14 @@ namespace StutterFix
             }
             finally { verifying = false; }
             var b = Snap(floors);
+#if AUTOTEST
+            if (dumpSplit)
+            {
+                dumpSplit = false;
+                WriteSplitDump("fxsplit-candidate.tsv", a);
+                WriteSplitDump("fxsplit-original.tsv", b);
+            }
+#endif
             int comps = 0, diff = 0;
             var sb = new System.Text.StringBuilder();
             for (int i = 0; i < a.Count; i++)
@@ -609,7 +652,7 @@ namespace StutterFix
                 }
                 all.Add(l);
             }
-            memo.Clear();
+            canon.Clear(); memo.Clear();
             return all;
         }
         private static FieldInfo[] AllFields(Type t)

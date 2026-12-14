@@ -429,6 +429,10 @@ namespace StutterFix
                     }
                 case "ffxreuse":
                     FfxReuse.ForceOff = arg == "off"; Log("효과 재사용 " + (FfxReuse.ForceOff ? "끔" : "켬")); return true;
+#if AUTOTEST
+                case "fxsplit":
+                    Log("[fxsplit] " + FfxReuse.SplitCommand(arg)); return true;
+#endif
                 case "floordump":
                     {
                         // (개발자용 조사) 타일 구조, 렌더러 종류, 카메라 마스크, 렌더러 켜기/끄기 호출 훑기 시간
@@ -1857,7 +1861,8 @@ namespace StutterFix
                     }
 #if AUTOTEST
                 case "vanilla":   // 모드의 모든 기능·패치를 내린 기준 측정. 이 실행 끝(quit)까지 되돌리지 않는다.
-                    Vanilla = true; Main.UninstallForBaseline(); Log("[vanilla] mod features uninstalled"); return true;
+                    if (Main.UninstallForBaseline()) { Vanilla = true; Log("[vanilla] mod features uninstalled"); }
+                    return true;
 #endif
 #if AUTOTEST
                 case "offload": Log(ImageOffload.Command(arg)); return true;
