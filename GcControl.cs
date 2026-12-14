@@ -222,6 +222,7 @@ namespace StutterFix
         public static void ParsePrefix(object[] __args)
         {
             Resilience.Phase("맵 파일 읽는 중");
+            KeyIntern.Ensure();   // 이벤트를 만들기 전에(맵 읽기 시작, 메인 스레드) 이벤트 사전 키를 글자 상수와 같은 문자열로
             // 편집 화면 자동 GC 막기는 프레임마다 확인해 푸는데, 맵 열기는 한 프레임이라 그동안 안 풀렸다.
             // 12-14: 에디터 Lost 재생->멈춤 뒤 DD 열기에서 GC 없이 힙 0.4->3.8GB, 곡 중 한계에 닿아 GC 405ms. DD 만 열면 힙 1.3GB·끊김 0.
             EndEditHold("새 맵 열기");

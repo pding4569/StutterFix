@@ -2113,6 +2113,7 @@ BlendProbe.Tick();
             global::StutterFix.HitSoundBatch.Enabled = E("HitSoundBatch", Config.HitSoundBatch);
 
             ImagePrefetch.Enabled = E("ImagePrefetch", Config.ImagePrefetch);
+            KeyIntern.Enabled = E("InternEventKeys", Config.InternEventKeys);
             DecoBatch.Enabled = E("DecoBatch", Config.DecoBatch);
             DecoBatch.PipelineEnabled = E("DecoLoadPipeline", Config.DecoLoadPipeline);
             DecoLoadBlend.Enabled = E("DecoLoadBlend", Config.DecoLoadBlend);
@@ -2571,6 +2572,7 @@ BlendProbe.Tick();
         public bool AsyncUploadBudget = false;
 
         public bool JsonStringPool = true;
+        public bool InternEventKeys = true;   // 이벤트 사전 키를 글자 상수와 같은 문자열로(사전 조회가 글자 비교 없이 끝남)
         public bool JsonNumberPool = true;     // 같은 숫자 글자열의 TryParse·상자 다시 쓰기 (12-14 결과 같음)
         public bool DecoBatch = true;
         public bool DecoLoadBlend = false;     // 셰이더 찾기 재사용: 결과 같지만 Arche 시간 차이 없음(7.43/7.48초) -> 끔

@@ -296,6 +296,7 @@
     <Compile Include="AssetDiskCache.cs" />
     <Compile Include="DecodeFix.cs" />
     <Compile Include="ParallelDecode.cs" />
+    <Compile Include="KeyIntern.cs" />
     <Compile Include="DecoBatch.cs" />
     <Compile Include="DecoLoadBlend.cs" />
     <Compile Include="DecoLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
