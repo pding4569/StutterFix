@@ -71,12 +71,22 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | 곡 준비 미리 컴파일 1.87초 중 1.15초가 Harmony Patch.PatchMethod getter(GetPatchInfo 가 매번 새 Patch, getter 가 모든 어셈블리 FullName·모듈을 훑음) | 같은 표본 | 모듈 표(`HarmonyResolve`) → 0.41초. 남은 미리 컴파일은 메뉴 프레임에 2ms 씩(`JitWarm`, JitWarmBudgetMs) |
 | GPU 장식: 압축한 판은 준비 약 5.5초 뒤 마지막 배열 검사(직접 60 > 48)에서 실패, 성공하는 판(Arche) 준비 9.3초 | `PREP_STAGES`(자동 시험) | 배열 검사를 비싼 준비 전에(LoadBEarlyGpuCheck, 기존 판정과 수치 같음), 단일 항목 재질 서명 생략 등(GpuDecoFastPrepare, PREP_DIGEST 같음) 9.3→8.2초 |
 | 장식 그림 풀기가 장식 만들기 때 시작 | LOADB_IMAGE | LevelData.Decode 때부터 작업 스레드로(LoadBEarlyImages, 그림 바이트 해시 같음) |
-| 효과 붙이기(AddComponent)가 그 오브젝트의 기존 컴포넌트 수에 비례(1000개째 27us → 8000개째 470us), 한 타일에 효과가 몰린 맵은 O(n²)(DD 20만 개 6.8초, Lost 4.5만 개 3.9초) | 게임 안 `addbench` | 미해결. 게임이 곡 중에도 floor.GetComponents<ffxPlusBase>() 로 찾는다 |
+| 효과 붙이기(AddComponent)가 그 오브젝트의 기존 컴포넌트 수에 비례(1000개째 27us → 8000개째 470us), 한 타일에 효과가 몰린 맵은 O(n²)(DD 20만 개 6.8초, Lost 4.5만 개 3.9초) | 게임 안 `addbench`, `fxcount` | 효과가 128개 넘게 몰린 타일의 새 타일·장식 이동/타일 색 효과를 자식 오브젝트에 50개씩(`FfxSplit`, 게임 효과 찾기는 FfxReuse 가 바꾼 호출로 같은 순서). 효과 비교 36만 개 다름 0. Lost 열기 17.6→14.0초, DD 25.1→21.0초, 곡 중 같음 |
+| 장식 묶음 복제(InstantiateAsync) 대기 | Arche 묶음 대기 2.7초 | 2048개씩 나눠 다음 묶음 미리 요청(`DecoLoadPipeline`). 10맵 장식 상태 해시 같음(`decoload dump/compare`). Arche 장식 8.2→7.4초 |
+| 새로 켠 게임에서 맵을 처음 열 때마다 GPU 장식 준비를 끝까지 하고 거절(G2) | Arche 2.39초, DD 1.32초, HELLO 0.74초 | 거절을 맵 파일 크기·수정 시각·모드 빌드와 함께 `gpudeco-skip.txt` 에 기억(`GpuDecoPlayer`). 두 번째 실행 준비 40ms |
+| 이벤트 사전 키(propertiesInfo, JSON 문자열)가 게임 코드 글자 상수와 다른 객체라 조회마다 글자 비교 | DD 열기 표본 Decode 맨 안쪽 1위 SpanHelpers.SequenceEqual | 맵 읽기 시작에 키를 같은 사전 안에서 string.Intern(`KeyIntern`). DD 효과 붙이기 4.16→3.63초 |
+| 장식 이동 효과 Decode(사전 조회 약 50번) 12만 개 | DD 효과 붙이기 표본의 68% | 맵 읽기 뒤 작업 스레드가 미리 계산, 사전 _version 이 같을 때만 씀(`MoveDecoPreDecode`). 6맵 효과 비교 다름 0. DD 3.67→3.02초, Arche 2.68→2.28초 |
+| 에디터 타일 선택마다 되돌리기 상태 저장이 맵 전체(이벤트 17만 개)를 복사하고 LevelState 가 바로 버림(dataHasChanged=false) | DD 선택 650~1200ms, 표본 77% LevelData.Copy | 그 경우만 복사 대신 null(`UndoCopySkip`). 135~158ms |
+| 에디터에서 다른 맵을 열면 GC 수동 상태가 남아 열기 내내 GC 없음(힙 0.4→3.8GB) → 곡 중 한계에 닿아 GC 405ms | GcControl.Resume 이 편집 GC 막기 표시만 지우고 곡 멈춤이 아니면 돌아감(3.0 줄에만, 2.8.2 없음) | 표시를 지울 때 EndEditHold 로 GC 도 되돌림 + 맵 읽기 전 주인 없는 수동 상태 켬. 곡 중 134ms→9ms |
 | 사용자 BC7 캐시가 HDD(E:)라 첫 열기에서 흩어진 캐시 파일 읽기 35MB/s(SSD 250~300MB/s), Windflower 16.8초 대기 | FILE_FLAG_NO_BUFFERING 읽기 | 캐시를 D:(게임 SSD)로 옮김(설치 Settings.xml). OS 캐시가 두 번째부터 가린다 |
 | 한 프레임에 효과 수십 개 몰림 | | 프레임당 예산으로 분산 (`EffectBudget`) |
 | 박자마다 60~80ms (28~40초 구간) | PerfView: 끊긴 60ms 동안 게임 전체 CPU 16ms, 메인 스레드는 `RenderOffscreenCameras` → `CullScene` → `ujob_wait_for`에서 잠듦. GPU도 대기. VRAM 7.0/8GB, 게임 공유메모리 599MB로 넘침 | **Steam 실행 옵션 `-force-d3d12 -force-gfx-jobs native` 제거** (D3D11). 그 구간 끊김 사라짐. 모드는 옵션이 있으면 경고만 띄운다 |
 
 ## 측정에서 배운 것 (반복하지 말 것)
+
+- **장식 상태 해시로 같은 맵을 한 게임에서 다시 열어 비교할 때(12-14)**: 같은 방식끼리도 다르다. 이미지 자동 해상도가 두 번째 열기에서 바뀌고(3840→3072, `ImageMaxSide 2048`·`ImageFitResolution false` 로 고정), 파티클 렌더러 경계는 시뮬레이션 시간에 따라 다르며(비교에서 뺌), DD 공용 `DefaultNullDecoration` 텍스처 반복 방식이 첫 열기 뒤 Clamp→Repeat 로 바뀐다(게임 쪽). 두 번째와 세 번째 열기끼리 비교. 원본 행: 모드 폴더 `decoload-raw.txt`.
+- **기각(12-14)**: 맵 연 직후 기록으로 첫 다시 하기의 장식 다시 설정 가볍게(`FirstResetLight`, claude/load-f) — 생성 직후~첫 다시 하기 사이에 대부분 값이 바뀌어 Arche 230/28835개만 가볍게(1351→1258ms). 텍스처를 0 채우기 없이 만들기(`createUninitialized`) — 해시 같고 시간 차이 없음. `scrController.disableV15Features` 는 늘 true(게임이 안 바꿈)라 이 값으로 막는 조건은 늘 막는다.
+- **Quartz 3.0.7 패치(12-14)**: ApplyEventsToFloors 뒤(visualtweaks, 타일 위 BPM 글자), UpdateDecorationObjects 앞(optimizer, DecorationPreloader.Claim). 둘 다 장식 상태 무관. "다른 모드 패치가 있으면 원래대로" 조건은 사용자 환경에서 늘 걸리니 실제 패치 내용을 보고 예외로.
 
 - **이미지 GPU 갱신과 소유권 확대는 별도 검증(2026-10-24 round99~101).** 원래 FastMove 이미지 대입6052회(즉시1137/지연4915)의 참조·pending 불일치0이어도 이미지 블록 뒤 크기/마스크·픽셀 일치 증명은 아니다. GPU 모양/UV만 슬롯 갱신한103자산×2슬롯의 새 GPU 대조0·버퍼 교체0, 격리256×256 흰 quad/pass0의 SpriteRenderer 대조103개 RGBA차이0은 해당 범위다. 실제 정렬/카메라/연속 이미지 이벤트/복귀·FPS로 확대하지 않는다. GPU 입력 버퍼 쓰기2개는 원자적이지 않으므로 예외 시 CPU 복귀 또는 Dispose가 필요하고, native가 참조하는 mesh/VB를 SetIndices/재생성으로 바꾸지 않는다. 현재 GpuLiveSkip는 이미지 setter까지 건너뛰므로 이미지 제외 이유만 지워서 활성화하지 않는다.
 
