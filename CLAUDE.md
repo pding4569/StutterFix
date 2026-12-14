@@ -79,10 +79,17 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | 에디터 타일 선택마다 되돌리기 상태 저장이 맵 전체(이벤트 17만 개)를 복사하고 LevelState 가 바로 버림(dataHasChanged=false) | DD 선택 650~1200ms, 표본 77% LevelData.Copy | 그 경우만 복사 대신 null(`UndoCopySkip`). 135~158ms |
 | 에디터에서 다른 맵을 열면 GC 수동 상태가 남아 열기 내내 GC 없음(힙 0.4→3.8GB) → 곡 중 한계에 닿아 GC 405ms | GcControl.Resume 이 편집 GC 막기 표시만 지우고 곡 멈춤이 아니면 돌아감(3.0 줄에만, 2.8.2 없음) | 표시를 지울 때 EndEditHold 로 GC 도 되돌림 + 맵 읽기 전 주인 없는 수동 상태 켬. 곡 중 134ms→9ms |
 | 사용자 BC7 캐시가 HDD(E:)라 첫 열기에서 흩어진 캐시 파일 읽기 35MB/s(SSD 250~300MB/s), Windflower 16.8초 대기 | FILE_FLAG_NO_BUFFERING 읽기 | 캐시를 D:(게임 SSD)로 옮김(설치 Settings.xml). OS 캐시가 두 번째부터 가린다 |
+| 맵 파일 해석이 일시정지 메뉴 이름 조회(PauseMenu.Awake) 안에서 메인 스레드로 1.1~1.4초, 이어서 이벤트 만들기를 메인이 1.1~1.3초 기다림 | 12-15 Arche·DD 열기 1000Hz 표본 | 경로를 아는 순간(LoadCustomLevel·EnterLevel·편집기 OpenLevelCo) 작업 스레드가 읽기·4갈래 해석·이벤트까지(`LevelPrefetch` 확장, Codex P). Quartz 3.0.7 의 LevelData.Decode 패치(저장 단추 새로 고침만)는 허용 목록. 8맵 LevelData 해시 같음·이벤트 대조 다름 0. Arche 18.1→17.4, DD 18.4→16.5초 |
+| ImageOffload.Prepared 가 열기·다시 하기마다 Resources.FindObjectsOfTypeAll 7번(Arche 약 0.4초) 등 모드 자체 열기 비용 | 12-15 표본 | 검색 3번으로 줄이고 배경 카메라·타일 집계가 같은 렌더러 배열 공유(Codex R, `LoadR*`). 게임 안 옛/새 대조 diffs=0(렌더러 15.8만 개 순서까지). PrepVfx Arche 578→370ms(다시 하기마다 −0.2초), 열기 DD −0.75초 |
 | 한 프레임에 효과 수십 개 몰림 | | 프레임당 예산으로 분산 (`EffectBudget`) |
 | 박자마다 60~80ms (28~40초 구간) | PerfView: 끊긴 60ms 동안 게임 전체 CPU 16ms, 메인 스레드는 `RenderOffscreenCameras` → `CullScene` → `ujob_wait_for`에서 잠듦. GPU도 대기. VRAM 7.0/8GB, 게임 공유메모리 599MB로 넘침 | **Steam 실행 옵션 `-force-d3d12 -force-gfx-jobs native` 제거** (D3D11). 그 구간 끊김 사라짐. 모드는 옵션이 있으면 경고만 띄운다 |
 
 ## 측정에서 배운 것 (반복하지 말 것)
+
+- **작업 스레드의 대량 관리 힙 할당은 공짜가 아니다 (12-15)**: 해석 조각마다 이벤트를 미리 만들게 하자 메인의 이벤트 대기는 0 이 됐지만 맵 열기가 1.3~2초 느려졌다(작업 4개가 할당하는 동안 같은 시각 장면 불러오기 중인 메인이 Mono 할당 잠금에 막힘). 메인 일을 작업 스레드로 옮길 때는 할당량을 따진다. 맵 열기 내내 GC 막기(LoadHold)는 끝의 한 번 정리가 0.43초라 이득 0.
+- **곡 내내 안 보이는 장식은 거의 없다 (12-15 decoever)**: 한 번이라도 그려지는 장식 Arche 99.8%·DD 97%·Lost 97%·Wind 93%·HELLO 92%·PLUM 78%(안 보이는 것 대부분 마스크). "필요할 때 만들기/안 보이는 장식 안 만들기"로는 장식 만들기를 못 줄인다.
+- **Quartz 자동 업데이트를 확인한다 (12-15)**: 01:56 에 3.0.8-alpha-3 으로 바뀐 뒤 GPU 장식 준비가 "다른 모드와 겹침"으로 막히고 일부 맵 전곡 FPS 가 어제보다 낮았다(우리 빌드끼리 ABBA 는 같음). FPS 비교는 같은 Quartz 버전끼리. `Mods/Quartz/Runtime/state.json`.
+- **유니티 바깥 텍스처 (12-15, Codex T)**: CreateExternalTexture 는 isReadable=True 로 보고되어 원래 텍스처와 다르다. 읽기 불가 빈 텍스처(createUninitialized, linear=원래 isDataSRGB 의 반대) + UpdateExternalTexture 는 네 형식 모두 같음(GPU 대조·장식 해시). verify 판은 기준 텍스처를 따로 만들어 장식 해시가 달라지니 해시 비교에 쓰지 않는다.
 
 - **장식 상태 해시로 같은 맵을 한 게임에서 다시 열어 비교할 때(12-14)**: 같은 방식끼리도 다르다. 이미지 자동 해상도가 두 번째 열기에서 바뀌고(3840→3072, `ImageMaxSide 2048`·`ImageFitResolution false` 로 고정), 파티클 렌더러 경계는 시뮬레이션 시간에 따라 다르며(비교에서 뺌), DD 공용 `DefaultNullDecoration` 텍스처 반복 방식이 첫 열기 뒤 Clamp→Repeat 로 바뀐다(게임 쪽). 두 번째와 세 번째 열기끼리 비교. 원본 행: 모드 폴더 `decoload-raw.txt`.
 - **기각(12-14)**: 맵 연 직후 기록으로 첫 다시 하기의 장식 다시 설정 가볍게(`FirstResetLight`, claude/load-f) — 생성 직후~첫 다시 하기 사이에 대부분 값이 바뀌어 Arche 230/28835개만 가볍게(1351→1258ms). 텍스처를 0 채우기 없이 만들기(`createUninitialized`) — 해시 같고 시간 차이 없음. `scrController.disableV15Features` 는 늘 true(게임이 안 바꿈)라 이 값으로 막는 조건은 늘 막는다.
