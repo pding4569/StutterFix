@@ -222,6 +222,11 @@ namespace StutterFix
         public static void ParsePrefix(object[] __args)
         {
             Resilience.Phase("맵 파일 읽는 중");
+            // 편집 화면 자동 GC 막기는 프레임마다 확인해 푸는데, 맵 열기는 한 프레임이라 그동안 안 풀렸다.
+            // 12-14: 에디터 Lost 재생->멈춤 뒤 DD 열기에서 GC 없이 힙 0.4->3.8GB, 곡 중 한계에 닿아 GC 405ms. DD 만 열면 힙 1.3GB·끊김 0.
+            EndEditHold("새 맵 열기");
+            // 주인 없는 수동 상태(곡 멈춤·편집 막기·맵 읽기 멈춤 어느 것도 아님)가 남아 있으면 새 맵을 읽기 전에 켠다
+            try { if (!Paused && !parsePaused && GarbageCollector.GCMode == GarbageCollector.Mode.Manual) { GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; Lg.I("[GC] 맵 읽기 전: 남아 있던 수동 GC 상태를 켬"); } } catch { }
             if (!Enabled || !ParsePause || Paused || parsePaused) return;
             try
             {
@@ -463,7 +468,14 @@ namespace StutterFix
         }
         private static void EditHoldStep(bool playing)
         {
-            if (playing || Paused) { editHoldOn = false; return; }
+            // 표시만 지우면 재생 쪽 GC 멈춤이 이어받지 않을 때 수동 상태가 남았다(12-14 에디터 Lost->DD: 맵 열기 내내 GC 없음, 곡 중 405ms)
+            if (playing || Paused)
+            {
+#if AUTOTEST
+                Lg.I("[GC] (시험) 편집 막기 끝 판정: playing " + playing + ", Paused " + Paused + ", 장면 " + LastScene + ", 시각 " + Time.realtimeSinceStartup.ToString("F2"));
+#endif
+                EndEditHold(null); return;
+            }
             long heap = GC.GetTotalMemory(false) / 1048576;
             if (heap - editHoldBase > EditHoldMB) EndEditHold("쓰레기 " + (heap - editHoldBase) + "MB 쌓임");
         }
@@ -536,7 +548,8 @@ namespace StutterFix
         internal static void Resume(string reason)
         {
             EndStartHold(null);
-            if (editHoldOn) { editHoldOn = false; }   // 이어서 아래에서 GC 를 원래대로 켠다
+            // 곡 멈춤이 아니면 아래로 가지 않고 돌아가므로 여기서 켠다(표시만 지우면 수동 GC 가 남아 맵 열기 내내 GC 없음: 12-14 에디터 Lost->DD 곡 중 405ms)
+            EndEditHold(null);
             if (!Paused) return;
             try
             {
