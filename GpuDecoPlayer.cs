@@ -121,8 +121,11 @@ namespace StutterFix
                     + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height
                     + "|" + Main.Config.GpuDecoImages + "|" + ImagePrefetch.FitActive + "|" + Main.Config.LoadBEarlyGpuCheck;
                 if (failKey != null && failKey == lastFailKey) throw new InvalidOperationException(lastFailReason + " (같은 맵 다시: 준비 건너뜀)");
+                string diskKey = failKey != null ? DiskFailKey(failKey) : null;
+                string diskReason = diskKey != null ? DiskFailGet(diskKey) : null;
+                if (diskReason != null) { lastFailKey = failKey; lastFailReason = diskReason; throw new InvalidOperationException(diskReason + " (지난 실행에서 같은 맵·같은 설정 거절: 준비 건너뜀)"); }
                 try { DecoBake.PreparePlayer(__0); }
-                catch (Exception pe) when (failKey != null && pe.Message.Contains("G2:")) { lastFailKey = failKey; lastFailReason = pe.Message; throw; }
+                catch (Exception pe) when (failKey != null && pe.Message.Contains("G2:")) { lastFailKey = failKey; lastFailReason = pe.Message; DiskFailPut(diskKey, pe.Message); throw; }
                 lastFailKey = null;
 #if AUTOTEST
                 {
@@ -162,6 +165,60 @@ namespace StutterFix
         }
 
         static string lastFailKey, lastFailReason;
+        // 맵 내용으로 정해지는 거절(G2)을 실행 사이에도 기억한다(12-14: 새로 켠 게임에서 처음 열 때마다 끝까지 준비하고 거절 - Arche 2.5초, DD 1.3초,
+        // HELLO 0.75초). 키 = 위 failKey + 맵 파일 크기·수정 시각 + 모드 빌드(MVID). 맵을 고치거나 모드가 바뀌면 다시 해 본다.
+        internal static bool DiskFailMemo = true;
+        static Dictionary<string, string> diskFails;
+        static string DiskFailPath { get { return System.IO.Path.Combine(Main.Entry.Path, "gpudeco-skip.txt"); } }
+        static string DiskFailKey(string failKey)
+        {
+            if (!DiskFailMemo) return null;
+            try
+            {
+                var fi = new System.IO.FileInfo(ADOBase.levelPath);
+                if (!fi.Exists) return null;
+                return failKey + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks + "|" + typeof(GpuDecoPlayer).Module.ModuleVersionId;
+            }
+            catch { return null; }
+        }
+        static void DiskFailLoad()
+        {
+            if (diskFails != null) return;
+            diskFails = new Dictionary<string, string>(StringComparer.Ordinal);
+            try
+            {
+                if (!System.IO.File.Exists(DiskFailPath)) return;
+                foreach (var line in System.IO.File.ReadAllLines(DiskFailPath, System.Text.Encoding.UTF8))
+                {
+                    int t = line.IndexOf('\t'); if (t <= 0) continue;
+                    diskFails[line.Substring(0, t)] = line.Substring(t + 1);
+                }
+            }
+            catch { }
+        }
+        static string DiskFailGet(string key)
+        {
+            if (key == null) return null;
+            DiskFailLoad();
+            return diskFails.TryGetValue(key, out var r) ? r : null;
+        }
+        static void DiskFailPut(string key, string reason)
+        {
+            if (key == null || reason == null) return;
+            try
+            {
+                DiskFailLoad();
+                string mvid = "|" + typeof(GpuDecoPlayer).Module.ModuleVersionId;
+                var keep = new List<string>();
+                foreach (var kv in diskFails) if (kv.Key.EndsWith(mvid, StringComparison.Ordinal) && kv.Key != key) keep.Add(kv.Key + "\t" + kv.Value);   // 지난 빌드 기록은 버림
+                if (keep.Count > 300) keep.RemoveRange(0, keep.Count - 300);
+                string one = reason.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
+                diskFails[key] = one;
+                keep.Add(key + "\t" + one);
+                System.IO.File.WriteAllLines(DiskFailPath, keep, new System.Text.UTF8Encoding(false));
+            }
+            catch { }
+        }
         static AccessTools.FieldRef<scrController, States> stateRef;
         static States CurrentState(scrController c)
         {
