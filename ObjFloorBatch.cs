@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using HarmonyLib;
@@ -504,15 +505,31 @@ namespace StutterFix
         static int Bits(float f) => BitConverter.SingleToInt32Bits(f);
 
         // 맵을 연 끝(ImagePrefetch.End)에서 부른다. 곡 시작 프레임에서 만들면 Lost 241ms 끊김이었다.
-        internal static void BuildNow()
+        internal static void BuildNow(Renderer[] sceneRenderers)
         {
             if (!Enabled) return;
             try
             {
+                // The BG scan ran before teardown. Use a fresh query if teardown can affect the scene.
+                if (groups.Count != 0) sceneRenderers = null;
                 TeardownAll("level"); songOwner = scrController.instance; census = null; triedThisSong = false;
                 // 표(Census)는 묶을 후보(타일 모양 장식 MinMembers 개 이상)가 있을 때만 Build 가 쓴다. 후보가 될 수 없는 맵은 모든 렌더러 훑기를 건너뛴다
                 // (12-14 Arche 열기 표본: TakeCensus 0.3초, 타일 모양 장식 없음). 후보 수는 열기 뒤에 늘지 않는다.
-                if (FloorDecoCount() >= MinMembers) TakeCensus(); else CensusSkips++;
+                bool fast = Main.Config?.LoadRObjCensus == true;
+                int count = FloorDecoCount(fast);
+#if AUTOTEST
+                if (LoadRAudit.Check)
+                {
+                    var decorations = scrDecorationManager.instance?.allDecorations;
+                    if (decorations != null)
+                    {
+                        var objects = decorations.OfType<scrObjectDecoration>().Where(d => d);
+                        LoadRAudit.Objects("objfloor.floor-members", objects.Where(d => IsFloor(d, false)).ToArray(),
+                            objects.Where(d => IsFloor(d, true)).ToArray());
+                    }
+                }
+#endif
+                if (count >= MinMembers) TakeCensus(sceneRenderers); else CensusSkips++;
             }
             catch (Exception e) { Lg.I("[타일 장식 묶기] 열기 끝 만들기 실패: " + e.Message); TeardownAll("error"); }
         }
@@ -527,11 +544,12 @@ namespace StutterFix
             // 장식 관리자 목록에서(FindObjectsByType 는 Lost 에서 모든 오브젝트를 훑어 113ms 였다)
             var mgr = scrDecorationManager.instance;
             System.Collections.IEnumerable src = mgr != null && mgr.allDecorations != null ? (System.Collections.IEnumerable)mgr.allDecorations : UnityEngine.Object.FindObjectsByType<scrObjectDecoration>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            bool fast = Main.Config?.LoadRObjCensus == true;
             foreach (var o0 in src)
             {
                 var d = o0 as scrObjectDecoration;
                 if (!d) continue; nDeco++;
-                if (d.objectType.ToString() != "Floor") continue; nFloor++;
+                if (!IsFloor(d, fast)) continue; nFloor++;
                 var fl = d.floor; var fr = fl ? fl.floorRenderer : null; var r = fr ? fr.renderer as MeshRenderer : null;
                 if (!r) { rejNoRenderer++; continue; }
                 if (r.forceRenderingOff) { rejHidden++; continue; }
@@ -751,24 +769,81 @@ namespace StutterFix
         static Dictionary<long, List<CensusRow>> census;
         static readonly Dictionary<int, long> censusKeyOf = new Dictionary<int, long>();
         internal static int CensusSkips;
-        static int FloorDecoCount()
+        static bool IsFloor(scrObjectDecoration decoration, bool fast)
+            => fast ? decoration.objectType == ObjectDecorationType.Floor : decoration.objectType.ToString() == "Floor";
+
+        static int FloorDecoCount(bool fast)
         {
             var mgr = scrDecorationManager.instance; int n = 0;
             if (mgr == null || mgr.allDecorations == null) return int.MaxValue;   // 모르면 원래대로 센다
-            foreach (var o0 in mgr.allDecorations) { var d = o0 as scrObjectDecoration; if (d && d.objectType.ToString() == "Floor") n++; }
+            foreach (var o0 in mgr.allDecorations) if (o0 is scrObjectDecoration d && d && IsFloor(d, fast)) n++;
             return n;
         }
-        static void TakeCensus()
+        static Renderer[] SceneRenderers() => UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+        static void TakeCensus(Renderer[] shared = null)
         {
-            census = new Dictionary<long, List<CensusRow>>(); censusKeyOf.Clear();
-            foreach (var o in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+#if AUTOTEST
+            long start = LoadRAudit.Start();
+#endif
+            bool useShared = shared != null && Main.Config?.LoadRSceneRenderers == true;
+            var source = useShared ? shared : SceneRenderers();
+            bool fast = Main.Config?.LoadRObjCensus == true;
+            census = new Dictionary<long, List<CensusRow>>();
+            censusKeyOf.Clear();
+            FillCensus(source, fast, census, censusKeyOf);
+#if AUTOTEST
+            if (LoadRAudit.Check)
+            {
+                var original = useShared ? SceneRenderers() : source;
+                if (shared != null) LoadRAudit.Objects("bgcam.shared-renderers", original, shared);
+                var rows = new Dictionary<long, List<CensusRow>>();
+                var keys = new Dictionary<int, long>();
+                FillCensus(original, !fast, rows, keys);
+                int mismatches = 0;
+                foreach (var pair in rows)
+                {
+                    if (!census.TryGetValue(pair.Key, out var actual) || pair.Value.Count != actual.Count) { mismatches++; continue; }
+                    for (int i = 0; i < actual.Count; i++)
+                    {
+                        var a = actual[i]; var b = pair.Value[i];
+                        if (a.Rid != b.Rid || a.Sid != b.Sid || Bits(a.Z) != Bits(b.Z)) mismatches++;
+                    }
+                }
+                mismatches += census.Count - rows.Keys.Count(census.ContainsKey);
+                foreach (var pair in keys)
+                    if (!censusKeyOf.TryGetValue(pair.Key, out long key) || key != pair.Value) mismatches++;
+                mismatches += censusKeyOf.Count - keys.Keys.Count(censusKeyOf.ContainsKey);
+                LoadRAudit.Result("objfloor.census", source.Length, mismatches, "shared=" + useShared);
+                if (mismatches != 0 && (useShared || fast))
+                {
+                    census.Clear(); censusKeyOf.Clear();
+                    FillCensus(original, false, census, censusKeyOf);
+                }
+            }
+            LoadRAudit.End("objfloor.census", start);
+#endif
+        }
+        static void FillCensus(Renderer[] source, bool fast, Dictionary<long, List<CensusRow>> rows, Dictionary<int, long> keys)
+        {
+            var floorShaders = fast ? new Dictionary<int, bool>() : null;
+            foreach (var o in source)
             {
                 if (!o) continue;
                 long k = ((long)o.sortingLayerID << 32) ^ (uint)o.sortingOrder;
-                var om = o.sharedMaterial; int sid = om && om.shader ? om.shader.GetInstanceID() : 0;
-                if (om && om.shader && om.shader.name == "ADOFAI/FloorMesh") censusKeyOf[o.GetInstanceID()] = k;
-                List<CensusRow> d; if (!census.TryGetValue(k, out d)) census[k] = d = new List<CensusRow>();
-                d.Add(new CensusRow { Rid = o.GetInstanceID(), Sid = sid, Z = o.bounds.center.z });
+                var om = o.sharedMaterial;
+                int rid = o.GetInstanceID();
+                var shader = om ? om.shader : null;
+                int sid = shader ? shader.GetInstanceID() : 0;
+                bool floor = false;
+                if (shader && (!fast || !floorShaders.TryGetValue(sid, out floor)))
+                {
+                    floor = shader.name == "ADOFAI/FloorMesh";
+                    if (fast) floorShaders.Add(sid, floor);
+                }
+                if (floor) keys[rid] = k;
+                if (!rows.TryGetValue(k, out var bucket)) rows[k] = bucket = new List<CensusRow>();
+                bucket.Add(new CensusRow { Rid = rid, Sid = sid, Z = o.bounds.center.z });
             }
         }
         // (층, 순서) 의 다른 렌더러를 셰이더 ID 로 센다: 열기 끝 표에서, 그때 그 키에 있던 후보 타일 장식 자신은 뺀다.

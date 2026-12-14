@@ -445,6 +445,12 @@ namespace StutterFix
         // 이번 계획에서 확실한 미달: 1단계 이상이면 낮춘 기준의 표시만(예전 45dB 표시는 다시 압축해 본다)
         internal static bool KnownReject(string p) { return FitLowGate ? AssetDiskCache.IsBc7RejectLow(p) : AssetDiskCache.IsBc7Reject(p); }
         internal static bool HasUsableBc7(string p) { return AssetDiskCache.HasBc7(p) && !(FitLowGate && AssetDiskCache.IsBc7Reject(p) && !AssetDiskCache.IsBc7RejectLow(p)); }
+        private static bool HasUsableBc7ForPlan(string path, bool fast)
+        {
+            if (!fast) return HasUsableBc7(path);
+            long length = AssetDiskCache.Bc7Length(path);
+            return length > 0 && (!FitLowGate || length >= 256 || length == 104 + AssetDiskCache.LowRejectBlob);
+        }
         private static long tkRes, tkPad, tkProbe, tkBc1;   // 첫 열기 나눠 보기(작업 스레드 합계)
         internal static bool ProbeEnabled = true; internal static int ProbeStep = 16; internal static double ProbeMargin = 1.5; internal static long ProbeRejects, ProbeBc1Skips;
         // (시험 빌드) 캐시가 있는데도 다시 압축하는 이유와 경로를 처음 40개만 적는다
@@ -491,6 +497,9 @@ namespace StutterFix
         private static int Predict(scnGame g, string dir, out string why)
         {
             why = "";
+#if AUTOTEST
+            long start = LoadRAudit.Start();
+#endif
             try
             {
                 long totalMB = SystemInfo.graphicsMemorySize;
@@ -512,6 +521,9 @@ namespace StutterFix
                 long bytes = 0; int big = 0, count = 0;
                 var dims = new List<long>();   // 이미지마다 (가로 << 32 | 세로)
                 var byPath = new List<KeyValuePair<string, long>>();
+                var header = Main.Config?.LoadRPredict == true ? new byte[24] : null;
+                var earlyHeaders = Main.Config?.LoadREarlyDims == true && early != null && ReferenceEquals(early.Game, g)
+                    && string.Equals(early.Path, FullPath(g.levelPath), StringComparison.OrdinalIgnoreCase) ? early : null;
                 Action<ADOFAI.LevelEvent> look = ev =>
                 {
                     if (ev == null || !ev.ContainsKey("decorationImage")) return;
@@ -520,8 +532,19 @@ namespace StutterFix
                     if (!rawSeenP.Add(img)) return;
                     string p = Path.Combine(dir, img);
                     if (!seenPaths.Add(p)) return;
-                    int w, h;
-                    if (!ReadDims(p, out w, out h)) return;
+                    int w = 0, h = 0;
+                    bool reused = earlyHeaders != null && earlyHeaders.TryHeader(p, out w, out h);
+                    bool read = reused || ReadDims(p, out w, out h, header);
+#if AUTOTEST
+                    if (LoadRAudit.Check)
+                    {
+                        bool other = ReadDims(p, out int ow, out int oh, reused || header != null ? null : new byte[24]);
+                        bool same = read == other && (!read || w == ow && h == oh);
+                        LoadRAudit.Dimension(same, reused);
+                        if (!same) { read = other; w = ow; h = oh; }
+                    }
+#endif
+                    if (!read) return;
                     bytes += (long)w * h * 4; count++; dims.Add(((long)w << 32) | (uint)h); byPath.Add(new KeyValuePair<string, long>(p, ((long)w << 32) | (uint)h));
                     if (Math.Max(w, h) > PredictSide) big++;
                 };
@@ -631,6 +654,9 @@ namespace StutterFix
                 return 0;
             }
             catch (Exception ex) { why = "어림 실패: " + ex.Message; return 0; }
+#if AUTOTEST
+            finally { LoadRAudit.End("image.predict", start); }
+#endif
         }
 
         // 긴 변을 side 로 줄였을 때 이미지 전체 크기(RGBA, MB)
@@ -647,14 +673,14 @@ namespace StutterFix
         }
 
         // 이미지 가로·세로를 파일 머리에서 읽는다 (PNG: IHDR, JPG: SOFn 표시). 못 읽으면 false.
-        private static bool ReadDims(string path, out int w, out int h)
+        private static bool ReadDims(string path, out int w, out int h, byte[] header = null)
         {
             w = h = 0;
             try
             {
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096))
                 {
-                    var b = new byte[24];
+                    var b = header ?? new byte[24];
                     if (fs.Read(b, 0, 24) < 24) return false;
                     if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47)
                     {
@@ -665,7 +691,7 @@ namespace StutterFix
                     if (b[0] != 0xFF || b[1] != 0xD8) return false;
                     // JPG: 표시(FF xx)를 따라가며 SOF0~SOF15(DHT C4, JPG C8, DAC CC 제외)를 찾는다
                     fs.Position = 2;
-                    var m = new byte[9];
+                    var m = header ?? new byte[9];
                     for (int guard = 0; guard < 512; guard++)
                     {
                         int x = fs.ReadByte();
@@ -1334,7 +1360,21 @@ namespace StutterFix
         private static bool Defer(HashSet<string> plan, string info, ref string why)
         {
             if (!DeferEnabled || AssetDiskCache.Store == null) return false;
-            var miss = new List<string>(); foreach (var p in plan) if (!HasUsableBc7(p)) miss.Add(p);
+            bool fast = Main.Config?.LoadRPredict == true;
+            var miss = new List<string>();
+            foreach (var p in plan)
+            {
+                bool usable = HasUsableBc7ForPlan(p, fast);
+#if AUTOTEST
+                if (LoadRAudit.Check)
+                {
+                    bool other = HasUsableBc7ForPlan(p, !fast);
+                    LoadRAudit.Cache(usable == other);
+                    if (fast) usable = other;
+                }
+#endif
+                if (!usable) miss.Add(p);
+            }
             if (miss.Count <= plan.Count * DeferMissRatio) return false;
             lock (bgGate) foreach (var p in miss) { var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); }
             FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
@@ -1817,9 +1857,23 @@ namespace StutterFix
             // 곡 시작 전 편집 화면에서 끊김으로 잡혔는데 맵 불러오기의 끝부분이므로 불러오기로 적는다.
             AfterLoadLogAt = Time.realtimeSinceStartup + 3f;   // 게임이 이전 맵 이미지를 치운 뒤(ReloadAssets 끝)에 남은 양을 적는다
             // 장식 수에 비례하는 전체 훑기 두 개는 이 열기 프레임 안에서(따로 된 프레임이면 Arche 100~140ms 끊김)
-            BgCamSkip.ScanNow();
+#if AUTOTEST
+            long scanStart = LoadRAudit.Start();
+#endif
+            var sceneRenderers = BgCamSkip.ScanNow();
+#if AUTOTEST
+            LoadRAudit.End("bgcam.scan", scanStart);
+            scanStart = LoadRAudit.Start();
+#endif
             FlashSkip.FindNow();
-            ObjFloorBatch.BuildNow();
+#if AUTOTEST
+            LoadRAudit.End("flash.find", scanStart);
+            scanStart = LoadRAudit.Start();
+#endif
+            ObjFloorBatch.BuildNow(sceneRenderers);
+#if AUTOTEST
+            LoadRAudit.End("objfloor.build-now", scanStart);
+#endif
             TrackFloorBatch.BuildNow();
             ShaderWarm.LevelChanged = true;   // 새 장식/이벤트가 올라왔다: 다음 곡 시작 때 필터 셰이더를 다시 본다
             ShaderWarm.AfterLoad();           // 필터 셰이더는 곡 시작이 아니라 지금(불러오기 끝) 데운다

@@ -74,17 +74,18 @@ namespace StutterFix
 
         // 맵 열기 프레임 안(장식을 다 만든 직후, ImagePrefetch 열기 끝)에서 바로 찾는다. 전체 렌더러 훑기가 Arche(장식 약 2.9만 개)에서
         // 약 130ms 라, 예전처럼 열기 3초 뒤 따로 하면 그 프레임이 끊김이 됐다(빨리 누르면 카운트다운·곡 초반, 2026-12-08 새 설치 검사 곡 6.3초 133~140ms).
-        internal static void ScanNow()
+        internal static Renderer[] ScanNow()
         {
-            if (!Enabled) return;
+            if (!Enabled) return null;
             try
             {
                 var sc = scrCamera.instance;
-                if (!sc) { scanWanted = true; return; }
+                if (!sc) { scanWanted = true; return null; }
                 if (sc != owner) { Release(); owner = sc; hooksFrame = -999; }
-                Scan();
+                return Scan();
             }
             catch (Exception e) { scanWanted = true; Lg.I("[배경 카메라] 열기 끝 찾기 실패: " + e.Message); }
+            return null;
         }
 
         internal static string State()
@@ -147,11 +148,12 @@ namespace StutterFix
             RenderTexture.active = prev;
         }
 
-        static void Scan()
+        static Renderer[] Scan()
         {
             scanWanted = false;
             l10.Clear(); l11.Clear(); flash.Clear();
-            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            var renderers = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            foreach (var r in renderers)
             {
                 int layer = r.gameObject.layer;
                 if (layer == 10) l10.Add(r); else if (layer == 11) l11.Add(r);
@@ -162,6 +164,7 @@ namespace StutterFix
                 if (owner.flashPlusRendererFg) flash.Add(owner.flashPlusRendererFg);
             }
             videos = Object.FindObjectsByType<VideoPlayer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            return renderers;
         }
 
         static void Step()

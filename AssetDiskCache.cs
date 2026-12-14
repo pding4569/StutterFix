@@ -52,6 +52,13 @@ namespace StutterFix
         // 예전 표시(45dB, 104+36)는 1단계 맵에서 다시 압축해 본다.
         internal const int LowRejectBlob=28;
         internal static bool IsBc7RejectLow(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))==104+LowRejectBlob;}catch{return false;}}
+        internal static long Bc7Length(string path)
+        {
+            var store = Store;
+            if (store == null) return -1;
+            try { return store.Length(Bc7Key(path)); }
+            catch { return -1; }
+        }
         internal static byte[] PackBc7Reject(int w,int h,int format,bool low)
         {
             if(!low)return PackBc7(w,h,format,1f,false,0,0,null);

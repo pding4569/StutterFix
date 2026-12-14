@@ -1,0 +1,116 @@
+## ImageOffload:Prepared
+samples 411
+== CHILD (바로 안쪽 관리 함수)
+   294  71.5%  UnityEngine.Resources:FindObjectsOfTypeAll<T_REF>
+    23   5.6%  (wrapper managed-to-native) object:__icall_wrapper_ves_icall_object_new_specific
+    20   4.9%  System.Collections.Generic.HashSet`1<T_REF>:.ctor
+    19   4.6%  (self/native) 
+    12   2.9%  System.Collections.Generic.Dictionary`2<TKey_REF, TValue_REF>:TryGetValue
+     9   2.2%  string:Join
+     7   1.7%  System.Collections.Generic.Dictionary`2<string, bool>:TryGetValue
+     5   1.2%  UnityEngine.Texture:GetNativeTexturePtr
+     5   1.2%  System.Linq.Enumerable:Any<TSource_REF>
+     5   1.2%  System.Linq.Enumerable:Any<bool>
+     3   0.7%  scrDecorationManager:GetTaggedDecorations
+     3   0.7%  ADOFAI.LevelEvent:TryGet<T_REF>
+     2   0.5%  System.Collections.Generic.HashSet`1<T_REF>:AddIfNotPresent
+     2   0.5%  StutterFix.ImageOffload:Status
+## BgCamSkip:ScanNow
+samples 33
+== CHILD (바로 안쪽 관리 함수)
+    26  78.8%  StutterFix.BgCamSkip:Scan
+     7  21.2%  (self/native) 
+== LEAF
+    12  36.4%  UnityEngine.Object:FindObjectsByType<T_REF>
+    12  36.4%  StutterFix.BgCamSkip:Scan
+     7  21.2%  StutterFix.BgCamSkip:ScanNow
+     2   6.1%  UnityEngine.Component:get_gameObject
+## FlashSkip:FindNow
+samples 34
+== CHILD (바로 안쪽 관리 함수)
+    34 100.0%  StutterFix.FlashSkip:Find
+== LEAF
+    22  64.7%  UnityEngine.Object:FindObjectsByType<T_REF>
+     9  26.5%  StutterFix.FlashSkip:Find
+     3   8.8%  (wrapper managed-to-native) UnityEngine.Object:FindObjectsByType
+## ObjFloorBatch:TakeCensus
+samples 0
+== CHILD (바로 안쪽 관리 함수)
+== LEAF
+## DecoBake:SetupPostfix
+samples 21
+== CHILD (바로 안쪽 관리 함수)
+    11  52.4%  System.Enum:ToString
+     3  14.3%  (self/native) 
+     2   9.5%  System.Linq.Enumerable:Any<single>
+     2   9.5%  (wrapper managed-to-native) object:__icall_wrapper_ves_icall_array_new_specific
+     1   4.8%  System.Collections.Generic.Dictionary`2<TKey_REF, TValue_REF>:TryInsert
+     1   4.8%  StutterFix.DecoBakeCore/Decoration:.ctor
+     1   4.8%  StutterFix.DecoBake:CaptureG1Initial
+== LEAF
+     3  14.3%  StutterFix.DecoBake:SetupPostfix
+     3  14.3%  System.Enum:InternalFormat
+     2   9.5%  System.RuntimeType:get_IsEnum
+     2   9.5%  (wrapper managed-to-native) object:__icall_wrapper_ves_icall_array_new_specific
+     2   9.5%  System.Enum:ToString
+     2   9.5%  (wrapper managed-to-managed) single[]:System.Collections.Generic.IEnumerable`1.GetEnumerator
+## ImagePrefetch:Predict
+samples 407
+== CHILD (바로 안쪽 관리 함수)
+   199  48.9%  StutterFix.ImagePrefetch/<>c__DisplayClass152_0:<Predict>b__0
+    96  23.6%  StutterFix.ImagePrefetch:Defer
+    89  21.9%  StutterFix.ImagePrefetch:KnownReject
+    18   4.4%  (self/native) 
+     3   0.7%  System.Collections.Generic.HashSet`1<T_REF>:AddIfNotPresent
+     1   0.2%  StutterFix.ImagePrefetch:IsGpuDecoMap
+     1   0.2%  StutterFix.ImagePrefetch:SizeAt
+== LEAF
+    94  23.1%  System.IO.FileSystem:UnityGetFileAttributesEx
+    30   7.4%  (wrapper managed-to-native) System.IO.MonoIO:Open
+    22   5.4%  (wrapper managed-to-native) System.IO.MonoIO:Read
+    18   4.4%  StutterFix.ImagePrefetch:Predict
+    17   4.2%  StutterFix.PersistentBlobCache:Key
+    15   3.7%  StutterFix.ImagePrefetch/<>c__DisplayClass152_0:<Predict>b__0
+## ImagePrefetch:Begin
+samples 458
+== CHILD (바로 안쪽 관리 함수)
+   407  88.9%  StutterFix.ImagePrefetch:Predict
+    23   5.0%  (self/native) 
+    15   3.3%  StutterFix.ImagePrefetch/<>c__DisplayClass156_0:<Begin>b__0
+     8   1.7%  (self/native) [?]
+     2   0.4%  StutterFix.Compat:Refresh
+     1   0.2%  StutterFix.ImagePrefetch:Stop
+     1   0.2%  StutterFix.ImagePrefetch:AdoptEarly
+     1   0.2%  System.Threading.Thread:Start
+== LEAF
+    94  20.5%  System.IO.FileSystem:UnityGetFileAttributesEx
+    30   6.6%  (wrapper managed-to-native) System.IO.MonoIO:Open
+    23   5.0%  StutterFix.ImagePrefetch:Begin
+    22   4.8%  (wrapper managed-to-native) System.IO.MonoIO:Read
+    18   3.9%  StutterFix.ImagePrefetch:Predict
+## ImagePrefetch:End
+samples 106
+== CHILD (바로 안쪽 관리 함수)
+    34  32.1%  StutterFix.FlashSkip:FindNow
+    33  31.1%  StutterFix.BgCamSkip:ScanNow
+    16  15.1%  StutterFix.ShaderWarm:AfterLoad
+    10   9.4%  (self/native) 
+     9   8.5%  (wrapper managed-to-native) System.GC:InternalCollect
+     2   1.9%  (self/native) [?]
+     1   0.9%  StutterFix.ImagePrefetch:Stop
+     1   0.9%  StutterFix.ObjFloorBatch:BuildNow
+== LEAF
+    34  32.1%  UnityEngine.Object:FindObjectsByType<T_REF>
+    12  11.3%  StutterFix.BgCamSkip:Scan
+    10   9.4%  StutterFix.ImagePrefetch:End
+     9   8.5%  StutterFix.FlashSkip:Find
+     7   6.6%  StutterFix.BgCamSkip:ScanNow
+## SpriteAlphaMaskUtils:RefreshMaskCache
+samples 96
+== CHILD (바로 안쪽 관리 함수)
+    86  89.6%  UnityEngine.Object:FindObjectsByType<T_REF>
+    10  10.4%  (self/native) 
+== LEAF
+    79  82.3%  UnityEngine.Object:FindObjectsByType<T_REF>
+    10  10.4%  SpriteAlphaMaskUtils:RefreshMaskCache
+     7   7.3%  (wrapper managed-to-native) UnityEngine.Object:FindObjectsByType
