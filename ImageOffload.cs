@@ -66,11 +66,48 @@ namespace StutterFix
         static long reclaimed, discarded, reloaded, safety, verified, different, sourceFallbacks;
         static double reloadMs, restoreMs;
         static double songMainMs, songMaxFrameMs, scanMaxMs;
-        static SpriteRenderer[] sprites;
-        static SpriteMask[] masks;
-        static Material[] materials;
-        static Renderer[] renderers;
-        static scrVisualDecoration[] visuals;
+        static Bindings bindings = default;
+        struct Bindings
+        {
+            internal SpriteRenderer[] Sprites;
+            internal SpriteMask[] Masks;
+            internal Material[] Materials;
+            internal Renderer[] Renderers;
+            internal scrVisualDecoration[] Visuals;
+        }
+
+        static Bindings CaptureBindings(scrDecoration[] decorations, bool combined)
+        {
+            if (!combined)
+                return new Bindings
+                {
+                    Sprites = Resources.FindObjectsOfTypeAll<SpriteRenderer>(),
+                    Masks = Resources.FindObjectsOfTypeAll<SpriteMask>(),
+                    Materials = Resources.FindObjectsOfTypeAll<Material>(),
+                    Renderers = Resources.FindObjectsOfTypeAll<Renderer>(),
+                    Visuals = Resources.FindObjectsOfTypeAll<scrVisualDecoration>()
+                };
+
+            // Resources includes inactive objects, prefab assets and objects in other scenes.
+            // Keep that scope and the five separate passes of BoundTextures.
+            var mats = Resources.FindObjectsOfTypeAll<Material>();
+            var all = Resources.FindObjectsOfTypeAll<Renderer>();
+            var sprites = new List<SpriteRenderer>();
+            var masks = new List<SpriteMask>();
+            foreach (var renderer in all)
+            {
+                if (renderer is SpriteRenderer sprite) sprites.Add(sprite);
+                else if (renderer is SpriteMask mask) masks.Add(mask);
+            }
+            return new Bindings
+            {
+                Sprites = sprites.ToArray(),
+                Masks = masks.ToArray(),
+                Materials = mats,
+                Renderers = all,
+                Visuals = decorations.OfType<scrVisualDecoration>().ToArray()
+            };
+        }
         static IEnumerator<Texture> scan;
         static HashSet<Texture> scanBound;
         static int waitingTime, boundCount, liveOffers, rewinds, sceneChanges;
@@ -200,9 +237,46 @@ namespace StutterFix
         static void Exclude(Entry entry, string why) { if (entry.Excluded == null) entry.Excluded = why; }
         static string ImageKey(ffxPlusBase fx) => fx is ffxMoveDecorationsPlus move && move.imageFilenameUsed ? move.targetImageFilename
             : fx is ffxCustomBackgroundPlus bg ? bg.filePath : null;
+        static void ApplyDecorationPlan(scrDecoration[] decorations, IEnumerable<scrParticleDecoration> particles)
+        {
+            foreach (var d in decorations)
+                if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<string>("decorationImage", out var first) && holder.customSprites.TryGetValue(first ?? "", out var fs)
+                    && fs.texture && entries.TryGetValue(fs.texture, out var fe)) fe.First = 0;
+            foreach (var p in particles)
+            {
+                var ev = p.sourceLevelEvent;
+                if (ev != null && ev.TryGet<string>("decorationImage", out var key) && holder.customSprites.TryGetValue(key ?? "", out var s)
+                    && s.texture && entries.TryGetValue(s.texture, out var e)) Exclude(e, "particle");
+            }
+        }
+        static void ApplySceneExclusions()
+        {
+            if (scnGame.instance.custBG?.baseSprite?.texture && entries.TryGetValue(scnGame.instance.custBG.baseSprite.texture, out var bgEntry)) Exclude(bgEntry, "background");
+            foreach (var texture in holder.customTextures.Values)
+                if (texture?.texture && entries.TryGetValue(texture.texture, out var e)) Exclude(e, "custom-texture-alias");
+            bool foreignSetter = new[] { typeof(scrVisualDecoration), typeof(scrParticleDecoration), typeof(scrCustomBackgroundSprite), typeof(ffxMoveDecorationsPlus) }
+                .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                .Where(m => m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name == "StartEffect")
+                .Select(Harmony.GetPatchInfo).Where(p => p != null)
+                .Any(p => p.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
+            if (foreignSetter) foreach (var e in entries.Values) Exclude(e, "foreign-setter");
+            // GPU batching can retain independent texture bindings outside the game setters.
+            if (GpuOwns || scnEditor.instance != null || ADOBase.isBundleLevel || GCS.internalLevelName != null
+                || ADOBase.isFreeroamScene || ADOBase.isCLS)
+                foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
+        }
+        static void FillExclusionTable(Dictionary<string, int> table)
+        {
+            table.Clear();
+            foreach (var e in entries.Values)
+                if (e.Excluded != null) { table.TryGetValue(e.Excluded, out int n); table[e.Excluded] = n + 1; }
+        }
         static void Prepared(List<scrFloor> __0)
         {
             if (!enabled || draining || __0 == null) return;
+#if AUTOTEST
+            long start = LoadRAudit.Start();
+#endif
             try
             {
                 holder = scnGame.instance?.imgHolder;
@@ -256,37 +330,27 @@ namespace StutterFix
                     if (!holder.customSprites.TryGetValue(key, out var sprite) || !sprite.texture || !entries.TryGetValue(sprite.texture, out var e)) continue;
                     if (ev.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag)) Exclude(e, "unordered-tag-conditional-manual");
                 }
-                foreach (var d in Resources.FindObjectsOfTypeAll<scrDecoration>())
-                    if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<string>("decorationImage", out var first) && holder.customSprites.TryGetValue(first ?? "", out var fs)
-                        && fs.texture && entries.TryGetValue(fs.texture, out var fe)) fe.First = 0;
+                bool combined = Main.Config?.LoadROffload == true;
+                var decorations = Resources.FindObjectsOfTypeAll<scrDecoration>();
+#if AUTOTEST
+                if (LoadRAudit.Check && !AuditDecorationPlan(decorations)) combined = false;
+#endif
+                ApplyDecorationPlan(decorations, combined ? decorations.OfType<scrParticleDecoration>() : Resources.FindObjectsOfTypeAll<scrParticleDecoration>());
                 censusEnded = -1000; nextAhead = 0;
-                foreach (var p in Resources.FindObjectsOfTypeAll<scrParticleDecoration>())
-                {
-                    var ev = p.sourceLevelEvent;
-                    if (ev != null && ev.TryGet<string>("decorationImage", out var key) && holder.customSprites.TryGetValue(key ?? "", out var s)
-                        && s.texture && entries.TryGetValue(s.texture, out var e)) Exclude(e, "particle");
-                }
-                if (scnGame.instance.custBG?.baseSprite?.texture && entries.TryGetValue(scnGame.instance.custBG.baseSprite.texture, out var bgEntry)) Exclude(bgEntry, "background");
-                foreach (var texture in holder.customTextures.Values)
-                    if (texture?.texture && entries.TryGetValue(texture.texture, out var e)) Exclude(e, "custom-texture-alias");
-                bool foreignSetter = new[] { typeof(scrVisualDecoration), typeof(scrParticleDecoration), typeof(scrCustomBackgroundSprite), typeof(ffxMoveDecorationsPlus) }
-                    .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-                    .Where(m => m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name == "StartEffect")
-                    .Select(Harmony.GetPatchInfo).Where(p => p != null)
-                    .Any(p => p.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
-                if (foreignSetter) foreach (var e in entries.Values) Exclude(e, "foreign-setter");
-                // GPU batching can retain independent texture bindings outside the game setters.
-                if (GpuOwns || scnEditor.instance != null || ADOBase.isBundleLevel || GCS.internalLevelName != null
-                    || ADOBase.isFreeroamScene || ADOBase.isCLS)
-                    foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
-                excluded.Clear();
-                foreach (var e in entries.Values) if (e.Excluded != null) { excluded.TryGetValue(e.Excluded, out int n); excluded[e.Excluded] = n + 1; }
+                ApplySceneExclusions();
+                FillExclusionTable(excluded);
                 // An offer kept from the previous run whose image this plan cannot reason about comes back now.
                 foreach (var e in entries.Values.Where(e => e.Excluded != null && e.Texture).ToArray()) Ensure(e.Texture);
                 // Enumeration/allocation belongs to map preparation, never song Tick.
-                sprites = Resources.FindObjectsOfTypeAll<SpriteRenderer>(); masks = Resources.FindObjectsOfTypeAll<SpriteMask>();
-                materials = Resources.FindObjectsOfTypeAll<Material>(); renderers = Resources.FindObjectsOfTypeAll<Renderer>();
-                visuals = Resources.FindObjectsOfTypeAll<scrVisualDecoration>();
+                bindings = CaptureBindings(decorations, combined);
+#if AUTOTEST
+                if (LoadRAudit.Check)
+                {
+                    var other = CaptureBindings(decorations, !combined);
+                    bool same = AuditBindings(combined ? other : bindings, combined ? bindings : other);
+                    if (combined && !same) bindings = other;
+                }
+#endif
                 // An unsuccessful GPU preparation (e.g. DD support < 50%) owns
                 // nothing and must not leave the offload gate latched closed.
                 gpuBlocked = GpuOwns;
@@ -294,6 +358,9 @@ namespace StutterFix
                 Lg.I("[offload] " + Status());
             }
             catch (Exception e) { Fail(e); }
+#if AUTOTEST
+            finally { LoadRAudit.End("offload.prepared", start); }
+#endif
         }
         static void BeforeCache(TextureManager __instance, string key)
         {
@@ -556,20 +623,20 @@ namespace StutterFix
         {
             // Arrays are captured at PrepVfx. Yield after every Unity object/API
             // unit so a 48k-renderer census is spread across many song frames.
-            foreach (var v in visuals)
+            foreach (var v in bindings.Visuals)
             {
                 if (v && LazySprite.GpuPeekPending(v, out var lazy) && lazy?.texture) yield return lazy.texture;
                 yield return null;
             }
-            foreach (var r in sprites) { if (r && r.sprite) yield return r.sprite.texture; yield return null; }
-            foreach (var m in masks) { if (m && m.sprite) yield return m.sprite.texture; yield return null; }
-            foreach (var m in materials)
+            foreach (var r in bindings.Sprites) { if (r && r.sprite) yield return r.sprite.texture; yield return null; }
+            foreach (var m in bindings.Masks) { if (m && m.sprite) yield return m.sprite.texture; yield return null; }
+            foreach (var m in bindings.Materials)
             {
                 if (m) foreach (int id in m.GetTexturePropertyNameIDs()) yield return m.GetTexture(id);
                 yield return null;
             }
             var block = new MaterialPropertyBlock(); var indexed = new MaterialPropertyBlock();
-            foreach (var r in renderers)
+            foreach (var r in bindings.Renderers)
             {
                 if (r && r.HasPropertyBlock())
                 {
@@ -826,7 +893,7 @@ namespace StutterFix
                 holder.customSprites.Remove(e.Key);
                 var replacement = holder.GetOrAddSprite(e.Key, e.Path, out status);
                 if (replacement == null) { holder.customSprites[e.Key] = old; throw new InvalidDataException("cache reload failed: " + status); }
-                foreach (var v in visuals)
+                foreach (var v in bindings.Visuals)
                     if (v)
                     {
                         LazySprite.Flush(v);
@@ -895,6 +962,7 @@ namespace StutterFix
         {
             if (!enabled && hooks == null) return;
             RestoreAll(true); ClearPlan(); entries?.Clear();
+            bindings = default;
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
             hooks?.UnpatchAll(Owner); hooks = null; enabled = false; draining = false;
@@ -912,6 +980,73 @@ namespace StutterFix
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
             + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
 #if AUTOTEST
+        static bool AuditDecorationPlan(scrDecoration[] decorations)
+        {
+            var particles = Resources.FindObjectsOfTypeAll<scrParticleDecoration>();
+            var filtered = decorations.OfType<scrParticleDecoration>().ToArray();
+            bool sameParticles = LoadRAudit.Objects("offload.particles", particles, filtered, ordered: false);
+            var before = entries.Values.Select(e => (entry: e, first: e.First, excluded: e.Excluded)).ToArray();
+            void Reset()
+            {
+                foreach (var x in before) { x.entry.First = x.first; x.entry.Excluded = x.excluded; }
+            }
+            try
+            {
+                ApplyDecorationPlan(decorations, particles);
+                ApplySceneExclusions();
+                var legacy = before.Select(x => (x.entry.First, x.entry.Excluded)).ToArray();
+                var legacyTable = new Dictionary<string, int>();
+                FillExclusionTable(legacyTable);
+                Reset();
+                ApplyDecorationPlan(decorations, filtered);
+                ApplySceneExclusions();
+                var candidateTable = new Dictionary<string, int>();
+                FillExclusionTable(candidateTable);
+                int mismatches = 0;
+                string firstKey = null;
+                for (int i = 0; i < before.Length; i++)
+                {
+                    var entry = before[i].entry;
+                    if (legacy[i].Equals((entry.First, entry.Excluded))) continue;
+                    mismatches++;
+                    if (firstKey == null) firstKey = entry.Key;
+                }
+                LoadRAudit.Result("offload.decoration-plan", before.Length, mismatches, firstKey);
+                bool sameTable = legacyTable.SequenceEqual(candidateTable);
+                LoadRAudit.Result("offload.excluded", legacyTable.Count, sameTable ? 0 : 1,
+                    string.Join(",", candidateTable.Select(x => x.Key + ":" + x.Value)));
+                return mismatches == 0 && sameTable && sameParticles;
+            }
+            finally { Reset(); }
+        }
+        static bool AuditBindings(Bindings original, Bindings candidate)
+        {
+            bool same = LoadRAudit.Objects("offload.sprites", original.Sprites, candidate.Sprites);
+            same &= LoadRAudit.Objects("offload.masks", original.Masks, candidate.Masks);
+            same &= LoadRAudit.Objects("offload.materials", original.Materials, candidate.Materials);
+            same &= LoadRAudit.Objects("offload.renderers", original.Renderers, candidate.Renderers);
+            same &= LoadRAudit.Objects("offload.visuals", original.Visuals, candidate.Visuals);
+            return same;
+        }
+        static string KeyDigest(string label, IEnumerable<Entry> source)
+        {
+            var keys = source.Select(e => e.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+            using (var bytes = new MemoryStream())
+            using (var writer = new BinaryWriter(bytes))
+            using (var sha = SHA256.Create())
+            {
+                foreach (var key in keys) writer.Write(key ?? "");
+                return label + "=" + keys.Length + "/" + BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
+            }
+        }
+
+        static string OfferKeys()
+        {
+            var current = entries?.Values.Where(e => e.Texture) ?? Enumerable.Empty<Entry>();
+            return KeyDigest("eligibleKeys", current.Where(e => e.Excluded == null)) + " "
+                + KeyDigest("offeredKeys", current.Where(e => e.Offered));
+        }
+
         // offload warm <song s> copy|prio|none: images first needed before that time and not offered.
         // Reports DXGI residency (1 video, 2 shared, 3 evicted) before/after. Diagnostic only.
         static string Warm(double sec, string mode)
@@ -955,8 +1090,9 @@ namespace StutterFix
                 case "force": force = true; nextPoll = 0; break;
                 case "restore": RestoreAll(true); force = false; prepared = false; break;
                 case "verify": verify = true; break;
+                case "keys": return Status() + " " + OfferKeys();
                 case "status": break;
-                default: throw new ArgumentException("offload on|off|status|force|restore|verify");
+                default: throw new ArgumentException("offload on|off|status|keys|force|restore|verify");
             }
             return Status();
         }

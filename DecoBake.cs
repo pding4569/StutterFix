@@ -255,7 +255,15 @@ namespace StutterFix
                 if (d.useHitbox || d.hitboxEvents.Count != 0) row.Reasons.Add("히트박스/충돌");
                 if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<MaskingType>("maskingType", out var mask) && mask != MaskingType.None) row.Reasons.Add("초기 마스크");
                 if (d.parallax == null) row.Reasons.Add("시차 부품 없음");
-                var placementReason = DecoBakeCore.PlacementReason(d.placementType.ToString(), d.stickToFloor);
+                bool fastSetup = Main.Config?.LoadRDecoSetup == true;
+                var placementReason = DecoBakeCore.PlacementReason(fastSetup ? PlacementName(d.placementType) : d.placementType.ToString(), d.stickToFloor);
+#if AUTOTEST
+                if (LoadRAudit.Check)
+                {
+                    var other = DecoBakeCore.PlacementReason(fastSetup ? d.placementType.ToString() : PlacementName(d.placementType), d.stickToFloor);
+                    LoadRAudit.Setup(placementReason == other);
+                }
+#endif
                 if (placementReason != null) row.Reasons.Add(placementReason);
                 if (d.stickToFloor) row.Reasons.Add("바닥 부착");
                 if (d.followPlanet != null) row.Reasons.Add("행성 추종");
@@ -273,6 +281,22 @@ namespace StutterFix
                 setupFrameMs += ms; setupMs += ms; setupFrameMaxMs = Math.Max(setupFrameMaxMs, setupFrameMs);
             }
         }
+        // PlacementReason only distinguishes these four names. Every other enum value follows its default branch.
+        static string PlacementName(DecPlacementType type)
+        {
+            switch (type)
+            {
+                case DecPlacementType.Global: return "Global";
+                case DecPlacementType.Tile: return "Tile";
+                case DecPlacementType.Camera: return "Camera";
+                case DecPlacementType.CameraAspect: return "CameraAspect";
+                default: return null;
+            }
+        }
+#if AUTOTEST
+        internal static string LoadRSetupState()
+            => FormattableString.Invariant($"setupObjects={initial.Count} setupMs={setupMs:F3} setupMaxFrameMs={setupFrameMaxMs:F3}");
+#endif
         // Existing FastMove prefix calls this before deciding which implementation runs.
         internal static void ObserveStart(ffxMoveDecorationsPlus fx)
         {

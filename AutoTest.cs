@@ -1890,6 +1890,9 @@ namespace StutterFix
 #endif
 #if AUTOTEST
                 case "offload": Log(ImageOffload.Command(arg)); return true;
+#if AUTOTEST
+                case "loadr": Log(LoadRAudit.Command(arg)); return true;
+#endif
                 case "texuse":   // texuse begin | end <파일> | free <최소 창> <파일> | prio <최소 창> <파일> (스트리밍 상한 시험; free 는 그림이 달라질 수 있음)
                     {
                         var q = arg.Trim().Split(new[] { ' ' }, 2);

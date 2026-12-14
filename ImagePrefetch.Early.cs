@@ -236,6 +236,7 @@ namespace StutterFix
             sealed class Result
             {
                 internal long Ticks, Length;
+                internal int HeaderWidth, HeaderHeight;
                 internal string CacheKey;
                 internal (long Length, long Ticks) CacheStamp;
                 internal byte[] Blob;
@@ -247,6 +248,7 @@ namespace StutterFix
             readonly PersistentBlobCache cache;
             readonly int decodeSide, maxTexture;
             readonly bool extra;
+            readonly bool captureDims;
             readonly List<Thread> threads = new List<Thread>();
             bool cancelled, handedOff;
             long reserved;
@@ -271,6 +273,7 @@ namespace StutterFix
                 Game = game; Path = path; Frame = Time.frameCount;
                 this.paths = paths; this.cache = cache; decodeSide = side;
                 maxTexture = SystemInfo.maxTextureSize; extra = ExtraFormats;
+                captureDims = Main.Config?.LoadREarlyDims == true;
             }
             internal void Start()
             {
@@ -309,6 +312,7 @@ namespace StutterFix
             void Work()
             {
                 byte[] buffer = null;
+                byte[] header = captureDims ? new byte[24] : null;
                 try
                 {
                     while (true)
@@ -319,12 +323,12 @@ namespace StutterFix
                             if (cancelled || handedOff || index == paths.Count || reserved >= EarlyBytes) return;
                             path = paths[index++];
                         }
-                        Read(path, ref buffer);
+                        Read(path, ref buffer, header);
                     }
                 }
                 finally { NativeInflate.FreeThread(); TurboJpeg.FreeThread(); }
             }
-            void Read(string path, ref byte[] buffer)
+            void Read(string path, ref byte[] buffer, byte[] header)
             {
                 long held = 0;
                 var result = new Result();
@@ -348,8 +352,9 @@ namespace StutterFix
                             else result.Blob = null;
                         }
                     }
-                    if (result.Blob == null && result.Length <= 16L << 20 && ReadDims(path, out int width, out int height))
+                    if (result.Blob == null && result.Length <= 16L << 20 && ReadDims(path, out int width, out int height, header))
                     {
+                        if (captureDims) { result.HeaderWidth = width; result.HeaderHeight = height; }
                         long bytes = (long)width * height;
                         if (bytes > 0 && bytes <= (16L << 20) / 4 && Reserve(bytes * 4))
                         {
@@ -381,6 +386,22 @@ namespace StutterFix
                     if (result != null) Free(result.Decoded);
                     if (held != 0) lock (sync) reserved -= held;
                 }
+            }
+
+            internal bool TryHeader(string path, out int width, out int height)
+            {
+                width = height = 0;
+                Result result;
+                lock (sync)
+                    if (cancelled || !ready.TryGetValue(path, out result) || result.HeaderWidth <= 0) return false;
+                try
+                {
+                    var file = new FileInfo(path);
+                    if (file.Length != result.Length || file.LastWriteTimeUtc.Ticks != result.Ticks) return false;
+                    width = result.HeaderWidth; height = result.HeaderHeight;
+                    return true;
+                }
+                catch { return false; }
             }
             internal byte[] TakeBc7(string path, PersistentBlobCache store, string key)
             {
