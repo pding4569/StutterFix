@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
+using ADOFAI;
 
 namespace StutterFix
 {
@@ -39,7 +40,7 @@ namespace StutterFix
                         if (m.Name == "Decode" && m.GetParameters().Length == 2 && m.GetParameters()[0].ParameterType == typeof(Dictionary<string, object>))
                             h.Patch(m, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(DecodeFix), nameof(TimeFinalizer)));
                 if (replaced == 0) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기: 바꿀 호출이 없어 효과 없음"); return; }
-                Lg.I("[맵 파일 읽기] 이벤트로 바꾸기의 열거형 변환 캐시 설치 (바꾼 곳 " + replaced + ")");
+                Lg.I("[맵 파일 읽기] 이벤트로 바꾸기의 열거형 변환 캐시 설치 (바꾼 곳 " + replaced + ", 할당 줄이기 " + liteReplaced + ")");
             }
             catch (Exception ex) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기 설치 실패: " + ex.Message); }
         }
@@ -59,13 +60,42 @@ namespace StutterFix
             var parse = AccessTools.Method(typeof(Enum), "Parse", new[] { typeof(Type), typeof(string) });
             var myToObj = AccessTools.Method(typeof(DecodeFix), nameof(ToObject));
             var myParse = AccessTools.Method(typeof(DecodeFix), nameof(Parse));
-            foreach (var c in ins)
+            var list = new List<CodeInstruction>(ins);
+            var toSingle = AccessTools.Method(typeof(Convert), "ToSingle", new[] { typeof(object) });
+            var toInt = AccessTools.Method(typeof(Convert), "ToInt32", new[] { typeof(object) });
+            var dataCtor = AccessTools.Constructor(typeof(Dictionary<string, object>), Type.EmptyTypes);
+            var disCtor = AccessTools.Constructor(typeof(Dictionary<string, bool>), Type.EmptyTypes);
+            for (int i = 0; i < list.Count; i++)
             {
+                var c = list[i];
                 if (c.opcode == OpCodes.Call && toObj != null && ReferenceEquals(c.operand, toObj)) { c.operand = myToObj; replaced++; }
                 else if (c.opcode == OpCodes.Call && parse != null && ReferenceEquals(c.operand, parse)) { c.operand = myParse; replaced++; }
-                yield return c;
+                else if (AllocLite && c.opcode == OpCodes.Call && i + 1 < list.Count && list[i + 1].opcode == OpCodes.Box
+                    && (ReferenceEquals(c.operand, toSingle) && Equals(list[i + 1].operand, typeof(float)) || ReferenceEquals(c.operand, toInt) && Equals(list[i + 1].operand, typeof(int))))
+                {
+                    // Convert.ToSingle(object) 뒤 상자에 담기 -> 이미 같은 형식의 상자면 그 상자를 그대로(값 같음, 상자는 바뀌지 않음)
+                    c.operand = ReferenceEquals(c.operand, toSingle) ? AccessTools.Method(typeof(DecodeFix), nameof(FloatBox)) : AccessTools.Method(typeof(DecodeFix), nameof(IntBox));
+                    list[i + 1].opcode = OpCodes.Nop; list[i + 1].operand = null; liteReplaced++;
+                }
+                else if (AllocLite && c.opcode == OpCodes.Newobj && (ReferenceEquals(c.operand, dataCtor) || ReferenceEquals(c.operand, disCtor))
+                    && i + 1 < list.Count && list[i + 1].opcode == OpCodes.Stfld && i > 0 && list[i - 1].opcode == OpCodes.Ldarg_0)
+                {
+                    // this.data / this.disabled = new Dictionary() -> 속성 수만큼 미리 잡은 사전(넣는 순서·열거 순서 같음, 늘리기 할당만 없음)
+                    bool isData = ReferenceEquals(c.operand, dataCtor);
+                    var load = new CodeInstruction(OpCodes.Ldarg_0); c.MoveLabelsTo(load); c.MoveBlocksTo(load);
+                    list.Insert(i, load); i++;
+                    c.opcode = OpCodes.Call; c.operand = AccessTools.Method(typeof(DecodeFix), isData ? nameof(NewData) : nameof(NewDisabled)); liteReplaced++;
+                }
             }
+            return list;
         }
+        internal static bool AllocLite = true;
+        internal static int liteReplaced;
+        public static object FloatBox(object o) => o is float ? o : (object)Convert.ToSingle(o);
+        public static object IntBox(object o) => o is int ? o : (object)Convert.ToInt32(o);
+        private static int Capacity(LevelEvent ev) { var p = ev?.info?.propertiesInfo; return p == null ? 0 : p.Count; }
+        public static Dictionary<string, object> NewData(LevelEvent ev) => new Dictionary<string, object>(Capacity(ev));
+        public static Dictionary<string, bool> NewDisabled(LevelEvent ev) => new Dictionary<string, bool>(Capacity(ev));
 
         // 작업 스레드(ParallelDecode)는 스레드마다 따로 둔 캐시를 먼저 본다(잠금 하나를 여러 스레드가 다투지 않게)
         [ThreadStatic] private static Dictionary<Type, Dictionary<int, object>> tInt;
