@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Collections.Generic;
 using ADOFAI;
 using HarmonyLib;
@@ -265,13 +266,38 @@ namespace StutterFix
                     if (m.DeclaringType != t || Array.IndexOf(names, m.Name) < 0) continue;
                     var info = Harmony.GetPatchInfo(m);
                     if (info == null) continue;
-                    foreach (var o in info.Owners) if (!o.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase) && !who.Contains(o + ":" + m.Name)) who.Add(o + ":" + m.Name);
+                    foreach (var grp in new[] { info.Prefixes, info.Postfixes, info.Transpilers, info.Finalizers })
+                        foreach (var p in grp)
+                        {
+                            string o = p.owner;
+                            if (o.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) continue;
+                            // Quartz 3.0.8 IdleDecoTransformPatches: Setup 뒤 자기 변환 캐시만 무효로 한다. 가볍게 다시 설정한 장식에는 같은 무효화를 직접 불러 준다.
+                            if (grp == info.Postfixes && m.Name == "Setup" && t == typeof(scrDecoration) && QuartzInvalidateFor(p.PatchMethod)) continue;
+                            if (!who.Contains(o + ":" + m.Name)) who.Add(o + ":" + m.Name);
+                        }
                 }
             var rd = Harmony.GetPatchInfo(AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations"));
             if (rd != null) foreach (var p in rd.Transpilers) if (!p.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) who.Add(p.owner + ":ResetDecorations");
             foreign = who.Count > 0;
             if (foreign) Lg.I("[나가기] 다른 모드가 장식 설정을 고쳐서 가볍게 다시 설정은 끔: " + string.Join(", ", who.ToArray()));
             return foreign;
+        }
+
+        private static Action<scrDecoration> quartzInvalidate;
+        private static bool QuartzInvalidateFor(MethodInfo patch)
+        {
+            try
+            {
+                var dt = patch?.DeclaringType;
+                if (dt == null || dt.FullName != "Quartz.Features.Optimizer.IdleDecoTransformPatches+SetupInvalidatePatch") return false;
+                var outer = dt.DeclaringType;
+                var inv = outer?.GetMethod("Invalidate", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(scrDecoration) }, null);
+                if (inv == null || inv.ReturnType != typeof(void)) return false;
+                quartzInvalidate = (Action<scrDecoration>)Delegate.CreateDelegate(typeof(Action<scrDecoration>), inv);
+                Lg.I("[나가기] Quartz 장식 변환 캐시 무효화(Setup 뒤)를 가볍게 다시 설정에서도 직접 부름");
+                return true;
+            }
+            catch { return false; }
         }
 
         private static readonly Dictionary<Type, bool> cfpType = new Dictionary<Type, bool>();
@@ -326,7 +352,7 @@ namespace StutterFix
                 bool done = false;
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d))
                     done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
-                if (done) { light++; if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
+                if (done) { light++; if (quartzInvalidate != null) quartzInvalidate(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
                 else { d.Setup(d.sourceLevelEvent, out _); full++; }
                 d.hitOnce = false;
             }

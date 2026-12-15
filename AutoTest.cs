@@ -1982,6 +1982,21 @@ namespace StutterFix
                 case "fastlane": Log("[fastlane] " + DecoAnim.FastCommand(arg)); return true;
                 case "helpdump": Log("[helpdump] " + HelpMenuFix.Dump()); return true;
                 case "helpfix": HelpMenuFix.Enabled = arg.Trim() != "off"; Log("[helpfix] " + HelpMenuFix.Enabled); return true;
+                case "patchinfo":   // patchinfo <형식> <메서드> : 그 함수에 걸린 Harmony 패치(주인·종류·패치 함수)
+                    {
+                        var parts = arg.Trim().Split(' ');
+                        var ty = HarmonyLib.AccessTools.TypeByName(parts[0]);
+                        var sb = new System.Text.StringBuilder();
+                        if (ty != null) foreach (var mm in ty.GetMethods(HarmonyLib.AccessTools.all))
+                        {
+                            if (mm.Name != parts[1] || mm.DeclaringType != ty) continue;
+                            var pi = HarmonyLib.Harmony.GetPatchInfo(mm); if (pi == null) continue;
+                            foreach (var (kind, list) in new[] { ("pre", pi.Prefixes), ("post", pi.Postfixes), ("trans", pi.Transpilers), ("fin", pi.Finalizers) })
+                                foreach (var pp in list) sb.Append(kind).Append(':').Append(pp.owner).Append('=').Append(pp.PatchMethod?.DeclaringType?.FullName).Append('.').Append(pp.PatchMethod?.Name).Append(" | ");
+                        }
+                        Log("[patchinfo] " + arg + " -> " + sb);
+                        return true;
+                    }
                 case "decoever": Log("[decoever] " + (arg.StartsWith("begin") ? DecoEver.Begin(arg.Substring(5)) : DecoEver.End())); return true;
                 case "decocensus": Log("[decocensus] " + (arg.StartsWith("begin") ? DecoCensus.Begin(arg.Substring(5)) : arg.StartsWith("props") ? DecoCensus.ShaderProps() : arg.StartsWith("hide") ? DecoCensus.Hide(arg.Substring(4)) : DecoCensus.End())); return true;
                 case "offscreenstat": Log("[offscreenstat] " + (arg == "begin" ? OffscreenProbe.Begin() : arg == "end" ? OffscreenProbe.End() : "offscreenstat begin|end")); return true;
