@@ -31,9 +31,16 @@ namespace StutterFix
         private static readonly Dictionary<GameObject, SplitFloor> splitFloors = new Dictionary<GameObject, SplitFloor>(RefEq<GameObject>.I);
         private static readonly Dictionary<GameObject, scrFloor> splitHosts = new Dictionary<GameObject, scrFloor>(RefEq<GameObject>.I);
 
+        // 2026-12-15: 시간 효과 10종 추가(SplitWide). 자기 gameObject·transform 을 타일로 쓰지 않고(floor 필드만, Awake·SetStartTime 의
+        // 타일 찾기는 바꿔 끼움), 형식별 GetComponent 조회는 WaitForStartCo(ffxSetFilterPlus) 뿐이며 그 조회도 원래 순서로 돌려준다.
+        // Exit 1127번 타일 9,397개(그중 ffxSetFilterPlus 8,440)가 붙이기 제곱 비용 약 2초였다.
+        internal static bool SplitWide = true;
         private static bool CanSplit(Type t)
         {
-            return t == typeof(ffxMoveFloorPlus) || t == typeof(ffxMoveDecorationsPlus) || t == typeof(ffxRecolorFloorPlus);
+            if (t == typeof(ffxMoveFloorPlus) || t == typeof(ffxMoveDecorationsPlus) || t == typeof(ffxRecolorFloorPlus)) return true;
+            return SplitWide && (t == typeof(ffxSetFilterPlus) || t == typeof(ffxSetFilterAdvancedPlus) || t == typeof(ffxBloomPlus)
+                || t == typeof(ffxFlashPlus) || t == typeof(ffxCameraPlus) || t == typeof(ffxShakeScreenPlus) || t == typeof(ffxHallOfMirrorsPlus)
+                || t == typeof(ffxScreenTilePlus) || t == typeof(ffxScreenScrollPlus) || t == typeof(ffxCustomBackgroundPlus));
         }
 
         private static void InstallSplit(Harmony h, HarmonyMethod queryPatch)

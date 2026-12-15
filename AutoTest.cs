@@ -1316,6 +1316,18 @@ namespace StutterFix
                         var sbc = new System.Text.StringBuilder();
                         for (int i = 0; i < Math.Min(8, counts.Count); i++) sbc.Append(" ").Append(counts[i].Key).Append(":").Append(counts[i].Value);
                         Log(string.Format("[fxcount] 타일 {0}개, 컴포넌트 합 {1}, 제곱 합 {2} (붙이기 제곱 비용 근사 {3:F2}초), 상위{4}", counts.Count, total, sq, sq * 0.045e-6 / 2, sbc));
+                        // 128개 넘는 타일에 남은 컴포넌트 형식별 개수(분산 대상 넓히기 조사)
+                        var byType = new Dictionary<string, int>();
+                        foreach (var kv in counts)
+                        {
+                            if (kv.Value <= 128) break;
+                            lm.listFloors[kv.Key].GetComponents(comps);
+                            foreach (var c in comps) { var n = c ? c.GetType().Name : "null"; int v; byType.TryGetValue(n, out v); byType[n] = v + 1; }
+                        }
+                        var tl = new List<KeyValuePair<string, int>>(byType); tl.Sort((a, b) => b.Value.CompareTo(a.Value));
+                        var sbt = new System.Text.StringBuilder();
+                        foreach (var kv in tl) sbt.Append(" ").Append(kv.Key).Append(":").Append(kv.Value);
+                        Log("[fxcount] 128개 넘는 타일의 형식별:" + sbt);
                         return true;
                     }
                 case "addbench":
