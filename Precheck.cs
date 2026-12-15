@@ -74,8 +74,8 @@ namespace StutterFix
             {
                 versionRef = AccessTools.FieldRefAccess<List<scrDecoration>, int>("_version");
                 h.Patch(AccessTools.Method(typeof(scrVfxPlus), "Update"), postfix: new HarmonyMethod(typeof(Precheck), nameof(VfxPost)));
-                h.Patch(AccessTools.Method(typeof(scrDecoration), "SetPlacementType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchPre)));
-                h.Patch(AccessTools.Method(typeof(scrVisualDecoration), "SetMaskingType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchPre)));
+                h.Patch(AccessTools.Method(typeof(scrDecoration), "SetPlacementType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchPlacementPre)));
+                h.Patch(AccessTools.Method(typeof(scrVisualDecoration), "SetMaskingType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchMaskingPre)));
                 var sp = AccessTools.TypeByName("ffxSetParticlePlus");
                 if (sp != null) foreach (var m in sp.GetMethods(AccessTools.all))
                     if (m.Name == "StartEffect" && m.DeclaringType == sp && !m.IsAbstract)
@@ -86,7 +86,9 @@ namespace StutterFix
             catch (Exception ex) { Enabled = false; Lg.I("[미리 확인] 설치 실패, 끔: " + ex.Message); }
         }
 
-        public static void DecoTouchPre(scrDecoration __instance, System.Reflection.MethodBase __originalMethod) { if (Active != 0) InvisibleSkip.TouchDeco(__instance, __originalMethod.Name); }
+        // 12-15: __originalMethod 를 받으면 Harmony 가 부를 때마다 MethodBase.GetMethodFromHandle 을 넣는다(장식 Setup 마다·곡 중 효과마다). 함수별로 이름을 상수로.
+        public static void DecoTouchPlacementPre(scrDecoration __instance) { if (Active != 0) InvisibleSkip.TouchDeco(__instance, "SetPlacementType"); }
+        public static void DecoTouchMaskingPre(scrDecoration __instance) { if (Active != 0) InvisibleSkip.TouchDeco(__instance, "SetMaskingType"); }
         public static void ParticlePre() { if (Active != 0) ResetAll(); }
 
         // 표시가 붙은 장식이 바뀌었다(또는 바뀔 수 있다): 그 장식을 지켜보던 계획마다 "건드려진 장식" 으로 적는다.

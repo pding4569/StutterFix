@@ -504,7 +504,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 ParallelDecode.Install(harmony);
 
                 DecoBatch.Install(harmony);
-                Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony));
+                Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => SetupCfpFix.Install(harmony));
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
                 Try(() => DecoLoadAudit.Install(harmony));
