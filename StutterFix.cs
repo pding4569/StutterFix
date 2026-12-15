@@ -666,7 +666,7 @@ Try(() => FloorProf.Install(harmony));
 
                 // 측정용 플레이어 빌드: startprobe-cold.txt 가 있으면 맵 열기·재생 시작 단계 시간 (자주 불리는 함수는 감싸지 않음)
 
-                if (!Edition.Dev && System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "startprobe-cold.txt"))) Try(() => StartProbe.Install(harmony));
+                if (!Edition.Dev && (System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "startprobe-cold.txt")) || System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "startprobe-hot.txt")))) Try(() => StartProbe.Install(harmony));
 
 #endif
 

@@ -169,6 +169,10 @@ namespace StutterFix
             new[] { "scrFloor", "UpdateIconSprite" }, new[] { "scrFloor", "SetIconSprite" }, new[] { "scrFloor", "SetTileColor" },
             new[] { "scrFloor", "SetSortingOrder" }, new[] { "scrFloor", "SpawnPortalParticles" }, new[] { "scrFloor", "ResetToLevelStart" },
             new[] { "scnGame", "ApplyCoreEventsToFloors" }, new[] { "ffxChangeTrack", "PrepFloor" },
+            new[] { "scrFloor", "SetTrackColor" }, new[] { "scrFloor", "UpdateCommittedColors" }, new[] { "scrFloor", "SetFloorIcon" },
+            new[] { "scrFloor", "UpdateTrackColor" }, new[] { "scrFloor", "SetTrackAnimation" }, new[] { "scrFloor", "SetIcon" },
+            new[] { "scrFloor", "SetIconOutline" }, new[] { "scrFloor", "Awake" }, new[] { "scrFloor", "Start" },
+            new[] { "scrFloor", "UpdateCommentGlow" }, new[] { "scrLevelMaker", "UpdatePlayerHitFloors" }, new[] { "scrFloor", "SetIconFlipped" },
         };
         // 효과 컴포넌트(ffxPlusBase 자식)마다 따로 정의된 것: 이름을 합쳐 센다 (ApplyEvent 에서 AddComponent -> Awake, Decode, SetStartTime)
         private static readonly string[] FfxHot = { "Awake", "Decode", "SetStartTime" };
