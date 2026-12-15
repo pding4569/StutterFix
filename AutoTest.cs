@@ -1367,6 +1367,66 @@ namespace StutterFix
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
                     }
+                case "decobench":
+                    {
+                        // decobench <개수>: 이미지 장식 프리팹 구조와 복제 비용(켜진 부모=Awake 실행 / 꺼진 부모 / 자식 뺀 틀 / 빈 SpriteRenderer)
+                        int n = int.Parse(arg.Trim().Length > 0 ? arg.Trim() : "2000");
+                        var mgr = scrDecorationManager.instance; var pf = mgr != null ? mgr.prefab_visualDecoration : null;
+                        if (pf == null) throw new Exception("장식 관리자 없음");
+                        var sb = new System.Text.StringBuilder();
+                        int nt = 0, nc = 0;
+                        foreach (var tr in pf.GetComponentsInChildren<Transform>(true))
+                        {
+                            nt++; var cs = tr.GetComponents<Component>(); nc += cs.Length;
+                            sb.Append(" [").Append(tr == pf.transform ? "/" : tr.name).Append(tr.gameObject.activeSelf ? "" : "(꺼짐)").Append(":");
+                            foreach (var c in cs) sb.Append(c ? c.GetType().Name : "null").Append(",");
+                            sb.Append("]");
+                        }
+                        Log("[decobench] 프리팹 " + pf.name + " 오브젝트 " + nt + "개 컴포넌트 " + nc + "개:" + sb);
+                        sb.Length = 0;
+                        var on = new GameObject("sf-decobench-on"); var off = new GameObject("sf-decobench-off"); off.SetActive(false);
+                        var made = new List<GameObject>(); var sw = System.Diagnostics.Stopwatch.StartNew();
+                        try
+                        {
+                            for (int i = 0; i < n; i++) made.Add(UnityEngine.Object.Instantiate(pf, on.transform));
+                            sb.AppendFormat(" 켜진 부모 하나씩 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            for (int i = 0; i < n; i++) made.Add(UnityEngine.Object.Instantiate(pf, off.transform));
+                            sb.AppendFormat(" | 꺼진 부모 하나씩 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            var op = UnityEngine.Object.InstantiateAsync(pf, n, on.transform); op.WaitForCompletion(); made.AddRange(op.Result);
+                            sb.AppendFormat(" | 켜진 부모 묶음 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            var op2 = UnityEngine.Object.InstantiateAsync(pf, n, off.transform); op2.WaitForCompletion(); made.AddRange(op2.Result);
+                            sb.AppendFormat(" | 꺼진 부모 묶음 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            // 판정 충돌체를 꺼 둔 틀 / 판정 오브젝트를 꺼 둔 틀 (켜진 부모 묶음)
+                            var t1 = UnityEngine.Object.Instantiate(pf, off.transform); made.Add(t1);
+                            var v1 = t1.GetComponent<scrVisualDecoration>(); v1.damageBox.enabled = false; v1.damageCircle.enabled = false; v1.damageCapsule.enabled = false;
+                            sw.Restart(); var op3 = UnityEngine.Object.InstantiateAsync(t1, n, on.transform); op3.WaitForCompletion(); made.AddRange(op3.Result);
+                            sb.AppendFormat(" | 충돌체 끈 틀 켜진 부모 묶음 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            var t2 = UnityEngine.Object.Instantiate(pf, off.transform); made.Add(t2);
+                            t2.GetComponent<scrVisualDecoration>().damageBox.gameObject.SetActive(false);
+                            sw.Restart(); var op4 = UnityEngine.Object.InstantiateAsync(t2, n, on.transform); op4.WaitForCompletion(); made.AddRange(op4.Result);
+                            sb.AppendFormat(" | 판정 오브젝트 끈 틀 켜진 부모 묶음 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            sw.Restart(); var op5 = UnityEngine.Object.InstantiateAsync(pf, n, on.transform); op5.WaitForCompletion(); made.AddRange(op5.Result);
+                            sb.AppendFormat(" | 원래 틀 켜진 부모 묶음(다시) {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            // 자식 없는 틀(비용 상한 보기만, 게임에는 안 씀)
+                            var bare = UnityEngine.Object.Instantiate(pf, off.transform); made.Add(bare);
+                            var kids = new List<GameObject>(); foreach (Transform c in bare.transform) kids.Add(c.gameObject);
+                            var vd = bare.GetComponent<scrVisualDecoration>();
+                            var keep = new HashSet<GameObject>(); if (vd != null) { if (vd.spriteRenderer) keep.Add(vd.spriteRenderer.gameObject); }
+                            int removed = 0; foreach (var k in kids) if (!keep.Contains(k)) { UnityEngine.Object.DestroyImmediate(k); removed++; }
+                            sw.Restart();
+                            for (int i = 0; i < n; i++) made.Add(UnityEngine.Object.Instantiate(bare, off.transform));
+                            sb.AppendFormat(" | 자식 {0}개 뺀 틀(꺼진 부모) {1:F1}us", removed, sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            var plain = new GameObject("sf-plain"); plain.transform.SetParent(off.transform); plain.AddComponent<SpriteRenderer>(); made.Add(plain);
+                            sw.Restart();
+                            for (int i = 0; i < n; i++) made.Add(UnityEngine.Object.Instantiate(plain, off.transform));
+                            sb.AppendFormat(" | SpriteRenderer 하나 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); sw.Restart();
+                            for (int i = 0; i < n; i++) made.Add(new GameObject("sf-empty"));
+                            sb.AppendFormat(" | new GameObject {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                        }
+                        finally { foreach (var g in made) if (g) UnityEngine.Object.Destroy(g); UnityEngine.Object.Destroy(on); UnityEngine.Object.Destroy(off); }
+                        Log("[decobench] " + n + "개:" + sb);
+                        return true;
+                    }
                 case "cls":
                     {
                         // 커스텀 맵 고르기 화면(scnCLS)으로 가서 목록이 찰 때까지 기다린다

@@ -48,6 +48,9 @@ namespace StutterFix
                 hooks.Patch(setup, postfix: new HarmonyMethod(typeof(DecoBake), "SetupPostfix"));
                 hooks.Patch(prep, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Prepared)) { priority = Priority.Last });
                 hooks.Patch(update, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeControllerUpdate)) { priority = Priority.First });
+                var udo = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects", new[] { typeof(bool) });
+                if (udo != null) hooks.Patch(udo, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeDecorations)) { priority = Priority.First },
+                    finalizer: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(AfterDecorations)));
                 var depth = AccessTools.Method(typeof(scrVisualDecoration), "SetDepth");
                 if (depth != null) hooks.Patch(depth, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(DepthChanged)));
                 // These hooks own the product lifetime independently of other modules.
@@ -65,6 +68,28 @@ namespace StutterFix
                 UnityEngine.SceneManagement.SceneManager.activeSceneChanged += SceneChanged;
             }
             catch (Exception e) { Skip(e.Message); Shutdown(); }
+        }
+
+        // 12-16: 장식 만들기 전에 이미 GPU 장식 준비(Prepared)가 거절될 것이 확실하면 장식마다 초기값 모으기(DecoBake.SetupPostfix)를 건너뛴다.
+        // 아래 조건은 Prepared 의 첫 검사들과 같고 맵 열기 한 번 안에서 바뀌지 않는다(Arche: Quartz setter 패치로 거절, 모으기 약 0.4초를 버렸다).
+        // 장식 만들기(UpdateDecorationObjects) 안에서만 건너뛰고, 에디터는 건드리지 않는다.
+        static void BeforeDecorations(scnGame __instance)
+        {
+            DecoBake.CaptureSkip = null;
+            if (!Main.Config.LoadBSkipUselessCapture || scnEditor.instance) return;
+            try
+            {
+                string level = __instance ? __instance.levelPath : null;
+                if (Main.Config.LoadBEarlyGpuCheck && ImagePrefetch.GpuMapState(level) == -1) DecoBake.CaptureSkip = "맵의 GPU 장식 상태 -1";
+                else if (!FastMove.Installed || !FastMove.Enabled || !DecoAnim.Active || !ZeroTween.CanEase) DecoBake.CaptureSkip = "장식 이동 최적화가 꺼져 있음";
+                else if (DecoBake.ForeignSetter()) DecoBake.CaptureSkip = "다른 모드의 장식 처리와 겹침";
+            }
+            catch { DecoBake.CaptureSkip = null; }
+        }
+        static Exception AfterDecorations(Exception __exception)
+        {
+            if (DecoBake.CaptureSkip != null) { DecoBake.CaptureSkipped++; Lg.I("[GPU 장식] 준비가 거절될 열기라 장식 초기값 모으기 건너뜀: " + DecoBake.CaptureSkip); DecoBake.CaptureSkip = null; }
+            return __exception;
         }
 
         static void DepthChanged(scrVisualDecoration __instance)

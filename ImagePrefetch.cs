@@ -494,6 +494,31 @@ namespace StutterFix
             }
             return b / 1048576.0;
         }
+        // 12-16: 장식·장식 이동 이벤트에서 이미지 이름을 한 번만 모은다(Predict·Begin 이 같은 순서로 두 번 훑고, 이벤트마다
+        // ContainsKey + 인덱서로 사전을 두 번 찾았다. Arche FULL 장식 만들기 표본의 약 5%). LevelEvent 인덱서는 data[key] 를 object 로
+        // 돌려주므로(TryGenericCast<object> 는 항상 성공) data.TryGetValue 한 번과 같다. 결과: 처음 나온 순서, 같은 글자열은 한 번.
+        private static readonly AccessTools.FieldRef<ADOFAI.LevelEvent, Dictionary<string, object>> evData = AccessTools.FieldRefAccess<ADOFAI.LevelEvent, Dictionary<string, object>>("data");
+        private static scnGame namesGame; private static List<string> namesList; private static int namesDecos, namesEvents;
+        private static List<string> ImageNames(scnGame g)
+        {
+            int dc = g.decorations != null ? g.decorations.Count : 0, ec = g.events != null ? g.events.Count : 0;
+            if (ReferenceEquals(namesGame, g) && namesList != null && namesDecos == dc && namesEvents == ec && namesFrame == Time.frameCount) return namesList;
+            var list = new List<string>(); var seen = new HashSet<string>(StringComparer.Ordinal);
+            Action<ADOFAI.LevelEvent> look = ev =>
+            {
+                if (ev == null) return;
+                object v; if (!evData(ev).TryGetValue("decorationImage", out v)) return;
+                var img = v as string;
+                if (string.IsNullOrEmpty(img) || img.StartsWith("prefab:", StringComparison.OrdinalIgnoreCase)) return;
+                if (seen.Add(img)) list.Add(img);
+            };
+            foreach (var ev in g.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) look(ev);
+            if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in g.events) if ((int)ev.eventType == 29) look(ev);
+            namesGame = g; namesList = list; namesDecos = dc; namesEvents = ec; namesFrame = Time.frameCount;
+            return list;
+        }
+        private static int namesFrame = -1;
+
         private static int Predict(scnGame g, string dir, out string why)
         {
             why = "";
@@ -524,11 +549,8 @@ namespace StutterFix
                 var header = Main.Config?.LoadRPredict == true ? new byte[24] : null;
                 var earlyHeaders = Main.Config?.LoadREarlyDims == true && early != null && ReferenceEquals(early.Game, g)
                     && string.Equals(early.Path, FullPath(g.levelPath), StringComparison.OrdinalIgnoreCase) ? early : null;
-                Action<ADOFAI.LevelEvent> look = ev =>
+                Action<string> look = img =>
                 {
-                    if (ev == null || !ev.ContainsKey("decorationImage")) return;
-                    var img = ev["decorationImage"] as string;
-                    if (string.IsNullOrEmpty(img) || img.StartsWith("prefab:", StringComparison.OrdinalIgnoreCase)) return;
                     if (!rawSeenP.Add(img)) return;
                     string p = Path.Combine(dir, img);
                     if (!seenPaths.Add(p)) return;
@@ -548,8 +570,7 @@ namespace StutterFix
                     bytes += (long)w * h * 4; count++; dims.Add(((long)w << 32) | (uint)h); byPath.Add(new KeyValuePair<string, long>(p, ((long)w << 32) | (uint)h));
                     if (Math.Max(w, h) > PredictSide) big++;
                 };
-                foreach (var ev in g.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) look(ev);   // 노이펙 모드로 안 만들 장식은 빼고
-                if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in g.events) if ((int)ev.eventType == 29) look(ev);
+                foreach (var img in ImageNames(g)) look(img);   // 노이펙 모드로 안 만들 장식은 빼고(ImageNames)
                 double needMB = bytes / 1048576.0;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
@@ -827,8 +848,52 @@ namespace StutterFix
                     seen[path] = it;
                     list.Add(it);
                 };
-                foreach (var ev in __instance.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) add(ev);
-                if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in __instance.events) if ((int)ev.eventType == 29) add(ev);
+                if (unload == null && Main.Config?.LoadBImageNamesOnce != false)
+                {
+                    // 같은 이름은 처음 나온 것만 본다: 아래 add 도 cached.Contains 면 그 이름을 늘 건너뛰고(unload 없음), 아니면 rawSeenB 로 한 번만 본다.
+                    foreach (var img in ImageNames(__instance))
+                    {
+                        if (cached != null && cached.Contains(img)) continue;
+                        if (!rawSeenB.Add(img)) continue;
+                        string path = Path.Combine(dir, img);
+                        if (seen.ContainsKey(path)) continue;
+                        bool jpgName = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
+                        if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !(jpgName && TurboJpeg.Available)) continue;
+                        var it = new Item { Path = path, Index = list.Count };
+                        seen[path] = it;
+                        list.Add(it);
+                    }
+                }
+                else
+                {
+                    foreach (var ev in __instance.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) add(ev);
+                    if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in __instance.events) if ((int)ev.eventType == 29) add(ev);
+                }
+#if AUTOTEST
+                if (LoadRAudit.Check && unload == null)
+                {
+                    // 대조: 옛 방식(이벤트마다 ContainsKey + 인덱서, 같은 순서)으로 다시 모은 경로 목록과 같은지
+                    var oldList = new List<string>(); var oldSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var oldRaw = new HashSet<string>(StringComparer.Ordinal);
+                    Action<ADOFAI.LevelEvent> old = ev =>
+                    {
+                        if (ev == null || !ev.ContainsKey("decorationImage")) return;
+                        var img = ev["decorationImage"] as string;
+                        if (string.IsNullOrEmpty(img) || img.StartsWith("prefab:", StringComparison.OrdinalIgnoreCase)) return;
+                        if (cached != null && cached.Contains(img)) return;
+                        if (!oldRaw.Add(img)) return;
+                        string path = Path.Combine(dir, img);
+                        if (!oldSeen.Add(path)) return;
+                        bool jpgName = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
+                        if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !(jpgName && TurboJpeg.Available)) return;
+                        oldList.Add(path);
+                    };
+                    foreach (var ev in __instance.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) old(ev);
+                    if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in __instance.events) if ((int)ev.eventType == 29) old(ev);
+                    int diff = oldList.Count == list.Count ? 0 : 1;
+                    for (int i = 0; i < Math.Min(oldList.Count, list.Count); i++) if (!string.Equals(oldList[i], list[i].Path, StringComparison.Ordinal)) diff++;
+                    Lg.I("[이미지] 이름 한 번 모으기 대조: 옛 " + oldList.Count + "장 / 새 " + list.Count + "장, 다름 " + diff);
+                }
+#endif
 
                 Lg.I(string.Format("[이미지] 맵 열기 전: 이미 올라와 있는 이미지 {0}장, VRAM 전체 {1:F0}MB / 게임 {2:F0}MB", cached != null ? cached.Count : -1, SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB));
                 if (unloaded > 0) Lg.I("[이미지] 한도가 바뀌어 이미 올라온 이미지 " + unloaded + "장을 다시 불러옴 (긴 변 " + (sideNow > 0 ? sideNow.ToString() : "원본") + ")");

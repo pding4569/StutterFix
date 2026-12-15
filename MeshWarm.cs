@@ -149,7 +149,14 @@ namespace StutterFix
             }
             float len = Mathf.Approximately(num, lRef(fm)) ? lRef(fm) : num;
             float wid = Mathf.Approximately(width, wRef(fm)) ? wRef(fm) : width;
-            string key = string.Format("{0},{1},{2},{3},{4}", a0, a1, wid, len, cp);   // FloorMesh.UpdateMesh 와 같은 모양
+            // FloorMesh.UpdateMesh 와 같은 모양. 같은 값(비트)이면 같은 글자열이라 이번 실행에서 만든 것을 다시 쓴다(12-16: Arche 1만 6천 칸, 대부분 같은 각도)
+            var kv = new KeyVals(a0, a1, wid, len, cp); string key;
+            if (!keyMemo.TryGetValue(kv, out key) || !ReferenceEquals(keyCulture, System.Globalization.CultureInfo.CurrentCulture))
+            {
+                if (!ReferenceEquals(keyCulture, System.Globalization.CultureInfo.CurrentCulture)) { keyMemo.Clear(); keyCulture = System.Globalization.CultureInfo.CurrentCulture; }
+                key = string.Format("{0},{1},{2},{3},{4}", a0, a1, wid, len, cp);
+                if (keyMemo.Count < 200000) keyMemo[kv] = key;
+            }
             if (FloorMesh.cache.ContainsKey(key)) return false;
             var m = Scratch();
             a0Ref(m) = a0; a1Ref(m) = a1; wRef(m) = wid; lRef(m) = len; cpRef(m) = cp;
@@ -159,6 +166,17 @@ namespace StutterFix
             m.GenerateMesh();
             return FloorMesh.cache.ContainsKey(key);
         }
+
+        private struct KeyVals : IEquatable<KeyVals>
+        {
+            private readonly int a, b, c, d, e;
+            public KeyVals(float a0, float a1, float w, float l, int cp) { a = BitConverter.SingleToInt32Bits(a0); b = BitConverter.SingleToInt32Bits(a1); c = BitConverter.SingleToInt32Bits(w); d = BitConverter.SingleToInt32Bits(l); e = cp; }
+            public bool Equals(KeyVals o) => a == o.a && b == o.b && c == o.c && d == o.d && e == o.e;
+            public override bool Equals(object o) => o is KeyVals k && Equals(k);
+            public override int GetHashCode() { unchecked { int h = a; h = h * 397 ^ b; h = h * 397 ^ c; h = h * 397 ^ d; return h * 397 ^ e; } }
+        }
+        private static readonly Dictionary<KeyVals, string> keyMemo = new Dictionary<KeyVals, string>();
+        private static System.Globalization.CultureInfo keyCulture;
 
         private static FloorMesh Scratch()
         {

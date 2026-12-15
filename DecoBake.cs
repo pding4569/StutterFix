@@ -220,6 +220,7 @@ namespace StutterFix
             CancelBuild(); initial.Clear(); g1Initial.Clear(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null; status = "새 맵 스냅샷 대기";
             setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1;
         }
+        internal static string CaptureSkip; internal static int CaptureSkipped;
         private static void SetupPostfix(scrDecoration __instance)
         {
             if (!enabled) return;
@@ -229,6 +230,7 @@ namespace StutterFix
                 if (ready || collector != null || job != null) CancelBuild(manager == __instance.manager);
                 var d = __instance;
                 if (manager != d.manager) { initial.Clear(); g1Initial.Clear(); ClearBaseline(); manager = d.manager; setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1; }
+                if (CaptureSkip != null) return;   // GpuDecoPlayer.BeforeDecorations: 이번 열기는 준비가 거절될 것이 확실
                 // Setup can run again during seek. Never replace pre-scrub values with animated values.
                 if (initial.ContainsKey(d)) return;
                 if (playerPrepKept) ClearPlayerPrepSnapshot(); // New objects must be captured normally before the next PreparePlayer.
