@@ -1340,6 +1340,16 @@ namespace StutterFix
                             for (int i = 0; i < n; i++) { if (i % 50 == 0) gos.Add(new GameObject("sf-addbench2")); gos[gos.Count - 1].AddComponent(t); }
                             sb.AppendFormat(" | 50개씩 나눠: 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
                             foreach (var g in gos) UnityEngine.Object.Destroy(g);
+                            // 12-15: 같은 50개를 가진 틀을 복제(Instantiate)하면 컴포넌트 하나 비용은?
+                            var tmpl = new GameObject("sf-addbench-tmpl"); tmpl.SetActive(false); for (int i = 0; i < 50; i++) tmpl.AddComponent(t);
+                            var clones = new List<GameObject>(); sw.Restart();
+                            for (int i = 0; i < n; i += 50) { var cg = UnityEngine.Object.Instantiate(tmpl); cg.SetActive(true); clones.Add(cg); }
+                            sb.AppendFormat(" | 50개 틀 복제(켜기 포함): 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            var clones2 = new List<GameObject>(); sw.Restart();
+                            for (int i = 0; i < n; i += 50) clones2.Add(UnityEngine.Object.Instantiate(tmpl));
+                            sb.AppendFormat(" | 꺼진 채 복제: 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            if (n >= 1000) { sw.Restart(); var ops = UnityEngine.Object.InstantiateAsync(tmpl, n / 50); ops.WaitForCompletion(); sb.AppendFormat(" | InstantiateAsync 묶음(꺼진 채): 평균 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n); foreach (var r in ops.Result) UnityEngine.Object.Destroy(r); }
+                            foreach (var g in clones) UnityEngine.Object.Destroy(g); foreach (var g in clones2) UnityEngine.Object.Destroy(g); UnityEngine.Object.Destroy(tmpl);
                         }
                         finally { if (inactive) { var swA = System.Diagnostics.Stopwatch.StartNew(); go.SetActive(true); sb.AppendFormat(" | 다시 켜기 {0:F1}ms", swA.Elapsed.TotalMilliseconds); } if (onFloor) foreach (var c in added) UnityEngine.Object.Destroy(c); else UnityEngine.Object.Destroy(go); }
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
