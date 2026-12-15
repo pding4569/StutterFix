@@ -303,6 +303,7 @@ namespace StutterFix
             {
 #if AUTOTEST
                 case "decoload": DecoLoadAudit.Command(arg); return true;
+                case "hitpool": Log(HitTextPoolAudit.Command(arg.Trim())); return true;
                 case "loadb":
                     if (arg == "retryready") return StartProbe.LoadBRetryReady();
                     if (arg == "" || arg == "status")

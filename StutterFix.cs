@@ -511,6 +511,10 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 #endif
 
                 HitTextFade.Install(harmony);
+                Try(() => HitTextPool.Install(harmony));
+#if AUTOTEST
+                Try(() => HitTextPoolAudit.Install(harmony));
+#endif
 
                 HitMeterFade.Install(harmony);
 
@@ -1170,6 +1174,11 @@ ParticleTextWatch.Install(harmony);
             Try(FrameGen.Shutdown);
 
             Try(HitSoundBatch.Shutdown); Try(HitSoundBatch.ClearWarm);
+            Try(HitTextPool.Unload);
+#if AUTOTEST
+            Try(HitTextPoolAudit.Unload);
+#endif
+            Try(HitTextFade.Unload);
 
             Try(HitMeterFade.Shutdown);
 
@@ -2015,6 +2024,7 @@ BlendProbe.Tick();
             TweenFix.Enabled = E("TweenGuard", Config.TweenGuard);
 
             HitTextFade.Enabled = E("HitTextFade", Config.HitTextFade);
+            HitTextPool.Configure(E("HitTextPoolReuse", Config.HitTextPoolReuse));
 
             HitMeterFade.Enabled = E("HitMeterFade", Config.HitMeterFade);
 
@@ -2655,6 +2665,7 @@ BlendProbe.Tick();
         public bool FloorAnim = true;      // 길이 있는 타일 이동(MoveTrack)의 애니메이션을 DOTween 대신 모드가 돌림
 
         public bool HitTextFade = true;    // 판정 글자가 투명해질 때 메시 전체 대신 정점 색만 바꾸기
+        public bool HitTextPoolReuse = true; // 다음 장면에서 사용하지 않은 판정 글자 슬롯 재사용 (12-15 풀 상태 대조 다름 0, 457->10ms)
 
         public bool HitMeterFade = true;   // 판정 오차 막대 눈금이 사라질 때 그림을 다시 만들지 않고 렌더러 투명도만 바꾸기
 

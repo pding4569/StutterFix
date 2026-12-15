@@ -49,6 +49,8 @@
     <Compile Include="TwoScale.cs" />
     <Compile Include="ImageOffload.cs" />
     <Compile Include="LoadRAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="HitTextPool.cs" />
+    <Compile Include="HitTextPoolAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="ImageOffloadDxgi.cs" />
     <Compile Include="ImageOffloadPolicy.cs" />
     <Compile Include="ImageOffloadPngReplay.cs" />
@@ -468,6 +470,10 @@
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(GameManaged)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule" Condition="'$(AutoTestBuild)' == '1'">
+      <HintPath>$(GameManaged)\UnityEngine.JSONSerializeModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.UnityWebRequestModule">
