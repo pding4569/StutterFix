@@ -1,0 +1,74 @@
+samples 421
+== CHILD (바로 안쪽 관리 함수)
+   397  94.3%  UnityEngine.Object:Instantiate<T_REF>
+    22   5.2%  (wrapper dynamic-method) MonoMod.Utils.DynamicMethodDefinition:scrHitTextMesh.Init_Patch1
+     1   0.2%  (self/native) [?]
+     1   0.2%  System.Linq.Enumerable:Contains<HitMargin>
+== LEAF
+    21   5.0%  C4A32
+    17   4.0%  3E1F28
+    13   3.1%  [mono-2.0-bdwgc.dll+0x286C0E]
+    12   2.9%  (wrapper runtime-invoke) object:runtime_invoke_void__this__
+    12   2.9%  3E2053
+    11   2.6%  [mono-2.0-bdwgc.dll+0x4D1A4B]
+    11   2.6%  [mono-2.0-bdwgc.dll+0x4D3E87]
+    11   2.6%  3E317F
+    10   2.4%  7B843C
+    10   2.4%  TMPro.TextMeshPro:Awake
+samples 422
+ 94.3% M:UnityEngine.Object:Instantiate<T_REF>
+ 94.1% U CloneObject
+ 94.1% M:UnityEngine.Object:Instantiate
+ 94.1% M:UnityEngine.Object:Internal_CloneSingleWithParent
+ 94.1% M:(wrapper managed-to-native) UnityEngine.Object:Internal_CloneSingleWithParent_Injected
+ 94.1% U Object_CUSTOM_Internal_CloneSingleWithParent
+ 57.3% U CloneObjectImpl
+ 42.9% mono mono_runtime_invoke
+ 42.7% mono do_runtime_invoke
+ 42.4% mono mono_jit_runtime_invoke
+ 41.2% M:(wrapper runtime-invoke) object:runtime_invoke_void__this__
+ 35.8% U AwakeAndActivateClonedObjects
+ 35.3% U AwakeFromLoadQueue::AwakeFromLoadAllQueues
+ 33.4% U MonoBehaviour::AwakeFromLoad
+ 33.2% U MonoBehaviour::AddToManager
+ 29.4% U SerializableManagedRef::CallMethod
+ 28.0% U MonoBehaviour::CallAwake
+ 27.5% M:TMPro.TextMeshPro:Awake
+ 23.0% U CollectAndProduceClonedIsland
+ 22.5% U CollectAndProduceGameObjectHierarchy
+ 22.3% U CollectAndProduceGameObject
+ 21.3% U ProduceClone
+ 14.5% U ManagedMonoBehaviourRef::RebuildMonoInstanceFromScriptChange
+ 14.5% U SerializableManagedRef::RebuildMonoInstance
+ 14.5% U SerializableManagedRef::SetScript
+ 13.3% U MonoBehaviour::VirtualRedirectTransfer
+ 12.1% mono mono_array_new_specific_checked
+ 11.8% mono GC_generic_malloc_inner
+ 11.1% U ExecuteSerializationCommands<ConfigSettingsRead>
+ 10.7% mono mono_gc_alloc_vector
+ 10.4% M:(wrapper managed-to-native) object:__icall_wrapper_ves_icall_array_new_specific
+ 10.4% M:TMPro.TextMeshPro:LoadFontAsset
+ 10.2% U mono_runtime_object_init_exception
+ 10.2% mono ves_icall_array_new_specific
+  7.8% U Object::Produce
+  7.8% M:TMPro.TMP_TextInfo:.ctor
+  7.6% mono GC_malloc_kind
+  7.6% U mono_runtime_invoke_profiled
+  7.3% U ParticleSystem::Transfer<StreamedBinaryRead>
+  7.3% M:TMPro.TMP_Text:GetPaddingForMaterial
+== leaf
+  4.3% mono GC_mark_from
+  2.6% mono GC_header_cache_miss
+  2.6% mono GC_dirty_inner
+  2.4% U __crt_stdio_output::output_processor<char,__crt_stdio_output::string_output_adapter<char>,__crt_st
+  2.1% U block_prepare_used
+  2.1% mono GC_malloc_kind
+  2.1% mono memset_repmovs
+  1.7% U StreamedBinaryRead::Transfer<AnimationCurveTpl<float> >
+  1.7% U AnimationCurveTpl<float>::Transfer<StreamedBinaryWrite>
+  1.4% X:[?]
+  1.2% U tlsf_memalign
+  1.2% U MinMaxCurve::Reset
+  1.2% U core::base_hash_set<ID3D12Resource * __ptr64,core::hash<ID3D12Resource * __ptr64>,std::equal_to<ID
+  1.2% U OptimizedPolynomialCurve::BuildOptimizedCurve
+  1.2% U StreamedBinaryRead::Transfer<math::_float4 const >

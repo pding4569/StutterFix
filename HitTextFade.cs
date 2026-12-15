@@ -52,6 +52,13 @@ namespace StutterFix
 
         internal static void Unload() { hitTexts.Clear(); genLossy.Clear(); }
 
+        internal static void Forget(scrHitTextMesh mesh)
+        {
+            if (!mesh || !mesh.text) return;
+            hitTexts.Remove(mesh.text);
+            genLossy.Remove(mesh.text);
+        }
+
         public static void InitPostfix(scrHitTextMesh __instance)
         {
             if (__instance != null && __instance.text != null) { hitTexts.Add(__instance.text); genLossy.Remove(__instance.text); }
