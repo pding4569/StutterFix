@@ -144,7 +144,14 @@ namespace StutterFix
 #if AUTOTEST
         static bool auditEnabled;
         static int auditCount, auditMisses, earlyDecodeHits, earlyBc7Hits;
-        static string auditPath, lastAudit = "no_sample";
+        static string lastAudit = "no_sample";
+        internal struct UploadAuditCapture
+        {
+            internal bool Attempted, Loaded, PayloadReady;
+            internal int Length;
+            internal ulong Hash;
+        }
+        [ThreadStatic] static UploadAuditCapture auditCapture;
         static System.Security.Cryptography.IncrementalHash uploadAudit;
         internal static string LoadBAudit(string command)
         {
@@ -157,24 +164,49 @@ namespace StutterFix
         {
             earlyDecodeHits = earlyBc7Hits = 0;
             if (!auditEnabled) return;
-            auditPath = null; auditCount = auditMisses = 0;
+            auditCount = auditMisses = 0;
             uploadAudit?.Dispose();
             uploadAudit = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         }
         static void AuditUpload(Texture2D texture, bool loaded)
         {
             if (uploadAudit == null) return;
+            auditCapture.Attempted = true;
+            auditCapture.Loaded = loaded;
+            if (!loaded) return;
             try
             {
-                string row = auditPath + "\0" + (loaded ? "ok" : "error");
-                if (loaded)
+                var data = texture.GetRawTextureData<byte>();
+                CaptureAuditPayload(AuditBuffer(data), data.Length);
+            }
+            catch { auditCapture.PayloadReady = false; }
+        }
+        static void CaptureAuditPayload(IntPtr ptr, int length)
+        {
+            if (uploadAudit == null) return;
+            auditCapture.Attempted = auditCapture.Loaded = true;
+            auditCapture.PayloadReady = false;
+            if (ptr == IntPtr.Zero || length <= 0) return;
+            try
+            {
+                auditCapture.Length = length;
+                auditCapture.Hash = ImageOffloadHash.Compute(ptr, length);
+                auditCapture.PayloadReady = true;
+            }
+            catch { }
+        }
+        static void EndAuditTexture(string path, Texture2D texture)
+        {
+            if (uploadAudit == null || !auditCapture.Attempted) return;
+            try
+            {
+                string row = path + "\0" + (auditCapture.Loaded && texture ? "ok" : "error");
+                if (auditCapture.Loaded && texture)
                 {
-                    var data = texture.GetRawTextureData<byte>();
-                    var ptr = AuditBuffer(data);
-                    var hash = ImageOffloadHash.Compute(ptr, data.Length);
+                    if (!auditCapture.PayloadReady) { auditMisses++; return; }
                     shrunk.TryGetValue(texture, out var factor);
                     texLogical.TryGetValue(texture, out var logical);
-                    row += FormattableString.Invariant($"\0{texture.width}/{texture.height}/{texture.format}/{texture.graphicsFormat}/{texture.mipmapCount}/{texture.isReadable}/{texture.filterMode}/{texture.wrapModeU}/{texture.wrapModeV}/{texture.anisoLevel}/{texture.mipMapBias:R}/{data.Length}/{hash:x16}/{factor:R}");
+                    row += FormattableString.Invariant($"\0{texture.name}/{texture.width}/{texture.height}/{texture.format}/{texture.graphicsFormat}/{texture.mipmapCount}/{texture.isReadable}/{texture.filterMode}/{texture.wrapModeU}/{texture.wrapModeV}/{texture.wrapModeW}/{texture.anisoLevel}/{texture.mipMapBias:R}/{auditCapture.Length}/{auditCapture.Hash:x16}/{factor:R}");
                     if (logical != null) row += "/" + string.Join("/", logical);
                 }
                 uploadAudit.AppendData(System.Text.Encoding.UTF8.GetBytes(row + "\n"));

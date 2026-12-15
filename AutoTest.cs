@@ -302,6 +302,7 @@ namespace StutterFix
             switch (cmd)
             {
 #if AUTOTEST
+                case "nativetex": return NativeTexAudit.Step(arg);
                 case "decoload": DecoLoadAudit.Command(arg); return true;
                 case "loadb":
                     if (arg == "retryready") return StartProbe.LoadBRetryReady();
@@ -2572,6 +2573,7 @@ namespace StutterFix
         {
 #if AUTOTEST
             DecoLoadAudit.Stop();
+            NativeTexAudit.Reset();
             GpuExactCensus.Stop();
             EngineKnob.Stop();
             PresentPath.Stop();

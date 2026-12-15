@@ -11,6 +11,9 @@ namespace StutterFix
         internal ulong Hash;
         internal int Width, Height, Side;
         internal bool ExtraFormats;
+#if AUTOTEST
+        internal bool ExternalTexture;
+#endif
         internal bool MatchesFile()
         {
             var f = new FileInfo(Path);

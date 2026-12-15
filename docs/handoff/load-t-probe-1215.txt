@@ -1,0 +1,19 @@
+[StutterFix] NATIVETEX enabled=False exports=True factory=True sprite=True last=[no_sample] live=0 live_bytes=0 released=0 released_srv_nonzero=0 verify=False no_sample
+[StutterFix] NATIVETEX_REF format=RGBA32 phase=before_wrap srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32 phase=wrapped srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX wrap_metadata format=RGBA32 expected=8x8/R8G8B8A8_UNorm/1/False actual=8x8/R8G8B8A8_UNorm/1/True/RGBA32
+[StutterFix] NATIVETEX_PROBE format=RGBA32 error=wrap
+[StutterFix] NATIVETEX_REF format=DXT1 phase=before_wrap srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1 phase=wrapped srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX wrap_metadata format=DXT1 expected=8x8/RGBA_DXT1_UNorm/1/False actual=8x8/RGBA_DXT1_UNorm/1/True/DXT1
+[StutterFix] NATIVETEX_PROBE format=DXT1 error=wrap
+[StutterFix] NATIVETEX_REF format=DXT5 phase=before_wrap srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5 phase=wrapped srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX wrap_metadata format=DXT5 expected=8x8/RGBA_DXT5_UNorm/1/False actual=8x8/RGBA_DXT5_UNorm/1/True/DXT5
+[StutterFix] NATIVETEX_PROBE format=DXT5 error=wrap
+[StutterFix] NATIVETEX_REF format=BC7 phase=before_wrap srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7 phase=wrapped srv_refs=2 texture_refs=0
+[StutterFix] NATIVETEX wrap_metadata format=BC7 expected=8x8/RGBA_BC7_UNorm/1/False actual=8x8/RGBA_BC7_UNorm/1/True/BC7
+[StutterFix] NATIVETEX_PROBE format=BC7 error=wrap
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe': NATIVETEX_PROBE failed=4; inspect per-format results
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe': NATIVETEX_PROBE failed=4; inspect per-format results - 게임을 끕니다

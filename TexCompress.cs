@@ -131,6 +131,9 @@ namespace StutterFix
 
         internal static void MarkDirect(Texture2D tex) { ours.Add(tex); direct.Add(tex); Direct++; }
 
+        // The external texture is already unreadable, so the game skips its Apply.
+        internal static void MarkAlreadyCompressed(Texture2D tex) => ours.Add(tex);
+
         // 불러오기가 끝나면: 쓰이지 않은 압축 결과를 버리고 요약
         internal static string EndLoad()
         {

@@ -381,6 +381,9 @@
     <Compile Include="PngDecoder.cs" />
     <Compile Include="ImagePrefetch.cs" />
     <Compile Include="ImagePrefetch.Early.cs" />
+    <Compile Include="ImagePrefetch.Native.cs" />
+    <Compile Include="NativeTexCreate.cs" />
+    <Compile Include="NativeTexAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="ShapeCellsCpu.cs" />
     <Compile Include="TweenFix.cs" />
     <Compile Include="RenderWatch.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

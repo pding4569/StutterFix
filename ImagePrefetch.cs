@@ -41,6 +41,8 @@ namespace StutterFix
             public int State;          // 0 대기, 1 푸는 중, 2 끝, 3 못 함(원래 방식), 4 가져감
             public int Width, Height, Format;
             public IntPtr Pixels;
+            public NativeTexCreate.Prepared Native;
+            public bool NativePending, Requested;
             public long Size;
             public string DiskKey;
             public bool CachedBlocks;
@@ -139,7 +141,16 @@ namespace StutterFix
                 var create = AccessTools.Method(typeof(scrDecorationManager), "CreateDecoration");
                 if (create != null) harmony.Patch(create, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreatePrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreateFinalizer)));
                 harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
-                    transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)));
+                    transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)),
+                    postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)),
+                    finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTextureFinalizer)));
+                try
+                {
+                    var getSprite = AccessTools.Method(typeof(TextureManager), nameof(TextureManager.GetOrAddSprite));
+                    if (getSprite != null) harmony.Patch(getSprite,
+                        transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(NativeSpriteTranspiler)));
+                }
+                catch (Exception e) { nativeSpritePatched = false; Lg.I("NATIVETEX sprite_patch=" + e.GetType().Name); }
                 LoadNative();
                 try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
 
@@ -352,6 +363,9 @@ namespace StutterFix
         public static void BrokenImagePostfix(Texture2D __result, ref ADOFAI.LoadResult status, string filePath)
         {
             if (running && loadT0 != 0) { loadTicks += Stopwatch.GetTimestamp() - loadT0; loadT0 = 0; }
+#if AUTOTEST
+            EndAuditTexture(filePath, __result);
+#endif
             if ((object)__result != null || status != ADOFAI.LoadResult.Successful) return;
             status = ADOFAI.LoadResult.Error;
             if (running && filePath != null) brokenThisLoad.Add(filePath);
@@ -417,9 +431,15 @@ namespace StutterFix
                 else if (loadImage != null && code[i].Calls(loadImage)) b = i;
             }
             swapped = 0;
+            nativeFactoryPatched = false;
             if (a < 0 || b < 0 || a > b) return code;
             code[a].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(ReadAllBytes));
             code[b].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(LoadImage));
+            try { nativeFactoryPatched = PatchNativeFactory(code, b); }
+            catch (Exception e) { Lg.I("NATIVETEX factory_patch=" + e.GetType().Name); }
+#if AUTOTEST
+            PatchNativeTiming(code);
+#endif
             swapped = 2;
             return code;
         }
@@ -734,6 +754,7 @@ namespace StutterFix
         {
 #if AUTOTEST
             BeginLoadBAudit();
+            NativeTexAudit.BeginLoad();
 #endif
             if (!Enabled || swapped != 2) return;
             try
@@ -828,6 +849,7 @@ namespace StutterFix
                 }
 
                 Compat.Refresh();   // PACL2 손실 압축이 켜져 있는지 (작업 스레드가 미리 압축할지 정한다)
+                var textureBatch = nativeBatch = BeginNativeTextures();
                 AdoptEarly(__instance);
                 Resilience.Phase("맵 이미지 불러오는 중");
                 // 코어 - 1 (최대 8). 메인 스레드가 대부분 기다리는 맵(Hello (BPM) 2026: 전체 11초 중 기다림 5초)은 작업 스레드가 많을수록
@@ -841,7 +863,7 @@ namespace StutterFix
                 workers = new Thread[n];
                 for (int i = 0; i < n; i++)
                 {
-                    workers[i] = new Thread(Work) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
+                    workers[i] = new Thread(() => Work(list, textureBatch)) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
                     workers[i].Start();
                 }
                 Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + (Compat.QuartzPreloadsYielded > 0 ? ", Quartz 미리 불러오기 대신 " + Compat.QuartzPreloadsYielded + "번" : "") + ")");
@@ -871,7 +893,7 @@ namespace StutterFix
 
         // 압축 묶음 하나(블록 줄 [r0, r1)). 작업 스레드와, 압축을 기다리는 메인 스레드(HelpCompress)가 함께 쓴다. 부르기 전에 gate 안에서 InFlight++ 해 둔다.
         // BC7 은 압축기가 돌려주는 보이는 오차를 모아 화질을 정한다(따로 다시 읽어 비교하지 않는다). 모은 오차만으로 이미 기준 미만이 확실하면 남은 줄은 압축하지 않는다.
-        private static void RunChunk(Item job, IntPtr jpx, IntPtr jbl, int r0, int r1)
+        private static void RunChunk(Item job, IntPtr jpx, IntPtr jbl, int r0, int r1, NativeTexCreate.Batch textureBatch)
         {
             long t0 = Stopwatch.GetTimestamp(); long se = 0;
             try { unsafe { if (job.Bc7 && job.Bc1) SfNative.EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, false, (byte*)jbl, r0, r1); else if (job.Bc7) se = SfNative.Bc7EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, (byte*)jbl, r0, r1); else SfNative.EncodeRows((byte*)jpx, job.Width, job.Height, job.Layout, job.Dxt5, (byte*)jbl, r0, r1); } }
@@ -892,7 +914,7 @@ namespace StutterFix
                 }
                 catch { cachedCopy = null; }
             }
-            bool bc7Done = false, bc7Reject = false, bc1Check = false; double ps = 0;
+            bool bc7Done = false, bc7Reject = false, bc1Check = false, nativeDxtDone = false; double ps = 0;
             lock (gate)
             {
                 job.InFlight--;
@@ -911,12 +933,19 @@ namespace StutterFix
                         if (ps >= Bc7Gate(job)) { bc7Done = true; Bc7PsnrSum += ps; if (ps < Bc7PsnrMin) Bc7PsnrMin = ps; }
                         else { job.Abandoned = true; Bc7Rejected++; bc7Reject = true; }
                     }
+                    else if (textureBatch != null && NativeDirectDxt && !job.Requested) { nativeDxtDone = true; job.InFlight++; }
                     else job.BlocksReady = true;
                 }
                 // 디스크 캐시용 복사는 게임에 넘기기(BlocksReady) 전에 한다: 넘긴 뒤에는 메인 스레드가 블록을 넣고 풀어 버릴 수 있다(12-10 두 번째 열기 24장 다시 압축)
                 if (bc7Done) job.InFlight++;
                 ReleaseIfDone(job);
                 Monitor.PulseAll(gate);
+            }
+            if (nativeDxtDone)
+            {
+                var prepared = textureBatch.Create(job.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1,
+                    job.Width, job.Height, jbl, job.BlockSize);
+                PublishPreparedBlocks(job, prepared);
             }
             if (bc1Check)
             {
@@ -947,13 +976,17 @@ namespace StutterFix
                 byte[] copy = null;
                 if (AssetDiskCache.Store != null && job.BlockSize <= 64L * 1024 * 1024)
                     try { copy = new byte[(int)job.BlockSize]; Marshal.Copy(jbl, copy, 0, copy.Length); } catch { copy = null; }
+                bool prepare;
                 lock (gate)
                 {
                     job.InFlight--;
                     if (!job.Abandoned) job.BlocksReady = true;
+                    prepare = textureBatch != null && running && job.State == 2 && !job.Abandoned;
+                    if (prepare) PinNativeInput(job);
                     ReleaseIfDone(job);
                     Monitor.PulseAll(gate);
                 }
+                if (prepare) PrepareNative(job, textureBatch, job.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, jbl, job.BlockSize);
                 var bcache = AssetDiskCache.Store;
                 if (bcache != null && copy != null)
                     try { if (bcache.Write(AssetDiskCache.Bc7Key(job.Path), AssetDiskCache.PackBc7(job.Width, job.Height, job.Format, job.Factor, job.ResChecked, job.LogicalW, job.LogicalH, copy))) Interlocked.Increment(ref AssetDiskCache.Bc7Writes); } catch { }
@@ -974,6 +1007,23 @@ namespace StutterFix
             catch { }
         }
 
+        private static void PublishPreparedBlocks(Item job, NativeTexCreate.Prepared prepared)
+        {
+            lock (gate)
+            {
+                job.InFlight--;
+                if (!job.Abandoned)
+                {
+                    job.BlocksReady = true;
+                    job.Native = prepared;
+                    prepared = null;
+                }
+                ReleaseIfDone(job);
+                Monitor.PulseAll(gate);
+            }
+            prepared?.Dispose();
+        }
+
         // 보이는 오차 제곱합(압축기 단위 = 255^2 배)의 PSNR, 그리고 기준(FitMinPsnr) 미만이 되는 합
         private static double Bc7PsnrOf(Item job)
         {
@@ -988,18 +1038,18 @@ namespace StutterFix
             if (it.Abandoned || it.BlocksReady || it.Blocks == IntPtr.Zero || it.NextRow >= it.Rows) return false;
             IntPtr jpx = it.Pixels, jbl = it.Blocks; int r0 = it.NextRow, r1 = Math.Min(it.Rows, r0 + ChunkRows); it.NextRow = r1; it.InFlight++;
             Monitor.Exit(gate);
-            try { RunChunk(it, jpx, jbl, r0, r1); Interlocked.Increment(ref Bc7MainChunks); }
+            try { RunChunk(it, jpx, jbl, r0, r1, null); Interlocked.Increment(ref Bc7MainChunks); }
             finally { Monitor.Enter(gate); }
             return true;
         }
 
-        private static void Work()
+        private static void Work(List<Item> workItems, NativeTexCreate.Batch textureBatch)
         {
-            try { WorkLoop(); }
+            try { WorkLoop(workItems, textureBatch); }
             finally { NativeInflate.FreeThread(); TurboJpeg.FreeThread(); }   // 스레드마다 둔 libdeflate·libjpeg-turbo 해독기와 풀 자리
         }
 
-        private static void WorkLoop()
+        private static void WorkLoop(List<Item> workItems, NativeTexCreate.Batch textureBatch)
         {
             while (true)
             {
@@ -1008,7 +1058,7 @@ namespace StutterFix
                 {
                     while (true)
                     {
-                        if (!running) return;
+                        if (!running || !ReferenceEquals(items, workItems)) return;
                         int ahead;
                         var cand = NextCompressJob(out ahead);
                         // 풀어 둔 양이 많으면 풀기는 멈추고(메인 스레드가 가져갈 때까지) 압축만 한다
@@ -1038,7 +1088,7 @@ namespace StutterFix
                     }
                 }
 
-                if (job != null) { RunChunk(job, jpx, jbl, r0, r1); continue; }
+                if (job != null) { RunChunk(job, jpx, jbl, r0, r1, textureBatch); continue; }
 
                 var readCache=AssetDiskCache.Store;
                 if(readCache!=null&&Bc7CacheRead&&fitPaths!=null&&!TexCompress.Planned&&SfNative.Bc7&&fitPaths.Contains(it.Path))
@@ -1065,17 +1115,24 @@ namespace StutterFix
                             {
                                 IntPtr pointer=Marshal.AllocHGlobal(cnt);
                                 try{if(cpk>0){if(!AssetDiskCache.UnRle(blob,off,cpk,pointer,cnt,cbc1?8:16))throw new InvalidDataException("rle");}else Marshal.Copy(blob,off,pointer,cnt);}catch{Marshal.FreeHGlobal(pointer);throw;}
+                                bool prepare = false;
                                 lock(gate)
                                 {
-                                    if(!running||it.State!=1||it.Index<consumed)Marshal.FreeHGlobal(pointer);
+                                    if(!running||!ReferenceEquals(items, workItems)||it.State!=1||it.Index<consumed)
+                                    {
+                                        Marshal.FreeHGlobal(pointer);
+                                    }
                                     else
                                     {
                                         it.Width=cw;it.Height=ch;it.Format=cf;it.Factor=cfac;it.LogicalW=clw;it.LogicalH=clh;it.OrigW=cfac<1f?(int)Math.Round(cw/cfac):0;it.OrigH=cfac<1f?(int)Math.Round(ch/cfac):0;it.ResChecked=cres;it.Bc7=true;it.Bc1=cbc1;
                                         it.Blocks=pointer;it.BlockSize=cnt;it.BlocksReady=true;it.CachedBlocks=true;
                                         it.State=2;pendingBytes+=cnt;Interlocked.Increment(ref AssetDiskCache.Bc7Hits);Bc7Planned++;Bc7Cached++;
+                                        prepare = textureBatch != null;
+                                        if (prepare) PinNativeInput(it);
                                     }
                                     Monitor.PulseAll(gate);
                                 }
+                                if (prepare) PrepareNative(it, textureBatch, cbc1 ? TextureFormat.DXT1 : TextureFormat.BC7, pointer, cnt);
                                 continue;
                             }
                         }
@@ -1093,17 +1150,24 @@ namespace StutterFix
                         {
                             int cachedLength=cachedData.Length-cachedOffset;IntPtr pointer=Marshal.AllocHGlobal(cachedLength);
                             try{Marshal.Copy(cachedData,cachedOffset,pointer,cachedLength);}catch{Marshal.FreeHGlobal(pointer);throw;}
+                            bool prepare = false;
                             lock(gate)
                             {
-                                if(!running||it.State!=1||it.Index<consumed)Marshal.FreeHGlobal(pointer);
+                                if(!running||!ReferenceEquals(items, workItems)||it.State!=1||it.Index<consumed)
+                                {
+                                    Marshal.FreeHGlobal(pointer);
+                                }
                                 else
                                 {
                                     it.Width=cw;it.Height=ch;it.Format=cf;it.Factor=factor0;it.Dxt5=dxt5;
                                     it.Blocks=pointer;it.BlockSize=cachedLength;it.BlocksReady=true;it.CachedBlocks=true;
                                     it.State=2;pendingBytes+=cachedLength;Interlocked.Increment(ref AssetDiskCache.DxtHits);
+                                    prepare = textureBatch != null && NativeDirectDxt;
+                                    if (prepare) PinNativeInput(it);
                                 }
                                 Monitor.PulseAll(gate);
                             }
+                            if (prepare) PrepareNative(it, textureBatch, dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, pointer, cachedLength);
                             continue;
                         }
                     }catch{it.DiskKey=null;}
@@ -1157,9 +1221,10 @@ namespace StutterFix
                 long tc0 = Stopwatch.GetTimestamp();
                 if (ok) { try { cells = ShapeCellsCpu.Compute(px, w, h, f, out opaque); } catch { cells = null; opaque = null; } }
                 Interlocked.Add(ref wCellsTicks, Stopwatch.GetTimestamp() - tc0);
+                bool prepareRgba = false;
                 lock (gate)
                 {
-                    if (!running || it.State != 1 || it.Index < consumed)   // 게임이 이미 지나간 것
+                    if (!running || !ReferenceEquals(items, workItems) || it.State != 1 || it.Index < consumed)   // 게임이 이미 지나간 것
                     {
                         if (px != IntPtr.Zero) Marshal.FreeHGlobal(px);
                         if (blocks != IntPtr.Zero) Marshal.FreeHGlobal(blocks);
@@ -1175,10 +1240,16 @@ namespace StutterFix
                         }
                         it.State = 2;
                         pendingBytes += size + bsize;
+                        prepareRgba = textureBatch != null && blocks == IntPtr.Zero && !TexCompress.Planned &&
+                            f == PngDecoder.FormatRGBA32 && !(Edition.Dev && (extra || jpg));
+                        if (prepareRgba) PinNativeInput(it);
+                        else if (textureBatch != null && blocks == IntPtr.Zero && !TexCompress.Planned)
+                            textureBatch.NoteExcludedRaw(size);
                     }
                     else { it.State = 3; if (blocks != IntPtr.Zero) Marshal.FreeHGlobal(blocks); }
                     Monitor.PulseAll(gate);
                 }
+                if (prepareRgba) PrepareNative(it, textureBatch, TextureFormat.RGBA32, px, size);
             }
         }
         // 압축 판단(맵 열 때 작업 스레드와 뒤에서 캐시 만들기가 같이 쓴다): 해상도 고르기 -> 4의 배수 채우기 -> 보이는 픽셀 -> BC1 후보 -> 미리 맛보기.
@@ -1533,6 +1604,7 @@ namespace StutterFix
                         if (it.State == 0) { it.State = 3; notReady++; it = null; why = "순서 어긋남"; }
                         else
                         {
+                            it.Requested = true;
                             while (it.State == 1 && running) { Monitor.Wait(gate, 100); WindowGhost.Tick(); }
                             // 압축이 절반 넘게 됐으면 모든 작업 스레드가 이것부터 마저 하도록 하고 기다린다. 절반도 안 됐으면 그만두고 원래대로(유니티 압축).
                             if (it.State == 2 && it.Blocks != IntPtr.Zero && !it.BlocksReady && !it.Abandoned)
@@ -1546,7 +1618,14 @@ namespace StutterFix
                                 }
                                 if (!it.BlocksReady) { it.Abandoned = true; lateCompress++; }
                             }
-                            if (it.State == 2) { it.State = 4; pendingBytes -= it.Size + it.BlockSize; DropSkipped(it.Index); Monitor.PulseAll(gate); }
+                            if (it.State == 2)
+                            {
+                                if (it.NativePending) nativeBatch?.NoteLate();
+                                it.State = 4;
+                                pendingBytes -= it.Size + it.BlockSize;
+                                DropSkipped(it.Index);
+                                Monitor.PulseAll(gate);
+                            }
                             else { it = null; why = "해독 못 함(지원하지 않는 형식이거나 오류)"; }
                         }
                     }
@@ -1583,6 +1662,7 @@ namespace StutterFix
                 var s = items[i];
                 if (s.State == 2)
                 {
+                    ReleasePrepared(s);
                     pendingBytes -= s.Size + s.BlockSize; s.Abandoned = true;
                     if (s.InFlight > 0) { s.PixelsOrphan = true; if (s.Blocks != IntPtr.Zero) s.BlocksOrphan = true; }   // 압축 중인 묶음이 끝나면 작업 스레드가 푼다
                     else { Marshal.FreeHGlobal(s.Pixels); s.Pixels = IntPtr.Zero; if (s.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(s.Blocks); s.Blocks = IntPtr.Zero; } }
@@ -1593,16 +1673,35 @@ namespace StutterFix
         }
 
         // 이번 LoadTexture 의 maxSideSize (-1 이 아니면 게임이 LoadImage 뒤에 ShrinkImage 로 픽셀을 다시 읽으므로 압축 결과를 바로 넣지 않는다)
-        private static int loadMaxSide = -1;
+        [ThreadStatic] private static int loadMaxSide;
 
         internal static int OffloadWorkerCount => Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
-        public static void LoadTexturePrefix(int maxSideSize, string filePath)
+        public struct LoadTextureState
         {
+            internal int PreviousSide;
+            internal long PreviousStart;
+#if AUTOTEST
+            internal UploadAuditCapture PreviousAudit;
+#endif
+        }
+        public static void LoadTexturePrefix(int maxSideSize, out LoadTextureState __state)
+        {
+            __state = new LoadTextureState { PreviousSide = loadMaxSide, PreviousStart = loadT0 };
             loadMaxSide = maxSideSize;
             if (running) loadT0 = Stopwatch.GetTimestamp();
 #if AUTOTEST
-            auditPath = filePath;
+            __state.PreviousAudit = auditCapture;
+            auditCapture = default;
 #endif
+        }
+        public static Exception LoadTextureFinalizer(LoadTextureState __state, Exception __exception)
+        {
+            loadMaxSide = __state.PreviousSide;
+            loadT0 = __state.PreviousStart;
+#if AUTOTEST
+            auditCapture = __state.PreviousAudit;
+#endif
+            return __exception;
         }
 
         // 맵 열기 나눠 보기: 장식 만들기(CreateDecoration) 전체와 그 안의 텍스처 불러오기(LoadTexture) 시간 (불러오기 중에만, 장식마다 두 번 시각 읽기)
@@ -1659,21 +1758,18 @@ namespace StutterFix
                 if (it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1)
                 {
                     // VRAM 맞춤 압축: 원본 해상도 BC7 을 바로 넣는다(크기 그대로라 스프라이트 크기 기준도 그대로)
-                    tex.Reinitialize(it.Width, it.Height, it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, false);
-                    tex.LoadRawTextureData(it.Blocks, (int)it.BlockSize);
+                    PutRawTexture(tex, it, it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, it.Blocks, it.BlockSize, it.BlockSize);
                     Bc7Used++;
                 }
                 else if (it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1 && (it.CachedBlocks||TexCompress.DirectAllowed))
                 {
                     // 곧 압축될 것이 확인된 맵: 원본을 넣지 않고 압축 결과를 바로 (TexCompress.DirectAllowed)
-                    tex.Reinitialize(it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, false);
-                    tex.LoadRawTextureData(it.Blocks, (int)it.BlockSize);
+                    PutRawTexture(tex, it, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, it.Blocks, it.BlockSize, it.BlockSize);
                     TexCompress.MarkDirect(tex);
                 }
                 else
                 {
-                    tex.Reinitialize(it.Width, it.Height, (TextureFormat)it.Format, false);
-                    tex.LoadRawTextureData(it.Pixels, (int)it.Size);
+                    PutRawTexture(tex, it, (TextureFormat)it.Format, it.Pixels, it.Size, (long)it.Width * it.Height * 4);
                     // Only a known final upload qualifies. Game ShrinkImage/Compress
                     // paths and the direct DXT path deliberately have no provenance.
                     if (ImageOffload.RecordingEnabled && !TexCompress.Planned && loadMaxSide == -1 && it.Offload != null)
@@ -1681,12 +1777,7 @@ namespace StutterFix
                     // 미리 압축한 것은 압축 순간(PACL2 의 Compress, 또는 저사양 옵션의 Apply)에 넣도록 맡긴다
                     if (it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Bc7) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
                 }
-                if (it.Factor < 1f) shrunk[tex] = it.Factor;
-                texLogical.Remove(tex);
-                if (it.LogicalW > 0) texLogical.Add(tex, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });   // 채운 텍스처
-                else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0) texLogical.Add(tex, new[] { it.OrigW, it.OrigH, tex.width, tex.height });   // 스프라이트를 만들 때 크기 기준을 맞춘다
-                ShapeCellsCpu.Register(tex, it.Cells);
-                ShapeCellsCpu.RegisterOpaque(tex, it.Opaque);
+                RegisterTextureMetadata(tex, it);
                 used++;
                 putMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 return true;
@@ -1697,17 +1788,54 @@ namespace StutterFix
                 fallback++;
                 return ImageConversion.LoadImage(tex, File.ReadAllBytes(it.Path));
             }
-            finally
+            finally { ReleaseTakenImage(it); }
+        }
+
+        private static void PutRawTexture(Texture2D tex, Item item, TextureFormat format, IntPtr data, long size, long gpuBytes)
+        {
+            nativeBatch?.NoteUnityUpload(gpuBytes);
+#if AUTOTEST
+            long t = NativeTexAudit.StartStage();
+#endif
+            tex.Reinitialize(item.Width, item.Height, format, false);
+#if AUTOTEST
+            NativeTexAudit.EndStage(NativeTexAudit.Stage.Reinitialize, t);
+            t = NativeTexAudit.StartStage();
+#endif
+            tex.LoadRawTextureData(data, (int)size);
+#if AUTOTEST
+            NativeTexAudit.EndStage(NativeTexAudit.Stage.RawCopy, t);
+#endif
+        }
+
+        private static void RegisterTextureMetadata(Texture2D tex, Item it)
+        {
+#if AUTOTEST
+            long t = NativeTexAudit.StartStage();
+#endif
+            if (it.Factor < 1f) shrunk[tex] = it.Factor;
+            texLogical.Remove(tex);
+            if (it.LogicalW > 0) texLogical.Add(tex, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });
+            else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0)
+                texLogical.Add(tex, new[] { it.OrigW, it.OrigH, tex.width, tex.height });
+            ShapeCellsCpu.Register(tex, it.Cells);
+            ShapeCellsCpu.RegisterOpaque(tex, it.Opaque);
+#if AUTOTEST
+            NativeTexAudit.EndStage(NativeTexAudit.Stage.Metadata, t);
+#endif
+        }
+
+        private static void ReleaseTakenImage(Item it)
+        {
+            ReleasePrepared(it);
+            lock (gate)
             {
-                // 작업 스레드가 아직 이 픽셀로 압축 중인 묶음이 있으면 풀기를 그쪽에 맡긴다(마지막 묶음이 끝나면 작업 스레드가 푼다)
-                lock (gate)
+                // Let the last compression worker release any buffer it is still using.
+                if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
+                else
                 {
-                    if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
-                    else
-                    {
-                        Marshal.FreeHGlobal(it.Pixels); it.Pixels = IntPtr.Zero;
-                        if (it.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(it.Blocks); it.Blocks = IntPtr.Zero; }
-                    }
+                    Marshal.FreeHGlobal(it.Pixels); it.Pixels = IntPtr.Zero;
+                    if (it.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(it.Blocks); it.Blocks = IntPtr.Zero; }
                 }
             }
         }
@@ -1776,8 +1904,11 @@ namespace StutterFix
         // ── 끝 ─────────────────────────────────────────────────────────
         public static Exception End(scnGame __instance, Exception __exception)
         {
+            var finishedBatch = nativeBatch;
 #if AUTOTEST
             EndLoadBAudit(__exception == null);
+            NativeTexAudit.EndLoad(__exception == null, finishedBatch?.Wrapped ?? 0);
+            if (running) NativeTexAudit.ReportTiming(__exception == null, putMs, fallbackMs, loadTicks);
 #endif
             UploadBudget.Restore();
             CloseEarly();
@@ -1798,6 +1929,11 @@ namespace StutterFix
                 Resilience.Phase("메뉴·편집");
             }
             Stop();
+            if (finishedBatch != null)
+            {
+                nativeLast = finishedBatch.Summary;
+                Lg.I("NATIVETEX_OPEN " + nativeLast);
+            }
             // 로딩 동안 꺼 둔 GC를 되돌리고 한 번에 치운다(곡 중이 아니라 멈춰도 괜찮은 순간).
             if (gcWasOn)
             {
@@ -1835,6 +1971,8 @@ namespace StutterFix
         internal static void Stop()
         {
             UploadBudget.Restore();
+            var textureBatch = nativeBatch;
+            nativeBatch = null;
             Thread[] ws;
             lock (gate)
             {
@@ -1843,11 +1981,13 @@ namespace StutterFix
                 ws = workers;
                 workers = new Thread[0];
             }
+            textureBatch?.Dispose();
             foreach (var t in ws) { try { t.Join(5000); } catch { } }
             lock (gate)
             {
                 foreach (var it in items)
                 {
+                    ReleasePrepared(it);
                     if (it.State != 2) continue;
                     it.Abandoned = true;
                     if (it.InFlight > 0) { if (it.Pixels != IntPtr.Zero) it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; continue; }   // (5초 넘게 압축 중인 것) 끝나면 작업 스레드가 푼다
@@ -1858,7 +1998,11 @@ namespace StutterFix
                 byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
                 pendingBytes = 0;
             }
-            if (markers != null) markers.Clear();
+            if (markers != null)
+            {
+                foreach (var it in markers.Values) ReleaseTakenImage(it);
+                markers.Clear();
+            }
         }
     }
 }
