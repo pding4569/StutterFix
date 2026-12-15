@@ -17,7 +17,20 @@ namespace StutterFix
     {
         internal static bool OwnOption;      // 저사양: 누가 압축을 부르지 않아도 이미지를 압축해서 올린다
         internal static long Substituted, SkippedAgain, Mismatch, EncodeTicks;
-        private sealed class Pre { public IntPtr Blocks; public long Size; public bool Dxt5; public int W, H; public TextureFormat Src; }
+        private sealed class Pre
+        {
+            public IntPtr Blocks;
+            public long Size;
+            public bool Dxt5;
+            public int W, H;
+            public TextureFormat Src;
+            public Action<IntPtr, long> Release;
+            public void Free()
+            {
+                if (Release != null) Release(Blocks, Size);
+                else Marshal.FreeHGlobal(Blocks);
+            }
+        }
         private sealed class RefEq : IEqualityComparer<Texture2D>
         {
             public bool Equals(Texture2D a, Texture2D b) { return ReferenceEquals(a, b); }
@@ -50,12 +63,13 @@ namespace StutterFix
         }
 
         // 메인 스레드: 미리 푼 이미지를 텍스처에 넣은 직후 (압축 결과의 주인이 여기로 넘어온다)
-        internal static void Register(Texture2D tex, IntPtr blocks, long size, bool dxt5, int w, int h, TextureFormat src)
+        internal static void Register(Texture2D tex, IntPtr blocks, long size, bool dxt5, int w, int h, TextureFormat src,
+            Action<IntPtr, long> release)
         {
             registeredThisLoad++;
             Pre old;
-            if (pending.TryGetValue(tex, out old)) Marshal.FreeHGlobal(old.Blocks);
-            pending[tex] = new Pre { Blocks = blocks, Size = size, Dxt5 = dxt5, W = w, H = h, Src = src };
+            if (pending.TryGetValue(tex, out old)) old.Free();
+            pending[tex] = new Pre { Blocks = blocks, Size = size, Dxt5 = dxt5, W = w, H = h, Src = src, Release = release };
         }
 
         public static bool CompressPrefix(Texture2D __instance, bool __0)
@@ -90,7 +104,7 @@ namespace StutterFix
                 return true;
             }
             catch (Exception ex) { Lg.I("[이미지 압축] 넣기 실패, 원래대로: " + ex.Message); return false; }
-            finally { Marshal.FreeHGlobal(p.Blocks); }
+            finally { p.Free(); }
         }
 
         // (개발자용) 같은 이미지를 유니티 압축으로도 해 보고, 원본 대비 평균 오차와 형식을 비교
@@ -134,12 +148,17 @@ namespace StutterFix
         // The external texture is already unreadable, so the game skips its Apply.
         internal static void MarkAlreadyCompressed(Texture2D tex) => ours.Add(tex);
 
+        internal static void DropPending()
+        {
+            foreach (var entry in pending.Values) entry.Free();
+            pending.Clear();
+        }
+
         // 불러오기가 끝나면: 쓰이지 않은 압축 결과를 버리고 요약
         internal static string EndLoad()
         {
             int unused = pending.Count;
-            foreach (var kv in pending) Marshal.FreeHGlobal(kv.Value.Blocks);
-            pending.Clear(); ours.Clear(); verifiedThisLoad = 0;
+            DropPending(); ours.Clear(); verifiedThisLoad = 0;
             long notConfirmed = direct.Count; direct.Clear(); registeredThisLoad = 0;
             if (Substituted + unused + Mismatch + Direct == 0) return "";
             string s = string.Format(", 미리 압축 넣음 {0}장 (쓰지 않음 {1}, 크기·형식 달라 원래대로 {2}, 압축 {3:F0}ms/작업 스레드 합)",

@@ -2702,6 +2702,7 @@ BlendProbe.Tick();
         public float JitWarmBudgetMs = 2f;  // 메뉴 프레임 예산. 0이면 기존 동기 시점.
         public bool LoadBEarlyImages = true;
         public bool NativeTexCreate = false;
+        public int NativeTexWorkers = 1;
         public bool LoadBEarlyGpuCheck = true;
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 

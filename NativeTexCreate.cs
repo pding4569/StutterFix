@@ -68,6 +68,21 @@ namespace StutterFix
         {
             internal Device(IntPtr pointer) : base(true) { SetHandle(pointer); }
             protected override bool ReleaseHandle() { Marshal.Release(handle); return true; }
+
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+            private delegate int CheckFeatureSupport(IntPtr device, int feature, out ThreadingCaps caps, uint bytes);
+            [StructLayout(LayoutKind.Sequential)]
+            private struct ThreadingCaps { internal int ConcurrentCreates, CommandLists; }
+
+            // d3d11.h ID3D11DeviceVtbl::CheckFeatureSupport (slot 33),
+            // D3D11_FEATURE_THREADING (0). Called only while Open owns the device.
+            internal bool? ConcurrentCreates()
+            {
+                IntPtr method = Marshal.ReadIntPtr(Marshal.ReadIntPtr(handle), 33 * IntPtr.Size);
+                var check = Marshal.GetDelegateForFunctionPointer<CheckFeatureSupport>(method);
+                if (check(handle, 0, out var caps, (uint)Marshal.SizeOf<ThreadingCaps>()) < 0) return null;
+                return caps.ConcurrentCreates != 0;
+            }
         }
 
         internal sealed class Profile
@@ -93,17 +108,21 @@ namespace StutterFix
             long pending, peak, uploadTicks, wrapTicks, ctorTicks, applyTicks, updateTicks, checkTicks;
             long createdBytes, wrappedBytes, budgetMissBytes, excludedRawBytes;
             int created, wrapped, createFailed, wrapFailed, budgetMisses, noSample, pressure, unsupported, late, excludedRaw;
+            int activeCalls, peakCalls;
+            long driverTick, driverBusyTicks, driverOverlapTicks;
             readonly int[] byFormat = new int[Formats.Length];
             internal readonly double SetupMs;
+            internal readonly bool? ConcurrentCreates;
             internal int Wrapped => wrapped;
 
-            internal Batch(Device device, Profile[] profiles, double setupMs, long capacity, long queueLimit)
+            internal Batch(Device device, Profile[] profiles, double setupMs, long capacity, long queueLimit, bool? concurrentCreates)
             {
                 this.device = device;
                 this.profiles = profiles;
                 this.capacity = capacity;
                 this.queueLimit = queueLimit;
                 SetupMs = setupMs;
+                ConcurrentCreates = concurrentCreates;
             }
 
             // Called under budgetGate. Charge pending uploads again on a new PDH
@@ -160,6 +179,19 @@ namespace StutterFix
                 Interlocked.Add(ref excludedRawBytes, bytes);
             }
 
+            void MarkDriverCall(int delta)
+            {
+                lock (budgetGate)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if (activeCalls > 0) driverBusyTicks += now - driverTick;
+                    if (activeCalls > 1) driverOverlapTicks += now - driverTick;
+                    driverTick = now;
+                    activeCalls += delta;
+                    peakCalls = Math.Max(peakCalls, activeCalls);
+                }
+            }
+
             internal Prepared Create(TextureFormat format, int w, int h, IntPtr data, long bytes)
             {
                 int index = Array.IndexOf(Formats, format);
@@ -178,7 +210,9 @@ namespace StutterFix
                 try
                 {
                     // SafeHandle protects the device during an in-flight call if Stop races it.
-                    view = sf_nt_create(device, index, profile.Dxgi, profile.Srgb ? 1 : 0, w, h, data, bytes);
+                    MarkDriverCall(1);
+                    try { view = sf_nt_create(device, index, profile.Dxgi, profile.Srgb ? 1 : 0, w, h, data, bytes); }
+                    finally { MarkDriverCall(-1); }
                     if (!closed && view != IntPtr.Zero)
                     {
                         var result = new Prepared(this, profile, view, w, h, bytes);
@@ -211,8 +245,8 @@ namespace StutterFix
                 if (success) { wrapped++; byFormat[index]++; wrappedBytes += bytes; }
                 else wrapFailed++;
             }
-            internal string Summary => FormattableString.Invariant(
-                $"mode=ShellUpdate created={created} created_bytes={createdBytes} wrapped={wrapped} wrapped_bytes={wrappedBytes} rgba32={byFormat[0]} bc1={byFormat[1]} dxt5={byFormat[2]} bc7={byFormat[3]} excluded_raw={excludedRaw} excluded_raw_bytes={excludedRawBytes} unsupported_profile={unsupported} late={late} create_failed={createFailed} wrap_failed={wrapFailed} budget_miss={budgetMisses} budget_miss_bytes={budgetMissBytes} budget_no_sample={noSample} budget_pressure_or_oversize={pressure} pending_peak_bytes={peak} pending_bytes={pending} queue_limit_bytes={queueLimit} window_peak_bytes={maxWindow} setup_ms={SetupMs:F2} create_worker_ms={Ms(uploadTicks):F2} wrap_main_ms={Ms(wrapTicks):F2} ctor_ms={Ms(ctorTicks):F2} apply_ms={Ms(applyTicks):F2} update_ms={Ms(updateTicks):F2} binding_check_ms={Ms(checkTicks):F2}");
+            internal string Summary { get { lock (budgetGate) return FormattableString.Invariant(
+                $"mode=ShellUpdate created={created} created_bytes={createdBytes} wrapped={wrapped} wrapped_bytes={wrappedBytes} rgba32={byFormat[0]} bc1={byFormat[1]} dxt5={byFormat[2]} bc7={byFormat[3]} excluded_raw={excludedRaw} excluded_raw_bytes={excludedRawBytes} unsupported_profile={unsupported} late={late} create_failed={createFailed} wrap_failed={wrapFailed} budget_miss={budgetMisses} budget_miss_bytes={budgetMissBytes} budget_no_sample={noSample} budget_pressure_or_oversize={pressure} pending_peak_bytes={peak} pending_bytes={pending} queue_limit_bytes={queueLimit} window_peak_bytes={maxWindow} setup_ms={SetupMs:F2} create_worker_ms={Ms(uploadTicks):F2} wrap_main_ms={Ms(wrapTicks):F2} ctor_ms={Ms(ctorTicks):F2} apply_ms={Ms(applyTicks):F2} update_ms={Ms(updateTicks):F2} binding_check_ms={Ms(checkTicks):F2} driver_concurrent_creates={ConcurrentCreates?.ToString() ?? "unknown"} driver_call_peak={peakCalls} driver_call_busy_ms={Ms(driverBusyTicks):F2} driver_call_overlap_ms={Ms(driverOverlapTicks):F2}"); } }
 
             public void Dispose()
             {
@@ -387,7 +421,8 @@ namespace StutterFix
                     finally { Object.Destroy(texture); }
                 }
                 if (Array.TrueForAll(profiles, p => p == null)) { reason = "no_compatible_format"; return null; }
-                var batch = new Batch(device, profiles, Ms(Stopwatch.GetTimestamp() - start), capacity, queueLimit);
+                var concurrentCreates = device.ConcurrentCreates();
+                var batch = new Batch(device, profiles, Ms(Stopwatch.GetTimestamp() - start), capacity, queueLimit, concurrentCreates);
                 device = null;
                 reason = "ready";
                 return batch;

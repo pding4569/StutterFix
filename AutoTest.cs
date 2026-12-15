@@ -312,6 +312,7 @@ namespace StutterFix
                         var level = ADOBase.customLevel ? ADOBase.customLevel.levelPath : null;
                         Log("LOADB_GPU map_state=" + (ImagePrefetch.GpuMapState(level)?.ToString() ?? "unknown")
                             + " fit=" + ImagePrefetch.FitActive + " active=" + GpuDecoPlayer.Active);
+                        Log($"LOADB_CACHE enabled={AssetDiskCache.Store != null} codec={AssetDiskCache.Codec} side={AssetDiskCache.KeySide} bc7_used={ImagePrefetch.Bc7Used} bc7_cached={ImagePrefetch.Bc7Cached}");
                     }
                     else if (arg.StartsWith("audit ", StringComparison.Ordinal))
                         Log("LOADB_IMAGE_AUDIT " + ImagePrefetch.LoadBAudit(arg.Substring(6)));

@@ -18,6 +18,7 @@ namespace StutterFix
     {
         static bool verify;
         static bool timing;
+        internal static bool TimingEnabled => timing;
         internal enum Stage { LegacyCtor, Reinitialize, RawCopy, Metadata, Filename, Name, Apply, WrapMode, SpriteCtor, Count }
         static readonly long[] stageTicks = new long[(int)Stage.Count];
         static readonly int[] stageCalls = new int[(int)Stage.Count];
@@ -92,7 +93,7 @@ namespace StutterFix
             if (scene == "scnGame" || scene == "scnLoading" || scene.Length == 0 || ADOBase.customLevel) return false;
             if (menuSince < 0) menuSince = now;
             if (now - menuSince < 4) return false;   // Let destruction drain and the 1 Hz PDH poll settle.
-            if (NativeTexLeaseRunner.LiveCount > 0) return false;
+            if (NativeTexLeaseRunner.LiveCount > 0 || ImagePrefetch.NativeTexDrains != 0) return false;
             closeStarted = menuSince = -1;
             Lg.I("NATIVETEX_CLOSE scene=" + scene + " " + NativeTexLeaseRunner.Status);
             return true;
