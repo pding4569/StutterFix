@@ -30,6 +30,14 @@ namespace StutterFix
                 var ev = AccessTools.TypeByName("ADOFAI.LevelEvent") ?? AccessTools.TypeByName("LevelEvent");
                 if (ev == null) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기: 게임 코드 모양이 달라 끔"); return; }
                 replaced = 0;
+                var pe = ParseEnumEventType();
+                EventTypeCacheOk = EventTypeCache && pe != null && !Foreign(pe, h.Id);
+                string fixNote = "";
+                var fix = AccessTools.Method(typeof(LevelEvent), "FixDefaultValues");
+                if (EventTypeCache && fix != null && !Foreign(fix, h.Id) && FixSkipShapeOk(fix))
+                    h.Patch(fix, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(FixDefaultValuesPrefix)) { priority = Priority.First });
+                else fixNote = ", 기본값 고치기 건너뛰기 안 함";
+                if (!EventTypeCacheOk) fixNote += ", 종류 기억 안 함(ParseEnum 패치: " + ForeignOwners(pe) + ")";
                 foreach (var m in ev.GetMethods(AccessTools.all))
                     if (m.Name == "Decode" && m.DeclaringType == ev && !m.IsAbstract)
                         h.Patch(m, transpiler: new HarmonyMethod(typeof(DecodeFix), nameof(Transpiler)));
@@ -40,7 +48,7 @@ namespace StutterFix
                         if (m.Name == "Decode" && m.GetParameters().Length == 2 && m.GetParameters()[0].ParameterType == typeof(Dictionary<string, object>))
                             h.Patch(m, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(DecodeFix), nameof(TimeFinalizer)));
                 if (replaced == 0) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기: 바꿀 호출이 없어 효과 없음"); return; }
-                Lg.I("[맵 파일 읽기] 이벤트로 바꾸기의 열거형 변환 캐시 설치 (바꾼 곳 " + replaced + ", 할당 줄이기 " + liteReplaced + ")");
+                Lg.I("[맵 파일 읽기] 이벤트로 바꾸기의 열거형 변환 캐시 설치 (바꾼 곳 " + replaced + ", 할당 줄이기 " + liteReplaced + ", 종류 기억 " + typeReplaced + fixNote + ")");
             }
             catch (Exception ex) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기 설치 실패: " + ex.Message); }
         }
@@ -65,9 +73,12 @@ namespace StutterFix
             var toInt = AccessTools.Method(typeof(Convert), "ToInt32", new[] { typeof(object) });
             var dataCtor = AccessTools.Constructor(typeof(Dictionary<string, object>), Type.EmptyTypes);
             var disCtor = AccessTools.Constructor(typeof(Dictionary<string, bool>), Type.EmptyTypes);
+            var parseType = EventTypeCacheOk ? ParseEnumEventType() : null;
             for (int i = 0; i < list.Count; i++)
             {
                 var c = list[i];
+                if (parseType != null && c.opcode == OpCodes.Call && ReferenceEquals(c.operand, parseType))
+                { c.operand = AccessTools.Method(typeof(DecodeFix), nameof(ParseEventType)); typeReplaced++; continue; }
                 if (c.opcode == OpCodes.Call && toObj != null && ReferenceEquals(c.operand, toObj)) { c.operand = myToObj; replaced++; }
                 else if (c.opcode == OpCodes.Call && parse != null && ReferenceEquals(c.operand, parse)) { c.operand = myParse; replaced++; }
                 else if (AllocLite && c.opcode == OpCodes.Call && i + 1 < list.Count && list[i + 1].opcode == OpCodes.Box
@@ -90,6 +101,74 @@ namespace StutterFix
             return list;
         }
         internal static bool AllocLite = true;
+
+        // ── 이벤트 종류 글자 -> 열거형 (RDUtils.ParseEnum<LevelEventType>) 기억하기 ──
+        // Enum.TryParse(ignoreCase) 는 같은 글자면 늘 같은 값. 이벤트 13~17만 개에서 한 개당 1.4us(이벤트 만들기의 13.5%, evbench 프로파일).
+        // 처음 성공한 글자만 기억하고, 처음 보는 글자·실패는 원래 함수를 그대로 부른다(경고 로그 포함). 다른 모드가 ParseEnum 을 고치면 쓰지 않는다.
+        internal static bool EventTypeCache = true;
+        internal static int typeReplaced, fixSkipped;
+        private static bool EventTypeCacheOk;
+        private static volatile Dictionary<string, LevelEventType> evTypes = new Dictionary<string, LevelEventType>(StringComparer.Ordinal);
+        private static System.Reflection.MethodInfo ParseEnumEventType()
+        {
+            var def = AccessTools.FirstMethod(typeof(RDUtils), m => m.Name == "ParseEnum" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2);
+            return def?.MakeGenericMethod(typeof(LevelEventType));
+        }
+        public static LevelEventType ParseEventType(string s, LevelEventType defaultValue)
+        {
+            LevelEventType t;
+            if (s != null && evTypes.TryGetValue(s, out t)) return t;
+            var r = RDUtils.ParseEnum(s, defaultValue);
+            if (s != null && Enum.TryParse(s, true, out t) && t.Equals(r))
+                lock (sync) { var n = new Dictionary<string, LevelEventType>(evTypes, StringComparer.Ordinal); n[s] = t; evTypes = n; }
+            return r;
+        }
+
+        // ── FixDefaultValues 건너뛰기 ──
+        // 원래 함수는 속성 이름 목록을 복사해 돌며, eventType 이 아래 다섯 종류일 때만 dict 를 고친다(나머지는 아무것도 안 함).
+        // 다른 종류는 부르지 않아도 결과가 같다(이벤트 만들기의 11%). IL 에서 eventType 과 비교하는 상수가 이 다섯 밖이면(게임 업데이트) 쓰지 않는다.
+        private static readonly HashSet<int> fixTypes = new HashSet<int> { (int)LevelEventType.AddDecoration, (int)LevelEventType.AddText,
+            (int)LevelEventType.CustomBackground, (int)LevelEventType.BackgroundSettings, (int)LevelEventType.ScalePlanets };
+        private static bool FixSkipShapeOk(System.Reflection.MethodBase m)
+        {
+            var evField = AccessTools.Field(typeof(LevelEvent), "eventType");
+            var code = new List<KeyValuePair<OpCode, object>>(PatchProcessor.ReadMethodBody(m));
+            int seen = 0;
+            for (int i = 0; i + 1 < code.Count; i++)
+            {
+                if (!(code[i].Key == OpCodes.Ldfld && Equals(code[i].Value, evField))) continue;
+                var op = code[i + 1].Key; var val = code[i + 1].Value;
+                int? v = null;
+                if (op == OpCodes.Ldc_I4 || op == OpCodes.Ldc_I4_S) v = Convert.ToInt32(val);
+                else if (op == OpCodes.Ldc_I4_0) v = 0; else if (op == OpCodes.Ldc_I4_1) v = 1; else if (op == OpCodes.Ldc_I4_2) v = 2;
+                else if (op == OpCodes.Ldc_I4_3) v = 3; else if (op == OpCodes.Ldc_I4_4) v = 4; else if (op == OpCodes.Ldc_I4_5) v = 5;
+                else if (op == OpCodes.Ldc_I4_6) v = 6; else if (op == OpCodes.Ldc_I4_7) v = 7; else if (op == OpCodes.Ldc_I4_8) v = 8;
+                if (v == null || !fixTypes.Contains(v.Value)) return false;
+                seen++;
+            }
+            return seen > 0;
+        }
+        public static bool FixDefaultValuesPrefix(LevelEvent __instance)
+        {
+            if (fixTypes.Contains((int)__instance.eventType)) return true;
+            fixSkipped++;
+            return false;
+        }
+        private static bool Foreign(System.Reflection.MethodBase m, string own)
+        {
+            var info = Harmony.GetPatchInfo(m);
+            if (info == null) return false;
+            foreach (var p in info.Prefixes) if (p.owner != own) return true;
+            foreach (var p in info.Postfixes) if (p.owner != own) return true;
+            foreach (var p in info.Transpilers) if (p.owner != own) return true;
+            foreach (var p in info.Finalizers) if (p.owner != own) return true;
+            return false;
+        }
+        internal static string ForeignOwners(System.Reflection.MethodBase m)
+        {
+            var info = m == null ? null : Harmony.GetPatchInfo(m);
+            return info == null ? "" : string.Join(",", info.Owners);
+        }
         internal static int liteReplaced;
         public static object FloatBox(object o) => o is float ? o : (object)Convert.ToSingle(o);
         public static object IntBox(object o) => o is int ? o : (object)Convert.ToInt32(o);

@@ -287,7 +287,7 @@ namespace StutterFix
             {
                 if (!(instruction.Value is MethodInfo add) || !add.IsGenericMethod ||
                     add.GetGenericMethodDefinition() != goAdd) continue;
-                var awake = AccessTools.Method(add.GetGenericArguments()[0], nameof(ffxPlusBase.Awake));
+                var awake = AccessTools.DeclaredMethod(add.GetGenericArguments()[0], nameof(ffxPlusBase.Awake), Type.EmptyTypes);
                 if (awake == null || !patched.Add(awake)) continue;
                 splitHarmony.Patch(awake,
                     prefix: new HarmonyMethod(typeof(FfxReuse), nameof(AwakeMeasurePrefix)),

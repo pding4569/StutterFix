@@ -1413,6 +1413,34 @@ namespace StutterFix
                         FastJson.PrefetchFor(arg.Trim()); Log("[prefetch] 시작 요청 " + arg.Trim()); return true;
                     }
 #endif
+                case "evbench":
+                    {
+                        // evbench <파일>: 이벤트로 바꾸기(new LevelEvent) 비용. 1) 메인 스레드 한 줄로 2) ParallelDecode.Build(여러 코어)
+                        string file = arg.Trim();
+                        string text = System.IO.File.ReadAllText(file, PlayerPrefsJson.DefaultLevelEncoding);
+                        var dom = FastJsonParser.Parse(text) as Dictionary<string, object>;
+                        var list = new List<Dictionary<string, object>>();
+                        foreach (var key in new[] { "actions", "decorations" })
+                            if (dom != null && dom.TryGetValue(key, out var raw) && raw is System.Collections.IList il)
+                                foreach (var o in il) if (o is Dictionary<string, object> d) list.Add(d);
+                        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                        long m0 = GC.GetTotalMemory(false); int fail = 0;
+                        var sw1 = System.Diagnostics.Stopwatch.StartNew();
+                        foreach (var d in list) { try { new ADOFAI.LevelEvent(d); } catch { fail++; } }
+                        sw1.Stop(); long m1 = GC.GetTotalMemory(false);
+                        string par = "context 없음";
+                        var ctx = ParallelDecode.Capture();
+                        if (ctx != null)
+                        {
+                            var dom2 = FastJsonParser.Parse(text) as Dictionary<string, object>;
+                            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                            var batch = ParallelDecode.Build(dom2, ctx, default, false);
+                            sw2.Stop(); par = (batch?.Summary ?? ParallelDecode.BuildWhy) + " / 벽 " + sw2.ElapsedMilliseconds + "ms";
+                        }
+                        Log(string.Format("[evbench] {0}개 한 줄 {1}ms ({2:F2}us/개, 할당 {3}MB, 실패 {4}) | {5}", list.Count, sw1.ElapsedMilliseconds,
+                            sw1.Elapsed.TotalMilliseconds * 1000 / Math.Max(1, list.Count), (m1 - m0) >> 20, fail, par));
+                        return true;
+                    }
                 case "jsonbench":
                     {
                         // jsonbench <파일>: 맵 파일 JSON 해석 방식별 시간·할당(Mono). 원래 해석기는 4MB 이하 파일만
