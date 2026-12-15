@@ -81,6 +81,9 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | 사용자 BC7 캐시가 HDD(E:)라 첫 열기에서 흩어진 캐시 파일 읽기 35MB/s(SSD 250~300MB/s), Windflower 16.8초 대기 | FILE_FLAG_NO_BUFFERING 읽기 | 캐시를 D:(게임 SSD)로 옮김(설치 Settings.xml). OS 캐시가 두 번째부터 가린다 |
 | 맵 파일 해석이 일시정지 메뉴 이름 조회(PauseMenu.Awake) 안에서 메인 스레드로 1.1~1.4초, 이어서 이벤트 만들기를 메인이 1.1~1.3초 기다림 | 12-15 Arche·DD 열기 1000Hz 표본 | 경로를 아는 순간(LoadCustomLevel·EnterLevel·편집기 OpenLevelCo) 작업 스레드가 읽기·4갈래 해석·이벤트까지(`LevelPrefetch` 확장, Codex P). Quartz 3.0.7 의 LevelData.Decode 패치(저장 단추 새로 고침만)는 허용 목록. 8맵 LevelData 해시 같음·이벤트 대조 다름 0. Arche 18.1→17.4, DD 18.4→16.5초 |
 | ImageOffload.Prepared 가 열기·다시 하기마다 Resources.FindObjectsOfTypeAll 7번(Arche 약 0.4초) 등 모드 자체 열기 비용 | 12-15 표본 | 검색 3번으로 줄이고 배경 카메라·타일 집계가 같은 렌더러 배열 공유(Codex R, `LoadR*`). 게임 안 옛/새 대조 diffs=0(렌더러 15.8만 개 순서까지). PrepVfx Arche 578→370ms(다시 하기마다 −0.2초), 열기 DD −0.75초 |
+| Quartz 3.0.8-alpha-3 자동 업데이트가 scrDecoration.Setup 에 자기 변환 캐시 무효화 후처리를 걸어 ExitFix 가 "다른 모드"로 보고 가벼운 장식 재설정을 모두 끔(편집기 재생·나가기·다시 하기마다 Arche 1.2초) | 12-15 로그 `[나가기] 다른 모드가 장식 설정을 고쳐서` | 그 후처리만 허용하고 가볍게 한 장식마다 Quartz `IdleDecoTransformPatches.Invalidate` 를 직접 부름. 개발자용 비교 다름 0. 편집기 두 번째 재생부터 Arche 3.05→2.05초 |
+| 맵 읽기 이벤트 만들기의 값 상자·사전 늘리기 할당, JSON 해석의 사전·목록 늘리기 | 12-15 | 이미 같은 형식인 상자 재사용·속성 수로 미리 잡은 사전(`DecodeFix.AllocLite`), 다 모은 뒤 정확한 크기(`FastJsonParser.ExactSize`). LevelData 해시 같음. DD 열기 16.85→15.75초, Arche 16.6→16.2초 |
+| 편집기 들어가기: SetupHelpMenu 가 도움말 탭마다 Canvas.ForceUpdateCanvases(TMP 글리프·커닝 갱신 반복) | 12-15 표본 1.9초 | 마지막 탭에서 한 번만(`EditorHelpMenuFast`). 14.6→12.95초. **도움말 글자 폭 0.1~0.9px 다름**(글리프 추가 순서), 숨겨진 도움말 창만 |
 | 한 프레임에 효과 수십 개 몰림 | | 프레임당 예산으로 분산 (`EffectBudget`) |
 | 박자마다 60~80ms (28~40초 구간) | PerfView: 끊긴 60ms 동안 게임 전체 CPU 16ms, 메인 스레드는 `RenderOffscreenCameras` → `CullScene` → `ujob_wait_for`에서 잠듦. GPU도 대기. VRAM 7.0/8GB, 게임 공유메모리 599MB로 넘침 | **Steam 실행 옵션 `-force-d3d12 -force-gfx-jobs native` 제거** (D3D11). 그 구간 끊김 사라짐. 모드는 옵션이 있으면 경고만 띄운다 |
 
