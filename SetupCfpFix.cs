@@ -19,7 +19,7 @@ namespace StutterFix
             var m = AccessTools.Method(typeof(scrDecoration), "Setup");
             if (m == null) return;
             h.Patch(m, transpiler: new HarmonyMethod(typeof(SetupCfpFix), nameof(Transpiler)));
-            Lg.I("[장식 설정] 카메라 필터 목록 만들기 가볍게 (바꾼 곳 " + replaced + ")");
+            Lg.I("[장식 설정] 카메라 필터 목록 만들기 가볍게 (바꾼 곳 " + replaced + ", 경로 기억 " + pathReplaced + ")");
         }
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> ins)
         {
@@ -51,7 +51,40 @@ namespace StutterFix
                 replaced++;
                 break;
             }
+            // 12-16: 이미지·스프라이트 장식마다 Path.Combine(Path.GetDirectoryName(ADOBase.levelPath), 이름) 을 새로 계산한다
+            // (Arche 맵 열기 표본: Setup 안 GetDirectoryName 5.4% + Combine 1.9%). 같은 입력이면 결과도 같으므로 기억한 값을 돌려준다.
+            if (PathMemo)
+            {
+                var dirName = AccessTools.Method(typeof(System.IO.Path), nameof(System.IO.Path.GetDirectoryName), new[] { typeof(string) });
+                var combine = AccessTools.Method(typeof(System.IO.Path), nameof(System.IO.Path.Combine), new[] { typeof(string), typeof(string) });
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i].opcode != OpCodes.Call) continue;
+                    if (Equals(list[i].operand, dirName)) { list[i].operand = AccessTools.Method(typeof(SetupCfpFix), nameof(DirName)); pathReplaced++; }
+                    else if (Equals(list[i].operand, combine)) { list[i].operand = AccessTools.Method(typeof(SetupCfpFix), nameof(Combine)); pathReplaced++; }
+                }
+            }
             return list;
+        }
+        internal static bool PathMemo = true; private static int pathReplaced;
+        private static string dnIn, dnOut;
+        public static string DirName(string p)
+        {
+            if (p != null && dnIn != null && string.Equals(p, dnIn, StringComparison.Ordinal)) return dnOut;
+            string r = System.IO.Path.GetDirectoryName(p);   // 예외는 원래와 같이
+            if (p != null) { dnIn = p; dnOut = r; }
+            return r;
+        }
+        private static string cbDir; private static readonly Dictionary<string, string> cb = new Dictionary<string, string>(StringComparer.Ordinal);
+        public static string Combine(string a, string b)
+        {
+            if (a == null || b == null) return System.IO.Path.Combine(a, b);
+            if (cbDir == null || !string.Equals(a, cbDir, StringComparison.Ordinal)) { cb.Clear(); cbDir = a; }
+            string r;
+            if (cb.TryGetValue(b, out r)) return r;
+            r = System.IO.Path.Combine(a, b);
+            if (cb.Count < 200000) cb[b] = r;
+            return r;
         }
         private static readonly FieldInfo labelsField = AccessTools.Field(typeof(CodeInstruction), "labels");
         private static System.Collections.IList Labels(CodeInstruction c) => (System.Collections.IList)labelsField.GetValue(c);

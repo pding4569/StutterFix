@@ -504,7 +504,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 ParallelDecode.Install(harmony);
 
                 DecoBatch.Install(harmony);
-                Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => SetupCfpFix.Install(harmony));
+                Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => { SetupCfpFix.PathMemo = Config.LoadBSetupPathMemo; SetupCfpFix.Install(harmony); });
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
                 Try(() => DecoLoadAudit.Install(harmony));
@@ -2712,8 +2712,9 @@ BlendProbe.Tick();
         public float JitWarmBudgetMs = 2f;  // 메뉴 프레임 예산. 0이면 기존 동기 시점.
         public bool LoadBEarlyImages = true;
         public bool LoadBEarlyGpuCheck = true;
-        public bool LoadBSkipUselessCapture = true;
-        public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기   // 12-16: GPU 장식이 거절될 것이 확실한 열기에서는 장식 초기값 모으기 건너뛰기
+        public bool LoadBSkipUselessCapture = true;   // 12-16: GPU 장식이 거절될 것이 확실한 열기에서는 장식 초기값 모으기 건너뛰기
+        public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기
+        public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
         // 저사양 (화면·동작이 아주 조금 달라질 수 있어 기본 꺼짐)

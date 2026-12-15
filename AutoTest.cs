@@ -1407,6 +1407,14 @@ namespace StutterFix
                             sb.AppendFormat(" | 판정 오브젝트 끈 틀 켜진 부모 묶음 {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
                             sw.Restart(); var op5 = UnityEngine.Object.InstantiateAsync(pf, n, on.transform); op5.WaitForCompletion(); made.AddRange(op5.Result);
                             sb.AppendFormat(" | 원래 틀 켜진 부모 묶음(다시) {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            // 미리 복제해 둔 것(꺼진 보관 부모)을 켜진 부모로 옮기기만 하는 비용: 옮기기 = Awake/OnEnable 실행
+                            var pool = new GameObject("sf-decobench-pool"); pool.SetActive(false); UnityEngine.Object.DontDestroyOnLoad(pool);
+                            var opP = UnityEngine.Object.InstantiateAsync(pf, n, pool.transform); opP.WaitForCompletion();
+                            var on2 = new GameObject("sf-decobench-on2");
+                            sw.Restart();
+                            foreach (var g in opP.Result) g.transform.SetParent(on2.transform, false);
+                            sb.AppendFormat(" | 보관에서 옮기기(켜짐) {0:F1}us", sw.Elapsed.TotalMilliseconds * 1000.0 / n);
+                            made.AddRange(opP.Result); made.Add(pool); made.Add(on2);
                             // 자식 없는 틀(비용 상한 보기만, 게임에는 안 씀)
                             var bare = UnityEngine.Object.Instantiate(pf, off.transform); made.Add(bare);
                             var kids = new List<GameObject>(); foreach (Transform c in bare.transform) kids.Add(c.gameObject);
