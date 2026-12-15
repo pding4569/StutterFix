@@ -1,0 +1,92 @@
+[StutterFix] NATIVETEX_MEMORY label=probe-ShellUpdate-before scene=scnLevelSelect live=0 live_bytes=0 released=0 released_srv_nonzero=0 unity_current_tex=225096147 unity_total_tex=0 unity_nonstreaming_tex=225096147 dedicated_mb=341.7 shared_mb=53.9 private_bytes=0 working_set_bytes=0 managed_bytes=109314048
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=after_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_ACCOUNTING format=RGBA32/ShellUpdate payload_bytes=3145728 baseline_unity_bytes=0 candidate_unity_bytes=0 unity_delta_bytes=0 baseline_main_ms=1.690
+[StutterFix] NATIVETEX_PROBE format=RGBA32/ShellUpdate metadata_equal=True raw_diff=0 array_diff=0 sampled_diff=0
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=after_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_ACCOUNTING format=DXT1/ShellUpdate payload_bytes=393216 baseline_unity_bytes=0 candidate_unity_bytes=0 unity_delta_bytes=0 baseline_main_ms=0.066
+[StutterFix] NATIVETEX_PROBE format=DXT1/ShellUpdate error=gpu_readback
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=after_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_ACCOUNTING format=DXT5/ShellUpdate payload_bytes=786432 baseline_unity_bytes=0 candidate_unity_bytes=0 unity_delta_bytes=0 baseline_main_ms=0.067
+[StutterFix] NATIVETEX_PROBE format=DXT5/ShellUpdate error=gpu_readback
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=after_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_ACCOUNTING format=BC7/ShellUpdate payload_bytes=786432 baseline_unity_bytes=0 candidate_unity_bytes=0 unity_delta_bytes=0 baseline_main_ms=0.086
+[StutterFix] NATIVETEX_PROBE format=BC7/ShellUpdate error=gpu_readback
+[StutterFix] NATIVETEX_PROBE_TIMING mode=ShellUpdate created=4 wrapped=4 rgba32=1 bc1=1 dxt5=1 bc7=1 create_failed=0 wrap_failed=0 budget_miss=0 pending_peak_bytes=3145728 setup_ms=1.81 create_worker_ms=1.81 wrap_main_ms=7.37 ctor_ms=0.13 apply_ms=0.01 update_ms=0.12 binding_check_ms=0.24
+[StutterFix] NATIVETEX_MEMORY label=probe-ShellUpdate-live scene=scnLevelSelect live=4 live_bytes=5111808 released=0 released_srv_nonzero=0 unity_current_tex=230207851 unity_total_tex=230207851 unity_nonstreaming_tex=230207851 dedicated_mb=353.0 shared_mb=14.7 private_bytes=0 working_set_bytes=0 managed_bytes=128446464
+[StutterFix] NATIVETEX_SWAP format=RGBA32/ShellUpdate phase=live bound=True old_present=True old_alive=False new_alive=True
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=before_destroy srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_SWAP format=DXT1/ShellUpdate phase=live bound=True old_present=True old_alive=False new_alive=True
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=before_destroy srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_SWAP format=DXT5/ShellUpdate phase=live bound=True old_present=True old_alive=False new_alive=True
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=before_destroy srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_SWAP format=BC7/ShellUpdate phase=live bound=True old_present=True old_alive=False new_alive=True
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=before_destroy srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ShellUpdate phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ShellUpdate phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ShellUpdate phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ShellUpdate phase=released srv_refs=0
+[StutterFix] NATIVETEX_MEMORY label=probe-ShellUpdate-drained scene=scnLevelSelect live=0 live_bytes=0 released=4 released_srv_nonzero=0 unity_current_tex=225096043 unity_total_tex=225096043 unity_nonstreaming_tex=225096043 dedicated_mb=347.5 shared_mb=13.5 private_bytes=0 working_set_bytes=0 managed_bytes=136679424
+[StutterFix] NATIVETEX_SWAP format=RGBA32/ShellUpdate phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=DXT1/ShellUpdate phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=DXT5/ShellUpdate phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=BC7/ShellUpdate phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe shell': NATIVETEX_PROBE mode=ShellUpdate failed=3; inspect per-format results
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe shell': NATIVETEX_PROBE mode=ShellUpdate failed=3; inspect per-format results - 게임을 끕니다
+[StutterFix] NATIVETEX_MEMORY label=probe-ExternalApply-before scene=scnLevelSelect live=0 live_bytes=0 released=0 released_srv_nonzero=0 unity_current_tex=225096147 unity_total_tex=0 unity_nonstreaming_tex=225096147 dedicated_mb=341.3 shared_mb=55.3 private_bytes=0 working_set_bytes=0 managed_bytes=108879872
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=before_apply_external srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=after_bind srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX wrap_metadata mode=ExternalApply expected=1024x768/RGBA32/R8G8B8A8_UNorm/1/False/False actual=1024x768/RGBA32/R8G8B8A8_UNorm/1/True/False
+[StutterFix] NATIVETEX_PROBE format=RGBA32/ExternalApply error=wrap
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=before_apply_external srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=after_bind srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX wrap_metadata mode=ExternalApply expected=1024x768/DXT1/RGBA_DXT1_UNorm/1/False/False actual=1024x768/DXT1/RGBA_DXT1_UNorm/1/True/False
+[StutterFix] NATIVETEX_PROBE format=DXT1/ExternalApply error=wrap
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=before_apply_external srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=after_bind srv_refs=2 texture_refs=1
+[StutterFix] NATIVETEX wrap_metadata mode=ExternalApply expected=1024x768/DXT5/RGBA_DXT5_UNorm/1/False/False actual=1024x768/DXT5/RGBA_DXT5_UNorm/1/True/False
+[StutterFix] NATIVETEX_PROBE format=DXT5/ExternalApply error=wrap
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=before_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=before_apply_external srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=after_bind srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX wrap_metadata mode=ExternalApply expected=1024x768/BC7/RGBA_BC7_UNorm/1/False/False actual=1024x768/BC7/RGBA_BC7_UNorm/1/True/False
+[StutterFix] NATIVETEX_PROBE format=BC7/ExternalApply error=wrap
+[StutterFix] NATIVETEX_PROBE_TIMING mode=ExternalApply created=4 wrapped=0 rgba32=0 bc1=0 dxt5=0 bc7=0 create_failed=0 wrap_failed=4 budget_miss=0 pending_peak_bytes=3145728 setup_ms=1.81 create_worker_ms=1.78 wrap_main_ms=2.12 ctor_ms=0.16 apply_ms=0.05 update_ms=0.00 binding_check_ms=0.00
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=destroyed srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=BC7/ExternalApply phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT5/ExternalApply phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=DXT1/ExternalApply phase=released srv_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=before_release srv_refs=1 texture_refs=0
+[StutterFix] NATIVETEX_REF format=RGBA32/ExternalApply phase=released srv_refs=0
+[StutterFix] NATIVETEX_MEMORY label=probe-ExternalApply-live scene=scnLevelSelect live=0 live_bytes=0 released=4 released_srv_nonzero=0 unity_current_tex=225096043 unity_total_tex=225096043 unity_nonstreaming_tex=225096043 dedicated_mb=347.5 shared_mb=14.2 private_bytes=0 working_set_bytes=0 managed_bytes=127275008
+[StutterFix] NATIVETEX_SWAP format=RGBA32/ExternalApply phase=live bound=False old_present=False old_alive=False new_alive=False
+[StutterFix] NATIVETEX_SWAP format=DXT1/ExternalApply phase=live bound=False old_present=False old_alive=False new_alive=False
+[StutterFix] NATIVETEX_SWAP format=DXT5/ExternalApply phase=live bound=False old_present=False old_alive=False new_alive=False
+[StutterFix] NATIVETEX_SWAP format=BC7/ExternalApply phase=live bound=False old_present=False old_alive=False new_alive=False
+[StutterFix] NATIVETEX_MEMORY label=probe-ExternalApply-drained scene=scnLevelSelect live=0 live_bytes=0 released=4 released_srv_nonzero=0 unity_current_tex=225096043 unity_total_tex=225096043 unity_nonstreaming_tex=225096043 dedicated_mb=347.5 shared_mb=14.8 private_bytes=0 working_set_bytes=0 managed_bytes=136257536
+[StutterFix] NATIVETEX_SWAP format=RGBA32/ExternalApply phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=DXT1/ExternalApply phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=DXT5/ExternalApply phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] NATIVETEX_SWAP format=BC7/ExternalApply phase=drained old_alive=False new_alive=False final_srv_refs=0
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe external': NATIVETEX_PROBE mode=ExternalApply failed=4; inspect per-format results
+[StutterFix] [자동 시험] 단계 실패 'nativetex probe external': NATIVETEX_PROBE mode=ExternalApply failed=4; inspect per-format results - 게임을 끕니다

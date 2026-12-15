@@ -64,6 +64,9 @@ namespace StutterFix
         static float nextPoll;
         static double lastSong = double.NegativeInfinity;
         static long reclaimed, discarded, reloaded, safety, verified, different, sourceFallbacks;
+#if AUTOTEST
+        static long externalOffered, externalRefilled, externalVerified;
+#endif
         static double reloadMs, restoreMs;
         static double songMainMs, songMaxFrameMs, scanMaxMs;
         static Bindings bindings = default;
@@ -759,6 +762,9 @@ namespace StutterFix
                 e.Resource = ImageOffloadDxgi.Resource(e.NativeTexture);
                 e.Reclaimed = e.NeedsUpload = false;
                 e.Offered = true; liveOffers++; // retain the lease even if the native call fails
+#if AUTOTEST
+                if (e.Record?.ExternalTexture == true) externalOffered++;
+#endif
                 batch[batched++] = e.Resource;
             }
             if (batched > 0) dxgi.Offer(batch, batched);
@@ -829,6 +835,7 @@ namespace StutterFix
                 Upload(e, replay.Pixels); e.NeedsUpload = false; reloaded++;
 #if AUTOTEST
                 e.Refilled = "replay";
+                if (e.Record?.ExternalTexture == true) externalRefilled++;
 #endif
             }
             else
@@ -854,6 +861,7 @@ namespace StutterFix
             if (e.VerifyHash != null)
             {
                 var request = AsyncGPUReadback.Request(e.Texture, 0); request.WaitForCompletion(); verified++;
+                if (e.Record?.ExternalTexture == true) externalVerified++;
                 if (request.hasError || !Equal(e.VerifyHash, Digest(request.GetData<byte>())))
                 {
                     different++;
@@ -978,7 +986,11 @@ namespace StutterFix
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason
+#if AUTOTEST
+            + $" external_offered={externalOffered} external_refilled={externalRefilled} external_verified={externalVerified}"
+#endif
+            ;
 #if AUTOTEST
         static bool AuditDecorationPlan(scrDecoration[] decorations)
         {

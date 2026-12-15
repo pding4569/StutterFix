@@ -1,0 +1,17 @@
+arche-off-0 맵 열림 (18.4초 미리 푼 것 301장(넣기 1471ms 
+arche-off-1 맵 열림 (18.4초 미리 푼 것 301장(넣기 1446ms 
+arche-on-0 맵 열림 (18.3초 미리 푼 것 301장(넣기 1417ms NATIVETEX_OPEN mode=ShellUpdate created=70 wrapped=70 rgba32=0 bc1=5 dxt5=0 bc7=65 create_failed=0 wrap_failed=0 budget_miss=56 pending_peak_bytes=134148144 setup_ms=3.29 create_worker_ms=167.66 wrap_main_ms=16.78 ctor_ms=5.26 apply_ms=0.12 update_ms=0.23 binding_check_ms=8.37
+arche-on-1 맵 열림 (18.5초 미리 푼 것 301장(넣기 1436ms NATIVETEX_OPEN mode=ShellUpdate created=68 wrapped=68 rgba32=0 bc1=5 dxt5=0 bc7=63 create_failed=0 wrap_failed=0 budget_miss=58 pending_peak_bytes=134088432 setup_ms=2.91 create_worker_ms=155.11 wrap_main_ms=17.75 ctor_ms=4.50 apply_ms=0.10 update_ms=0.30 binding_check_ms=10.35
+dd-off-0 맵 열림 (22.7초 미리 푼 것 2733장(넣기 3873ms 
+dd-off-1 맵 열림 (21.7초 미리 푼 것 2733장(넣기 3873ms 
+dd-on-0 맵 열림 (21.6초 미리 푼 것 2733장(넣기 3580ms NATIVETEX_OPEN mode=ShellUpdate created=864 wrapped=864 rgba32=0 bc1=4 dxt5=0 bc7=860 create_failed=0 wrap_failed=0 budget_miss=60 pending_peak_bytes=134101968 setup_ms=4.81 create_worker_ms=1743.61 wrap_main_ms=35.45 ctor_ms=22.56 apply_ms=0.94 update_ms=1.19 binding_check_ms=1.16
+dd-on-1 맵 열림 (21.8초 미리 푼 것 2733장(넣기 3540ms NATIVETEX_OPEN mode=ShellUpdate created=864 wrapped=864 rgba32=0 bc1=4 dxt5=0 bc7=860 create_failed=0 wrap_failed=0 budget_miss=60 pending_peak_bytes=134191568 setup_ms=4.98 create_worker_ms=1860.82 wrap_main_ms=35.56 ctor_ms=22.02 apply_ms=1.49 update_ms=1.35 binding_check_ms=1.15
+hello-off-0 맵 열림 (13.0초 미리 푼 것 712장(넣기 1808ms 
+hello-off-1 맵 열림 (13.2초 미리 푼 것 712장(넣기 1811ms 
+hello-on-0 맵 열림 (13.2초 미리 푼 것 712장(넣기 1705ms NATIVETEX_OPEN mode=ShellUpdate created=234 wrapped=234 rgba32=0 bc1=35 dxt5=0 bc7=199 create_failed=0 wrap_failed=0 budget_miss=274 pending_peak_bytes=134197584 setup_ms=1.92 create_worker_ms=332.79 wrap_main_ms=38.49 ctor_ms=18.53 apply_ms=0.32 update_ms=0.46 binding_check_ms=14.23
+hello-on-1 맵 열림 (12.9초 미리 푼 것 712장(넣기 1678ms NATIVETEX_OPEN mode=ShellUpdate created=226 wrapped=226 rgba32=0 bc1=31 dxt5=0 bc7=195 create_failed=0 wrap_failed=0 budget_miss=282 pending_peak_bytes=134200528 setup_ms=1.65 create_worker_ms=382.42 wrap_main_ms=41.14 ctor_ms=12.19 apply_ms=0.33 update_ms=0.45 binding_check_ms=23.78
+wind-off-0 맵 열림 (16.0초 미리 푼 것 1075장(넣기 3987ms 
+wind-off-1 맵 열림 (15.4초 미리 푼 것 1075장(넣기 3960ms 
+wind-on-0 맵 열림 (15.7초 미리 푼 것 1075장(넣기 3988ms NATIVETEX_OPEN mode=ShellUpdate created=0 wrapped=0 rgba32=0 bc1=0 dxt5=0 bc7=0 create_failed=0 wrap_failed=0 budget_miss=0 pending_peak_bytes=0 setup_ms=1.87 create_worker_ms=0.00 wrap_main_ms=0.00 ctor_ms=0.00 apply_ms=0.00 update_ms=0.00 binding_check_ms=0.00
+wind-on-1 맵 열림 (15.5초 미리 푼 것 1075장(넣기 3941ms NATIVETEX_OPEN mode=ShellUpdate created=0 wrapped=0 rgba32=0 bc1=0 dxt5=0 bc7=0 create_failed=0 wrap_failed=0 budget_miss=0 pending_peak_bytes=0 setup_ms=1.81 create_worker_ms=0.00 wrap_main_ms=0.00 ctor_ms=0.00 apply_ms=0.00 update_ms=0.00 binding_check_ms=0.00
+[StutterFix] NATIVETEX_OPEN mode=ShellUpdate created=0 wrapped=0 rgba32=0 bc1=0 dxt5=0 bc7=0 create_failed=0 wrap_failed=0 budget_miss=0 pending_peak_bytes=0 setup_ms=1.87 create_worker_ms=0.00 wrap_main_ms=0.00 ctor_ms=0.00 apply_ms=0.00 update_ms=0.00 binding_check_ms=0.00

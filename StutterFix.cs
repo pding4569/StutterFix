@@ -1267,6 +1267,7 @@ ParticleTextWatch.Install(harmony);
 #endif
             Try(ImagePrefetch.StopEarly);
             Try(ImagePrefetch.Stop);       // 이미지 작업 스레드와 풀어 둔 메모리
+            Try(NativeTexCreate.Shutdown);
             Try(ImagePrefetch.BgStop);     // 뒤에서 BC7 캐시 만드는 스레드
 
 #if DEV || AUTOTEST
@@ -2700,6 +2701,7 @@ BlendProbe.Tick();
         public bool JitWarmPlay = true;     // 곡 준비 때 다른 모드가 건 패치 함수도 미리 컴파일 (첫 판정 프레임)
         public float JitWarmBudgetMs = 2f;  // 메뉴 프레임 예산. 0이면 기존 동기 시점.
         public bool LoadBEarlyImages = true;
+        public bool NativeTexCreate = false;
         public bool LoadBEarlyGpuCheck = true;
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
