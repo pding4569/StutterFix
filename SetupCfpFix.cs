@@ -87,22 +87,53 @@ namespace StutterFix
             return r;
         }
         private static readonly FieldInfo labelsField = AccessTools.Field(typeof(CodeInstruction), "labels");
-        private static System.Collections.IList Labels(CodeInstruction c) => (System.Collections.IList)labelsField.GetValue(c);
+        internal static System.Collections.IList Labels(CodeInstruction c) => (System.Collections.IList)labelsField.GetValue(c);
         private static readonly Dictionary<Type, bool> isCfp = new Dictionary<Type, bool>();
         private static readonly List<MonoBehaviour> tmp = new List<MonoBehaviour>();
+        [ThreadStatic] private static List<MonoBehaviour> components;
+
+        internal static void ClearComponentBuffer() => components = null;
+
         public static MonoBehaviour[] Cfp(Component d)
         {
-            var all = d.GetComponents<MonoBehaviour>();
-            tmp.Clear();
-            for (int k = 0; k < all.Length; k++)
+            if (!LoadWSetupFast.Use(LoadWSetupFast.Parts.Filters))
             {
-                var c = all[k];
-                var t = c.GetType();   // 원래와 같이 빠진 스크립트(null)면 여기서 예외
-                bool yes;
-                if (!isCfp.TryGetValue(t, out yes)) { yes = t.Name.StartsWith("CameraFilterPack_"); isCfp[t] = yes; }
-                if (yes) tmp.Add(c);
+                var all = d.GetComponents<MonoBehaviour>();
+                tmp.Clear();
+                foreach (var c in all)
+                    if (IsCameraFilter(c)) tmp.Add(c);
+                return tmp.ToArray();
             }
-            return tmp.ToArray();
+            var buffer = components ?? new List<MonoBehaviour>();
+            components = null;
+            try
+            {
+                d.GetComponents(buffer);
+                int count = 0;
+                for (int i = 0; i < buffer.Count; i++)
+                {
+                    var c = buffer[i];
+                    if (IsCameraFilter(c)) buffer[count++] = c;
+                }
+                buffer.RemoveRange(count, buffer.Count - count);
+                var result = buffer.ToArray();
+#if AUTOTEST
+                LoadWSetupFast.FilterLists++;
+#endif
+                return result;
+            }
+            finally
+            {
+                buffer.Clear();
+                if (LoadWSetupFast.Use(LoadWSetupFast.Parts.Filters)) components = buffer;
+            }
+        }
+
+        private static bool IsCameraFilter(MonoBehaviour component)
+        {
+            var t = component.GetType();   // 원래와 같이 빠진 스크립트(null)면 여기서 예외
+            if (!isCfp.TryGetValue(t, out bool yes)) isCfp[t] = yes = t.Name.StartsWith("CameraFilterPack_");
+            return yes;
         }
     }
 }

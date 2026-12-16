@@ -509,6 +509,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 
                 DecoBatch.Install(harmony);
                 Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => { SetupCfpFix.PathMemo = Config.LoadBSetupPathMemo; SetupCfpFix.Install(harmony); });
+                Try(ConfigureLoadW);
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
                 Try(() => DecoLoadAudit.Install(harmony));
@@ -1404,7 +1405,13 @@ Try(RenderCallbackScan.Shutdown);
 #endif
 
             Try(WindowGhost.StopWatch);
+            Try(LoadWSetupFast.Uninstall);
+            Try(LoadWBlendLazy.Uninstall);
 
+#if AUTOTEST
+            Try(SetupBench.Stop);
+            Try(BlendBench.Stop);
+#endif
 
 
             foreach (var id in HarmonyIds)
@@ -1704,6 +1711,22 @@ BlendProbe.Tick();
 
 
         // 설정 파일에 저장된 켜기/끄기를 각 기능에 반영한다.
+
+        private static void ConfigureLoadW()
+        {
+            bool enabled = Config.LoadWSetupFast && !Resilience.SafeMode;
+            var parts = LoadWSetupFast.Parts.None;
+            if (enabled)
+            {
+                if (Config.LoadWSetupNames) parts |= LoadWSetupFast.Parts.Names;
+                if (Config.LoadWSetupFileTimes) parts |= LoadWSetupFast.Parts.FileTimes;
+                if (Config.LoadWSetupMaskDepth) parts |= LoadWSetupFast.Parts.MaskDepth;
+                if (Config.LoadWSetupFilterList) parts |= LoadWSetupFast.Parts.Filters;
+                if (Config.LoadWSetupBlendDisable) parts |= LoadWSetupFast.Parts.BlendDisable;
+                if (Config.LoadWSetupBlendEnum) parts |= LoadWSetupFast.Parts.BlendEnum;
+            }
+            LoadWSetupFast.Configure(enabled && Config.LoadWSetupTags, enabled && Config.LoadWSetupSpriteHits, parts);
+        }
 
         internal static void ApplyConfig()
 
@@ -2158,6 +2181,7 @@ BlendProbe.Tick();
             ParticleFix.SkipIdle = E("SkipIdleParticles", Config.SkipIdleParticles); ParticleFix.PauseOffscreen = E("LowPauseParticles", Config.LowPauseParticles); LeakGuard.Enabled = E("LeakFix", Config.LeakFix); MatReuse.Enabled = LeakGuard.Enabled;
 
             bool lc = E("LoadCache", Config.LoadCache); LoadFix.CacheFileTimes = lc; LoadFix.SkipDoubleReset = lc; LoadFix.ReverseToggle = lc; LoadFix.RetryColliders = lc; LoadFix.FastTextureDict = lc; FastJson.Enabled = lc; DecodeFix.Enabled = lc; TransitionFix.KeepImages = TransitionFix.SkipRestartReset = lc; BigLevel.Enabled = lc; ExitFix.Enabled = lc; FfxReuse.Enabled = lc; AllocFix.Enabled = E("GcPause", Config.GcPause);
+            if (installed) Try(ConfigureLoadW);
 
             TexCompress.OwnOption = E("ImagePrefetch", Config.LowCompressImages) && !Resilience.SafeMode;   // 안전 모드: 미리 풀기는 줄이기에만 쓰고 저사양 압축은 끈다
 
@@ -2191,6 +2215,7 @@ BlendProbe.Tick();
             ShaderWarm.Enabled = E("ShaderWarm", Config.ShaderWarm);
 
             FastBlend.Enabled = E("FastBlend", Config.FastBlend);
+            LoadWBlendLazy.Configure(E("LoadWBlendLazy", Config.LoadWBlendLazy));
 
             JitOpt.Apply(Config.JitInline);
 
@@ -2769,6 +2794,16 @@ BlendProbe.Tick();
         public bool LoadBSkipUselessCapture = true;   // 12-16: GPU 장식이 거절될 것이 확실한 열기에서는 장식 초기값 모으기 건너뛰기
         public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
+        public bool LoadWSetupFast = false;       // 장식 Setup 후보의 실기 대조가 끝날 때까지 기본 끔
+        public bool LoadWBlendLazy = false;       // 장식 블렌드 초기화 재사용 후보. 실기 대조 전까지 기본 끔
+        public bool LoadWSetupTags = true;
+        public bool LoadWSetupSpriteHits = true;
+        public bool LoadWSetupNames = true;
+        public bool LoadWSetupFileTimes = true;
+        public bool LoadWSetupMaskDepth = true;
+        public bool LoadWSetupFilterList = true;
+        public bool LoadWSetupBlendDisable = true;
+        public bool LoadWSetupBlendEnum = true;
         public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool LoadBTitleScan = true;   // 12-16: 일시정지 메뉴 곡 이름을 맨 위 settings 만 읽어 계산(맵 전체 해석 기다리지 않음)
         public bool LoadBMaskCacheFast = true;   // 12-16: 알파 마스크 캐시 다시 만들기에서 태그 있는 마스크가 없으면 장면 전체 훑기 건너뛰기(MaskCacheFix.cs)

@@ -83,6 +83,7 @@ namespace StutterFix
             PreparedAhead = ReadyAhead = 0; WaitTicks = 0;
 #endif
             bool customGame = reloadDecorations && __instance == ADOBase.customLevel && !ADOBase.isLevelEditor;
+            LoadWBlendLazy.BeginLoad(__instance, reloadDecorations);
             if (customGame) DecoLoadBlend.Begin();
             pipeline = customGame && PipelineEnabled;
             if (!Enabled || !reloadDecorations) return;
@@ -127,34 +128,40 @@ namespace StutterFix
         public static GameObject Instantiate(GameObject original, Transform parent)
         {
             if (!active || mgr == null || !ReferenceEquals(parent, mgr.transform))
-                return UnityEngine.Object.Instantiate(original, parent);
+                return InstantiateSync(original, parent);
             if (cur >= 0 && ReferenceEquals(original, imagePrefab))
             {
                 if (pipeline && pool != null && poolPos < pool.Length && cur != poolNext) EndRun();
                 if (pool != null && poolPos < pool.Length) return Take();
                 int n = RunSize(cur, pipeline ? PipelineBatchSize : int.MaxValue, out int next);
                 if (pending != null && pendingStart != cur) CancelPending();
-                if (n < 2) return UnityEngine.Object.Instantiate(original, parent);
+                if (n < 2) return InstantiateSync(original, parent);
                 bool prepared = pending != null;
-                var op = pending ?? UnityEngine.Object.InstantiateAsync(original, n, parent);
+                var op = pending;
                 pending = null;
                 try
                 {
+                    var clone = LoadWBlendLazy.BeginClone(original, parent, batch: true);
+                    try
+                    {
+                        op ??= UnityEngine.Object.InstantiateAsync(original, n, parent);
 #if AUTOTEST
-                    if (prepared && op.IsWaitingForSceneActivation()) ReadyAhead++;
+                        if (prepared && op.IsWaitingForSceneActivation()) ReadyAhead++;
 #endif
-                    if (prepared) op.allowSceneActivation = true;
+                        if (prepared) op.allowSceneActivation = true;
 #if AUTOTEST
-                    long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                        long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                    op.WaitForCompletion();
+                        op.WaitForCompletion();
 #if AUTOTEST
-                    WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - waitStart;
+                        WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - waitStart;
 #endif
+                    }
+                    finally { LoadWBlendLazy.EndClone(clone); }
                 }
                 catch
                 {
-                    Discard(op);
+                    if (op != null) Discard(op);
                     throw;
                 }
                 pool = op.Result; poolPos = 0; Batches++; Batched += n;
@@ -165,7 +172,14 @@ namespace StutterFix
             }
             EndRun();
             CancelPending();
-            return UnityEngine.Object.Instantiate(original, parent);
+            return InstantiateSync(original, parent);
+        }
+
+        private static GameObject InstantiateSync(GameObject original, Transform parent)
+        {
+            var clone = LoadWBlendLazy.BeginClone(original, parent, batch: false);
+            try { return UnityEngine.Object.Instantiate(original, parent); }
+            finally { LoadWBlendLazy.EndClone(clone); }
         }
 
         private static GameObject Take()
@@ -244,6 +258,8 @@ namespace StutterFix
             }
             try { Stop(); }
             catch (Exception ex) { Lg.I("[장식 한 번에 복제] 정리 실패: " + ex.Message); if (__exception == null) __exception = ex; }
+            try { LoadWBlendLazy.EndLoad(); }
+            catch (Exception ex) { Lg.I("[장식 블렌드 늦게 초기화] 정리 실패: " + ex.Message); if (__exception == null) __exception = ex; }
             return __exception;
         }
 

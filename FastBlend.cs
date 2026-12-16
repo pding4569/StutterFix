@@ -34,6 +34,7 @@ namespace StutterFix
         private static readonly HashSet<BlendModeEffect> swapped = new HashSet<BlendModeEffect>();
         private static readonly List<BlendModeEffect> queue = new List<BlendModeEffect>();
         internal static int Count { get { return swapped.Count; } }
+        internal static bool ObservesMaterialSetup => Enabled || active;
         internal static string Status = "";
 
         internal static void Install(Harmony h)

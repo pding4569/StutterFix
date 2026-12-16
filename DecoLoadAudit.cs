@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using ADOFAI;
+using BlendModes;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -63,25 +64,97 @@ namespace StutterFix
                     throw new InvalidOperationException("decoload: " + (lastResult ?? "맵 열기 기록 없음"));
                 return;
             }
-            if (args.Length == 3 && args[0] == "compare")
+            if (args.Length == 2 && args[0] == "edit")
             {
-                using var before = File.ReadLines(DumpPath(args[1])).GetEnumerator();
-                using var after = File.ReadLines(DumpPath(args[2])).GetEnumerator();
-                int rows = 0;
-                string last = null;
-                while (before.MoveNext())
-                {
-                    rows++;
-                    string candidate = after.MoveNext() ? after.Current : "<EOF>";
-                    if (before.Current != candidate)
-                        throw new InvalidOperationException($"decoload diff row={rows}: {before.Current} / {candidate}");
-                    last = before.Current;
-                }
-                if (after.MoveNext() || rows < 5 || last != "end") throw new InvalidOperationException("decoload 행 수 불일치 또는 미완료 덤프");
-                Lg.I($"DECOLOAD_COMPARE equal {args[1]} {args[2]} rows={rows}");
+                EditAndDump(args[1]);
                 return;
             }
-            throw new ArgumentException("decoload dump|time <label>, decoload check, decoload compare <before> <after>");
+            if (args.Length == 2 && (args[0] == "now" || args[0] == "reset"))
+            {
+                var game = ADOBase.customLevel;
+                if (!game || !game.decManager || game.decManager.allDecorations.Count == 0)
+                    throw new InvalidOperationException("decoload now/reset: 장식이 있는 커스텀 맵 필요");
+                string path = DumpPath(args[1]);
+                if (args[0] == "reset") game.decManager.ResetDecorations();
+                using var snapshot = new Snapshot(game);
+                string hash = snapshot.Save(path);
+                Lg.I($"DECOLOAD_HASH {args[1]} sha256={hash} count={game.decManager.allDecorations.Count}");
+                return;
+            }
+            if (args.Length == 3 && (args[0] == "compare" || args[0] == "compareblend"))
+            {
+                string afterPath = DumpPath(args[2]);
+                var afterUnused = args[0] == "compareblend" ? File.ReadLines(afterPath).Where(IsUnusedBlend).Select(UnusedKey).ToHashSet() : null;
+                var (rows, unusedRemoved) = CompareRows(File.ReadLines(DumpPath(args[1])), File.ReadLines(afterPath), afterUnused);
+                string ignored = afterUnused == null ? "" : $" unused_blend_removed={unusedRemoved}";
+                Lg.I($"DECOLOAD_COMPARE equal {args[1]} {args[2]} rows={rows}{ignored}");
+                return;
+            }
+            throw new ArgumentException("decoload dump|time|edit|now|reset <label>, decoload check, decoload compare|compareblend <before> <after>");
+        }
+
+        private static bool IsUnusedBlend(string line) => line.StartsWith("material-unused\t", StringComparison.Ordinal);
+        private static string UnusedKey(string line) => line.Split('\t')[1];
+
+        private static (int Rows, int UnusedRemoved) CompareRows(IEnumerable<string> beforeLines, IEnumerable<string> afterLines, HashSet<string> afterUnused)
+        {
+            using var after = afterLines.GetEnumerator();
+            int rows = 0, unusedRemoved = 0;
+            string last = null;
+            foreach (var before in beforeLines)
+            {
+                if (afterUnused != null && IsUnusedBlend(before) && !afterUnused.Contains(UnusedKey(before)))
+                {
+                    unusedRemoved++;
+                    continue;
+                }
+                rows++;
+                string candidate = after.MoveNext() ? after.Current : "<EOF>";
+                if (before != candidate) throw new InvalidOperationException($"decoload diff row={rows}: {before} / {candidate}");
+                last = before;
+            }
+            if (after.MoveNext() || rows < 5 || last != "end") throw new InvalidOperationException("decoload 행 수 불일치 또는 미완료 덤프");
+            return (rows, unusedRemoved);
+        }
+
+        private static void EditAndDump(string name)
+        {
+            string path = DumpPath(name);
+            var editor = ADOBase.editor;
+            var game = ADOBase.customLevel;
+            if (editor == null || game == null || !ADOBase.isEditingLevel || editor.playMode)
+                throw new InvalidOperationException("decoload edit: 사용자 맵 편집 상태 필요");
+
+            var manager = game.decManager;
+            var deco = manager.allDecorations.FirstOrDefault(d => d is scrVisualDecoration && d.decType == DecorationType.Image
+                && !d.useHitbox && d.sourceLevelEvent is LevelEvent e && !e.isFake && e.eventType == LevelEventType.AddDecoration
+                && e["tag"] is string && string.IsNullOrEmpty(e.GetString("components"))
+                && !string.IsNullOrEmpty(e.GetString("decorationImage"))
+                && manager.imageHolder.customSprites.TryGetValue(e.GetString("decorationImage"), out var sprite) && sprite != null);
+            if (deco == null) throw new InvalidOperationException("decoload edit: 이미지가 로드된 편집용 표본 장식 없음");
+            var source = deco.sourceLevelEvent;
+            object old = source["tag"];
+            string changed = "sf-loadw-audit-tag";
+            while (manager.taggedDecorations.ContainsKey(changed) || (deco.tags != null && deco.tags.Contains(changed))) changed += "-x";
+
+            File.Delete(path);
+            try
+            {
+                source["tag"] = changed;
+                editor.UpdateDecorationObject(source);
+                if (deco.tags == null || !deco.tags.SetEquals(new[] { changed }))
+                    throw new InvalidOperationException("decoload edit: 수정한 태그가 Setup에 반영되지 않음");
+                using var snapshot = new Snapshot(game);
+                string hash = snapshot.Save(path);
+                Lg.I($"DECOLOAD_EDIT {name} index={game.decorations.IndexOf(source)} sha256={hash}");
+            }
+            finally
+            {
+                source["tag"] = old;
+                editor.UpdateDecorationObject(source);
+                if (manager.taggedDecorations.TryGetValue(changed, out var added) && added.Count == 0)
+                    manager.taggedDecorations.Remove(changed);
+            }
         }
 
         private sealed class Capture
@@ -94,7 +167,7 @@ namespace StutterFix
         private static void Begin(scnGame __instance, bool reloadDecorations, out Capture __state)
         {
             __state = null;
-            if (label == null || !reloadDecorations || ADOBase.isLevelEditor || __instance != ADOBase.customLevel) return;
+            if (label == null || !reloadDecorations || __instance != ADOBase.customLevel) return;
             __state = new Capture { Label = label, Dump = dump, Start = Stopwatch.GetTimestamp() };
             label = null;
         }
@@ -129,21 +202,36 @@ namespace StutterFix
         private sealed class Snapshot : IDisposable
         {
             private static readonly BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            private static readonly string[] ColliderProperties = { "enabled", "isTrigger", "offset", "size", "radius", "direction", "edgeRadius", "points" };
+            private static readonly string[] ColliderProperties = {
+                "enabled", "isTrigger", "offset", "size", "radius", "direction", "edgeRadius", "points",
+                "autoTiling", "density", "usedByEffector", "shapeCount", "sharedMaterial"
+            };
             private static readonly FieldInfo TextureIndex = AccessTools.Field(typeof(scrDecorationManager), "decorationsWithSameTexture");
+            private static readonly FieldInfo PendingTiling = AccessTools.Field(typeof(scrDecorationManager), "textureKeysToUpdate");
+            private static readonly FieldInfo PendingMasks = AccessTools.Field(typeof(scrDecorationManager), "decorationsToUpdateAlphaMaskCache");
+            private static readonly FieldInfo BlendMaterial = LoadWBlendLazy.BlendMaterial;
+            private static readonly FieldInfo MeshDefault = AccessTools.DeclaredField(typeof(RendererExtension<MeshRenderer>), "defaultMaterial");
+            private static readonly FieldInfo SharedBlendMaterials = AccessTools.DeclaredField(typeof(SharedMaterials), "sharedMaterials");
+            private static readonly int[] BlendBlockIds = { ShaderUtilities.OverlayColorPropertyId, ShaderUtilities.OverlayTexturePropertyId,
+                ShaderUtilities.OverlayTextureSTPropertyId, ShaderUtilities.StencilIdPropertyId, ShaderUtilities.BlendStencilCompPropertyId,
+                ShaderUtilities.NormalStencilCompPropertyId };
             private readonly Dictionary<Type, FieldInfo[]> fields = new Dictionary<Type, FieldInfo[]>();
             private readonly Dictionary<LevelEvent, int> sourceIndices = new Dictionary<LevelEvent, int>();
             private readonly Dictionary<Object, int> assets = new Dictionary<Object, int>();
+            private readonly List<(int Asset, int Id, string Name, string Shader, int Queue, string[] Keywords, string PropertyHash)> materials
+                = new List<(int, int, string, string, int, string[], string)>();
+            private readonly HashSet<BlendModeEffect> auditedEffects = new HashSet<BlendModeEffect>();
             private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
             private readonly SHA256 sha = SHA256.Create();
             private readonly MemoryStream row = new MemoryStream(4096);
             private readonly BinaryWriter data;
             private readonly scnGame game;
 
-            internal Snapshot(scnGame game)
+            internal Snapshot(scnGame game, bool indexEvents = true)
             {
                 this.game = game;
                 data = new BinaryWriter(row);
+                if (!indexEvents) return;
                 for (int i = 0; i < game.decorations.Count; i++)
                     if (game.decorations[i] != null) sourceIndices.TryAdd(game.decorations[i], i);
             }
@@ -161,18 +249,28 @@ namespace StutterFix
             {
                 rawDir = File.Exists(Path.Combine(Path.GetDirectoryName(path), "decoload-raw.txt")) ? path + ".raw" : null;
                 if (rawDir != null) Directory.CreateDirectory(rawDir);
-                const string version = "decoload-v1";
+                const string version = "decoload-v3";
                 using (var file = File.OpenRead(game.levelPath))
                 using (var output = new StreamWriter(path, false, new UTF8Encoding(false)))
                 {
                     output.WriteLine(version + "\t" + Hex(sha.ComputeHash(file)));
                     var manager = game.decManager;
+                    var blendSlots = new List<(string Key, BlendModeEffect Effect, Renderer Renderer)>();
                     output.WriteLine("count\t" + manager.allDecorations.Count + "\t" + manager.transform.childCount);
                     for (int i = 0; i < manager.allDecorations.Count; i++)
                     {
                         var decoration = manager.allDecorations[i];
+                        if (decoration is scrVisualDecoration visual && visual && visual.decType == DecorationType.Image)
+                        {
+                            blendSlots.Add(($"{i}/sprite", visual.blendModeEffect, visual.spriteRenderer));
+                            blendSlots.Add(($"{i}/mesh", visual.meshBlendModeEffect, visual.meshRenderer));
+                            if (visual.blendModeEffect) auditedEffects.Add(visual.blendModeEffect);
+                            if (visual.meshBlendModeEffect) auditedEffects.Add(visual.meshBlendModeEffect);
+                        }
                         UnityObject(decoration);
                         Value(decoration ? decoration.sourceLevelEvent : null);
+                        var collider = decoration ? decoration.activeCollider : null;
+                        Value(collider && manager.hitboxCollidersToDecorations.TryGetValue(collider, out var owner) ? owner : null);
                         WriteRow(output, "list", i);
                     }
                     for (int i = 0; i < manager.transform.childCount; i++)
@@ -185,7 +283,17 @@ namespace StutterFix
                     Value(manager.hitboxEventTags);
                     Value(manager.hitboxEventTagDecorations);
                     Value(SpriteAlphaMaskUtils.doRefreshMaskCache);
+                    Value(PendingTiling.GetValue(manager));
+                    Value(PendingMasks.GetValue(manager));
                     WriteRow(output, "indices", 0);
+                    int spriteIndex = 0;
+                    foreach (var entry in manager.imageHolder.customSprites.OrderBy(e => e.Key, StringComparer.Ordinal))
+                    {
+                        Value(entry.Key);
+                        Value(entry.Value);
+                        WriteRow(output, "sprite-cache", spriteIndex++);
+                    }
+                    WriteBlendStates(output, manager, blendSlots);
                     output.WriteLine("end");
                 }
                 using var completed = File.OpenRead(path);
@@ -272,11 +380,7 @@ namespace StutterFix
                 for (int i = 0; i < shader.GetPropertyCount(); i++)
                 {
                     int id = shader.GetPropertyNameId(i);
-                    Optional(block.HasFloat(id), () => block.GetFloat(id));
-                    Optional(block.HasInteger(id), () => block.GetInteger(id));
-                    Optional(block.HasVector(id), () => block.GetVector(id));
-                    Optional(block.HasColor(id), () => block.GetColor(id));
-                    Optional(block.HasTexture(id), () => block.GetTexture(id));
+                    BlockProperty(id);
                     if (shader.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Texture)
                     {
                         int st = Shader.PropertyToID(shader.GetPropertyName(i) + "_ST");
@@ -285,17 +389,159 @@ namespace StutterFix
                 }
             }
 
+            private void BlockProperty(int id)
+            {
+                Optional(block.HasFloat(id), () => block.GetFloat(id));
+                Optional(block.HasInteger(id), () => block.GetInteger(id));
+                Optional(block.HasVector(id), () => block.GetVector(id));
+                Optional(block.HasColor(id), () => block.GetColor(id));
+                Optional(block.HasTexture(id), () => block.GetTexture(id));
+            }
+
+            private void BlendBlockState(Material material, Material blend)
+            {
+                BlockState(material);
+                if (blend && (!material || blend.shader != material.shader)) BlockState(blend);
+                if (block.isEmpty) return;
+                foreach (int id in BlendBlockIds) BlockProperty(id);
+            }
+
             private void Optional(bool present, Func<object> read)
             {
                 data.Write(present);
                 if (present) Value(read());
             }
 
-            private void MaterialState(Material m)
+            private Dictionary<int, int> WriteMaterialRanks(StreamWriter output)
+            {
+                // The asset index links this row to its references in decoration/sibling order.
+                // Only the relative order of the observed live IDs is comparable across loads.
+                var ranks = materials.Select(m => m.Id).OrderBy(id => id)
+                    .Select((id, rank) => (id, rank)).ToDictionary(m => m.id, m => m.rank);
+                foreach (var m in materials)
+                    output.WriteLine(FormattableString.Invariant($"material\t{m.Asset}\t{ranks[m.Id]}\t{Escape(m.Name)}\t{Escape(m.Shader)}\t{m.Queue}\t{Escape(string.Join(",", m.Keywords))}\t{m.PropertyHash}"));
+                return ranks;
+            }
+
+            private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r", "\\r").Replace("\n", "\\n");
+
+            private void WriteBlendStates(StreamWriter output, scrDecorationManager manager,
+                List<(string Key, BlendModeEffect Effect, Renderer Renderer)> slots)
+            {
+                var strict = new HashSet<Material>();
+                var candidates = new HashSet<Material>();
+                foreach (var slot in slots)
+                {
+                    if (!slot.Effect) continue;
+                    var material = BlendMaterial.GetValue(slot.Effect) as Material;
+                    if (!material) continue;
+                    if (slot.Effect.enabled || slot.Effect.ShareMaterial || assets.ContainsKey(material)
+                        || material.hideFlags != (HideFlags.HideInHierarchy | HideFlags.NotEditable) || !candidates.Add(material))
+                        strict.Add(material);
+                }
+                if (candidates.Count != 0)
+                {
+                    var sharedSlots = new List<Material>();
+                    foreach (var renderer in Resources.FindObjectsOfTypeAll<Renderer>())
+                    {
+                        if (!renderer) continue;
+                        sharedSlots.Clear();
+                        renderer.GetSharedMaterials(sharedSlots);
+                        foreach (var material in sharedSlots)
+                            if (material && candidates.Contains(material)) strict.Add(material);
+                    }
+                    foreach (var effect in Resources.FindObjectsOfTypeAll<BlendModeEffect>())
+                    {
+                        if (!effect || auditedEffects.Contains(effect)) continue;
+                        var material = BlendMaterial.GetValue(effect) as Material;
+                        if (material && candidates.Contains(material)) strict.Add(material);
+                    }
+                    var prefab = manager.prefab_visualDecoration;
+                    if (prefab)
+                        foreach (var effect in prefab.GetComponentsInChildren<BlendModeEffect>(true))
+                        {
+                            var material = BlendMaterial.GetValue(effect) as Material;
+                            if (material && candidates.Contains(material)) strict.Add(material);
+                        }
+                }
+                var unused = new List<(string Key, Material Material)>();
+                var references = new List<(string Key, Material Material)>();
+                foreach (var slot in slots)
+                {
+                    var effect = slot.Effect;
+                    var material = effect ? BlendMaterial.GetValue(effect) as Material : null;
+                    bool unbound = material && candidates.Contains(material) && !strict.Contains(material);
+                    if (unbound) unused.Add((slot.Key, material));
+                    var extension = effect ? effect.GetComponentExtension<ComponentExtension>() : null;
+                    string extensionType = effect ? extension?.GetType().FullName ?? "none" : "missing";
+                    UnityObject(effect);
+                    if (effect)
+                    {
+                        data.Write(effect.enabled); data.Write(effect.ShareMaterial);
+                        data.Write(effect.ShaderFamily ?? "");
+                        data.Write(effect.IsComponentExtensionValid);
+                        Value(LoadWBlendLazy.MaterialDirty.GetValue(effect));
+                        var state = (ComponentExtensionState)LoadWBlendLazy.EffectState.GetValue(effect);
+                        var extensionState = extension == null ? null : (ComponentExtensionState)LoadWBlendLazy.ExtensionState.GetValue(extension);
+                        Value(state);
+                        data.Write(ReferenceEquals(state, extensionState));
+                        if (!ReferenceEquals(state, extensionState)) Value(extensionState);
+                    }
+                    UnityObject(unbound ? null : material);
+                    references.Add((slot.Key, unbound ? null : material));
+                    output.WriteLine($"blend\t{slot.Key}\t{Escape(extensionType)}\t{Hex(sha.ComputeHash(row.GetBuffer(), 0, (int)row.Length))}");
+                    row.SetLength(0);
+
+                    UnityObject(slot.Renderer);
+                    var shared = slot.Renderer ? slot.Renderer.sharedMaterials : null;
+                    Value(shared);
+                    output.WriteLine($"blend-slots\t{slot.Key}\t{Hex(sha.ComputeHash(row.GetBuffer(), 0, (int)row.Length))}");
+                    row.SetLength(0);
+
+                    if (slot.Renderer)
+                    {
+                        slot.Renderer.GetPropertyBlock(block);
+                        if (shared.Length == 0) BlendBlockState(null, unbound ? null : material);
+                        foreach (var rendererMaterial in shared) BlendBlockState(rendererMaterial, unbound ? null : material);
+                        for (int i = 0; i < shared.Length; i++)
+                        {
+                            slot.Renderer.GetPropertyBlock(block, i);
+                            BlendBlockState(shared[i], unbound ? null : material);
+                        }
+                    }
+                    output.WriteLine($"blend-mpb\t{slot.Key}\t{Hex(sha.ComputeHash(row.GetBuffer(), 0, (int)row.Length))}");
+                    row.SetLength(0);
+                }
+                Value(LoadWBlendLazy.SpriteDefaultMaterial.GetValue(null));
+                Value(MeshDefault.GetValue(null));
+                Value(SharedBlendMaterials.GetValue(null));
+                WriteRow(output, "blend-globals", 0);
+                var ranks = WriteMaterialRanks(output);
+                foreach (var entry in references)
+                    output.WriteLine(FormattableString.Invariant($"blend-material-rank\t{entry.Key}\t{(entry.Material ? ranks[entry.Material.GetInstanceID()] : -1)}"));
+                if (unused.Count == 0) return;
+                var strictIds = materials.Select(m => m.Id).OrderBy(id => id).ToArray();
+                using var scratch = new Snapshot(game, indexEvents: false);
+                // Keep the relative order among surviving unused materials and against strict materials.
+                foreach (var item in unused.OrderBy(m => m.Material.GetInstanceID()))
+                {
+                    int lowerStrict = ~Array.BinarySearch(strictIds, item.Material.GetInstanceID());
+                    scratch.UnityObject(item.Material);
+                    string hash = Hex(sha.ComputeHash(scratch.row.GetBuffer(), 0, (int)scratch.row.Length));
+                    output.WriteLine(FormattableString.Invariant($"material-unused\t{item.Key}\t{lowerStrict}\t{hash}"));
+                    scratch.row.SetLength(0);
+                    scratch.assets.Clear();
+                    scratch.materials.Clear();
+                }
+            }
+
+            private void MaterialState(Material m, int asset, string name)
             {
                 var shader = m.shader;
-                data.Write(shader ? shader.name : "");
-                data.Write(m.renderQueue); data.Write(m.enableInstancing); data.Write(m.doubleSidedGI);
+                string shaderName = shader ? shader.name : "";
+                int queue = m.renderQueue;
+                data.Write(shaderName);
+                data.Write(queue); data.Write(m.enableInstancing); data.Write(m.doubleSidedGI);
                 data.Write(m.GetTag("RenderType", false));
                 Value(m.globalIlluminationFlags);
                 var keywords = m.shaderKeywords;
@@ -303,11 +549,12 @@ namespace StutterFix
                 Value(keywords);
                 for (int i = 0; i < m.passCount; i++)
                 {
-                    string name = m.GetPassName(i);
-                    data.Write(name); data.Write(m.GetShaderPassEnabled(name));
+                    string pass = m.GetPassName(i);
+                    data.Write(pass); data.Write(m.GetShaderPassEnabled(pass));
                 }
-                if (!shader) return;
-                for (int i = 0; i < shader.GetPropertyCount(); i++)
+                int firstProperty = (int)row.Position;
+                int propertyCount = shader ? shader.GetPropertyCount() : 0;
+                for (int i = 0; i < propertyCount; i++)
                 {
                     int id = shader.GetPropertyNameId(i);
                     data.Write(shader.GetPropertyName(i));
@@ -322,6 +569,8 @@ namespace StutterFix
                             UnityObject(m.GetTexture(id)); Value(m.GetTextureOffset(id)); Value(m.GetTextureScale(id)); break;
                     }
                 }
+                string propertyHash = Hex(sha.ComputeHash(row.GetBuffer(), firstProperty, (int)row.Position - firstProperty));
+                materials.Add((asset, m.GetInstanceID(), name, shaderName, queue, keywords, propertyHash));
             }
 
             private void UnityObject(Object obj)
@@ -341,11 +590,12 @@ namespace StutterFix
                 assets.Add(obj, index);
                 data.Write(index);
                 data.Write(true);
-                data.Write(obj.name);
+                string name = obj.name;
+                data.Write(name);
                 data.Write((int)obj.hideFlags);
                 switch (obj)
                 {
-                    case Material m: MaterialState(m); break;
+                    case Material m: MaterialState(m, index, name); break;
                     case Sprite sprite:
                         UnityObject(sprite.texture); Value(sprite.rect); Value(sprite.pivot);
                         Value(sprite.border); Value(sprite.bounds); data.Write(sprite.pixelsPerUnit); break;
@@ -354,6 +604,7 @@ namespace StutterFix
                         Value(t.filterMode); Value(t.wrapModeU); Value(t.wrapModeV); Value(t.wrapModeW);
                         data.Write(t.anisoLevel); data.Write(t.mipMapBias); break;
                     case Mesh mesh: data.Write(mesh.vertexCount); data.Write(mesh.subMeshCount); Value(mesh.bounds); break;
+                    case PhysicsMaterial2D physics: data.Write(physics.friction); data.Write(physics.bounciness); break;
                 }
             }
 
@@ -418,6 +669,7 @@ namespace StutterFix
                 }
                 foreach (var field in list)
                 {
+                    if (field == BlendMaterial && obj is BlendModeEffect effect && auditedEffects.Contains(effect)) continue;
                     data.Write(field.Name);
                     Value(field.GetValue(obj), depth + 1);
                 }
