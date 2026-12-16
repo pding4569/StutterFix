@@ -111,12 +111,14 @@ namespace StutterFix
             {
                 var info = Harmony.GetPatchInfo(method);
                 if (info == null) return null;
-                foreach (var group in new[] { info.Prefixes, info.Postfixes, info.Transpilers, info.Finalizers })
+                // Prefix/postfix/finalizer of other mods see the same inputs and final state; only foreign
+                // transpilers can change the IL our transpiler matches, so only those block the fast path.
+                foreach (var group in new[] { info.Transpilers })
                     foreach (var p in group)
                     {
                         var type = HarmonyResolve.Method(p)?.DeclaringType;
                         if (type?.Assembly == typeof(LoadWSetupFast).Assembly && Allowed(type.Name)) continue;
-                        return method.Name + "/" + p.owner;
+                        return method.Name + "/" + p.owner + ":" + (type?.Name ?? "?");
                     }
                 return null;
             }
@@ -125,7 +127,7 @@ namespace StutterFix
 
         private static bool Allowed(string type) => type == nameof(LoadWSetupFast) || type == nameof(SetupCfpFix)
             || type == nameof(LoadFix) || type == nameof(ImageOffload) || type == nameof(ExitFix)
-            || type == nameof(TightLate) || type == nameof(GpuDecoPlayer)
+            || type == nameof(TightLate) || type == nameof(GpuDecoPlayer) || type == nameof(Dormancy)
             || type == "DecoBake" || type == "LiveDecoRenderer" || type == "SetupBench" || type == "StartProbe";
 
         private static bool FastTags() => scope.Tags && scope.Revision == Volatile.Read(ref revision);
