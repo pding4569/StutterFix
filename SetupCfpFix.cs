@@ -87,7 +87,7 @@ namespace StutterFix
             return r;
         }
         private static readonly FieldInfo labelsField = AccessTools.Field(typeof(CodeInstruction), "labels");
-        private static System.Collections.IList Labels(CodeInstruction c) => (System.Collections.IList)labelsField.GetValue(c);
+        internal static System.Collections.IList Labels(CodeInstruction c) => (System.Collections.IList)labelsField.GetValue(c);
         private static readonly Dictionary<Type, bool> isCfp = new Dictionary<Type, bool>();
         private static readonly List<MonoBehaviour> tmp = new List<MonoBehaviour>();
         public static MonoBehaviour[] Cfp(Component d)

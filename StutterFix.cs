@@ -505,6 +505,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 
                 DecoBatch.Install(harmony);
                 Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => { SetupCfpFix.PathMemo = Config.LoadBSetupPathMemo; SetupCfpFix.Install(harmony); });
+                Try(ConfigureLoadW);
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
                 Try(() => DecoLoadAudit.Install(harmony));
@@ -1397,7 +1398,11 @@ Try(RenderCallbackScan.Shutdown);
 #endif
 
             Try(WindowGhost.StopWatch);
+            Try(LoadWSetupFast.Uninstall);
 
+#if AUTOTEST
+            Try(SetupBench.Stop);
+#endif
 
 
             foreach (var id in HarmonyIds)
@@ -1697,6 +1702,12 @@ BlendProbe.Tick();
 
 
         // 설정 파일에 저장된 켜기/끄기를 각 기능에 반영한다.
+
+        private static void ConfigureLoadW()
+        {
+            bool enabled = Config.LoadWSetupFast && !Resilience.SafeMode;
+            LoadWSetupFast.Configure(enabled && Config.LoadWSetupTags, enabled && Config.LoadWSetupSpriteHits);
+        }
 
         internal static void ApplyConfig()
 
@@ -2151,6 +2162,7 @@ BlendProbe.Tick();
             ParticleFix.SkipIdle = E("SkipIdleParticles", Config.SkipIdleParticles); ParticleFix.PauseOffscreen = E("LowPauseParticles", Config.LowPauseParticles); LeakGuard.Enabled = E("LeakFix", Config.LeakFix); MatReuse.Enabled = LeakGuard.Enabled;
 
             bool lc = E("LoadCache", Config.LoadCache); LoadFix.CacheFileTimes = lc; LoadFix.SkipDoubleReset = lc; LoadFix.ReverseToggle = lc; LoadFix.RetryColliders = lc; LoadFix.FastTextureDict = lc; FastJson.Enabled = lc; DecodeFix.Enabled = lc; TransitionFix.KeepImages = TransitionFix.SkipRestartReset = lc; BigLevel.Enabled = lc; ExitFix.Enabled = lc; FfxReuse.Enabled = lc; AllocFix.Enabled = E("GcPause", Config.GcPause);
+            if (installed) Try(ConfigureLoadW);
 
             TexCompress.OwnOption = E("ImagePrefetch", Config.LowCompressImages) && !Resilience.SafeMode;   // 안전 모드: 미리 풀기는 줄이기에만 쓰고 저사양 압축은 끈다
 
@@ -2761,6 +2773,9 @@ BlendProbe.Tick();
         public bool LoadBSkipUselessCapture = true;   // 12-16: GPU 장식이 거절될 것이 확실한 열기에서는 장식 초기값 모으기 건너뛰기
         public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
+        public bool LoadWSetupFast = false;       // 장식 Setup 후보의 실기 대조가 끝날 때까지 기본 끔
+        public bool LoadWSetupTags = true;
+        public bool LoadWSetupSpriteHits = true;
         public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 

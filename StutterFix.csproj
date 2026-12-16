@@ -307,6 +307,8 @@
     <Compile Include="UndoCopySkip.cs" />
     <Compile Include="HelpMenuFix.cs" />
     <Compile Include="SetupCfpFix.cs" />
+    <Compile Include="LoadWSetupFast.cs" />
+    <Compile Include="SetupBench.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="DecoBatch.cs" />
     <Compile Include="DecoLoadBlend.cs" />
     <Compile Include="DecoLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />

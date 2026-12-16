@@ -303,6 +303,8 @@ namespace StutterFix
             {
 #if AUTOTEST
                 case "decoload": DecoLoadAudit.Command(arg); return true;
+                case "setupbench": SetupBench.Command(arg); return true;
+                case "setupfast": LoadWSetupFast.Check(arg); return true;
                 case "hitpool": Log(HitTextPoolAudit.Command(arg.Trim())); return true;
                 case "loadb":
                     if (arg == "retryready") return StartProbe.LoadBRetryReady();
@@ -2735,6 +2737,7 @@ namespace StutterFix
         {
 #if AUTOTEST
             DecoLoadAudit.Stop();
+            SetupBench.Stop();
             GpuExactCensus.Stop();
             EngineKnob.Stop();
             PresentPath.Stop();

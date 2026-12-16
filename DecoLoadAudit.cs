@@ -63,6 +63,11 @@ namespace StutterFix
                     throw new InvalidOperationException("decoload: " + (lastResult ?? "맵 열기 기록 없음"));
                 return;
             }
+            if (args.Length == 2 && args[0] == "edit")
+            {
+                EditAndDump(args[1]);
+                return;
+            }
             if (args.Length == 3 && args[0] == "compare")
             {
                 using var before = File.ReadLines(DumpPath(args[1])).GetEnumerator();
@@ -81,7 +86,47 @@ namespace StutterFix
                 Lg.I($"DECOLOAD_COMPARE equal {args[1]} {args[2]} rows={rows}");
                 return;
             }
-            throw new ArgumentException("decoload dump|time <label>, decoload check, decoload compare <before> <after>");
+            throw new ArgumentException("decoload dump|time|edit <label>, decoload check, decoload compare <before> <after>");
+        }
+
+        private static void EditAndDump(string name)
+        {
+            string path = DumpPath(name);
+            var editor = ADOBase.editor;
+            var game = ADOBase.customLevel;
+            if (editor == null || game == null || !ADOBase.isEditingLevel || editor.playMode)
+                throw new InvalidOperationException("decoload edit: 사용자 맵 편집 상태 필요");
+
+            var manager = game.decManager;
+            var deco = manager.allDecorations.FirstOrDefault(d => d is scrVisualDecoration && d.decType == DecorationType.Image
+                && !d.useHitbox && d.sourceLevelEvent is LevelEvent e && !e.isFake && e.eventType == LevelEventType.AddDecoration
+                && e["tag"] is string && string.IsNullOrEmpty(e.GetString("components"))
+                && !string.IsNullOrEmpty(e.GetString("decorationImage"))
+                && manager.imageHolder.customSprites.TryGetValue(e.GetString("decorationImage"), out var sprite) && sprite != null);
+            if (deco == null) throw new InvalidOperationException("decoload edit: 이미지가 로드된 편집용 표본 장식 없음");
+            var source = deco.sourceLevelEvent;
+            object old = source["tag"];
+            string changed = "sf-loadw-audit-tag";
+            while (manager.taggedDecorations.ContainsKey(changed) || (deco.tags != null && deco.tags.Contains(changed))) changed += "-x";
+
+            File.Delete(path);
+            try
+            {
+                source["tag"] = changed;
+                editor.UpdateDecorationObject(source);
+                if (deco.tags == null || !deco.tags.SetEquals(new[] { changed }))
+                    throw new InvalidOperationException("decoload edit: 수정한 태그가 Setup에 반영되지 않음");
+                using var snapshot = new Snapshot(game);
+                string hash = snapshot.Save(path);
+                Lg.I($"DECOLOAD_EDIT {name} index={game.decorations.IndexOf(source)} sha256={hash}");
+            }
+            finally
+            {
+                source["tag"] = old;
+                editor.UpdateDecorationObject(source);
+                if (manager.taggedDecorations.TryGetValue(changed, out var added) && added.Count == 0)
+                    manager.taggedDecorations.Remove(changed);
+            }
         }
 
         private sealed class Capture
