@@ -1402,6 +1402,7 @@ Try(RenderCallbackScan.Shutdown);
 
 #if AUTOTEST
             Try(SetupBench.Stop);
+            Try(BlendBench.Stop);
 #endif
 
 
