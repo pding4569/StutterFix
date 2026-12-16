@@ -46,10 +46,17 @@ namespace StutterFix
         private static readonly HashSet<Component> ours = new HashSet<Component>(RefEq<Component>.I);
         private sealed class Slot
         {
-            public readonly Dictionary<Type, List<ffxPlusBase>> byType = new Dictionary<Type, List<ffxPlusBase>>();   // 남겨 둔 것, 종류별 (원래 순서)
-            public readonly Dictionary<Type, int> used = new Dictionary<Type, int>();
+            public Dictionary<Type, List<ffxPlusBase>> byType;   // 남겨 둔 것, 종류별 (원래 순서)
+            public Dictionary<Type, int> used;
             public readonly List<Component> logical = new List<Component>();   // 이번 붙이기에서 돌려준 순서
             public bool active;
+
+            public Slot(bool lazy)
+            {
+                if (lazy) return;
+                byType = new Dictionary<Type, List<ffxPlusBase>>();
+                used = new Dictionary<Type, int>();
+            }
         }
         private static readonly Dictionary<Component, int> age = new Dictionary<Component, int>(RefEq<Component>.I);
         // 붙인 순서 기록: 다시 쓴 효과는 게임오브젝트 안에서 원래 자리에 있으므로, 게임의 효과 찾기가 이 순서로 돌려준다
@@ -274,6 +281,11 @@ namespace StutterFix
                 var s = SlotOf(f.gameObject);
                 List<ffxPlusBase> q;
                 var t = f.GetType();
+                if (s.byType == null)
+                {
+                    s.byType = new Dictionary<Type, List<ffxPlusBase>>();
+                    loadYPools++;
+                }
                 if (!s.byType.TryGetValue(t, out q)) { q = new List<ffxPlusBase>(); s.byType[t] = q; }
                 q.Add(f);
             }
@@ -297,7 +309,8 @@ namespace StutterFix
         {
             Slot s;
             if (slots.TryGetValue(go, out s)) return s;
-            s = new Slot { active = go.activeInHierarchy };
+            s = new Slot(loadYLazySlots) { active = go.activeInHierarchy };
+            if (loadYLazySlots) loadYUsed++;
             slots[go] = s;
             order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
             return s;
@@ -314,11 +327,16 @@ namespace StutterFix
             var s = SlotOf(go);
             T r;
             List<ffxPlusBase> q;
-            int idx;
-            s.used.TryGetValue(typeof(T), out idx);
-            if (s.active && s.byType.TryGetValue(typeof(T), out q) && idx < q.Count)
+            int idx = 0;
+            if (s.used != null) s.used.TryGetValue(typeof(T), out idx);
+            if (s.active && s.byType != null && s.byType.TryGetValue(typeof(T), out q) && idx < q.Count)
             {
                 var c = q[idx];
+                if (s.used == null)
+                {
+                    s.used = new Dictionary<Type, int>();
+                    loadYCursors++;
+                }
                 s.used[typeof(T)] = idx + 1;
                 pending.Remove(c); age.Remove(c);
                 GetInfo(typeof(T)).reset(c);
@@ -471,6 +489,7 @@ namespace StutterFix
             Reused = Fresh = Dropped = 0;
             passSw.Restart();
             BeginSplitPass(events);
+            BeginLoadYSlots();
             if (!inPass) return;
             // 지워진 물체(타일째 없어진 것)는 목록에서 뺀다
             Prune();
@@ -522,10 +541,12 @@ namespace StutterFix
             // 쓰지 않은 것은 지우지 않고 남겨 둔다(게임에는 없는 것으로 보인다). 편집 화면의 효과 붙이기는 재생 때 쓰는 효과의 일부만 붙이므로
             // 여기서 지우면 다음 재생 때 다시 붙여야 한다. 다만 붙이기 MaxAge 번 연속 쓰이지 않으면 지운다.
             foreach (var s in slots.Values)
+            {
+                if (s.byType == null) continue;
                 foreach (var kv in s.byType)
                 {
-                    int used;
-                    s.used.TryGetValue(kv.Key, out used);
+                    int used = 0;
+                    if (s.used != null) s.used.TryGetValue(kv.Key, out used);
                     for (int j = used; j < kv.Value.Count; j++)
                     {
                         var c = kv.Value[j];
@@ -536,6 +557,8 @@ namespace StutterFix
                         else age[c] = a;
                     }
                 }
+            }
+            EndLoadYSlots(__exception == null);
             slots.Clear();
             passSw.Stop();
             EndSplitPass();

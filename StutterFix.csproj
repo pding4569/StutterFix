@@ -134,6 +134,9 @@
     <Compile Include="ThumbCam.cs" />
     <Compile Include="FfxReuse.cs" />
     <Compile Include="FfxSplit.cs" />
+    <Compile Include="LoadYSlots.cs" />
+    <Compile Include="LoadYProfile.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="FloorLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="MoveDecoPreDecode.cs" />
     <Compile Include="MeshWarm.cs" />
     <Compile Include="DecoDiag.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

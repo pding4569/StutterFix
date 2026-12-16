@@ -302,6 +302,8 @@ namespace StutterFix
             switch (cmd)
             {
 #if AUTOTEST
+                case "loadprof": LoadYProfile.Command(arg); return true;
+                case "floorload": FloorLoadAudit.Command(arg); return true;
                 case "decoload": DecoLoadAudit.Command(arg); return true;
                 case "setupbench": SetupBench.Command(arg); return true;
                 case "blendbench": BlendBench.Command(arg); return true;

@@ -250,7 +250,11 @@ namespace StutterFix
 
         private static T AddMeasured<T>(GameObject host) where T : Component
         {
+#if AUTOTEST
+            if (!measuringSplit) return LoadYProfile.AddEffect<T>(host);
+#else
             if (!measuringSplit) return host.AddComponent<T>();
+#endif
             long start = Stopwatch.GetTimestamp();
             addDepth++;
             try { return host.AddComponent<T>(); }

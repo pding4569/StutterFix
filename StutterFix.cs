@@ -1411,6 +1411,8 @@ Try(RenderCallbackScan.Shutdown);
 #if AUTOTEST
             Try(SetupBench.Stop);
             Try(BlendBench.Stop);
+            Try(LoadYProfile.Stop);
+            Try(FloorLoadAudit.Stop);
 #endif
 
 
@@ -2612,6 +2614,7 @@ BlendProbe.Tick();
         public bool LoadCache = true;          // 맵 열기·재생 시작 때 이미지 파일 수정 시각을 한 프레임에 한 번만 읽기
         public bool PreDecodeMoveDeco = true;   // 장식 이동 효과 값 읽기를 맵 읽기 뒤 작업 스레드에서 미리(12-14 DD 효과 붙이기 3.67->3.02초, Arche 2.68->2.28초, 6맵 효과 비교 다름 0)
         public bool SplitFloorEffects = true;  // 효과가 128개 넘게 몰린 타일의 새 타일·장식 이동/타일 색 효과를 자식 오브젝트에 50개씩(12-14 Lost 열기 17.6->14.0초, DD 25.1->21.0초, 효과 비교 다름 0)
+        public bool LoadYLazyEffectSlots = false;  // 새 효과를 붙일 때 재사용 사전은 필요한 경우에만 생성
 
         public bool LegacyGfxJobs = true;   // boot.config 로 그래픽 작업 분산(legacy)을 켠다
 
