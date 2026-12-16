@@ -261,12 +261,12 @@ namespace StutterFix
 #if AUTOTEST
             BeginTitleAudit(__0);
 #endif
-            if (!NameMemo || memoPath == null || __0 == null) return true;
+            if (!NameMemo || memoPath == null || __0 == null) return !(TitleScan && __0 != null && TryTitleScan(__0, ref __result));
             try
             {
                 var fi = new System.IO.FileInfo(__0);
-                if (!fi.Exists || !string.Equals(fi.FullName, memoPath, StringComparison.Ordinal) || fi.Length != memoLen || fi.LastWriteTimeUtc.Ticks != memoTicks) return true;
-                if (memoReadStamp.Valid && !memoReadStamp.Matches(LevelFileStamp.ReadPath(fi.FullName, checkVolume: false))) return true;
+                if (!fi.Exists || !string.Equals(fi.FullName, memoPath, StringComparison.Ordinal) || fi.Length != memoLen || fi.LastWriteTimeUtc.Ticks != memoTicks) return !(TitleScan && TryTitleScan(__0, ref __result));
+                if (memoReadStamp.Valid && !memoReadStamp.Matches(LevelFileStamp.ReadPath(fi.FullName, checkVolume: false))) return !(TitleScan && TryTitleScan(__0, ref __result));
                 // 원래 LevelData.GetCustomLevelName 의 계산 그대로
                 string text; string text2 = memoSong; string text3 = memoArtist;
                 if (string.IsNullOrEmpty(text2)) text = "";
@@ -281,6 +281,94 @@ namespace StutterFix
                 return false;
             }
             catch { return true; }
+        }
+
+        // 12-16 LoadBTitleScan: 일시정지 메뉴(PauseMenu.GenerateButtons)가 곡 이름 하나 때문에 맵 파일 전체를 해석하던 것(Arche 약 0.8초,
+        // 미리 해석이 있으면 그 해석이 끝날 때까지 기다림)을, 맨 위 "settings" 값만 같은 해석기로 읽어 같은 계산을 한다.
+        // 맨 위 구조는 글자열·괄호만 건너뛰며 훑는다. 키에 \ 가 있거나 모양이 다르면 원래 길로.
+        internal static bool TitleScan = true; internal static long TitleScanHits;
+        internal static bool TryTitleScan(string path, ref string result)
+        {
+            try
+            {
+                string text = ReadLevelText(path, null);
+                if (text == null) return false;
+                if (!TitleFromText(text, out string name)) return false;
+                result = name; TitleScanHits++;
+                return true;
+            }
+            catch { return false; }
+        }
+        internal static bool TitleFromText(string text, out string name)
+        {
+            name = null;
+            int n = text.Length, i = 0;
+            while (i < n && char.IsWhiteSpace(text[i])) i++;
+            if (i >= n || text[i] != '{') return false;
+            i++;
+            int setStart = -1, setEnd = -1;
+            while (true)
+            {
+                while (i < n && (char.IsWhiteSpace(text[i]) || text[i] == ',')) i++;
+                if (i >= n) return false;
+                if (text[i] == '}') break;
+                if (text[i] != '"') return false;
+                int ks = ++i;
+                while (i < n && text[i] != '"') { if (text[i] == '\\') return false; i++; }
+                if (i >= n) return false;
+                bool isSettings = i - ks == 8 && string.CompareOrdinal(text, ks, "settings", 0, 8) == 0;
+                i++;
+                while (i < n && char.IsWhiteSpace(text[i])) i++;
+                if (i >= n || text[i] != ':') return false;
+                i++;
+                while (i < n && char.IsWhiteSpace(text[i])) i++;
+                int vs = i;
+                if (!SkipValue(text, ref i)) return false;
+                if (isSettings) { setStart = vs; setEnd = i; }
+            }
+            if (setStart < 0) return false;
+            var obj = FastJsonParser.Parse(text.Substring(setStart, setEnd - setStart)) as Dictionary<string, object>;
+            if (obj == null || !obj.ContainsKey("song") || !obj.ContainsKey("artist")) return false;
+            // 원래 LevelData.GetCustomLevelName 의 계산 그대로
+            string text2 = obj["song"] as string; string text3 = obj["artist"] as string; string t;
+            if (string.IsNullOrEmpty(text2)) t = "";
+            else if (string.IsNullOrEmpty(text3)) t = text2;
+            else
+            {
+                string text4 = text3.Trim();
+                if (text4.EndsWith(")")) { int num = text4.IndexOf("("); if (num > 0) text4 = text4.Substring(0, num).Trim(); }
+                t = text4 + " - " + text2;
+            }
+            name = RDUtils.RemoveRichTags(t);
+            return true;
+        }
+        static bool SkipValue(string s, ref int i)
+        {
+            int n = s.Length, depth = 0;
+            while (i < n)
+            {
+                char c = s[i];
+                if (c == '"')
+                {
+                    i++;
+                    while (i < n && s[i] != '"') { if (s[i] == '\\') i++; i++; }
+                    if (i >= n) return false;
+                    i++;
+                    if (depth == 0) return true;
+                    continue;
+                }
+                if (c == '{' || c == '[') { depth++; i++; continue; }
+                if (c == '}' || c == ']')
+                {
+                    if (depth == 0) return true;   // 원시 값 뒤 바로 닫힘
+                    depth--; i++;
+                    if (depth == 0) return true;
+                    continue;
+                }
+                if (depth == 0 && c == ',') return true;
+                i++;
+            }
+            return false;
         }
 
         internal static object Parse(string json) { return FastJsonParser.Parse(json); }

@@ -805,9 +805,10 @@ namespace StutterFix
                             if (ctrl == null || sc == "" || sc == "scnSplash" || sc == "scnLoading" || sc == "scnIntro" || now - stepStart < 3f) return false;   // 첫 메뉴가 뜨고 조금 뒤 (RestartAdvisor 와 같은 조건)
                             gameOld = ADOBase.customLevel;   // 이미 게임 화면이면 새 장면이 뜰 때까지 기다린다
                             ctrl.LoadCustomLevel(arg);
-                            gamePhase = 1; openStartedAt = now; Log("게임 화면으로 맵 열기: " + arg);
+                            LoadTl.Start(); gamePhase = 1; openStartedAt = now; Log("게임 화면으로 맵 열기: " + arg);
                             return false;
                         }
+                        LoadTl.Frame();
                         if (gamePhase == 1)
                         {
                             if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "scnGame" || ADOBase.customLevel == null || ReferenceEquals(ADOBase.customLevel, gameOld) || ADOBase.customLevel.isLoading) return false;
@@ -815,6 +816,7 @@ namespace StutterFix
                             return false;
                         }
                         if (now - waitSec < 2f) return false;
+                        LoadTl.Stop();
                         gamePhase = 0; Log(string.Format("게임 화면 맵 열림 ({0:F1}초, 2초 기다림 포함)", now - openStartedAt));
                         return true;
                     }
@@ -1367,6 +1369,40 @@ namespace StutterFix
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
                     }
+                case "titlecheck":
+                    {
+                        // titlecheck <폴더>: 아래 모든 .adofai 에서 곡 이름 settings 훑기와 원래 GetCustomLevelName(기억·훑기 끔) 대조. 헤르츠 폴더 제외.
+                        bool nm0 = FastJson.NameMemo, ts0 = FastJson.TitleScan; int same = 0, diff = 0, noScan = 0, origErr = 0, both = 0;
+                        double msScan = 0, msOrig = 0;
+                        try
+                        {
+                            foreach (var f in System.IO.Directory.EnumerateFiles(arg.Trim(), "*.adofai", System.IO.SearchOption.AllDirectories))
+                            {
+                                if (f.Contains("헤르츠")) continue;
+                                string text = System.IO.File.ReadAllText(f, PlayerPrefsJson.DefaultLevelEncoding);
+                                var sw = System.Diagnostics.Stopwatch.StartNew(); bool ok = FastJson.TitleFromText(text, out string s1); msScan += sw.Elapsed.TotalMilliseconds;
+                                FastJson.NameMemo = false; FastJson.TitleScan = false; string s2 = null; bool err = false;
+                                sw.Restart();
+                                try { s2 = ADOFAI.LevelData.GetCustomLevelName(f); } catch { err = true; }
+                                msOrig += sw.Elapsed.TotalMilliseconds; FastJson.NameMemo = nm0; FastJson.TitleScan = ts0;
+                                if (!ok && err) both++;
+                                else if (!ok) noScan++;
+                                else if (err) { origErr++; Log("[titlecheck] 원래는 예외인데 훑기는 이름: " + f + " [" + s1 + "]"); }
+                                else if (string.Equals(s1, s2, StringComparison.Ordinal)) same++;
+                                else { diff++; Log("[titlecheck] 다름 " + f + " [" + s1 + "] [" + s2 + "]"); }
+                            }
+                        }
+                        finally { FastJson.NameMemo = nm0; FastJson.TitleScan = ts0; }
+                        Log(string.Format("[titlecheck] 같음 {0}, 다름 {1}, 훑기 못 씀(원래 길) {2}, 원래만 예외 {3}, 둘 다 실패 {4} | 훑기 합계 {5:F0}ms / 원래 {6:F0}ms", same, diff, noScan, origErr, both, msScan, msOrig));
+                        return true;
+                    }
+                case "loadtl":
+                    {
+                        // 맵 열기 시간표: game 명령부터 주요 함수 시작/끝과 긴 프레임을 같은 시계(QPC)로 찍는다. 측정 전용.
+                        LoadTl.Install();
+                        Log("[열기 시간표] 켬");
+                        return true;
+                    }
                 case "decobench":
                     {
                         // decobench <개수>: 이미지 장식 프리팹 구조와 복제 비용(켜진 부모=Awake 실행 / 꺼진 부모 / 자식 뺀 틀 / 빈 SpriteRenderer)
@@ -1578,6 +1614,20 @@ namespace StutterFix
                             catch (Exception ex) { sb.Append(" | 곡 이름 대조 실패 " + ex.GetType().Name + " " + ex.Message); }
                             finally { FastJson.NameMemo = nm0; }
                         }
+                        try
+                        {
+                            // 곡 이름 settings 만 읽기(LoadBTitleScan) 대 원래 함수(기억·훑기 끔)
+                            bool nm0 = FastJson.NameMemo, ts0 = FastJson.TitleScan;
+                            try
+                            {
+                                var sw1 = System.Diagnostics.Stopwatch.StartNew(); bool ok = FastJson.TitleFromText(text, out string s1); long m1 = sw1.ElapsedMilliseconds;
+                                FastJson.NameMemo = false; FastJson.TitleScan = false;
+                                var sw2 = System.Diagnostics.Stopwatch.StartNew(); string s2 = ADOFAI.LevelData.GetCustomLevelName(file); long m2 = sw2.ElapsedMilliseconds;
+                                sb.AppendFormat(" | 곡 이름 훑기 {0} {1}ms / 원래 {2}ms, {3}", ok ? "씀" : "못 씀", m1, m2, ok && string.Equals(s1, s2, StringComparison.Ordinal) ? "같음" : "다름 [" + s1 + "] [" + s2 + "]");
+                            }
+                            finally { FastJson.NameMemo = nm0; FastJson.TitleScan = ts0; }
+                        }
+                        catch (Exception ex) { sb.Append(" | 곡 이름 훑기 대조 실패 " + ex.GetType().Name); }
                         sb.Append(" | 넘겨줌 누적 " + FastJson.HandOffs + ", 이름 기억 누적 " + FastJson.NameHits);
                         Log("[jsonbench] " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(file)) + " " + (text.Length >> 20) + "MB" + sb);
                         return true;
@@ -2826,6 +2876,53 @@ namespace StutterFix
             if (a is float) return BitConverter.ToInt32(BitConverter.GetBytes((float)a), 0) == BitConverter.ToInt32(BitConverter.GetBytes((float)b), 0) ? null : path + " float";
             return a.Equals(b) ? null : path + " value";
         }
+    }
+    // 맵 열기 시간표 (loadtl): 측정 전용, 자동 시험 빌드에만 있다.
+    internal static class LoadTl
+    {
+        static bool installed; static long t0; static int f0; internal static bool Active;
+        static readonly System.Collections.Generic.Dictionary<string, long> open = new System.Collections.Generic.Dictionary<string, long>();
+        static double Ms(long t) => (t - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        internal static void Start() { t0 = System.Diagnostics.Stopwatch.GetTimestamp(); f0 = Time.frameCount; Active = installed; lastFrame = t0; }
+        internal static void Mark(string what) { if (Active) Lg.I(string.Format("[열기 시간표] {0,8:F1}ms 프레임+{1} {2}", Ms(System.Diagnostics.Stopwatch.GetTimestamp()), Time.frameCount - f0, what)); }
+        static long lastFrame;
+        internal static void Frame()
+        {
+            if (!Active) return; long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double dt = (now - lastFrame) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; lastFrame = now;
+            if (dt > 30) Mark(string.Format("긴 프레임 끝 {0:F0}ms", dt));
+        }
+        internal static void Stop() { Mark("열림 판정"); Active = false; }
+        internal static void Install()
+        {
+            if (installed) return; installed = true;
+            var h = new Harmony(Main.Entry.Info.Id + ".loadtl");
+            void P(System.Reflection.MethodBase m, string name)
+            {
+                if (m == null) { Lg.I("[열기 시간표] 없음 " + name); return; }
+                h.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(Pre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
+            }
+            P(AccessTools.Method(typeof(UnityEngine.SceneManagement.SceneManager), "LoadScene", new[] { typeof(string) }), "LoadScene");
+            P(AccessTools.Method(typeof(scnGame), "Awake"), "Awake");
+            P(AccessTools.Method(typeof(scnGame), "Start"), "Start");
+            P(AccessTools.Method(typeof(scnGame), "LoadAndPlayLevel"), "LoadAndPlayLevel");
+            P(AccessTools.Method(typeof(scnGame), "LoadLevel"), "LoadLevel");
+            P(AccessTools.Method(typeof(scnGame), "Play"), "Play");
+            P(AccessTools.Method(typeof(scrController), "Awake"), "ctrl.Awake");
+            P(AccessTools.Method(typeof(scrController), "Start"), "ctrl.Start");
+            foreach (var n in new[] { "scrTextDecoration:MakeNewFontDictionary", "scrPlayerManager:ControllerAwake", "Persistence:GetSavedProgress", "PauseMenu:Awake", "PauseMenu:Start", "PauseMenu:OnEnable",
+                "scrHitErrorMeter:Awake", "scrHitErrorMeter:UpdateLayout", "scrController:SaveDataSetup", "scrController:Awake_Rewind", "scrUIController:Awake", "scrUIController:Start",
+                "scrConductor:Awake", "scrConductor:Start", "scrCamera:Awake", "scrCamera:Start", "scrLevelMaker:Awake", "scrDecorationManager:Awake", "scrVfxPlus:Awake", "scrVfxPlus:Start" })
+            {
+                var sp = n.Split(':'); var ty = AccessTools.TypeByName(sp[0]);
+                if (ty == null) { Lg.I("[열기 시간표] 형식 없음 " + sp[0]); continue; }
+                foreach (var m in AccessTools.GetDeclaredMethods(ty)) if (m.Name == sp[1] && !m.IsAbstract && !m.ContainsGenericParameters) P(m, n);
+            }
+            foreach (var m in AccessTools.GetDeclaredMethods(typeof(scnGame))) if (m.Name == "PrepVfx" && m.GetParameters().Length == 4) P(m, "PrepVfx");
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += (s, mode) => Mark("sceneLoaded " + s.name + " " + mode);
+        }
+        static void Pre(System.Reflection.MethodBase __originalMethod) { Mark("> " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); }
+        static Exception Fin(System.Reflection.MethodBase __originalMethod, Exception __exception) { Mark("< " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); return __exception; }
     }
     // addbench 용 빈 컴포넌트(Awake 없음): AddComponent 자체 비용만
     internal sealed class AddBenchProbe : MonoBehaviour { }
