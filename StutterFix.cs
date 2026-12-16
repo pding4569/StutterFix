@@ -960,6 +960,52 @@ ParticleTextWatch.Install(harmony);
 
             }
 
+            // scnGame.LoadLevel 은 목록에서 연 맵(게임 화면, 단일 장면 전환 직후)일 때만 건너뛴다(LoadBSkipGameLoadUnload).
+            // 장면 전환(LoadSceneMode.Single)이 바로 앞에서 같은 정리를 이미 했고(로그 "Unloading 240 unused Assets"),
+            // 이 요청은 맵을 다 만든 프레임 끝에 객체 136만 개를 훑으며 실행돼 Arche 445ms 였다(정리된 것 3개).
+            // 편집기 경로(추가 장면)는 이전 맵 머티리얼이 이 정리로만 풀려서 그대로 둔다.
+            try
+            {
+                var ll = AccessTools.Method(typeof(scnGame), "LoadLevel");
+                if (ll != null) { harmony.Patch(ll, transpiler: new HarmonyMethod(typeof(Main), nameof(LoadLevelUnloadTranspiler))); Lg.I("patched scnGame.LoadLevel (목록 열기 에셋 정리)"); }
+            }
+            catch (Exception ex) { Lg.E("patch failed scnGame.LoadLevel: " + ex.Message); }
+
+        }
+
+        internal static int skippedLoadUnloads;
+        static AccessTools.FieldRef<scnGame, int> gameStartFrame;
+
+        public static IEnumerable<CodeInstruction> LoadLevelUnloadTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var original = AccessTools.Method(typeof(Resources), nameof(Resources.UnloadUnusedAssets), new Type[0]);
+            var replacement = AccessTools.Method(typeof(Main), nameof(MaybeUnloadAtLoadLevel));
+            foreach (var ins in instructions)
+            {
+                if (ins.opcode == OpCodes.Call && ReferenceEquals(ins.operand, original)) ins.operand = replacement;
+                yield return ins;
+            }
+        }
+
+        public static AsyncOperation MaybeUnloadAtLoadLevel()
+        {
+            try
+            {
+                if (Config != null && Config.LoadBSkipGameLoadUnload && !ADOBase.isLevelEditor && scnEditor.instance == null
+                    && UnityEngine.SceneManagement.SceneManager.sceneCount == 1 && scnGame.instance != null)
+                {
+                    if (gameStartFrame == null) gameStartFrame = AccessTools.FieldRefAccess<scnGame, int>("startFrame");
+                    int age = Time.frameCount - gameStartFrame(scnGame.instance);
+                    if (age >= 0 && age <= 10)
+                    {
+                        skippedLoadUnloads++;
+                        Lg.I("[에셋 정리] 목록에서 연 맵: 장면 전환 정리 직후라 맵 열기 정리 건너뜀 (" + age + "프레임 뒤, " + skippedLoadUnloads + "번째)");
+                        return null;   // 호출부(scnGame.LoadLevel)가 바로 버리는 값
+                    }
+                }
+            }
+            catch { }
+            return Resources.UnloadUnusedAssets();
         }
 
 
@@ -2715,6 +2761,7 @@ BlendProbe.Tick();
         public bool LoadBSkipUselessCapture = true;   // 12-16: GPU 장식이 거절될 것이 확실한 열기에서는 장식 초기값 모으기 건너뛰기
         public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
+        public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
         // 저사양 (화면·동작이 아주 조금 달라질 수 있어 기본 꺼짐)
