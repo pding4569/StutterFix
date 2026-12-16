@@ -14,25 +14,34 @@ namespace StutterFix
         private const string Owner = "StutterFix.loadw";
         private static readonly char[] Space = { ' ' };
         private static Harmony harmony;
-        private static MethodInfo setup, getSprite;
+        [Flags]
+        internal enum Parts { None = 0, Names = 1, FileTimes = 2, MaskDepth = 4, Filters = 8 }
+
+        private static MethodInfo setup, getSprite, stripTags, maskDepth;
+        private static Parts enabledParts;
         private static bool tagsEnabled, spritesEnabled;
-        private static int revision, tagSites, spriteSites;
+        private static int revision, tagSites, spriteSites, nameSites, timeSites, maskSites;
         private static string lastGate;
         [ThreadStatic] private static Scope scope;
 
         private struct Scope
         {
             internal bool Tags, Sprites;
+            internal Parts Parts;
             internal int Revision;
+            internal string RecentPath;
+            internal int RecentFrame;
+            internal DateTime RecentTime;
         }
 
-        internal static void Configure(bool tags, bool sprites)
+        internal static void Configure(bool tags, bool sprites, Parts parts)
         {
-            if (tags == tagsEnabled && sprites == spritesEnabled) return;
+            if (tags == tagsEnabled && sprites == spritesEnabled && parts == enabledParts) return;
             Uninstall();
-            if (!tags && !sprites) return;
+            if (!tags && !sprites && parts == Parts.None) return;
             tagsEnabled = tags;
             spritesEnabled = sprites;
+            enabledParts = parts;
             try
             {
                 setup = AccessTools.Method(typeof(scrDecoration), nameof(scrDecoration.Setup),
@@ -42,12 +51,25 @@ namespace StutterFix
                 harmony = new Harmony(Owner);
                 harmony.Patch(setup, transpiler: Patch(nameof(PatchTags), Priority.Normal));
                 if (sprites) harmony.Patch(getSprite, transpiler: Patch(nameof(PatchSprites), Priority.First));
+                if ((parts & Parts.FileTimes) != 0)
+                    harmony.Patch(getSprite, transpiler: Patch(nameof(PatchSpriteTime), Priority.Low));
+                if ((parts & Parts.Names) != 0)
+                {
+                    stripTags = AccessTools.Method(typeof(RDUtils), nameof(RDUtils.RemoveRichTags), new[] { typeof(string) });
+                    harmony.Patch(stripTags, transpiler: Patch(nameof(PatchNames), Priority.Normal));
+                }
+                if ((parts & Parts.MaskDepth) != 0)
+                {
+                    maskDepth = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetMaskingDepth),
+                        new[] { typeof(int?), typeof(int?) });
+                    harmony.Patch(maskDepth, transpiler: Patch(nameof(PatchMaskDepth), Priority.Normal));
+                }
                 var end = Patch(nameof(EndScope), Priority.Last);
                 harmony.Patch(AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) }),
                     prefix: Patch(nameof(BeginLoad), Priority.Last), finalizer: end);
                 harmony.Patch(AccessTools.Method(typeof(scnEditor), nameof(scnEditor.UpdateDecorationObject), new[] { typeof(LevelEvent) }),
                     prefix: Patch(nameof(BeginEdit), Priority.Last), finalizer: end);
-                Lg.I($"LOADW_SETUP_PATCH tags={tagSites} sprite={spriteSites}");
+                Lg.I($"LOADW_SETUP_PATCH tags={tagSites} sprite={spriteSites} names={nameSites} file_times={timeSites} mask_depth={maskSites}");
             }
             catch (Exception ex)
             {
@@ -59,13 +81,14 @@ namespace StutterFix
         internal static void Uninstall()
         {
             tagsEnabled = spritesEnabled = false;
+            enabledParts = Parts.None;
             Interlocked.Increment(ref revision);
             scope = default;
-            tagSites = spriteSites = 0;
+            tagSites = spriteSites = nameSites = timeSites = maskSites = 0;
+            SetupCfpFix.ClearComponentBuffer();
             lastGate = null;
 #if AUTOTEST
-            tagSplits = spriteHits = 0;
-            blockedScopes = 0;
+            ResetCounts();
 #endif
             var active = harmony;
             harmony = null;
@@ -77,30 +100,36 @@ namespace StutterFix
         private static void BeginLoad(scnGame __instance, bool reloadDecorations, out Scope __state)
         {
             __state = scope;
-            scope = reloadDecorations && __instance == ADOBase.customLevel ? CheckScope() : default;
+            scope = reloadDecorations && __instance == ADOBase.customLevel ? CheckScope(!ADOBase.isLevelEditor) : default;
         }
 
         private static void BeginEdit(out Scope __state)
         {
             __state = scope;
-            scope = CheckScope();
+            scope = CheckScope(false);
         }
 
         private static void EndScope(Scope __state) => scope = __state;
 
-        private static Scope CheckScope()
+        private static Scope CheckScope(bool deep)
         {
             int atStart = Volatile.Read(ref revision);
             string setupBlock = UnknownPatch(setup);
-            string spriteBlock = spritesEnabled ? setupBlock ?? UnknownPatch(getSprite) : null;
+            var parts = deep && setupBlock == null ? enabledParts : Parts.None;
+            string spriteBlock = spritesEnabled || (parts & Parts.FileTimes) != 0 ? setupBlock ?? UnknownPatch(getSprite) : null;
+            string nameBlock = (parts & Parts.Names) != 0 ? UnknownPatch(stripTags) : null;
+            string maskBlock = (parts & Parts.MaskDepth) != 0 ? UnknownPatch(maskDepth) : null;
+            if (nameSites == 0 || nameBlock != null) parts &= ~Parts.Names;
+            if (timeSites == 0 || spriteBlock != null) parts &= ~Parts.FileTimes;
+            if (maskSites == 0 || maskBlock != null) parts &= ~Parts.MaskDepth;
             bool tags = tagsEnabled && tagSites != 0 && setupBlock == null;
             bool sprites = spritesEnabled && spriteSites != 0 && spriteBlock == null;
-            string status = $"tags={tags} sprites={sprites} setup_block={setupBlock ?? "-"} sprite_block={spriteBlock ?? "-"}";
+            string status = $"tags={tags} sprites={sprites} parts={parts} setup_block={setupBlock ?? "-"} sprite_block={spriteBlock ?? "-"} names_block={nameBlock ?? "-"} mask_block={maskBlock ?? "-"}";
             if (status != lastGate) { lastGate = status; Lg.I("LOADW_SETUP_GATE " + status); }
 #if AUTOTEST
-            if (setupBlock != null || spriteBlock != null) blockedScopes++;
+            if (setupBlock != null || spriteBlock != null || nameBlock != null || maskBlock != null) blockedScopes++;
 #endif
-            return new Scope { Tags = tags, Sprites = sprites, Revision = atStart };
+            return new Scope { Tags = tags, Sprites = sprites, Parts = parts, Revision = atStart };
         }
 
         // Check fresh patch metadata at each synchronous entry. A wrapper rebuilt during an entry
@@ -113,13 +142,12 @@ namespace StutterFix
                 if (info == null) return null;
                 // Prefix/postfix/finalizer of other mods see the same inputs and final state; only foreign
                 // transpilers can change the IL our transpiler matches, so only those block the fast path.
-                foreach (var group in new[] { info.Transpilers })
-                    foreach (var p in group)
-                    {
-                        var type = HarmonyResolve.Method(p)?.DeclaringType;
-                        if (type?.Assembly == typeof(LoadWSetupFast).Assembly && Allowed(type.Name)) continue;
-                        return method.Name + "/" + p.owner + ":" + (type?.Name ?? "?");
-                    }
+                foreach (var p in info.Transpilers)
+                {
+                    var type = HarmonyResolve.Method(p)?.DeclaringType;
+                    if (type?.Assembly == typeof(LoadWSetupFast).Assembly && Allowed(type.Name)) continue;
+                    return method.Name + "/" + p.owner + ":" + (type?.Name ?? "?");
+                }
                 return null;
             }
             catch (Exception ex) { return method.Name + "/" + ex.GetType().Name; }
@@ -131,6 +159,134 @@ namespace StutterFix
             || type == "DecoBake" || type == "LiveDecoRenderer" || type == "SetupBench" || type == "StartProbe";
 
         private static bool FastTags() => scope.Tags && scope.Revision == Volatile.Read(ref revision);
+
+        internal static bool Use(Parts part) => (scope.Parts & part) != 0 && scope.Revision == Volatile.Read(ref revision);
+
+        internal static bool TryRecentWriteTime(string path, int frame, out DateTime time)
+        {
+            time = scope.RecentTime;
+            if (frame != scope.RecentFrame || !string.Equals(scope.RecentPath, path, StringComparison.Ordinal)) return false;
+#if AUTOTEST
+            timeHits++;
+#endif
+            return true;
+        }
+
+        internal static void RememberWriteTime(string path, int frame, DateTime time)
+        {
+            scope.RecentPath = path;
+            scope.RecentFrame = frame;
+            scope.RecentTime = time;
+        }
+
+        public static bool KeepName(string text)
+        {
+            if (!Use(Parts.Names) || text == null || text.IndexOf('<') >= 0) return false;
+#if AUTOTEST
+            namesKept++;
+#endif
+            return true;
+        }
+
+        public static IEnumerable<CodeInstruction> PatchNames(IEnumerable<CodeInstruction> instructions, ILGenerator il, MethodBase original)
+        {
+            Interlocked.Increment(ref revision);
+            nameSites = 0;
+            var code = new List<CodeInstruction>(instructions);
+            if (UnknownPatch(setup) != null || UnknownPatch(original) != null || code.Count == 0 || !NoEntries(code, 0, 1)
+                || !code.Any(c => c.Calls(AccessTools.Method(typeof(string), nameof(string.ToCharArray), Type.EmptyTypes)))
+                || !code.Any(c => c.Calls(AccessTools.Method(typeof(string), nameof(string.Remove), new[] { typeof(int), typeof(int) }))))
+                return code;
+            var slow = il.DefineLabel();
+            SetupCfpFix.Labels(code[0]).Add(slow);
+            code.InsertRange(0, new[] {
+                new CodeInstruction(OpCodes.Ldarg_0), Call(nameof(KeepName)), new CodeInstruction(OpCodes.Brfalse, slow),
+                new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ret)
+            });
+            nameSites = 1;
+            return code;
+        }
+
+        public static IEnumerable<CodeInstruction> PatchSpriteTime(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            Interlocked.Increment(ref revision);
+            timeSites = 0;
+            var code = new List<CodeInstruction>(instructions);
+            if (UnknownPatch(setup) != null || UnknownPatch(original) != null) return code;
+            var write = AccessTools.Method(typeof(LoadFix), nameof(LoadFix.WriteTime));
+            int i = code.FindIndex(c => c.Calls(write));
+            if (i < 1 || code[i - 1].opcode != OpCodes.Ldarg_2 || code.FindLastIndex(c => c.Calls(write)) != i)
+                return code;
+            code[i].operand = AccessTools.Method(typeof(LoadFix), nameof(LoadFix.WriteSpriteTime));
+            timeSites = 1;
+            return code;
+        }
+
+        public static bool SkipMaskReads(scrVisualDecoration deco, int? front, int? back)
+        {
+            if (!Use(Parts.MaskDepth) || !front.HasValue || !back.HasValue || !deco.spriteMask) return false;
+#if AUTOTEST
+            maskReadsSkipped++;
+#endif
+            return true;
+        }
+
+        public static IEnumerable<CodeInstruction> PatchMaskDepth(IEnumerable<CodeInstruction> instructions, ILGenerator il, MethodBase original)
+        {
+            Interlocked.Increment(ref revision);
+            maskSites = 0;
+            var code = new List<CodeInstruction>(instructions);
+            if (UnknownPatch(setup) != null || UnknownPatch(original) != null) return code;
+            var front = AccessTools.PropertyGetter(typeof(UnityEngine.SpriteMask), "frontSortingOrder");
+            var back = AccessTools.PropertyGetter(typeof(UnityEngine.SpriteMask), "backSortingOrder");
+            var hasValue = AccessTools.PropertyGetter(typeof(int?), "HasValue");
+            var ctor = AccessTools.Constructor(typeof(int?), new[] { typeof(int) });
+            var mask = AccessTools.Field(typeof(scrVisualDecoration), nameof(scrVisualDecoration.spriteMask));
+            int i = code.FindIndex(c => c.Calls(front));
+            int end = i + 32;
+            // Both nullable arguments are populated. The old sorting orders only supply missing values.
+            if (i < 2 || end + 3 >= code.Count || code[i - 2].opcode != OpCodes.Ldarg_0
+                || !code[i - 1].LoadsField(mask) || code[i + 5].opcode != OpCodes.Ldarg_0
+                || !code[i + 6].LoadsField(mask) || !code[i + 7].Calls(back)
+                || code[i + 1].opcode != OpCodes.Neg || code[i + 2].opcode != OpCodes.Ldc_I4_1
+                || code[i + 3].opcode != OpCodes.Sub || code[i + 4].opcode != OpCodes.Stloc_0
+                || code[i + 8].opcode != OpCodes.Neg || code[i + 9].opcode != OpCodes.Stloc_1
+                || !MaskDefault(code, i + 10, OpCodes.Ldloc_0, hasValue, ctor)
+                || !MaskDefault(code, i + 21, OpCodes.Ldloc_1, hasValue, ctor)
+                || Equals(code[i + 10].operand, code[i + 21].operand)
+                || code[end].opcode != OpCodes.Ldarg_2 || code[end + 2].opcode != OpCodes.Ldarg_1
+                || code.Skip(i - 2).Take(end - i + 3).Any(c => c.blocks.Count != 0)) return code;
+
+            var ready = il.DefineLabel();
+            SetupCfpFix.Labels(code[end]).Add(ready);
+            var first = new CodeInstruction(OpCodes.Ldarg_0);
+            code[i - 2].MoveLabelsTo(first);
+            code.InsertRange(i - 2, new[] {
+                first, new CodeInstruction(OpCodes.Ldarg_1), new CodeInstruction(OpCodes.Ldarg_2),
+                Call(nameof(SkipMaskReads)), new CodeInstruction(OpCodes.Brtrue, ready)
+            });
+            maskSites = 1;
+            return code;
+        }
+
+        private static bool MaskDefault(List<CodeInstruction> code, int i, OpCode fallback, MethodInfo hasValue, ConstructorInfo ctor)
+        {
+            var address = code[i].opcode;
+            var branch = code[i + 5];
+            return (address == OpCodes.Ldarga || address == OpCodes.Ldarga_S)
+                && code[i + 1].Calls(AccessTools.Method(typeof(int?), nameof(Nullable<int>.GetValueOrDefault), Type.EmptyTypes))
+                && code[i + 2].opcode == OpCodes.Stloc_2 && code[i + 3].opcode == address
+                && Equals(code[i].operand, code[i + 3].operand) && code[i + 4].Calls(hasValue)
+                && (branch.opcode == OpCodes.Brtrue || branch.opcode == OpCodes.Brtrue_S)
+                && SetupCfpFix.Labels(code[i + 11]).Contains(branch.operand)
+                && code[i + 6].opcode == fallback && code[i + 7].opcode == OpCodes.Stloc_2
+                && code[i + 8].opcode == address && Equals(code[i].operand, code[i + 8].operand)
+                && code[i + 9].opcode == OpCodes.Ldloc_2 && code[i + 10].opcode == OpCodes.Call
+                && Equals(code[i + 10].operand, ctor);
+        }
+
+        private static CodeInstruction Call(string name) =>
+            new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(LoadWSetupFast), name));
 
         public static char[] TagSeparator()
         {
@@ -341,23 +497,37 @@ namespace StutterFix
 
 #if AUTOTEST
         private static long tagSplits, spriteHits, blockedScopes;
+        private static long namesKept, timeHits, maskReadsSkipped;
+        internal static long FilterLists;
+
+        private static void ResetCounts() =>
+            tagSplits = spriteHits = blockedScopes = namesKept = timeHits = maskReadsSkipped = FilterLists = 0;
+
+        private static bool CheckParts(Settings config, bool enabled) =>
+            (enabled && config.LoadWSetupNames) == (namesKept > 0)
+            && (enabled && config.LoadWSetupFileTimes) == (timeHits > 0)
+            && (enabled && config.LoadWSetupMaskDepth) == (maskReadsSkipped > 0)
+            && (enabled && config.LoadWSetupFilterList) == (FilterLists > 0);
 
         internal static void Check(string arg)
         {
-            if (arg == "reset") { tagSplits = spriteHits = blockedScopes = 0; return; }
-            Lg.I($"LOADW_SETUP_USE tags={tagSplits} sprite_hits={spriteHits} blocked_scopes={blockedScopes} {lastGate}");
+            if (arg == "reset") { ResetCounts(); return; }
+            Lg.I($"LOADW_SETUP_USE tags={tagSplits} sprite_hits={spriteHits} names={namesKept} file_time_hits={timeHits} mask_depth={maskReadsSkipped} filter_lists={FilterLists} blocked_scopes={blockedScopes} {lastGate}");
+            bool tagsUsed = tagSites == 5 && tagSplits > 0;
+            bool spritesUsed = spriteHits > 0;
             if (arg == "configured")
             {
                 bool tags = Main.Config.LoadWSetupFast && Main.Config.LoadWSetupTags;
                 bool sprites = Main.Config.LoadWSetupFast && Main.Config.LoadWSetupSpriteHits;
-                bool tagsMatch = tags ? tagSites == 5 && tagSplits > 0 : tagSplits == 0;
-                if (tagsMatch && sprites == (spriteHits > 0)) return;
+                if ((tags ? tagsUsed : tagSplits == 0) && sprites == spritesUsed && CheckParts(Main.Config, Main.Config.LoadWSetupFast)) return;
                 throw new InvalidOperationException("setupfast: 설정대로 가속 경로가 실행되지 않음");
             }
-            bool ok = arg == "status" || arg == "tags" && tagSites == 5 && tagSplits > 0 && spriteHits == 0
-                || arg == "sprites" && spriteHits > 0 && tagSplits == 0 || arg == "both" && tagSites == 5 && tagSplits > 0 && spriteHits > 0
-                || arg == "fallback" && tagSplits == 0 && spriteHits == 0 && blockedScopes > 0;
-            if (!ok) throw new InvalidOperationException("setupfast status | reset | configured | tags | sprites | both | fallback: 요청한 경로의 실행을 확인하지 못함");
+            bool ok = arg == "status" || arg == "tags" && tagsUsed && !spritesUsed
+                || arg == "sprites" && spritesUsed && tagSplits == 0
+                || arg == "both" && tagsUsed && spritesUsed && namesKept > 0 && timeHits > 0 && maskReadsSkipped > 0 && FilterLists > 0
+                || arg == "edit" && tagsUsed && spritesUsed && CheckParts(Main.Config, false)
+                || arg == "fallback" && tagSplits == 0 && !spritesUsed && CheckParts(Main.Config, false) && blockedScopes > 0;
+            if (!ok) throw new InvalidOperationException("setupfast status | reset | configured | tags | sprites | both | edit | fallback: 요청한 경로의 실행을 확인하지 못함");
         }
 #endif
     }

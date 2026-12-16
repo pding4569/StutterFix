@@ -174,8 +174,13 @@ namespace StutterFix
         private sealed class Snapshot : IDisposable
         {
             private static readonly BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            private static readonly string[] ColliderProperties = { "enabled", "isTrigger", "offset", "size", "radius", "direction", "edgeRadius", "points" };
+            private static readonly string[] ColliderProperties = {
+                "enabled", "isTrigger", "offset", "size", "radius", "direction", "edgeRadius", "points",
+                "autoTiling", "density", "usedByEffector", "shapeCount", "sharedMaterial"
+            };
             private static readonly FieldInfo TextureIndex = AccessTools.Field(typeof(scrDecorationManager), "decorationsWithSameTexture");
+            private static readonly FieldInfo PendingTiling = AccessTools.Field(typeof(scrDecorationManager), "textureKeysToUpdate");
+            private static readonly FieldInfo PendingMasks = AccessTools.Field(typeof(scrDecorationManager), "decorationsToUpdateAlphaMaskCache");
             private readonly Dictionary<Type, FieldInfo[]> fields = new Dictionary<Type, FieldInfo[]>();
             private readonly Dictionary<LevelEvent, int> sourceIndices = new Dictionary<LevelEvent, int>();
             private readonly Dictionary<Object, int> assets = new Dictionary<Object, int>();
@@ -206,7 +211,7 @@ namespace StutterFix
             {
                 rawDir = File.Exists(Path.Combine(Path.GetDirectoryName(path), "decoload-raw.txt")) ? path + ".raw" : null;
                 if (rawDir != null) Directory.CreateDirectory(rawDir);
-                const string version = "decoload-v1";
+                const string version = "decoload-v2";
                 using (var file = File.OpenRead(game.levelPath))
                 using (var output = new StreamWriter(path, false, new UTF8Encoding(false)))
                 {
@@ -218,6 +223,8 @@ namespace StutterFix
                         var decoration = manager.allDecorations[i];
                         UnityObject(decoration);
                         Value(decoration ? decoration.sourceLevelEvent : null);
+                        var collider = decoration ? decoration.activeCollider : null;
+                        Value(collider && manager.hitboxCollidersToDecorations.TryGetValue(collider, out var owner) ? owner : null);
                         WriteRow(output, "list", i);
                     }
                     for (int i = 0; i < manager.transform.childCount; i++)
@@ -230,7 +237,16 @@ namespace StutterFix
                     Value(manager.hitboxEventTags);
                     Value(manager.hitboxEventTagDecorations);
                     Value(SpriteAlphaMaskUtils.doRefreshMaskCache);
+                    Value(PendingTiling.GetValue(manager));
+                    Value(PendingMasks.GetValue(manager));
                     WriteRow(output, "indices", 0);
+                    int spriteIndex = 0;
+                    foreach (var entry in manager.imageHolder.customSprites.OrderBy(e => e.Key, StringComparer.Ordinal))
+                    {
+                        Value(entry.Key);
+                        Value(entry.Value);
+                        WriteRow(output, "sprite-cache", spriteIndex++);
+                    }
                     output.WriteLine("end");
                 }
                 using var completed = File.OpenRead(path);
@@ -399,6 +415,7 @@ namespace StutterFix
                         Value(t.filterMode); Value(t.wrapModeU); Value(t.wrapModeV); Value(t.wrapModeW);
                         data.Write(t.anisoLevel); data.Write(t.mipMapBias); break;
                     case Mesh mesh: data.Write(mesh.vertexCount); data.Write(mesh.subMeshCount); Value(mesh.bounds); break;
+                    case PhysicsMaterial2D physics: data.Write(physics.friction); data.Write(physics.bounciness); break;
                 }
             }
 

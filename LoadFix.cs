@@ -71,16 +71,30 @@ namespace StutterFix
             return list;
         }
 
-        public static DateTime WriteTime(string path)
+        public static DateTime WriteTime(string path) => WriteTimeCore(path, spriteLookup: false);
+        public static DateTime WriteSpriteTime(string path) => WriteTimeCore(path, spriteLookup: true);
+
+        private static DateTime WriteTimeCore(string path, bool spriteLookup)
         {
             WindowGhost.Tick();
             if (!CacheFileTimes || path == null) return new FileInfo(path).LastWriteTimeUtc;
             int f = Time.frameCount;
             if (f != timesFrame) { times.Clear(); timesFrame = f; }
-            DateTime t;
-            if (times.TryGetValue(path, out t)) { TimeHits++; return t; }
-            t = new FileInfo(path).LastWriteTimeUtc;   // 없는 파일, 잘못된 경로도 원래와 같은 값·예외
-            times[path] = t; TimeMisses++;
+            bool recent = spriteLookup && LoadWSetupFast.Use(LoadWSetupFast.Parts.FileTimes);
+            if (recent && LoadWSetupFast.TryRecentWriteTime(path, f, out var t))
+            {
+                TimeHits++;
+                return t;
+            }
+            if (times.TryGetValue(path, out t))
+                TimeHits++;
+            else
+            {
+                t = new FileInfo(path).LastWriteTimeUtc;   // 없는 파일, 잘못된 경로도 원래와 같은 값·예외
+                times[path] = t;
+                TimeMisses++;
+            }
+            if (recent) LoadWSetupFast.RememberWriteTime(path, f, t);
             return t;
         }
 
