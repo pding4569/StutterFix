@@ -680,6 +680,8 @@ namespace StutterFix
                 case "tilecullmin": TileCull.MinFloors = int.Parse(arg.Trim()); Log("화면 밖 타일 최소 타일 수 " + TileCull.MinFloors); return true;
                 case "tilecull":
                     TileCull.ForceOff = arg == "off"; Log("화면 밖 타일 " + (TileCull.ForceOff ? "끔" : "켬")); return true;
+                case "gcloadhold":
+                    GcControl.LoadHold = arg.Trim() == "on"; Log("맵 열기 자동 GC 막기(시험) " + (GcControl.LoadHold ? "켬" : "끔")); return true;
                 case "gcfull":
                     { var gsw = System.Diagnostics.Stopwatch.StartNew(); int c0 = GC.CollectionCount(0); GC.Collect(); Log("GC 한 번에 끝냄 " + gsw.ElapsedMilliseconds + "ms (그 전 수집 횟수 " + c0 + ", 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB, 모드 " + UnityEngine.Scripting.GarbageCollector.GCMode + ", 점진 " + UnityEngine.Scripting.GarbageCollector.isIncremental + ")"); return true; }
                 case "campan":

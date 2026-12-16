@@ -207,7 +207,7 @@ namespace StutterFix
         {
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= OnSceneChanged;
             resumeCountdown = -1f;
-            Resume("모드 꺼짐");
+            EndLoadHold("모드 꺼짐"); Resume("모드 꺼짐");
             patched = false;   // 다시 켜면 다시 건다
         }
 
@@ -217,6 +217,20 @@ namespace StutterFix
         // 다음 GC 가 치운다). 멈춘 동안 힙이 파일 크기의 약 50배 늘어서(Arche 42MB -> +2.2GB, 7.56초 -> 6.30초), RAM 이 12GB 이상이고
         // 파일 x 60 이 RAM 의 4분의 1 이하일 때만 한다.
         internal static bool ParsePause = true;
+        // (시험) 맵 파일 읽기 뒤에도 그 열기 프레임이 끝날 때까지 자동 GC 막기(Manual). 다음 프레임 Tick 에서 켠다.
+        internal static long LoadHoldCleanMB = 600;
+        internal static bool LoadHold; private static int loadHoldFrame = -1, loadHoldGc0; private static long loadHoldHeap0;
+        private static void EndLoadHold(string why)
+        {
+            if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1;
+            try { if (GarbageCollector.GCMode == GarbageCollector.Mode.Manual && !Paused && !startHold && !editHoldOn) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
+            long heapNow = GC.GetTotalMemory(false), cleanMs = -1, after = heapNow;
+            if (((heapNow - loadHoldHeap0) >> 20) >= LoadHoldCleanMB)
+            {
+                try { var sw = System.Diagnostics.Stopwatch.StartNew(); GC.Collect(); sw.Stop(); cleanMs = sw.ElapsedMilliseconds; after = GC.GetTotalMemory(false); lastCleanMB = after >> 20; } catch { }
+            }
+            Lg.I("[GC] 맵 열기 자동 GC 막기 끝(" + why + "): 프레임 " + (Time.frameCount - f) + "개 뒤, 힙 " + (loadHoldHeap0 >> 20) + "MB -> " + (heapNow >> 20) + "MB, 그 사이 GC " + (GC.CollectionCount(0) - loadHoldGc0) + "번" + (cleanMs >= 0 ? ", 한 번 정리 " + cleanMs + "ms -> " + (after >> 20) + "MB" : ""));
+        }
         private static bool parsePaused;
         private static long parseT0, parseHeap0; private static int parseGc0;
         public static void ParsePrefix(object[] __args)
@@ -250,7 +264,8 @@ namespace StutterFix
             parsePaused = false;
             try
             {
-                GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+                GarbageCollector.GCMode = LoadHold ? GarbageCollector.Mode.Manual : GarbageCollector.Mode.Enabled;
+                if (LoadHold) { loadHoldFrame = Time.frameCount; loadHoldGc0 = GC.CollectionCount(0); loadHoldHeap0 = GC.GetTotalMemory(false); }
                 double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - parseT0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 Lg.I(string.Format("[맵 파일 읽기] GC 멈춤 {0:F0}ms(그중 이벤트로 바꾸기 {4:F0}ms{5}), 힙 {1}MB -> {2}MB (그 사이 GC {3}번){6}", ms, parseHeap0 / 1048576, GC.GetTotalMemory(false) / 1048576, GC.CollectionCount(0) - parseGc0, DecodeFix.LastDecodeMs, ParallelDecode.Last.Length > 0 ? ": " + ParallelDecode.Last : "", FastJson.HandOffs > 0 || FastJson.NameHits > 0 ? ", 이름 조회 해석 넘겨받음 " + FastJson.HandOffs + "번·곡 이름 기억 " + FastJson.NameHits + "번" : ""));
             }
@@ -382,6 +397,7 @@ namespace StutterFix
         // 끈 채로 곡을 시작했으면 true
         private static bool Pause()
         {
+            EndLoadHold("재생 준비");
             if (Paused) return true;
             if (lastCleanMB < 0) { try { lastCleanMB = GC.GetTotalMemory(false) / 1048576; } catch { } }   // 아직 치운 적이 없으면 곡 시작 때 힙이 기준
             if (PauseMode == "help" && IncrementalWorkLeft(pausePending))
@@ -528,6 +544,7 @@ namespace StutterFix
         private static float startHoldAt;
         private static void StartHold()
         {
+            EndLoadHold("재생 준비");
             if (!Enabled || Paused) return;
             try
             {
@@ -633,6 +650,7 @@ namespace StutterFix
             // 그 시간으로 세면 "곡 끝나고 3초 뒤 정리", "10초간 조용하면 정리", 시간 제한이
             // 전부 얼어붙어서, 플레이 중에 나가면 GC가 멈춘 채로 영영 남는다.
             dt = Time.unscaledDeltaTime;
+            if (loadHoldFrame >= 0 && Time.frameCount > loadHoldFrame) EndLoadHold("다음 프레임");
 
             // 재생 상태와 곡 시작/끝 처리는 GC 정책과 독립이다. 기능을 꺼도
             // 자동 시험의 곡 시계 대기와 ShaderWarm/PhysicsPause 등의 수명 처리가 필요하다.
