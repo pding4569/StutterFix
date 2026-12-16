@@ -1399,7 +1399,8 @@ namespace StutterFix
                 case "loadtl":
                     {
                         // 맵 열기 시간표: game 명령부터 주요 함수 시작/끝과 긴 프레임을 같은 시계(QPC)로 찍는다. 측정 전용.
-                        LoadTl.Install();
+                        if (arg != "" && arg != "late") throw new ArgumentException("loadtl [late]");
+                        LoadTl.Install(arg == "late");
                         Log("[열기 시간표] 켬");
                         return true;
                     }
@@ -2880,11 +2881,29 @@ namespace StutterFix
     // 맵 열기 시간표 (loadtl): 측정 전용, 자동 시험 빌드에만 있다.
     internal static class LoadTl
     {
-        static bool installed; static long t0; static int f0; internal static bool Active;
-        static readonly System.Collections.Generic.Dictionary<string, long> open = new System.Collections.Generic.Dictionary<string, long>();
+        static Harmony hooks;
+        static bool lateInstalled, tracingManager;
+        static int remainingManagerCalls;
+        static System.Reflection.MethodBase prepare, finishDecorations, play;
+        static string managerWindow, measuredManagerWindow;
+        static long managerStart;
+        static int managerFrame, managerCall, managerDecorations, managerPartCount;
+        static bool managerRefreshMask;
+        static readonly (System.Reflection.MethodBase Method, long Time, bool Enter)[] managerParts
+            = new (System.Reflection.MethodBase, long, bool)[128];
+        static long t0;
+        static int f0;
+        internal static bool Active;
+        internal static bool PrepPhases => Active && lateInstalled;
         static double Ms(long t) => (t - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        internal static void Start() { t0 = System.Diagnostics.Stopwatch.GetTimestamp(); f0 = Time.frameCount; Active = installed; lastFrame = t0; }
-        internal static void Mark(string what) { if (Active) Lg.I(string.Format("[열기 시간표] {0,8:F1}ms 프레임+{1} {2}", Ms(System.Diagnostics.Stopwatch.GetTimestamp()), Time.frameCount - f0, what)); }
+        internal static void Start()
+        {
+            t0 = System.Diagnostics.Stopwatch.GetTimestamp(); f0 = Time.frameCount; Active = hooks != null; lastFrame = t0;
+            remainingManagerCalls = 0; tracingManager = false;
+        }
+        internal static void Mark(string what) { if (Active) MarkAt(System.Diagnostics.Stopwatch.GetTimestamp(), Time.frameCount, what); }
+        static void MarkAt(long time, int frame, string what)
+            => Lg.I(string.Format("[열기 시간표] {0,8:F1}ms 프레임+{1} {2}", Ms(time), frame - f0, what));
         static long lastFrame;
         internal static void Frame()
         {
@@ -2892,22 +2911,29 @@ namespace StutterFix
             double dt = (now - lastFrame) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; lastFrame = now;
             if (dt > 30) Mark(string.Format("긴 프레임 끝 {0:F0}ms", dt));
         }
-        internal static void Stop() { Mark("열림 판정"); Active = false; }
-        internal static void Install()
+        internal static void Stop() { Mark("열림 판정"); Active = false; remainingManagerCalls = 0; tracingManager = false; }
+        internal static void Install(bool late)
         {
-            if (installed) return; installed = true;
-            var h = new Harmony(Main.Entry.Info.Id + ".loadtl");
+            if (hooks != null)
+            {
+                if (late) InstallLate();
+                return;
+            }
+            hooks = new Harmony(Main.Entry.Info.Id + ".loadtl");
+            var patched = new HashSet<System.Reflection.MethodBase>();
             void P(System.Reflection.MethodBase m, string name)
             {
                 if (m == null) { Lg.I("[열기 시간표] 없음 " + name); return; }
-                h.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(Pre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
+                if (!patched.Add(m)) return;
+                hooks.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(Pre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
             }
             P(AccessTools.Method(typeof(UnityEngine.SceneManagement.SceneManager), "LoadScene", new[] { typeof(string) }), "LoadScene");
             P(AccessTools.Method(typeof(scnGame), "Awake"), "Awake");
             P(AccessTools.Method(typeof(scnGame), "Start"), "Start");
             P(AccessTools.Method(typeof(scnGame), "LoadAndPlayLevel"), "LoadAndPlayLevel");
             P(AccessTools.Method(typeof(scnGame), "LoadLevel"), "LoadLevel");
-            P(AccessTools.Method(typeof(scnGame), "Play"), "Play");
+            play = AccessTools.Method(typeof(scnGame), "Play");
+            P(play, "Play");
             P(AccessTools.Method(typeof(scrController), "Awake"), "ctrl.Awake");
             P(AccessTools.Method(typeof(scrController), "Start"), "ctrl.Start");
             foreach (var n in new[] { "scrTextDecoration:MakeNewFontDictionary", "scrPlayerManager:ControllerAwake", "Persistence:GetSavedProgress", "PauseMenu:Awake", "PauseMenu:Start", "PauseMenu:OnEnable",
@@ -2918,32 +2944,145 @@ namespace StutterFix
                 if (ty == null) { Lg.I("[열기 시간표] 형식 없음 " + sp[0]); continue; }
                 foreach (var m in AccessTools.GetDeclaredMethods(ty)) if (m.Name == sp[1] && !m.IsAbstract && !m.ContainsGenericParameters) P(m, n);
             }
-            foreach (var m in AccessTools.GetDeclaredMethods(typeof(scnGame))) if (m.Name == "PrepVfx" && m.GetParameters().Length == 4) P(m, "PrepVfx");
-            UnityEngine.SceneManagement.SceneManager.sceneLoaded += (s, mode) => Mark("sceneLoaded " + s.name + " " + mode);
+            prepare = AccessTools.DeclaredMethod(typeof(scnGame), "PrepVfx",
+                new[] { typeof(List<scrFloor>), typeof(int), typeof(List<ADOFAI.LevelEvent>), typeof(bool) });
+            P(prepare, "PrepVfx");
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += SceneLoaded;
             // 큰 단계에 붙은 패치(다른 모드 포함) 하나하나의 시간
-            foreach (var big in new System.Reflection.MethodBase[] { AccessTools.Method(typeof(scnGame), "Play"), AccessTools.Method(typeof(scnGame), "LoadAndPlayLevel"),
-                AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(System.Collections.Generic.List<scrFloor>), typeof(int), typeof(System.Collections.Generic.List<ADOFAI.LevelEvent>), typeof(bool) }) })
+            foreach (var big in new System.Reflection.MethodBase[] { play, AccessTools.Method(typeof(scnGame), "LoadAndPlayLevel"),
+                prepare })
             {
                 if (big == null) continue; var info = Harmony.GetPatchInfo(big); if (info == null) continue;
                 foreach (var pt in info.Prefixes.Concat(info.Postfixes).Concat(info.Finalizers))
                 {
-                    if (pt.owner == h.Id) continue;
+                    if (pt.owner == hooks.Id) continue;
                     try { P(pt.PatchMethod, pt.owner + ":" + pt.PatchMethod.Name); } catch (Exception ex) { Lg.I("[열기 시간표] 패치 감싸기 실패 " + pt.PatchMethod.Name + " " + ex.Message); }
                 }
             }
-            Application.onBeforeRender += () => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Mark("onBeforeRender"); };
-            Camera.onPreRender += c => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64 && c != null) Mark("카메라 그리기 시작 " + c.name); };
-            Camera.onPostRender += c => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64 && c != null) Mark("카메라 그리기 끝 " + c.name); };
-            foreach (var n2 in new[] { "scrDecorationManager:LateUpdate", "scrVfxPlus:ScrubToTime", "scrVfxPlus:Reset", "scrController:Update", "scrController:LateUpdate", "scnGame:LateUpdate", "scrConductor:Update", "scrCamera:LateUpdate", "scrCamera:Update" })
+            Application.onBeforeRender += BeforeRender;
+            Camera.onPreRender += CameraPreRender;
+            Camera.onPostRender += CameraPostRender;
+            var manager = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "LateUpdate");
+            var owners = Harmony.GetPatchInfo(manager)?.Owners.ToArray() ?? Array.Empty<string>();
+            hooks.Patch(manager,
+                prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreManager)) { priority = Priority.First, before = owners },
+                finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinManager)) { priority = Priority.Last, after = owners });
+            foreach (var n2 in new[] { "scrVfxPlus:ScrubToTime", "scrVfxPlus:Reset", "scrController:Update", "scrController:LateUpdate", "scnGame:LateUpdate", "scrConductor:Update", "scrCamera:LateUpdate", "scrCamera:Update" })
             {
                 var sp = n2.Split(':'); var ty = AccessTools.TypeByName(sp[0]); if (ty == null) continue;
-                var m = AccessTools.DeclaredMethod(ty, sp[1]); if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreLate)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinLate)) { priority = Priority.Last });
+                var m = AccessTools.DeclaredMethod(ty, sp[1]); if (m != null) hooks.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreLate)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinLate)) { priority = Priority.Last });
             }
+            if (late) InstallLate();
         }
-        static void PreLate(System.Reflection.MethodBase __originalMethod) { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Pre(__originalMethod); }
-        static Exception FinLate(System.Reflection.MethodBase __originalMethod, Exception __exception) { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Fin(__originalMethod, __exception); return __exception; }
-        static void Pre(System.Reflection.MethodBase __originalMethod) { Mark("> " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); }
-        static Exception Fin(System.Reflection.MethodBase __originalMethod, Exception __exception) { Mark("< " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); return __exception; }
+        static void InstallLate()
+        {
+            if (lateInstalled) return;
+            lateInstalled = true;
+            finishDecorations = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "FinishUpdateDecorations");
+            hooks.Patch(finishDecorations, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
+            var manager = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "LateUpdate");
+            var info = Harmony.GetPatchInfo(manager);
+            var methods = new HashSet<System.Reflection.MethodBase>();
+            void Add(System.Reflection.MethodBase method, string owner)
+            {
+                if (method == null || !methods.Add(method)) return;
+                try
+                {
+                    hooks.Patch(method, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreManagerPart)) { priority = Priority.First },
+                        finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinManagerPart)) { priority = Priority.Last });
+                    if (owner != null) Lg.I("[열기 시간표] LateUpdate " + owner + " " + method.DeclaringType.Name + "." + method.Name);
+                }
+                catch (Exception ex) { Lg.I("[열기 시간표] LateUpdate 계측 실패 " + method.Name + " " + ex.Message); }
+            }
+            foreach (var patch in info.Prefixes.Concat(info.Postfixes).Concat(info.Finalizers))
+                if (patch.owner != hooks.Id) Add(patch.PatchMethod, patch.owner);
+            foreach (var name in new[] { "UpdateBordersSizes", "UpdateHitboxSizes", "UpdateDecorationTilingLateUpdate", "UpdateAlphaMaskCacheLateUpdate" })
+                Add(AccessTools.DeclaredMethod(typeof(scrDecorationManager), name), null);
+            Add(AccessTools.DeclaredMethod(typeof(SpriteAlphaMaskUtils), "RefreshMaskCache"), null);
+            Add(AccessTools.DeclaredMethod(typeof(scrCamera), "CheckUpdateFrameRateScreen"), null);
+            Add(AccessTools.DeclaredMethod(typeof(TightLate), "List"), null);
+            Add(AccessTools.DeclaredMethod(typeof(TightLate), "Compatible"), null);
+            Add(AccessTools.DeclaredMethod(typeof(Dormancy), "List"), null);
+            Add(AccessTools.DeclaredMethod(typeof(LazySprite), "TilingPrefix"), null);
+            Add(AccessTools.DeclaredMethod(typeof(DecoBake), "GpuLiveFrame"), null);
+        }
+        internal static void Uninstall()
+        {
+            Active = false; lateInstalled = false; remainingManagerCalls = 0; tracingManager = false;
+            prepare = finishDecorations = play = null; managerWindow = measuredManagerWindow = null;
+            Array.Clear(managerParts, 0, managerParts.Length);
+            if (hooks == null) return;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= SceneLoaded;
+            Application.onBeforeRender -= BeforeRender;
+            Camera.onPreRender -= CameraPreRender;
+            Camera.onPostRender -= CameraPostRender;
+            hooks.UnpatchAll(hooks.Id);
+            hooks = null;
+        }
+        static bool InFrameWindow => Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64;
+        static void SceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode) => Mark("sceneLoaded " + scene.name + " " + mode);
+        static void BeforeRender() { if (InFrameWindow) Mark("onBeforeRender"); }
+        static void CameraPreRender(Camera camera) { if (InFrameWindow && camera != null) Mark("카메라 그리기 시작 " + camera.name); }
+        static void CameraPostRender(Camera camera) { if (InFrameWindow && camera != null) Mark("카메라 그리기 끝 " + camera.name); }
+        static void PreLate(System.Reflection.MethodBase __originalMethod) { if (InFrameWindow) Pre(__originalMethod); }
+        static Exception FinLate(System.Reflection.MethodBase __originalMethod, Exception __exception) { if (InFrameWindow) Fin(__originalMethod, __exception); return __exception; }
+        static void Pre(System.Reflection.MethodBase __originalMethod) { if (Active) Mark("> " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); }
+        static Exception Fin(System.Reflection.MethodBase __originalMethod, Exception __exception)
+        {
+            if (!Active) return __exception;
+            Mark("< " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name);
+            if (lateInstalled && __exception == null
+                && (Equals(prepare, __originalMethod) || Equals(finishDecorations, __originalMethod) || Equals(play, __originalMethod)))
+            {
+                managerWindow = __originalMethod.Name;
+                remainingManagerCalls = 3;
+            }
+            return __exception;
+        }
+        static void PreManager(scrDecorationManager __instance, out bool __state)
+        {
+            __state = Active && remainingManagerCalls > 0 && !tracingManager;
+            if (__state)
+            {
+                tracingManager = true;
+                measuredManagerWindow = managerWindow;
+                managerCall = 4 - remainingManagerCalls--;
+                managerFrame = Time.frameCount;
+                managerDecorations = __instance.allDecorations?.Count ?? 0;
+                managerRefreshMask = SpriteAlphaMaskUtils.doRefreshMaskCache;
+                managerPartCount = 0;
+                managerStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            else if (InFrameWindow && !tracingManager) Mark("> scrDecorationManager.LateUpdate");
+        }
+        static Exception FinManager(bool __state, bool __runOriginal, Exception __exception)
+        {
+            if (__state)
+            {
+                long end = System.Diagnostics.Stopwatch.GetTimestamp();
+                tracingManager = false;
+                // Print after taking the end timestamp so log I/O is outside the measured callback.
+                MarkAt(managerStart, managerFrame, $"> scrDecorationManager.LateUpdate after={measuredManagerWindow} call={managerCall} decorations={managerDecorations} refreshMask={managerRefreshMask}");
+                for (int i = 0; i < Math.Min(managerPartCount, managerParts.Length); i++)
+                {
+                    var part = managerParts[i];
+                    MarkAt(part.Time, managerFrame, (part.Enter ? "> " : "< ") + part.Method.DeclaringType.Name + "." + part.Method.Name);
+                }
+                if (managerPartCount > managerParts.Length) MarkAt(end, managerFrame, "LateUpdate samples truncated");
+                MarkAt(end, managerFrame, "< scrDecorationManager.LateUpdate original=" + __runOriginal);
+            }
+            else if (InFrameWindow && !tracingManager) Mark("< scrDecorationManager.LateUpdate");
+            return __exception;
+        }
+        static void ManagerPart(System.Reflection.MethodBase method, bool enter)
+        {
+            if (!tracingManager) return;
+            int i = managerPartCount++;
+            if (i < managerParts.Length) managerParts[i] = (method, System.Diagnostics.Stopwatch.GetTimestamp(), enter);
+        }
+        static void PreManagerPart(System.Reflection.MethodBase __originalMethod) => ManagerPart(__originalMethod, true);
+        static Exception FinManagerPart(System.Reflection.MethodBase __originalMethod, Exception __exception)
+        { ManagerPart(__originalMethod, false); return __exception; }
     }
     // addbench 용 빈 컴포넌트(Awake 없음): AddComponent 자체 비용만
     internal sealed class AddBenchProbe : MonoBehaviour { }

@@ -1131,6 +1131,9 @@ ParticleTextWatch.Install(harmony);
             Try(GpuDecoPlayer.Shutdown);
             Try(RunLod.Unload);
 
+#if DEV || AUTOTEST
+            Try(LoadTl.Uninstall);
+#endif
 #if AUTOTEST
 
             Try(DecoLoadAudit.Stop);
@@ -2669,6 +2672,7 @@ BlendProbe.Tick();
         public bool ImageOffload = true;
         public bool ImageOffloadAhead = false;   // 실험: 한동안(60초 넘게) 안 쓸 그림도 맡기고 쓰기 30초 전에 돌려받음, 맵을 열 때부터 한도를 넘는 맵에도
         public bool LoadROffload = true;     // 같은 PrepVfx 안에서 전역 기반 타입 검색을 공유. AUTOTEST 순서 대조 뒤 켠다.
+        public bool LoadXOffloadPrepFast = false;
         public bool LoadRSceneRenderers = true; // 열기 끝에 배경 카메라와 타일 장식이 같은 Renderer 검색을 공유
         public bool LoadRObjCensus = true;    // 타일 장식 열거/집계 중 같은 셰이더 정보 재사용
         public bool LoadRDecoSetup = true;    // 초기 배치 판정에서 enum 문자열 변환 생략

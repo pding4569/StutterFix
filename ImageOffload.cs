@@ -76,7 +76,7 @@ namespace StutterFix
             internal scrVisualDecoration[] Visuals;
         }
 
-        static Bindings CaptureBindings(scrDecoration[] decorations, bool combined)
+        static Bindings CaptureBindings(UnityEngine.Object[] decorations, bool combined, scrVisualDecoration[] visuals = null)
         {
             if (!combined)
                 return new Bindings
@@ -91,11 +91,18 @@ namespace StutterFix
             // Resources includes inactive objects, prefab assets and objects in other scenes.
             // Keep that scope and the five separate passes of BoundTextures.
             var mats = Resources.FindObjectsOfTypeAll<Material>();
-            var all = Resources.FindObjectsOfTypeAll<Renderer>();
+            PrepMark("bindings materials done");
+            // The generic Unity API casts this same Object[] into a new typed array.
+            // In the fast path, classify each renderer during that copy.
+            var raw = visuals == null ? null : Resources.FindObjectsOfTypeAll(typeof(Renderer));
+            var all = raw == null ? Resources.FindObjectsOfTypeAll<Renderer>() : new Renderer[raw.Length];
+            PrepMark("bindings renderer search done");
             var sprites = new List<SpriteRenderer>();
             var masks = new List<SpriteMask>();
-            foreach (var renderer in all)
+            for (int i = 0; i < all.Length; i++)
             {
+                var renderer = raw == null ? all[i] : (Renderer)raw[i];
+                if (raw != null) all[i] = renderer;
                 if (renderer is SpriteRenderer sprite) sprites.Add(sprite);
                 else if (renderer is SpriteMask mask) masks.Add(mask);
             }
@@ -105,7 +112,7 @@ namespace StutterFix
                 Masks = masks.ToArray(),
                 Materials = mats,
                 Renderers = all,
-                Visuals = decorations.OfType<scrVisualDecoration>().ToArray()
+                Visuals = visuals ?? decorations.OfType<scrVisualDecoration>().ToArray()
             };
         }
         static IEnumerator<Texture> scan;
@@ -237,9 +244,9 @@ namespace StutterFix
         static void Exclude(Entry entry, string why) { if (entry.Excluded == null) entry.Excluded = why; }
         static string ImageKey(ffxPlusBase fx) => fx is ffxMoveDecorationsPlus move && move.imageFilenameUsed ? move.targetImageFilename
             : fx is ffxCustomBackgroundPlus bg ? bg.filePath : null;
-        static void ApplyDecorationPlan(scrDecoration[] decorations, IEnumerable<scrParticleDecoration> particles)
+        static void ApplyDecorationPlan(UnityEngine.Object[] decorations, IEnumerable<scrParticleDecoration> particles)
         {
-            foreach (var d in decorations)
+            foreach (scrDecoration d in decorations)
                 if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<string>("decorationImage", out var first) && holder.customSprites.TryGetValue(first ?? "", out var fs)
                     && fs.texture && entries.TryGetValue(fs.texture, out var fe)) fe.First = 0;
             foreach (var p in particles)
@@ -271,6 +278,148 @@ namespace StutterFix
             foreach (var e in entries.Values)
                 if (e.Excluded != null) { table.TryGetValue(e.Excluded, out int n); table[e.Excluded] = n + 1; }
         }
+
+        [Conditional("AUTOTEST")]
+        static void PrepMark(string phase)
+        {
+#if AUTOTEST
+            if (LoadTl.PrepPhases) LoadTl.Mark("ImageOffload.Prepared " + phase);
+#endif
+        }
+
+        static Dictionary<string, Entry> RegisterSprites(bool indexKeys)
+        {
+            var sprites = holder.customSprites;
+            var byKey = indexKeys ? new Dictionary<string, Entry>(sprites.Count, sprites.Comparer) : null;
+            foreach (var kv in sprites)
+            {
+                // Let the original lookup handle a malformed cache row if an event uses it.
+                if (kv.Value == null) { byKey = null; continue; }
+                var t = kv.Value.texture; if (!t) continue;
+                if (!entries.TryGetValue(t, out var e)) entries.Add(t, e = new Entry { Texture = t, Key = kv.Key, Width = t.width, Height = t.height, Plan = plan });
+                else if (e.Plan == plan) Exclude(e, "aliased-key");
+                else { e.Plan = plan; e.Key = kv.Key; e.Excluded = null; e.Last = 0; e.First = double.PositiveInfinity; e.SeenBound = false; }
+                records.TryGetValue(t, out e.Record); e.Path = e.Record?.Path;
+                if (t.format != TextureFormat.RGBA32 || t.mipmapCount != 1 || t.isReadable) Exclude(e, "format-mip-readable");
+                if (e.Path == null || !e.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) Exclude(e, "no-PNG-provenance");
+                if (e.Excluded == null && e.NativeTexture == IntPtr.Zero) e.NativeTexture = t.GetNativeTexturePtr();
+                byKey?.Add(kv.Key, e);
+            }
+            return byKey;
+        }
+
+        static bool TryImageEntry(string key, Dictionary<string, Entry> byKey, out Entry entry)
+        {
+            entry = null;
+            if (byKey != null) return byKey.TryGetValue(key, out entry);
+            return holder.customSprites.TryGetValue(key, out var sprite) && sprite.texture && entries.TryGetValue(sprite.texture, out entry);
+        }
+
+        static void ApplyUsePlan(List<scrFloor> floors, Dictionary<string, Entry> byKey)
+        {
+            bool fast = byKey != null;
+            var effects = scrVfxPlus.instance.effects;
+            var scheduled = fast ? new HashSet<ffxPlusBase>() : new HashSet<ffxPlusBase>(effects);
+            if (fast)
+                foreach (var fx in effects)
+                    if (!string.IsNullOrEmpty(ImageKey(fx))) scheduled.Add(fx);
+            var particleTags = new Dictionary<string, bool>();
+            var particleLists = fast ? new Dictionary<List<string>, bool>() : null;
+            var sourceEvents = new HashSet<LevelEvent>();
+            foreach (var floor in floors)
+            foreach (var fx in floor.plusEffects)
+            {
+                string key = ImageKey(fx);
+                if (string.IsNullOrEmpty(key) || !TryImageEntry(key, byKey, out var e)) continue;
+                // Negative offsets can delay dispatch. Keep the later of the
+                // nominal start and the actual queue threshold conservatively.
+                e.Last = Math.Max(e.Last, Math.Max(fx.startTime, fx.startTime - fx.startEffectOffset));
+                e.First = Math.Min(e.First, Math.Min(fx.startTime, fx.startTime - fx.startEffectOffset));
+                if (double.IsNaN(e.Last) || double.IsInfinity(e.Last)) Exclude(e, "invalid-time");
+                var source = fx.sourceLevelEvent;
+                if (source == null) Exclude(e, "no-source-event");
+                else if (!sourceEvents.Add(source)) Exclude(e, "repeat");
+                if (!fast)
+                {
+                    string tag = null; source?.TryGet<string>("eventTag", out tag);
+                    if (!ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
+                        fx.conditionalInfo == null || fx.conditionalInfo.Any(x => x), tag)) Exclude(e, "unordered-tag-conditional-manual");
+                }
+                else if (e.Excluded == null)
+                {
+                    bool ordered = ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
+                        fx.conditionalInfo == null || Array.IndexOf(fx.conditionalInfo, true) >= 0, null);
+                    if (!ordered || source.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag))
+                        Exclude(e, "unordered-tag-conditional-manual");
+                }
+                if (fx is ffxCustomBackgroundPlus) Exclude(e, "background");
+                // Populate the signature cache even for excluded entries: the first
+                // move for a signature supplies its value for all subsequent moves.
+                if (fx is ffxMoveDecorationsPlus move && TargetsParticle(move, particleTags, particleLists)) Exclude(e, "particle");
+            }
+            PrepMark("effects done");
+            // Source events also exclude tagged keys even if a repeat/input/conditional
+            // removed their component from the chronological queue during preparation.
+            foreach (var ev in scnGame.instance.events)
+            {
+                if (!ev.TryGet<string>("decorationImage", out var key) || string.IsNullOrEmpty(key)) continue;
+                if (!TryImageEntry(key, byKey, out var e) || fast && e.Excluded != null) continue;
+                if (ev.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag)) Exclude(e, "unordered-tag-conditional-manual");
+            }
+            PrepMark("events done");
+        }
+
+        static bool TargetsParticle(ffxMoveDecorationsPlus move, Dictionary<string, bool> signatures, Dictionary<List<string>, bool> lists)
+        {
+            var tags = move.targetTags;
+            // The game's concrete List<string> uses reference equality. Keep the
+            // legacy signature (including its collisions) across different lists.
+            bool concrete = lists != null && tags?.GetType() == typeof(List<string>);
+            bool memo = concrete && tags.Count > 1;
+            if (memo && lists.TryGetValue(tags, out bool cached)) return cached;
+            string signature = concrete && tags.Count <= 1 ? (tags.Count == 0 ? "" : tags[0] ?? "") : string.Join("\0", tags);
+            if (!signatures.TryGetValue(signature, out bool hasParticle))
+                signatures[signature] = hasParticle = move.decManager.GetTaggedDecorations(tags).Any(d => d is scrParticleDecoration);
+            if (memo) lists.Add(tags, hasParticle);
+            return hasParticle;
+        }
+
+        static UnityEngine.Object[] BuildPlan(List<scrFloor> floors, Dictionary<string, Entry> byKey, ref bool combined,
+            out scrVisualDecoration[] visuals, bool checkLoadR = false)
+        {
+            ApplyUsePlan(floors, byKey);
+            bool fast = byKey != null && combined;
+            UnityEngine.Object[] decorations = fast ? Resources.FindObjectsOfTypeAll(typeof(scrDecoration))
+                : Resources.FindObjectsOfTypeAll<scrDecoration>();
+            PrepMark("decorations search done");
+#if AUTOTEST
+            if (checkLoadR && LoadRAudit.Check && !AuditDecorationPlan(decorations)) combined = false;
+#endif
+            visuals = null;
+            if (fast && combined)
+            {
+                // First and Excluded are independent fields. Each particle applies
+                // the same reason, so the two legacy passes can share a traversal.
+                var found = new List<scrVisualDecoration>();
+                foreach (scrDecoration d in decorations)
+                {
+                    if (d is scrVisualDecoration visual) found.Add(visual);
+                    if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<string>("decorationImage", out var key)
+                        && byKey.TryGetValue(key ?? "", out var e))
+                    {
+                        e.First = 0;
+                        if (d is scrParticleDecoration) Exclude(e, "particle");
+                    }
+                }
+                visuals = found.ToArray();
+            }
+            else ApplyDecorationPlan(decorations, combined ? decorations.OfType<scrParticleDecoration>() : Resources.FindObjectsOfTypeAll<scrParticleDecoration>());
+            PrepMark("decoration plan done");
+            ApplySceneExclusions();
+            PrepMark("scene exclusions done");
+            return decorations;
+        }
+
         static void Prepared(List<scrFloor> __0)
         {
             if (!enabled || draining || __0 == null) return;
@@ -284,65 +433,36 @@ namespace StutterFix
                 plan++;
                 roundFailed = false; prepared = false; force = false; budgetAllows = false; budgetArmed = false; gpuBlocked = false; sharedPolls = spillPolls = syncLogged = fillLogged = 0; loggedActive = loggedCensus = loggedOffers = false; lastSong = double.NegativeInfinity;
                 songMainMs = songMaxFrameMs = scanMaxMs = 0;
-                foreach (var kv in holder.customSprites)
-                {
-                    var t = kv.Value?.texture; if (!t) continue;
-                    if (!entries.TryGetValue(t, out var e)) entries.Add(t, e = new Entry { Texture = t, Key = kv.Key, Width = t.width, Height = t.height, Plan = plan });
-                    else if (e.Plan == plan) Exclude(e, "aliased-key");
-                    else { e.Plan = plan; e.Key = kv.Key; e.Excluded = null; e.Last = 0; e.First = double.PositiveInfinity; e.SeenBound = false; }
-                    records.TryGetValue(t, out e.Record); e.Path = e.Record?.Path;
-                    if (t.format != TextureFormat.RGBA32 || t.mipmapCount != 1 || t.isReadable) Exclude(e, "format-mip-readable");
-                    if (e.Path == null || !e.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) Exclude(e, "no-PNG-provenance");
-                    if (e.Excluded == null && e.NativeTexture == IntPtr.Zero) e.NativeTexture = t.GetNativeTexturePtr();
-                }
-                var scheduled = new HashSet<ffxPlusBase>(scrVfxPlus.instance.effects);
-                var particleTags = new Dictionary<string, bool>();
-                var sourceEvents = new HashSet<LevelEvent>();
-                foreach (var floor in __0)
-                foreach (var fx in floor.plusEffects)
-                {
-                    string key = ImageKey(fx);
-                    if (string.IsNullOrEmpty(key) || !holder.customSprites.TryGetValue(key, out var sprite) || !sprite.texture || !entries.TryGetValue(sprite.texture, out var e)) continue;
-                    // Negative offsets can delay dispatch. Keep the later of the
-                    // nominal start and the actual queue threshold conservatively.
-                    e.Last = Math.Max(e.Last, Math.Max(fx.startTime, fx.startTime - fx.startEffectOffset));
-                    e.First = Math.Min(e.First, Math.Min(fx.startTime, fx.startTime - fx.startEffectOffset));
-                    if (double.IsNaN(e.Last) || double.IsInfinity(e.Last)) Exclude(e, "invalid-time");
-                    if (fx.sourceLevelEvent == null) Exclude(e, "no-source-event");
-                    if (fx.sourceLevelEvent != null && !sourceEvents.Add(fx.sourceLevelEvent)) Exclude(e, "repeat");
-                    string tag = null; fx.sourceLevelEvent?.TryGet<string>("eventTag", out tag);
-                    if (!ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
-                        fx.conditionalInfo == null || fx.conditionalInfo.Any(x => x), tag)) Exclude(e, "unordered-tag-conditional-manual");
-                    if (fx is ffxCustomBackgroundPlus) Exclude(e, "background");
-                    if (fx is ffxMoveDecorationsPlus m)
-                    {
-                        string signature = string.Join("\0", m.targetTags);
-                        if (!particleTags.TryGetValue(signature, out bool hasParticle))
-                            particleTags[signature] = hasParticle = m.decManager.GetTaggedDecorations(m.targetTags).Any(d => d is scrParticleDecoration);
-                        if (hasParticle) Exclude(e, "particle");
-                    }
-                }
-                // Source events also exclude tagged keys even if a repeat/input/conditional
-                // removed their component from the chronological queue during preparation.
-                foreach (var ev in scnGame.instance.events)
-                {
-                    if (!ev.TryGet<string>("decorationImage", out var key) || string.IsNullOrEmpty(key)) continue;
-                    if (!holder.customSprites.TryGetValue(key, out var sprite) || !sprite.texture || !entries.TryGetValue(sprite.texture, out var e)) continue;
-                    if (ev.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag)) Exclude(e, "unordered-tag-conditional-manual");
-                }
-                bool combined = Main.Config?.LoadROffload == true;
-                var decorations = Resources.FindObjectsOfTypeAll<scrDecoration>();
+                bool fast = Main.Config?.LoadXOffloadPrepFast == true;
+                bool audit = false;
 #if AUTOTEST
-                if (LoadRAudit.Check && !AuditDecorationPlan(decorations)) combined = false;
+                audit = prepCheckArmed;
+                if (audit) { prepCheckArmed = false; prepCheckResult = "incomplete"; }
 #endif
-                ApplyDecorationPlan(decorations, combined ? decorations.OfType<scrParticleDecoration>() : Resources.FindObjectsOfTypeAll<scrParticleDecoration>());
+                var byKey = RegisterSprites(fast || audit);
+                PrepMark("sprites done");
+                bool combined = Main.Config?.LoadROffload == true;
+                UnityEngine.Object[] decorations;
+                scrVisualDecoration[] visuals;
+#if AUTOTEST
+                PrepComparison comparison = null;
+                if (audit)
+                    comparison = ComparePrepPlans(__0, byKey, fast, ref combined, out decorations, out visuals);
+                else
+#endif
+                    decorations = BuildPlan(__0, fast ? byKey : null, ref combined, out visuals, checkLoadR: true);
                 censusEnded = -1000; nextAhead = 0;
-                ApplySceneExclusions();
                 FillExclusionTable(excluded);
                 // An offer kept from the previous run whose image this plan cannot reason about comes back now.
                 foreach (var e in entries.Values.Where(e => e.Excluded != null && e.Texture).ToArray()) Ensure(e.Texture);
                 // Enumeration/allocation belongs to map preparation, never song Tick.
-                bindings = CaptureBindings(decorations, combined);
+#if AUTOTEST
+                if (comparison != null)
+                    bindings = ComparePrepBindings(comparison, combined);
+                else
+#endif
+                    bindings = CaptureBindings(decorations, combined, visuals);
+                PrepMark("bindings done");
 #if AUTOTEST
                 if (LoadRAudit.Check)
                 {
@@ -960,6 +1080,10 @@ namespace StutterFix
         }
         internal static void Shutdown()
         {
+#if AUTOTEST
+            prepCheckArmed = false;
+            prepCheckResult = "idle";
+#endif
             if (!enabled && hooks == null) return;
             RestoreAll(true); ClearPlan(); entries?.Clear();
             bindings = default;
@@ -970,17 +1094,129 @@ namespace StutterFix
             if (runner) UnityEngine.Object.Destroy(runner.gameObject); runner = null;
             dxgi?.Dispose(); dxgi = null; records?.Clear(); replacements.Clear();
         }
-        internal static string Status() => "OFFLOAD enabled=" + enabled + " prepared=" + prepared + " failed=" + roundFailed
+        internal static string Status() => FormatStatus(excluded, prepared, gpuBlocked, reason, SystemMonitor.SharedGameMB, SystemMonitor.VramGameMB);
+        static string FormatStatus(Dictionary<string, int> table, bool isPrepared, bool gpuOwner, string state, float sharedMB, float dedicatedMB)
+            => "OFFLOAD enabled=" + enabled + " prepared=" + isPrepared + " failed=" + roundFailed
             + " offered=" + (entries?.Values.Count(e => e.Offered) ?? 0) + " MB=" + ((entries?.Values.Where(e => e.Offered).Sum(e => (long)e.Width * e.Height * 4) ?? 0) >> 20)
             + " reclaimed=" + reclaimed + " discarded=" + discarded + " reloaded=" + reloaded + " reloadMs=" + reloadMs.ToString("F1")
             + " safety=" + safety + " dirty=" + dirty.Count + " startFills=" + startFills + " startFillMs=" + startFillMs.ToString("F1") + " backgroundFills=" + backgroundFills + " syncFills=" + syncFills + " verified=" + verified + " different=" + different + " verifySkipped=" + VerifySkipped + " sourceFallback=" + sourceFallbacks
             + " restoreMs=" + restoreMs.ToString("F1") + " sourceMB=0"
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
-            + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuBlocked
+            + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuOwner
             + " waitingTime=" + waitingTime + " bound=" + boundCount + " queued=" + (queue?.Count ?? 0)
-            + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + SystemMonitor.SharedGameMB.ToString("F0") + " dedicatedMB=" + SystemMonitor.VramGameMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (excluded == null ? "" : string.Join(",", excluded.Select(kv => kv.Key + ":" + kv.Value))) + "] " + reason;
+            + " force=" + force + " draining=" + draining + " ahead=" + Ahead_ + " armed=" + budgetArmed + " active=" + budgetAllows + " sharedMB=" + sharedMB.ToString("F0") + " dedicatedMB=" + dedicatedMB.ToString("F0") + " usageMB=" + ((dxgi?.Usage ?? 0) >> 20) + " budgetMB=" + ((dxgi?.Budget ?? 0) >> 20) + " verify=" + verify + " rewinds=" + rewinds + " sceneChanges=" + sceneChanges + " boundaries=[" + string.Join(",", boundaryCalls.Select(kv => kv.Key + ":" + kv.Value)) + "] excluded=[" + (table == null ? "" : string.Join(",", table.Select(kv => kv.Key + ":" + kv.Value))) + "] " + state;
 #if AUTOTEST
-        static bool AuditDecorationPlan(scrDecoration[] decorations)
+        static bool prepCheckArmed;
+        static string prepCheckResult = "idle";
+
+        sealed class PrepComparison
+        {
+            internal UnityEngine.Object[] BaselineDecorations, FastDecorations;
+            internal scrVisualDecoration[] FastVisuals;
+            internal bool SelectedFast, Indexed, StatusEqual;
+            internal int EntryCount, EntryDiffs;
+            internal string FastError;
+        }
+
+        static (Entry Entry, string Key, int Plan, double First, double Last, string Excluded)[] SnapshotPlan()
+            => entries.Values.Select(e => (e, e.Key, e.Plan, e.First, e.Last, e.Excluded)).ToArray();
+
+        static void RestorePlan((Entry Entry, string Key, int Plan, double First, double Last, string Excluded)[] rows)
+        {
+            foreach (var row in rows)
+            {
+                row.Entry.Key = row.Key;
+                row.Entry.Plan = row.Plan;
+                row.Entry.First = row.First;
+                row.Entry.Last = row.Last;
+                row.Entry.Excluded = row.Excluded;
+            }
+        }
+
+        static PrepComparison ComparePrepPlans(List<scrFloor> floors, Dictionary<string, Entry> byKey, bool useFast, ref bool combined,
+            out UnityEngine.Object[] decorations, out scrVisualDecoration[] visuals)
+        {
+            // Sprite registration, native pointer acquisition and retained leases
+            // are shared. Only plan fields are written in these two passes.
+            var seed = SnapshotPlan();
+            var comparison = new PrepComparison { Indexed = byKey != null, EntryCount = seed.Length };
+            var baselineTable = new Dictionary<string, int>();
+            var fastTable = new Dictionary<string, int>();
+            comparison.BaselineDecorations = BuildPlan(floors, null, ref combined, out _, checkLoadR: true);
+            var baseline = SnapshotPlan();
+            FillExclusionTable(baselineTable);
+            RestorePlan(seed);
+            try { comparison.FastDecorations = BuildPlan(floors, byKey, ref combined, out comparison.FastVisuals); }
+            catch (Exception ex)
+            {
+                RestorePlan(baseline);
+                comparison.FastError = "plan " + ex;
+                decorations = comparison.BaselineDecorations;
+                visuals = null;
+                return comparison;
+            }
+            FillExclusionTable(fastTable);
+            string firstDiff = null;
+            foreach (var row in baseline)
+            {
+                var e = row.Entry;
+                if (row.Key == e.Key && row.Plan == e.Plan && row.Excluded == e.Excluded
+                    && BitConverter.DoubleToInt64Bits(row.First) == BitConverter.DoubleToInt64Bits(e.First)
+                    && BitConverter.DoubleToInt64Bits(row.Last) == BitConverter.DoubleToInt64Bits(e.Last)) continue;
+                if (comparison.EntryDiffs++ == 0)
+                    firstDiff = $"key={row.Key}/{e.Key} plan={row.Plan}/{e.Plan} first={row.First:R}/{e.First:R} last={row.Last:R}/{e.Last:R} excluded={row.Excluded}/{e.Excluded}";
+            }
+            // Compare the full prepared status at the same runtime counters and
+            // VRAM sample, before the single live restore of excluded images.
+            bool gpuOwner = GpuOwns;
+            float sharedMB = SystemMonitor.SharedGameMB, dedicatedMB = SystemMonitor.VramGameMB;
+            string original = FormatStatus(baselineTable, !gpuOwner, gpuOwner, "prepared", sharedMB, dedicatedMB);
+            string candidate = FormatStatus(fastTable, !gpuOwner, gpuOwner, "prepared", sharedMB, dedicatedMB);
+            comparison.StatusEqual = string.Equals(original, candidate, StringComparison.Ordinal);
+            if (!comparison.StatusEqual) Lg.I("[offload prepcheck] status baseline=" + original + " fast=" + candidate);
+            if (comparison.EntryDiffs != 0) Lg.I("[offload prepcheck] first entry difference " + firstDiff);
+            comparison.SelectedFast = useFast && comparison.Indexed && comparison.StatusEqual && comparison.EntryDiffs == 0;
+            if (!comparison.SelectedFast) RestorePlan(baseline);
+            decorations = comparison.SelectedFast ? comparison.FastDecorations : comparison.BaselineDecorations;
+            visuals = comparison.SelectedFast ? comparison.FastVisuals : null;
+            return comparison;
+        }
+
+        static Bindings ComparePrepBindings(PrepComparison comparison, bool combined)
+        {
+            var baseline = CaptureBindings(comparison.BaselineDecorations, combined);
+            Bindings candidate = default;
+            if (comparison.FastError == null)
+            {
+                try { candidate = CaptureBindings(comparison.FastDecorations, combined, comparison.FastVisuals); }
+                catch (Exception ex) { comparison.FastError = "bindings " + ex; }
+            }
+            if (comparison.FastError != null)
+            {
+                prepCheckResult = "DIFF fastPlan=" + comparison.SelectedFast + " error=" + comparison.FastError;
+                Lg.I("[offload prepcheck] " + prepCheckResult);
+                return baseline;
+            }
+            int Diff<T>(T[] a, T[] b) where T : UnityEngine.Object
+            {
+                int n = Math.Abs(a.Length - b.Length);
+                for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
+                    if (!ReferenceEquals(a[i], b[i])) n++;
+                return n;
+            }
+            int sprites = Diff(baseline.Sprites, candidate.Sprites), masks = Diff(baseline.Masks, candidate.Masks);
+            int materials = Diff(baseline.Materials, candidate.Materials), renderers = Diff(baseline.Renderers, candidate.Renderers);
+            int visuals = Diff(baseline.Visuals, candidate.Visuals);
+            bool bindingsEqual = sprites + masks + materials + renderers + visuals == 0;
+            bool pass = comparison.Indexed && comparison.EntryDiffs == 0 && comparison.StatusEqual && bindingsEqual;
+            prepCheckResult = (pass ? "PASS" : "DIFF") + $" entries={comparison.EntryCount} entryDiffs={comparison.EntryDiffs} statusEqual={comparison.StatusEqual}"
+                + $" bindingDiffs=sprites:{sprites}/{baseline.Sprites.Length},masks:{masks}/{baseline.Masks.Length},materials:{materials}/{baseline.Materials.Length},renderers:{renderers}/{baseline.Renderers.Length},visuals:{visuals}/{baseline.Visuals.Length}"
+                + $" indexed={comparison.Indexed} combined={combined} fastPlan={comparison.SelectedFast} fastBindings={comparison.SelectedFast && bindingsEqual}";
+            Lg.I("[offload prepcheck] " + prepCheckResult);
+            return comparison.SelectedFast && bindingsEqual ? candidate : baseline;
+        }
+
+        static bool AuditDecorationPlan(UnityEngine.Object[] decorations)
         {
             var particles = Resources.FindObjectsOfTypeAll<scrParticleDecoration>();
             var filtered = decorations.OfType<scrParticleDecoration>().ToArray();
@@ -1091,9 +1327,12 @@ namespace StutterFix
                 case "restore": RestoreAll(true); force = false; prepared = false; break;
                 case "verify": verify = true; break;
                 case "keys": return Status() + " " + OfferKeys();
+                case "prepcheck": prepCheckArmed = true; prepCheckResult = "armed for next PrepVfx"; break;
+                case "prepcheck status": break;
                 case "status": break;
-                default: throw new ArgumentException("offload on|off|status|keys|force|restore|verify");
+                default: throw new ArgumentException("offload on|off|status|keys|force|restore|verify|prepcheck [status]");
             }
+            if (words[0] == "prepcheck") return "[offload prepcheck] " + prepCheckResult;
             return Status();
         }
 #endif
