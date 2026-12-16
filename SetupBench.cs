@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using ADOFAI;
 using HarmonyLib;
+using UnityEngine;
 
 namespace StutterFix
 {
@@ -19,7 +20,9 @@ namespace StutterFix
             Mask, HitboxValues, HitboxUpdate, PositionScale, DepthParallax, ColorVisibleRotation, FiltersCollider,
             SpriteCall, ImagePath, NameRead, NameWrite, Json, SpriteSelection, FilterCall,
             SpriteHitBody, SpriteMissBody, SpriteHitBeforeTime, SpriteHitTimeCache, SpriteHitTimeDisk,
-            SpriteHitTimeOther, SpriteHitAfterTime
+            SpriteHitTimeOther, SpriteHitAfterTime,
+            BlendSpriteEffect, BlendMeshEffect, BlendSpriteMaterial, BlendSpriteShader, BlendNewMeshMaterial,
+            BlendMeshMaterial, BlendEnum
         }
 
         private static readonly string[] phases = {
@@ -30,13 +33,16 @@ namespace StutterFix
             "GetOrAddSprite", "image-path-directory-combine", "gameObjectName", "gameObject.name",
             "Json.Deserialize", "visual-sprite-table", "output-cfp-call",
             "sprite-hit-body", "sprite-miss-body", "sprite-hit-before-file-time", "sprite-hit-file-time-cache",
-            "sprite-hit-file-time-disk", "sprite-hit-file-time-uncached", "sprite-hit-after-file-time"
+            "sprite-hit-file-time-disk", "sprite-hit-file-time-uncached", "sprite-hit-after-file-time",
+            "visual-blend-sprite-effect-enabled", "visual-blend-mesh-effect-enabled", "visual-blend-sprite-material-get",
+            "visual-blend-sprite-shader-set", "visual-blend-mesh-material-new", "visual-blend-mesh-material-set", "visual-blend-enum-parse"
         };
         private static readonly long[] ticks = new long[phases.Length];
         private static readonly int[] counts = new int[phases.Length];
         private static Harmony harmony;
-        private static bool armed, recording, complete, instrumented, spriteInstrumented;
+        private static bool armed, recording, complete, instrumented, spriteInstrumented, blendInstrumented;
         [ThreadStatic] private static bool nextSprite;
+        [ThreadStatic] private static scrDecoration nextBlend;
         private static int stride, remaining, thread, calls;
 
         internal static void Command(string arg)
@@ -45,7 +51,13 @@ namespace StutterFix
             {
                 bool ok = complete;
                 if (stride != 0)
+                {
                     for (int i = 0; i <= (int)Phase.FiltersCollider; i++) ok &= counts[i] > 0 && counts[i] == counts[0];
+                    int none = counts[(int)Phase.BlendSpriteMaterial];
+                    ok &= counts[(int)Phase.BlendSpriteEffect] == counts[0] && counts[(int)Phase.BlendMeshEffect] == counts[0]
+                        && none + counts[(int)Phase.BlendEnum] == counts[0] && counts[(int)Phase.BlendSpriteShader] == none
+                        && counts[(int)Phase.BlendMeshMaterial] == none && counts[(int)Phase.BlendNewMeshMaterial] <= none;
+                }
                 Stop();
                 if (!ok) throw new InvalidOperationException("setupbench: 완료된 장식 표본 없음");
                 return;
@@ -70,6 +82,10 @@ namespace StutterFix
                         new[] { typeof(string), typeof(string), typeof(LoadResult).MakeByRefType() });
                     harmony.Patch(sprite, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileSprite)) { priority = Priority.Last });
                     if (!spriteInstrumented) throw new InvalidOperationException("setupbench: GetOrAddSprite IL 경계를 확인하지 못함");
+                    var blend = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetBlendMode),
+                        new[] { typeof(DecorationBlendMode) });
+                    harmony.Patch(blend, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileBlend)) { priority = Priority.Last });
+                    if (!blendInstrumented) throw new InvalidOperationException("setupbench: SetBlendMode IL 경계를 확인하지 못함");
                 }
                 var load = AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) });
                 harmony.Patch(load,
@@ -86,7 +102,8 @@ namespace StutterFix
 
         internal static void Stop()
         {
-            armed = recording = complete = instrumented = spriteInstrumented = nextSprite = false;
+            armed = recording = complete = instrumented = spriteInstrumented = blendInstrumented = nextSprite = false;
+            nextBlend = null;
             var active = harmony;
             harmony = null;
             active?.UnpatchAll(Owner);
@@ -107,7 +124,8 @@ namespace StutterFix
             if (__state == 0) return;
             long elapsed = Stopwatch.GetTimestamp() - __state;
             recording = nextSprite = false;
-            complete = __exception == null && (stride == 0 || instrumented && spriteInstrumented);
+            nextBlend = null;
+            complete = __exception == null && (stride == 0 || instrumented && spriteInstrumented && blendInstrumented);
             double us = 1e6 / Stopwatch.Frequency;
             int samples = counts[0];
             Lg.I(FormattableString.Invariant($"SETUP_BENCH_TOTAL stride={stride} ok={complete} image_calls={calls} samples={samples} ms={elapsed * us / 1000:F3}"));
@@ -172,6 +190,15 @@ namespace StutterFix
         {
             nextSprite = false;
             Mark(start, (int)Phase.SpriteCall);
+        }
+
+        public static void ArmBlend(scrDecoration deco) => nextBlend = deco;
+
+        public static bool BeginBlend(scrVisualDecoration deco)
+        {
+            if (ReferenceEquals(nextBlend, null) || !ReferenceEquals(nextBlend, deco)) return false;
+            nextBlend = null;
+            return true;
         }
 
         public static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
@@ -240,6 +267,11 @@ namespace StutterFix
                         result.Add(Hook(nameof(Mark)));
                         result.Add(new CodeInstruction(OpCodes.Stloc, sample));
                     }
+                    if (i == visual || i == visual + 1)
+                    {
+                        result.Add(new CodeInstruction(i == visual ? OpCodes.Ldarg_0 : OpCodes.Ldnull));
+                        result.Add(Hook(nameof(ArmBlend)));
+                    }
                     if (startSpan >= 0)
                     {
                         result.Add(spans[startSpan].Phase == Phase.SpriteCall ? Hook(nameof(StartSprite))
@@ -268,6 +300,74 @@ namespace StutterFix
                 }
             }
             instrumented = true;
+            return result;
+        }
+
+        public static IEnumerable<CodeInstruction> TranspileBlend(IEnumerable<CodeInstruction> instructions, ILGenerator il)
+        {
+            blendInstrumented = false;
+            var code = new List<CodeInstruction>(instructions);
+            var enabled = AccessTools.PropertySetter(typeof(Behaviour), nameof(Behaviour.enabled));
+            var fastEnabled = AccessTools.Method(typeof(LoadWSetupFast), nameof(LoadWSetupFast.SetBlendEffectEnabled));
+            var fastParse = AccessTools.Method(typeof(LoadWSetupFast), nameof(LoadWSetupFast.ParseBlendMode));
+            var materialCtor = AccessTools.Constructor(typeof(Material), new[] { typeof(Shader) });
+            bool IsEnabled(CodeInstruction c) => c.Calls(enabled) || c.Calls(fastEnabled);
+            int spriteEffect = code.FindIndex(IsEnabled);
+            int meshEffect = code.FindLastIndex(IsEnabled);
+            int parse = code.FindIndex(c => c.Calls(LoadWSetupFast.BlendEnumParse) || c.Calls(fastParse));
+            int spriteMaterial = Call(code, typeof(Renderer), "get_material");
+            int spriteShader = Call(code, typeof(Material), "set_shader");
+            int newMeshMaterial = code.FindIndex(c => c.opcode == OpCodes.Newobj && Equals(c.operand, materialCtor));
+            int meshMaterial = Call(code, typeof(Renderer), "set_material");
+            if (!(0 < spriteEffect && spriteEffect < meshEffect && meshEffect < parse - 3 && parse < spriteMaterial
+                && spriteMaterial < spriteShader && spriteShader < newMeshMaterial && newMeshMaterial < meshMaterial)
+                || code.FindIndex(spriteEffect + 1, IsEnabled) != meshEffect || code[0].blocks.Count != 0) return code;
+            var parseStart = code[parse - 3];
+            if (code[parse].Calls(fastParse) ? parseStart.opcode != OpCodes.Ldarg_1
+                : parseStart.opcode != OpCodes.Ldarga && parseStart.opcode != OpCodes.Ldarga_S) return code;
+
+            var spans = new (int Start, int End, Phase Phase)[] {
+                (spriteEffect, spriteEffect, Phase.BlendSpriteEffect), (meshEffect, meshEffect, Phase.BlendMeshEffect),
+                (parse - 3, parse, Phase.BlendEnum), (spriteMaterial, spriteMaterial, Phase.BlendSpriteMaterial),
+                (spriteShader, spriteShader, Phase.BlendSpriteShader), (newMeshMaterial, newMeshMaterial, Phase.BlendNewMeshMaterial),
+                (meshMaterial, meshMaterial, Phase.BlendMeshMaterial)
+            };
+            var sample = il.DeclareLocal(typeof(bool));
+            var spanTime = il.DeclareLocal(typeof(long));
+            var result = new List<CodeInstruction>(code.Count + 72) {
+                new CodeInstruction(OpCodes.Ldarg_0), Hook(nameof(BeginBlend)), new CodeInstruction(OpCodes.Stloc, sample)
+            };
+            for (int i = 0; i < code.Count; i++)
+            {
+                int start = Array.FindIndex(spans, s => s.Start == i);
+                int end = Array.FindIndex(spans, s => s.End == i);
+                if (start >= 0)
+                {
+                    var load = new CodeInstruction(OpCodes.Ldloc, sample);
+                    var skip = il.DefineLabel();
+                    MoveEntry(code[i], load);
+                    result.Add(load);
+                    result.Add(new CodeInstruction(OpCodes.Brfalse, skip));
+                    result.Add(new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Stopwatch), nameof(Stopwatch.GetTimestamp))));
+                    result.Add(new CodeInstruction(OpCodes.Stloc, spanTime));
+                    SetupCfpFix.Labels(code[i]).Add(skip);
+                }
+                result.Add(code[i]);
+                if (end >= 0)
+                {
+                    var skip = il.DefineLabel();
+                    result.Add(new CodeInstruction(OpCodes.Ldloc, sample));
+                    result.Add(new CodeInstruction(OpCodes.Brfalse, skip));
+                    result.Add(new CodeInstruction(OpCodes.Ldloc, spanTime));
+                    result.Add(new CodeInstruction(OpCodes.Ldc_I4, (int)spans[end].Phase));
+                    result.Add(Hook(nameof(Mark)));
+                    result.Add(new CodeInstruction(OpCodes.Pop));
+                    var next = new CodeInstruction(OpCodes.Nop);
+                    SetupCfpFix.Labels(next).Add(skip);
+                    result.Add(next);
+                }
+            }
+            blendInstrumented = true;
             return result;
         }
 

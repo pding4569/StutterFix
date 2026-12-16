@@ -5,7 +5,9 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Threading;
 using ADOFAI;
+using BlendModes;
 using HarmonyLib;
+using UnityEngine;
 
 namespace StutterFix
 {
@@ -15,12 +17,13 @@ namespace StutterFix
         private static readonly char[] Space = { ' ' };
         private static Harmony harmony;
         [Flags]
-        internal enum Parts { None = 0, Names = 1, FileTimes = 2, MaskDepth = 4, Filters = 8 }
+        internal enum Parts { None = 0, Names = 1, FileTimes = 2, MaskDepth = 4, Filters = 8, BlendDisable = 16, BlendEnum = 32 }
+        private const Parts BlendParts = Parts.BlendDisable | Parts.BlendEnum;
 
-        private static MethodInfo setup, getSprite, stripTags, maskDepth;
+        private static MethodInfo setup, getSprite, stripTags, maskDepth, setBlendMode;
         private static Parts enabledParts;
         private static bool tagsEnabled, spritesEnabled;
-        private static int revision, tagSites, spriteSites, nameSites, timeSites, maskSites;
+        private static int revision, tagSites, spriteSites, nameSites, timeSites, maskSites, blendDisableSites, blendEnumSites;
         private static string lastGate;
         [ThreadStatic] private static Scope scope;
 
@@ -64,12 +67,18 @@ namespace StutterFix
                         new[] { typeof(int?), typeof(int?) });
                     harmony.Patch(maskDepth, transpiler: Patch(nameof(PatchMaskDepth), Priority.Normal));
                 }
+                if ((parts & BlendParts) != 0)
+                {
+                    setBlendMode = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetBlendMode),
+                        new[] { typeof(DecorationBlendMode) });
+                    harmony.Patch(setBlendMode, transpiler: Patch(nameof(PatchBlendMode), Priority.Normal));
+                }
                 var end = Patch(nameof(EndScope), Priority.Last);
                 harmony.Patch(AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) }),
                     prefix: Patch(nameof(BeginLoad), Priority.Last), finalizer: end);
                 harmony.Patch(AccessTools.Method(typeof(scnEditor), nameof(scnEditor.UpdateDecorationObject), new[] { typeof(LevelEvent) }),
                     prefix: Patch(nameof(BeginEdit), Priority.Last), finalizer: end);
-                Lg.I($"LOADW_SETUP_PATCH tags={tagSites} sprite={spriteSites} names={nameSites} file_times={timeSites} mask_depth={maskSites}");
+                Lg.I($"LOADW_SETUP_PATCH tags={tagSites} sprite={spriteSites} names={nameSites} file_times={timeSites} mask_depth={maskSites} blend_disable={blendDisableSites} blend_enum={blendEnumSites}");
             }
             catch (Exception ex)
             {
@@ -85,6 +94,7 @@ namespace StutterFix
             Interlocked.Increment(ref revision);
             scope = default;
             tagSites = spriteSites = nameSites = timeSites = maskSites = 0;
+            blendDisableSites = blendEnumSites = 0;
             SetupCfpFix.ClearComponentBuffer();
             lastGate = null;
 #if AUTOTEST
@@ -119,15 +129,18 @@ namespace StutterFix
             string spriteBlock = spritesEnabled || (parts & Parts.FileTimes) != 0 ? setupBlock ?? UnknownPatch(getSprite) : null;
             string nameBlock = (parts & Parts.Names) != 0 ? UnknownPatch(stripTags) : null;
             string maskBlock = (parts & Parts.MaskDepth) != 0 ? UnknownPatch(maskDepth) : null;
+            string blendBlock = (parts & BlendParts) != 0 ? UnknownPatch(setBlendMode) : null;
             if (nameSites == 0 || nameBlock != null) parts &= ~Parts.Names;
             if (timeSites == 0 || spriteBlock != null) parts &= ~Parts.FileTimes;
             if (maskSites == 0 || maskBlock != null) parts &= ~Parts.MaskDepth;
+            if (blendDisableSites != 2 || blendBlock != null) parts &= ~Parts.BlendDisable;
+            if (blendEnumSites != 1 || blendBlock != null) parts &= ~Parts.BlendEnum;
             bool tags = tagsEnabled && tagSites != 0 && setupBlock == null;
             bool sprites = spritesEnabled && spriteSites != 0 && spriteBlock == null;
-            string status = $"tags={tags} sprites={sprites} parts={parts} setup_block={setupBlock ?? "-"} sprite_block={spriteBlock ?? "-"} names_block={nameBlock ?? "-"} mask_block={maskBlock ?? "-"}";
+            string status = $"tags={tags} sprites={sprites} parts={parts} setup_block={setupBlock ?? "-"} sprite_block={spriteBlock ?? "-"} names_block={nameBlock ?? "-"} mask_block={maskBlock ?? "-"} blend_block={blendBlock ?? "-"}";
             if (status != lastGate) { lastGate = status; Lg.I("LOADW_SETUP_GATE " + status); }
 #if AUTOTEST
-            if (setupBlock != null || spriteBlock != null || nameBlock != null || maskBlock != null) blockedScopes++;
+            if (setupBlock != null || spriteBlock != null || nameBlock != null || maskBlock != null || blendBlock != null) blockedScopes++;
 #endif
             return new Scope { Tags = tags, Sprites = sprites, Parts = parts, Revision = atStart };
         }
@@ -287,6 +300,90 @@ namespace StutterFix
 
         private static CodeInstruction Call(string name) =>
             new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(LoadWSetupFast), name));
+
+        internal static readonly MethodInfo BlendEnumParse = AccessTools.Method(typeof(Enum), nameof(Enum.Parse),
+            new[] { typeof(string) }, new[] { typeof(BlendMode) });
+
+        private static readonly Dictionary<DecorationBlendMode, BlendMode> BlendModesByName = MapBlendModes();
+
+        private static Dictionary<DecorationBlendMode, BlendMode> MapBlendModes()
+        {
+            var map = new Dictionary<DecorationBlendMode, BlendMode>();
+            foreach (DecorationBlendMode value in Enum.GetValues(typeof(DecorationBlendMode)))
+            {
+                string name = value.ToString();
+                if (Enum.IsDefined(typeof(BlendMode), name)) map[value] = Enum.Parse<BlendMode>(name);
+            }
+            return map;
+        }
+
+        public static BlendMode ParseBlendMode(DecorationBlendMode value)
+        {
+            if (!Use(Parts.BlendEnum) || !BlendModesByName.TryGetValue(value, out var mode))
+                return Enum.Parse<BlendMode>(value.ToString());
+#if AUTOTEST
+            blendEnumsMapped++;
+#endif
+            return mode;
+        }
+
+        public static void SetBlendEffectEnabled(BlendModeEffect effect, bool enabled)
+        {
+            if (!enabled && Use(Parts.BlendDisable) && effect && !effect.enabled)
+            {
+#if AUTOTEST
+                blendDisablesSkipped++;
+#endif
+                return;
+            }
+            effect.enabled = enabled;
+        }
+
+        public static IEnumerable<CodeInstruction> PatchBlendMode(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            Interlocked.Increment(ref revision);
+            blendDisableSites = blendEnumSites = 0;
+            var code = new List<CodeInstruction>(instructions);
+            if (UnknownPatch(setup) == null && UnknownPatch(original) == null) RewriteBlendMode(code);
+            return code;
+        }
+
+        private static void RewriteBlendMode(List<CodeInstruction> code)
+        {
+            if ((enabledParts & Parts.BlendDisable) != 0)
+            {
+                var setter = AccessTools.PropertySetter(typeof(Behaviour), nameof(Behaviour.enabled));
+                int sprite = code.FindIndex(c => c.Calls(setter));
+                int mesh = code.FindLastIndex(c => c.Calls(setter));
+                if (mesh == sprite + 4 && code.Count(c => c.Calls(setter)) == 2
+                    && BlendEffectSetter(code, sprite, nameof(scrVisualDecoration.blendModeEffect))
+                    && BlendEffectSetter(code, mesh, nameof(scrVisualDecoration.meshBlendModeEffect)))
+                {
+                    Replace(code[sprite], nameof(SetBlendEffectEnabled));
+                    Replace(code[mesh], nameof(SetBlendEffectEnabled));
+                    blendDisableSites = 2;
+                }
+            }
+            if ((enabledParts & Parts.BlendEnum) == 0) return;
+            int parse = code.FindIndex(c => c.Calls(BlendEnumParse));
+            if (parse < 3 || code.FindLastIndex(c => c.Calls(BlendEnumParse)) != parse
+                || !NoEntries(code, parse - 2, 3)) return;
+            var address = code[parse - 3];
+            if ((address.opcode != OpCodes.Ldarga_S && address.opcode != OpCodes.Ldarga)
+                || (address.operand is ParameterInfo p ? p.Position != 0 : Convert.ToInt32(address.operand) != 1)
+                || code[parse - 2].opcode != OpCodes.Constrained || !Equals(code[parse - 2].operand, typeof(DecorationBlendMode))
+                || !code[parse - 1].Calls(AccessTools.Method(typeof(object), nameof(ToString), Type.EmptyTypes))) return;
+            address.opcode = OpCodes.Ldarg_1;
+            address.operand = null;
+            Nop(code, parse - 2, 2);
+            Replace(code[parse], nameof(ParseBlendMode));
+            blendEnumSites = 1;
+        }
+
+        private static bool BlendEffectSetter(List<CodeInstruction> code, int call, string field) => call >= 3
+            && code[call - 3].opcode == OpCodes.Ldarg_0
+            && code[call - 2].LoadsField(AccessTools.Field(typeof(scrVisualDecoration), field))
+            && code[call - 1].opcode == OpCodes.Ldloc_0 && NoEntries(code, call - 2, 3);
 
         public static char[] TagSeparator()
         {
@@ -498,10 +595,11 @@ namespace StutterFix
 #if AUTOTEST
         private static long tagSplits, spriteHits, blockedScopes;
         private static long namesKept, timeHits, maskReadsSkipped;
+        private static long blendDisablesSkipped, blendEnumsMapped;
         internal static long FilterLists;
 
         private static void ResetCounts() =>
-            tagSplits = spriteHits = blockedScopes = namesKept = timeHits = maskReadsSkipped = FilterLists = 0;
+            tagSplits = spriteHits = blockedScopes = namesKept = timeHits = maskReadsSkipped = FilterLists = blendDisablesSkipped = blendEnumsMapped = 0;
 
         private static bool CheckParts(Settings config, bool enabled) =>
             (enabled && config.LoadWSetupNames) == (namesKept > 0)
@@ -512,7 +610,7 @@ namespace StutterFix
         internal static void Check(string arg)
         {
             if (arg == "reset") { ResetCounts(); return; }
-            Lg.I($"LOADW_SETUP_USE tags={tagSplits} sprite_hits={spriteHits} names={namesKept} file_time_hits={timeHits} mask_depth={maskReadsSkipped} filter_lists={FilterLists} blocked_scopes={blockedScopes} {lastGate}");
+            Lg.I($"LOADW_SETUP_USE tags={tagSplits} sprite_hits={spriteHits} names={namesKept} file_time_hits={timeHits} mask_depth={maskReadsSkipped} filter_lists={FilterLists} blend_disables={blendDisablesSkipped} blend_enums={blendEnumsMapped} blocked_scopes={blockedScopes} {lastGate}");
             bool tagsUsed = tagSites == 5 && tagSplits > 0;
             bool spritesUsed = spriteHits > 0;
             if (arg == "configured")
@@ -525,8 +623,9 @@ namespace StutterFix
             bool ok = arg == "status" || arg == "tags" && tagsUsed && !spritesUsed
                 || arg == "sprites" && spritesUsed && tagSplits == 0
                 || arg == "both" && tagsUsed && spritesUsed && namesKept > 0 && timeHits > 0 && maskReadsSkipped > 0 && FilterLists > 0
-                || arg == "edit" && tagsUsed && spritesUsed && CheckParts(Main.Config, false)
-                || arg == "fallback" && tagSplits == 0 && !spritesUsed && CheckParts(Main.Config, false) && blockedScopes > 0;
+                || arg == "edit" && tagsUsed && spritesUsed && CheckParts(Main.Config, false) && blendDisablesSkipped == 0 && blendEnumsMapped == 0
+                || arg == "fallback" && tagSplits == 0 && !spritesUsed && CheckParts(Main.Config, false)
+                    && blendDisablesSkipped == 0 && blendEnumsMapped == 0 && blockedScopes > 0;
             if (!ok) throw new InvalidOperationException("setupfast status | reset | configured | tags | sprites | both | edit | fallback: 요청한 경로의 실행을 확인하지 못함");
         }
 #endif

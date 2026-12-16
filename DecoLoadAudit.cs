@@ -184,6 +184,8 @@ namespace StutterFix
             private readonly Dictionary<Type, FieldInfo[]> fields = new Dictionary<Type, FieldInfo[]>();
             private readonly Dictionary<LevelEvent, int> sourceIndices = new Dictionary<LevelEvent, int>();
             private readonly Dictionary<Object, int> assets = new Dictionary<Object, int>();
+            private readonly List<(int Asset, int Id, string Name, string Shader, int Queue, string[] Keywords, string PropertyHash)> materials
+                = new List<(int, int, string, string, int, string[], string)>();
             private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
             private readonly SHA256 sha = SHA256.Create();
             private readonly MemoryStream row = new MemoryStream(4096);
@@ -211,7 +213,7 @@ namespace StutterFix
             {
                 rawDir = File.Exists(Path.Combine(Path.GetDirectoryName(path), "decoload-raw.txt")) ? path + ".raw" : null;
                 if (rawDir != null) Directory.CreateDirectory(rawDir);
-                const string version = "decoload-v2";
+                const string version = "decoload-v3";
                 using (var file = File.OpenRead(game.levelPath))
                 using (var output = new StreamWriter(path, false, new UTF8Encoding(false)))
                 {
@@ -247,6 +249,7 @@ namespace StutterFix
                         Value(entry.Value);
                         WriteRow(output, "sprite-cache", spriteIndex++);
                     }
+                    WriteMaterialRanks(output);
                     output.WriteLine("end");
                 }
                 using var completed = File.OpenRead(path);
@@ -352,11 +355,25 @@ namespace StutterFix
                 if (present) Value(read());
             }
 
-            private void MaterialState(Material m)
+            private void WriteMaterialRanks(StreamWriter output)
+            {
+                // The asset index links this row to its references in decoration/sibling order.
+                // Only the relative order of the observed live IDs is comparable across loads.
+                var ranks = materials.Select(m => m.Id).OrderBy(id => id)
+                    .Select((id, rank) => (id, rank)).ToDictionary(m => m.id, m => m.rank);
+                foreach (var m in materials)
+                    output.WriteLine(FormattableString.Invariant($"material\t{m.Asset}\t{ranks[m.Id]}\t{Escape(m.Name)}\t{Escape(m.Shader)}\t{m.Queue}\t{Escape(string.Join(",", m.Keywords))}\t{m.PropertyHash}"));
+            }
+
+            private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r", "\\r").Replace("\n", "\\n");
+
+            private void MaterialState(Material m, int asset, string name)
             {
                 var shader = m.shader;
-                data.Write(shader ? shader.name : "");
-                data.Write(m.renderQueue); data.Write(m.enableInstancing); data.Write(m.doubleSidedGI);
+                string shaderName = shader ? shader.name : "";
+                int queue = m.renderQueue;
+                data.Write(shaderName);
+                data.Write(queue); data.Write(m.enableInstancing); data.Write(m.doubleSidedGI);
                 data.Write(m.GetTag("RenderType", false));
                 Value(m.globalIlluminationFlags);
                 var keywords = m.shaderKeywords;
@@ -364,11 +381,12 @@ namespace StutterFix
                 Value(keywords);
                 for (int i = 0; i < m.passCount; i++)
                 {
-                    string name = m.GetPassName(i);
-                    data.Write(name); data.Write(m.GetShaderPassEnabled(name));
+                    string pass = m.GetPassName(i);
+                    data.Write(pass); data.Write(m.GetShaderPassEnabled(pass));
                 }
-                if (!shader) return;
-                for (int i = 0; i < shader.GetPropertyCount(); i++)
+                int firstProperty = (int)row.Position;
+                int propertyCount = shader ? shader.GetPropertyCount() : 0;
+                for (int i = 0; i < propertyCount; i++)
                 {
                     int id = shader.GetPropertyNameId(i);
                     data.Write(shader.GetPropertyName(i));
@@ -383,6 +401,8 @@ namespace StutterFix
                             UnityObject(m.GetTexture(id)); Value(m.GetTextureOffset(id)); Value(m.GetTextureScale(id)); break;
                     }
                 }
+                string propertyHash = Hex(sha.ComputeHash(row.GetBuffer(), firstProperty, (int)row.Position - firstProperty));
+                materials.Add((asset, m.GetInstanceID(), name, shaderName, queue, keywords, propertyHash));
             }
 
             private void UnityObject(Object obj)
@@ -402,11 +422,12 @@ namespace StutterFix
                 assets.Add(obj, index);
                 data.Write(index);
                 data.Write(true);
-                data.Write(obj.name);
+                string name = obj.name;
+                data.Write(name);
                 data.Write((int)obj.hideFlags);
                 switch (obj)
                 {
-                    case Material m: MaterialState(m); break;
+                    case Material m: MaterialState(m, index, name); break;
                     case Sprite sprite:
                         UnityObject(sprite.texture); Value(sprite.rect); Value(sprite.pivot);
                         Value(sprite.border); Value(sprite.bounds); data.Write(sprite.pixelsPerUnit); break;

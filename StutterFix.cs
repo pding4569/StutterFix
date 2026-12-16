@@ -1713,6 +1713,8 @@ BlendProbe.Tick();
                 if (Config.LoadWSetupFileTimes) parts |= LoadWSetupFast.Parts.FileTimes;
                 if (Config.LoadWSetupMaskDepth) parts |= LoadWSetupFast.Parts.MaskDepth;
                 if (Config.LoadWSetupFilterList) parts |= LoadWSetupFast.Parts.Filters;
+                if (Config.LoadWSetupBlendDisable) parts |= LoadWSetupFast.Parts.BlendDisable;
+                if (Config.LoadWSetupBlendEnum) parts |= LoadWSetupFast.Parts.BlendEnum;
             }
             LoadWSetupFast.Configure(enabled && Config.LoadWSetupTags, enabled && Config.LoadWSetupSpriteHits, parts);
         }
@@ -2788,6 +2790,8 @@ BlendProbe.Tick();
         public bool LoadWSetupFileTimes = true;
         public bool LoadWSetupMaskDepth = true;
         public bool LoadWSetupFilterList = true;
+        public bool LoadWSetupBlendDisable = true;
+        public bool LoadWSetupBlendEnum = true;
         public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
