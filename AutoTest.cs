@@ -1369,6 +1369,12 @@ namespace StutterFix
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
                     }
+                case "maskcheck":
+                    {
+                        // maskcheck: 다음 알파 마스크 캐시 빠른 길 직후 원래 훑기로 다시 만들어 빈 사전인지 비교. maskcheck status: 횟수.
+                        if (arg == "status") { Log("[maskcheck] fast=" + MaskCacheFix.FastRuns + " slow=" + MaskCacheFix.SlowRuns + " checks=" + MaskCacheFix.CheckRuns + " diffs=" + MaskCacheFix.CheckDiffs); return MaskCacheFix.CheckDiffs == 0; }
+                        MaskCacheFix.CheckNext = true; Log("[maskcheck] armed"); return true;
+                    }
                 case "titlecheck":
                     {
                         // titlecheck <폴더>: 아래 모든 .adofai 에서 곡 이름 settings 훑기와 원래 GetCustomLevelName(기억·훑기 끔) 대조. 헤르츠 폴더 제외.

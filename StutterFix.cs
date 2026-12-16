@@ -497,6 +497,9 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 
                 LoadFix.InstallTextureDict(harmony);
 
+                MaskCacheFix.Enabled = Config.LoadBMaskCacheFast;
+                MaskCacheFix.Install(harmony);
+
                 FastJson.TitleScan = Config.LoadBTitleScan;
                 FastJson.Install(harmony);
 
@@ -2768,6 +2771,7 @@ BlendProbe.Tick();
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
         public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool LoadBTitleScan = true;   // 12-16: 일시정지 메뉴 곡 이름을 맨 위 settings 만 읽어 계산(맵 전체 해석 기다리지 않음)
+        public bool LoadBMaskCacheFast = true;   // 12-16: 알파 마스크 캐시 다시 만들기에서 태그 있는 마스크가 없으면 장면 전체 훑기 건너뛰기(MaskCacheFix.cs)
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 
         // 저사양 (화면·동작이 아주 조금 달라질 수 있어 기본 꺼짐)

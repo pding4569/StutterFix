@@ -48,6 +48,7 @@
     <Compile Include="StutterFix.cs" />
     <Compile Include="TwoScale.cs" />
     <Compile Include="ImageOffload.cs" />
+    <Compile Include="MaskCacheFix.cs" />
     <Compile Include="LoadRAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="HitTextPool.cs" />
     <Compile Include="HitTextPoolAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
