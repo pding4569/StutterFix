@@ -1399,6 +1399,7 @@ Try(RenderCallbackScan.Shutdown);
 
             Try(WindowGhost.StopWatch);
             Try(LoadWSetupFast.Uninstall);
+            Try(LoadWBlendLazy.Uninstall);
 
 #if AUTOTEST
             Try(SetupBench.Stop);
@@ -2207,6 +2208,7 @@ BlendProbe.Tick();
             ShaderWarm.Enabled = E("ShaderWarm", Config.ShaderWarm);
 
             FastBlend.Enabled = E("FastBlend", Config.FastBlend);
+            LoadWBlendLazy.Configure(E("LoadWBlendLazy", Config.LoadWBlendLazy));
 
             JitOpt.Apply(Config.JitInline);
 
@@ -2785,6 +2787,7 @@ BlendProbe.Tick();
         public bool LoadBImageNamesOnce = true;   // 12-16: 이미지 계획에서 장식 이미지 이름을 한 번만 모으기
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
         public bool LoadWSetupFast = false;       // 장식 Setup 후보의 실기 대조가 끝날 때까지 기본 끔
+        public bool LoadWBlendLazy = false;       // 장식 블렌드 초기화 재사용 후보. 실기 대조 전까지 기본 끔
         public bool LoadWSetupTags = true;
         public bool LoadWSetupSpriteHits = true;
         public bool LoadWSetupNames = true;

@@ -61,7 +61,7 @@ namespace StutterFix
 
         private sealed class Sample
         {
-            internal int Calls, Timed;
+            internal int Calls, Timed, MaterialChanges, PrivateMaterialChanges;
             internal long Ticks;
             internal readonly int[] PhaseCalls = new int[3];
             internal readonly long[] PhaseTicks = new long[3];
@@ -72,6 +72,8 @@ namespace StutterFix
         {
             internal Sample Sample, PreviousSample;
             internal BlendModeEffect PreviousEffect;
+            internal Material PreviousMaterial;
+            internal bool TrackMaterial;
             internal long Start;
         }
 
@@ -84,6 +86,7 @@ namespace StutterFix
         internal static void Command(string arg)
         {
             if (arg == "status") { Status(); return; }
+            if (arg.StartsWith("toggle ", StringComparison.Ordinal)) { ToggleForAudit(arg.Substring(7)); return; }
             if (arg == "watchreport")
             {
                 if (watchManager is null) throw new InvalidOperationException("blendbench: watch를 먼저 실행해야 함");
@@ -103,7 +106,7 @@ namespace StutterFix
             baseline = arg == "baseline";
             if (baseline || arg == "count") stride = 0;
             else if (!int.TryParse(arg, out stride) || stride < 2)
-                throw new ArgumentException("blendbench baseline | count | <stride >= 2> | report | status | watch | watchreport");
+                throw new ArgumentException("blendbench baseline | count | <stride >= 2> | report | status | watch | watchreport | toggle <index|lastnone> <mode>");
             mode = baseline || stride == 0 ? arg : "sample";
             harmony = new Harmony(Owner);
             try
@@ -152,7 +155,7 @@ namespace StutterFix
         private static void BeginLoad(scnGame __instance, bool reloadDecorations, out Capture __state)
         {
             __state = null;
-            if (!armed || !reloadDecorations || __instance != ADOBase.customLevel || ADOBase.isLevelEditor) return;
+            if (!armed || !reloadDecorations || __instance != ADOBase.customLevel) return;
             var manager = __instance.decManager;
             if (!manager || !manager.prefab_visualDecoration) return;
             armed = false;
@@ -263,6 +266,8 @@ namespace StutterFix
             if (stride != 0 && (sample.Calls - 1) % stride == 0)
             {
                 c.Sample = sample;
+                state.TrackMaterial = callback != Callback.Disable;
+                if (state.TrackMaterial) state.PreviousMaterial = BlendMaterial.GetValue(effect) as Material;
                 state.Start = Stopwatch.GetTimestamp();
             }
             return state;
@@ -276,6 +281,12 @@ namespace StutterFix
             {
                 __state.Sample.Ticks += Stopwatch.GetTimestamp() - __state.Start;
                 __state.Sample.Timed++;
+                var effect = current.Effect;
+                if (__state.TrackMaterial && effect && BlendMaterial.GetValue(effect) is Material material && material && material != __state.PreviousMaterial)
+                {
+                    __state.Sample.MaterialChanges++;
+                    if (!effect.ShareMaterial) __state.Sample.PrivateMaterialChanges++;
+                }
             }
             current.Sample = __state.PreviousSample;
             current.Effect = __state.PreviousEffect;
@@ -321,7 +332,7 @@ namespace StutterFix
                         if (stage == Stage.Clone && callback != Callback.Disable || stage == Stage.Setup && callback == Callback.Disable)
                             cloneAndDisable += total;
                         if (stage == Stage.Clone && callback != Callback.Disable) properties += set;
-                        Lg.I(FormattableString.Invariant($"BLEND_BENCH CALLBACK stage={stage} role={role} callback={callback} calls={s.Calls} samples={s.Timed} sample_ms={Milliseconds(s.Ticks):F3} est_ms={total:F3} extension_calls_sample={s.PhaseCalls[(int)Phase.Extension]} extension_est_ms={create:F3} properties_calls_sample={s.PhaseCalls[(int)Phase.Properties]} properties_est_ms={set:F3} new_calls_sample={s.PhaseCalls[(int)Phase.NewMaterial]} new_est_ms={s.Estimate(s.PhaseTicks[(int)Phase.NewMaterial]):F3} rest_est_ms={total - create - set:F3}"));
+                        Lg.I(FormattableString.Invariant($"BLEND_BENCH CALLBACK stage={stage} role={role} callback={callback} calls={s.Calls} samples={s.Timed} sample_ms={Milliseconds(s.Ticks):F3} est_ms={total:F3} extension_calls_sample={s.PhaseCalls[(int)Phase.Extension]} extension_est_ms={create:F3} properties_calls_sample={s.PhaseCalls[(int)Phase.Properties]} properties_est_ms={set:F3} new_calls_sample={s.PhaseCalls[(int)Phase.NewMaterial]} new_est_ms={s.Estimate(s.PhaseTicks[(int)Phase.NewMaterial]):F3} material_ref_changes_sample={s.MaterialChanges} private_ref_changes_sample={s.PrivateMaterialChanges} rest_est_ms={total - create - set:F3}"));
                     }
             if (stride == 0) return;
             var clock = new long[257];
@@ -336,8 +347,9 @@ namespace StutterFix
 
         private static void Status()
         {
+            LoadWBlendLazy.Report();
             var game = ADOBase.customLevel;
-            if (!game) { Lg.I("LOADW_BLEND_USE used=0 block=no_custom_level"); return; }
+            if (!game) return;
             int none = 0, nonNone = 0, unknown = 0, components = 0, action = 0;
             foreach (var e in game.decorations)
             {
@@ -351,20 +363,43 @@ namespace StutterFix
                 if (e != null && e.ContainsKey("blendMode")) action++;
 
             var methods = new[] { CreateMethod, SetupMethod, BlendMethod, PropertiesMethod, EffectMethod("Awake"), EffectMethod("OnEnable"), EffectMethod("OnDisable"),
-                EffectMethod(nameof(BlendModeEffect.InitializeComponentExtension)), AccessTools.Method(typeof(ComponentExtension), nameof(ComponentExtension.CreateForObject)) };
-            bool external = false, missing = false;
+                EffectMethod(nameof(BlendModeEffect.InitializeComponentExtension)), AccessTools.Method(typeof(ComponentExtension), nameof(ComponentExtension.CreateForObject)),
+                AccessTools.Method(typeof(SharedMaterials), nameof(SharedMaterials.GetSharedFor)) };
             foreach (var method in methods)
             {
-                if (method == null) { missing = true; continue; }
+                if (method == null) continue;
                 var patches = Harmony.GetPatchInfo(method);
                 if (patches == null) continue;
                 var foreign = patches.Prefixes.Concat(patches.Postfixes).Concat(patches.Transpilers).Concat(patches.Finalizers)
                     .Where(p => p.PatchMethod?.DeclaringType?.Assembly != typeof(BlendBench).Assembly).Select(p => p.owner).Distinct().ToArray();
-                external |= foreign.Length != 0;
                 Lg.I($"BLEND_BENCH PATCH method={method.DeclaringType.Name}.{method.Name} owners={string.Join(",", patches.Owners.OrderBy(x => x, StringComparer.Ordinal))} foreign={string.Join(",", foreign)}");
             }
-            string block = action > 0 ? "action_blend_mode" : external ? "foreign_patch" : missing ? "unknown_hooks" : unknown > 0 ? "unknown_initial_mode" : components > 0 ? "custom_components" : "awaiting_measurement";
-            Lg.I($"LOADW_BLEND_USE used=0 block={block} initial_none={none} initial_non_none={nonNone} initial_unknown={unknown} custom_components={components} action_blend_keys={action} batch={DecoBatch.Enabled} pipeline={DecoBatch.PipelineEnabled} gpu_product={GpuDecoPlayer.Product}");
+            Lg.I($"BLEND_BENCH STATUS initial_none={none} initial_non_none={nonNone} initial_unknown={unknown} custom_components={components} action_blend_keys={action} batch={DecoBatch.Enabled} pipeline={DecoBatch.PipelineEnabled} gpu_product={GpuDecoPlayer.Product}");
+        }
+
+        private static void ToggleForAudit(string arg)
+        {
+            var args = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var game = ADOBase.customLevel;
+            if (!game || !game.decManager || args.Length != 2 || !Enum.TryParse<DecorationBlendMode>(args[1], out var mode)
+                || !Enum.IsDefined(typeof(DecorationBlendMode), mode))
+                throw new ArgumentException("blendbench toggle <index|lastnone> <mode>: 커스텀 맵 필요");
+            var decorations = game.decManager.allDecorations;
+            int index;
+            if (args[0] == "lastnone")
+                index = decorations.FindLastIndex(d => d is scrVisualDecoration visual && visual && visual.decType == DecorationType.Image
+                    && visual.blendModeEffect && !visual.blendModeEffect.enabled
+                    && visual.blendModeEffect.gameObject.activeInHierarchy
+                    && visual.sourceLevelEvent.TryGet<DecorationBlendMode>("blendMode", out var initial) && initial == DecorationBlendMode.None);
+            else if (!int.TryParse(args[0], out index)) throw new ArgumentException("blendbench toggle: 장식 번호가 필요함");
+
+            if (index < 0 || index >= decorations.Count || !(decorations[index] is scrVisualDecoration target) || !target
+                || target.decType != DecorationType.Image || !target.blendModeEffect || !target.blendModeEffect.IsComponentExtensionValid)
+                throw new InvalidOperationException("blendbench toggle: 유효한 이미지 장식과 스프라이트 extension 필요");
+            target.SetBlendMode(mode);
+            if (target.blendModeEffect.enabled != (mode != DecorationBlendMode.None) || !target.blendModeEffect.IsComponentExtensionValid)
+                throw new InvalidOperationException("blendbench toggle: 효과 상태 또는 extension 불일치");
+            Lg.I($"BLEND_BENCH TOGGLE index={index} mode={mode} enabled={target.blendModeEffect.enabled} family={target.blendModeEffect.ShaderFamily} extension={ExtensionType(target.blendModeEffect)}");
         }
 
         private static void Watch()
