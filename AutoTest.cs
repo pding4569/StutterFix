@@ -179,6 +179,7 @@ namespace StutterFix
 #if AUTOTEST
             TexUseProbe.Sample();
 #endif
+            if (measureDwell) menuWorst = Math.Max(menuWorst, Time.unscaledDeltaTime * 1000f);
             { var ct = CamCensus.Poll(); if (ct != null) Log(ct); }
             if (steps == null)
             {
@@ -270,6 +271,8 @@ namespace StutterFix
         public static void PanInvis() { panInvis++; panInvisFrame++; }
         private static int cullPhase, cullFrames; private static float cullAt; private static readonly List<Renderer> cullList = new List<Renderer>();
         private static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
+        private static bool measureDwell;
+        private static float menuWorst, menuStart;
         private static int clsPhase; private static float clsAt; private static string clsKey, clsPath;
         private static int openPhase, gamePhase; private static scnGame gameOld;
         private static bool endSeen; private static float endAt;
@@ -802,7 +805,15 @@ namespace StutterFix
                             if (!File.Exists(arg)) throw new Exception("맵 파일 없음: " + arg);
                             var ctrl = ADOBase.controller;
                             string sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-                            if (ctrl == null || sc == "" || sc == "scnSplash" || sc == "scnLoading" || sc == "scnIntro" || now - stepStart < 3f) return false;   // 첫 메뉴가 뜨고 조금 뒤 (RestartAdvisor 와 같은 조건)
+                            if (ctrl == null || sc == "" || sc == "scnSplash" || sc == "scnLoading" || sc == "scnIntro" || (!measureDwell && now - stepStart < 3f)) return false;
+                            if (measureDwell)
+                            {
+                                measureDwell = false;
+#if AUTOTEST
+                                DecoPool.MeasureNext = true;
+#endif
+                                Log(FormattableString.Invariant($"[미리 하기] menuWorstMs={menuWorst:F3} menuSeconds={now - menuStart:F3} ") + DecoPool.Status());
+                            }
                             gameOld = ADOBase.customLevel;   // 이미 게임 화면이면 새 장면이 뜰 때까지 기다린다
                             ctrl.LoadCustomLevel(arg);
                             gamePhase = 1; openStartedAt = now; Log("게임 화면으로 맵 열기: " + arg);
@@ -1367,6 +1378,11 @@ namespace StutterFix
                         Log("[addbench] " + t.Name + (onFloor ? " 타일 오브젝트" : " 빈 오브젝트") + "에 1000개씩:" + sb);
                         return true;
                     }
+                case "vpool":
+                    // Only the explicit measurement arm skips game's additional 3 s delay.
+                    if (arg.Trim() == "measure") { measureDwell = true; menuWorst = 0; menuStart = now; }
+                    else Log("[미리 하기] " + DecoPool.Status());
+                    return true;
                 case "decobench":
                     {
                         // decobench <개수>: 이미지 장식 프리팹 구조와 복제 비용(켜진 부모=Awake 실행 / 꺼진 부모 / 자식 뺀 틀 / 빈 SpriteRenderer)
@@ -2733,7 +2749,9 @@ namespace StutterFix
 #endif
         private static void EndBatch(string why)
         {
+            measureDwell = false;
 #if AUTOTEST
+            DecoPool.MeasureNext = false;
             DecoLoadAudit.Stop();
             GpuExactCensus.Stop();
             EngineKnob.Stop();

@@ -1078,6 +1078,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(BeatFix.Shutdown);
             Try(DecoBatch.Stop);
+            Try(DecoPool.Unload);
 
             EndDisplayTransition();
 
@@ -1274,6 +1275,7 @@ ParticleTextWatch.Install(harmony);
 #if AUTOTEST
             Try(StartProbe.ResetLoadB);
 #endif
+            Try(ImagePrefetch.StopDwell);
             Try(ImagePrefetch.StopEarly);
             Try(ImagePrefetch.Stop);       // 이미지 작업 스레드와 풀어 둔 메모리
             Try(ImagePrefetch.BgStop);     // 뒤에서 BC7 캐시 만드는 스레드
@@ -2597,6 +2599,8 @@ BlendProbe.Tick();
         public bool DecoLoadPipeline = true;   // 장식 묶음 복제를 2048개씩 나눠 다음 묶음을 미리 요청(12-14 Arche 장식 8.21->7.44초, 10맵 장식 상태 해시 같음)
 
         public bool EditorHelpMenuFast = true;  // 편집기 들어갈 때 단축키 도움말 탭마다 하던 캔버스 강제 갱신을 마지막 한 번만(약 1.7초 줄임, 도움말 글자 폭이 1px 미만 다를 수 있음)
+        public bool LoadVDecoPool = false;   // CLS 선택 중 이미지 장식을 미리 복제
+        public bool LoadVTexPre = false;     // CLS 선택 중 D3D11 텍스처를 미리 생성
         public bool LevelPrefetch = true;      // 큰 로컬 맵의 읽기·JSON 해석·이벤트 준비를 맵을 열기 전에 시작
         public bool JsonSnapshot = false;      // JSON 해석 결과 디스크 캐시. 12-14 jsonbench: 읽기가 해석보다 느림(HELLO 209/127ms)·지문 두 번(Arche 1.15초씩)·64MB 넘는 맵은 만들다 실패 -> 끔
 

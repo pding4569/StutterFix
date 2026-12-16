@@ -32,7 +32,7 @@ namespace StutterFix
         private static byte[] kind;          // 0 복제 안 함, 1 이미지 장식, 2 다른 프리팹
         private static int cur = -1;
         private static GameObject[] pool; private static int poolPos;
-        private static bool pipeline;
+        private static bool pipeline, dwell;
         private static int poolNext, pendingStart;
         private static AsyncInstantiateOperation<GameObject> pending;
 #if AUTOTEST
@@ -83,6 +83,8 @@ namespace StutterFix
             PreparedAhead = ReadyAhead = 0; WaitTicks = 0;
 #endif
             bool customGame = reloadDecorations && __instance == ADOBase.customLevel && !ADOBase.isLevelEditor;
+            dwell = customGame && DecoPool.ShouldReport;
+            if (dwell) DecoPool.BeginLoad();
             if (customGame) DecoLoadBlend.Begin();
             pipeline = customGame && PipelineEnabled;
             if (!Enabled || !reloadDecorations) return;
@@ -90,10 +92,11 @@ namespace StutterFix
             {
                 mgr = scrDecorationManager.instance;
                 imagePrefab = mgr != null ? mgr.prefab_visualDecoration : null;
+                if (DecoPool.Enabled && imagePrefab) DecoPool.Remember(imagePrefab);
                 var src = (decorationsProp != null ? decorationsProp.GetValue(__instance, null) : decorationsField.GetValue(__instance)) as System.Collections.IEnumerable;
                 var list = new List<LevelEvent>();
                 if (src != null) foreach (var o in src) list.Add(o as LevelEvent);
-                if (imagePrefab == null || list == null || list.Count < MinRun) return;
+                if (imagePrefab == null || list == null || (list.Count < MinRun && !(dwell && DecoPool.Available))) return;
                 indexOf = new Dictionary<LevelEvent, int>(list.Count);
                 kind = new byte[list.Count];
                 bool prefabAllowed = ADOBase.isUnityEditor || ADOBase.isOfficialLevel;
@@ -130,6 +133,11 @@ namespace StutterFix
                 return UnityEngine.Object.Instantiate(original, parent);
             if (cur >= 0 && ReferenceEquals(original, imagePrefab))
             {
+                // Only consume before creating the next run. Once the original batch
+                // exists its siblings are already in the hierarchy.
+                if (dwell && poolPos >= (pool?.Length ?? 0) && pending == null
+                    && DecoPool.TryTake(original, parent, out var ready)) return ready;
+                if (dwell) DecoPool.Original++;
                 if (pipeline && pool != null && poolPos < pool.Length && cur != poolNext) EndRun();
                 if (pool != null && poolPos < pool.Length) return Take();
                 int n = RunSize(cur, pipeline ? PipelineBatchSize : int.MaxValue, out int next);
@@ -242,6 +250,7 @@ namespace StutterFix
                 if (Batches > 0) Lg.I(string.Format("[장식 한 번에 복제] {0}번에 {1}개 (안 쓰고 지움 {2}개){3}", Batches, Batched, Leftover,
                     Edition.Dev ? string.Format(" | 원래 방식과 비교 {0}번 다름 {1}{2}", DevChecks, DevDiff, DevFirst != null ? " (" + DevFirst + ")" : "") : ""));
             }
+            if (dwell) DecoPool.Report();
             try { Stop(); }
             catch (Exception ex) { Lg.I("[장식 한 번에 복제] 정리 실패: " + ex.Message); if (__exception == null) __exception = ex; }
             return __exception;
@@ -249,7 +258,7 @@ namespace StutterFix
 
         internal static void Stop()
         {
-            active = pipeline = false;
+            active = pipeline = dwell = false;
             try { CancelPending(); }
             finally
             {

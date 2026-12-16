@@ -84,7 +84,7 @@ namespace StutterFix
 
         internal static void Tick()
         {
-            bool want = Watching || ImageOffload.NeedsMonitor;
+            bool want = Watching || ImageOffload.NeedsMonitor || ImagePrefetch.DwellMonitoring;
             SystemMonitor.Keep = want;
             if (want) SystemMonitor.Start();
         }

@@ -90,6 +90,12 @@ namespace StutterFix
                 IntPtr mod = LoadLibraryW(path);
                 if (mod == IntPtr.Zero) { Status = "DLL 불러오기 실패 (" + Marshal.GetLastWin32Error() + ")"; return; }
                 // 화면 다시 내보내기 함수는 2.3.2 에 들어왔다. 게임이 예전 DLL 을 이미 올려 둔 채 모드만 다시 불러오면 없다.
+                NativeTexReady = GetProcAddress(mod, "sf_nt_device") != IntPtr.Zero
+                    && GetProcAddress(mod, "sf_nt_format") != IntPtr.Zero
+                    && GetProcAddress(mod, "sf_nt_create") != IntPtr.Zero
+                    && GetProcAddress(mod, "sf_nt_refs") != IntPtr.Zero
+                    && GetProcAddress(mod, "sf_nt_bound") != IntPtr.Zero
+                    && GetProcAddress(mod, "sf_nt_watch") != IntPtr.Zero;
                 PresentReady = GetProcAddress(mod, "sf_present_rebind_count") != IntPtr.Zero;
                 FrameGenReady = GetProcAddress(mod, "sf_framegen_setup") != IntPtr.Zero;
                 TwoScaleReady = GetProcAddress(mod, "sf_ts_event") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_config") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_status") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_prepare_texture") != IntPtr.Zero;
@@ -110,6 +116,7 @@ namespace StutterFix
             catch (Exception ex) { Ready = false; Status = "실패: " + ex.Message; }
         }
 
+        internal static bool NativeTexReady { get; private set; }
         private static bool Use { get { return Ready && Enabled; } }
         private static int dxtCounter, rowCounter;
         [ThreadStatic] private static byte[] devA, devB;

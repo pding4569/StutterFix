@@ -9,6 +9,12 @@ namespace StutterFix
     {
         internal static PersistentBlobCache Store;
         internal static string Codec="";
+        // load-t added D3D11 exports to the same PNG/DXT/BC7 codec. Keep the
+        // 4263b6e cache keys for this exact pair; unknown binaries get their own keys.
+        internal static string CompatibleCodec(string hash) =>
+            hash == "31373441579B95D3707070159C34392CFC1D394CEDC43FA774AC718B4C71493D"
+                ? "76933AB04EC009733E961143A1976E3526C7498D5EF0339B9B79BC30867D0094"
+                : hash;
         internal static long DxtHits,DxtWrites,JsonHits,JsonWrites;
         internal static void Configure(bool enabled,int megabytes,string directory)
         {
@@ -16,7 +22,7 @@ namespace StutterFix
             try
             {
                 if(Codec.Length==0)using(var sha=SHA256.Create())using(var stream=typeof(AssetDiskCache).Assembly.GetManifestResourceStream("StutterFix.sfnative.dll"))
-                    Codec=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
+                    Codec=CompatibleCodec(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""));
                 // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
                 if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
                 long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;

@@ -47,6 +47,9 @@ namespace StutterFix
             internal LevelFileStamp Stamp;
             internal long Length, Written;
             internal Task Work;
+            internal volatile bool Dwell;
+            internal bool StartedDwell;
+            internal DwellHint Hint;
 #if AUTOTEST
             internal double ReadMs, ParseMs, EventsMs;
             internal int Chunks;
@@ -102,6 +105,12 @@ namespace StutterFix
                     ParseMs = Elapsed(parseStart);
                     long eventStart = Stopwatch.GetTimestamp();
 #endif
+                    if (Dwell && dom != null)
+                    {
+                        try { Hint = DwellHint.Read(dom, cancellation); }
+                        catch (OperationCanceledException) { throw; }
+                        catch { } // A hint must never invalidate the parsed chart.
+                    }
                     Dom.TrySetResult(dom);
                     events = ParallelDecode.Build(dom, Context, cancellation, allowModernTarget: true);
 #if AUTOTEST
@@ -216,9 +225,16 @@ namespace StutterFix
 
         public static void DisplayLevelPostfix(scnCLS __instance, string __0)
         {
-            if (!WantsPrefetch || __0 == null) return;
+            if (!WantsPrefetch) return;
+            if (__0 == null)
+            {
+                if (DecoPool.Observe && lastDisplayedKey != null) ForgetPrefetch();
+                return;
+            }
             if (ReferenceEquals(selectedCls, __instance) && lastDisplayedKey == __0) return;
-            if (pending?.Entry == "cls_display") ForgetRequest();
+            if (pending?.Entry == "cls_display" || pending?.Dwell == true) ForgetRequest();
+            ImagePrefetch.DropDwell();
+            DecoPool.Selection();
             ForgetHandOff();
             selectedCls = __instance;
             selectedKey = lastDisplayedKey = __0;
@@ -339,6 +355,7 @@ namespace StutterFix
 
         internal static void PrefetchTick()
         {
+            ImagePrefetch.TickDwell(WantsPrefetch);
             if (!WantsPrefetch)
             {
                 if (lastDisplayedKey != null || pending != null) ForgetPrefetch();
@@ -346,6 +363,19 @@ namespace StutterFix
             }
             if (retiring.Count != 0) retiring.RemoveAll(work => work.IsCompleted);
             if (pending != null && Elapsed(pending.Started) > 180000) ForgetRequest();
+            if (lastDisplayedKey != null && DecoPool.Observe && (!selectedCls || !selectedCls.isActiveAndEnabled))
+                ForgetPrefetch();
+            if (pending?.Dwell == true)
+            {
+                var request = pending;
+                if (!request.StartedDwell && request.Dom.Task.IsCompleted && request.Hint != null)
+                {
+                    request.StartedDwell = true;
+                    DecoPool.Start(request.Hint.Count);
+                    ImagePrefetch.StartDwell(request.Path, request.Stamp, request.Hint);
+                }
+                DecoPool.Tick();
+            }
             if (selectedKey == null || Elapsed(selectedAt) < 1000) return;
             var cls = selectedCls;
             var key = selectedKey;
@@ -359,10 +389,17 @@ namespace StutterFix
         private static void StartPrefetch(string path, string entry)
         {
             if (!WantsPrefetch || string.IsNullOrEmpty(path)) return;
+            bool dwell = (entry == "cls_display" || entry == "autotest") && DecoPool.Observe;
             if (entry != "cls_display") ClearSelection();
+            if (!dwell && pending?.Dwell == true)
+            {
+                pending.Dwell = false;
+                DecoPool.Pause();
+            }
             try
             {
                 path = Path.GetFullPath(path);
+                if (!dwell) ImagePrefetch.OpenDwell(path, entry.StartsWith("editor", StringComparison.Ordinal));
                 if (pending != null && SamePath(pending.Path, path)
                     && (pending.Text == null ? !pending.Work.IsCompleted : pending.SameMetadata())) return;
                 ForgetRequest();
@@ -375,7 +412,8 @@ namespace StutterFix
 #if AUTOTEST
                 Lg.I("[LOADP] 요청 " + entry + " context " + (context != null) + " " + ParallelDecode.CaptureWhy);
 #endif
-                var request = new Request(path, entry, context);
+                if (dwell && entry == "autotest") DecoPool.Selection();
+                var request = new Request(path, entry, context) { Dwell = dwell };
                 request.Work = Task.Run(request.Run);
                 pending = request;
             }
@@ -462,6 +500,7 @@ namespace StutterFix
             var old = pending;
             pending = null;
             if (old == null) return;
+            if (old.Dwell) { DecoPool.Pause(); ImagePrefetch.DropDwell(); }
             old.Cancel.Cancel();
             if (!old.Work.IsCompleted) retiring.Add(old.Work);
         }

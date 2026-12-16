@@ -308,6 +308,7 @@
     <Compile Include="HelpMenuFix.cs" />
     <Compile Include="SetupCfpFix.cs" />
     <Compile Include="DecoBatch.cs" />
+    <Compile Include="DecoPool.cs" />
     <Compile Include="DecoLoadBlend.cs" />
     <Compile Include="DecoLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="HitTextFade.cs" />
@@ -389,6 +390,8 @@
     <Compile Include="StartProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="PngDecoder.cs" />
     <Compile Include="ImagePrefetch.cs" />
+    <Compile Include="ImagePrefetch.Dwell.cs" />
+    <Compile Include="NativeTexCreate.cs" />
     <Compile Include="ImagePrefetch.Early.cs" />
     <Compile Include="ShapeCellsCpu.cs" />
     <Compile Include="TweenFix.cs" />

@@ -37,6 +37,8 @@ namespace StutterFix
         {
             public string Path;
             public ImageOffloadRecord Offload;
+            public DwellTexture Dwell;
+            public bool DwellVerified;
             public int Index;
             public int State;          // 0 대기, 1 푸는 중, 2 끝, 3 못 함(원래 방식), 4 가져감
             public int Width, Height, Format;
@@ -140,6 +142,7 @@ namespace StutterFix
                 if (create != null) harmony.Patch(create, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreatePrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreateFinalizer)));
                 harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
                     transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)));
+                InstallDwellSprite(harmony);
                 LoadNative();
                 try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
 
@@ -420,6 +423,7 @@ namespace StutterFix
             if (a < 0 || b < 0 || a > b) return code;
             code[a].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(ReadAllBytes));
             code[b].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(LoadImage));
+            nativeFactoryPatched = Main.Config?.LoadVTexPre == true && PatchNativeFactory(code, b);
             swapped = 2;
             return code;
         }
@@ -443,14 +447,7 @@ namespace StutterFix
         internal static double FitMinPsnrLow = 40.0;
         internal static double GateFor(int w, int h) { return FitLowGate ? (Math.Max(w, h) > FitBigSide ? FitMinPsnrBig : FitMinPsnrLow) : FitMinPsnr; }
         // 이번 계획에서 확실한 미달: 1단계 이상이면 낮춘 기준의 표시만(예전 45dB 표시는 다시 압축해 본다)
-        internal static bool KnownReject(string p) { return FitLowGate ? AssetDiskCache.IsBc7RejectLow(p) : AssetDiskCache.IsBc7Reject(p); }
         internal static bool HasUsableBc7(string p) { return AssetDiskCache.HasBc7(p) && !(FitLowGate && AssetDiskCache.IsBc7Reject(p) && !AssetDiskCache.IsBc7RejectLow(p)); }
-        private static bool HasUsableBc7ForPlan(string path, bool fast)
-        {
-            if (!fast) return HasUsableBc7(path);
-            long length = AssetDiskCache.Bc7Length(path);
-            return length > 0 && (!FitLowGate || length >= 256 || length == 104 + AssetDiskCache.LowRejectBlob);
-        }
         private static long tkRes, tkPad, tkProbe, tkBc1;   // 첫 열기 나눠 보기(작업 스레드 합계)
         internal static bool ProbeEnabled = true; internal static int ProbeStep = 16; internal static double ProbeMargin = 1.5; internal static long ProbeRejects, ProbeBc1Skips;
         // (시험 빌드) 캐시가 있는데도 다시 압축하는 이유와 경로를 처음 40개만 적는다
@@ -529,7 +526,7 @@ namespace StutterFix
             {
                 long totalMB = SystemInfo.graphicsMemorySize;
                 if (totalMB <= 0) return 0;
-                float used = SystemMonitor.VramUsedMB;
+                float used = DwellAdjustedUsage(g.levelPath, SystemMonitor.VramUsedMB);
                 // 내장 그래픽은 그림을 시스템 RAM 에 둔다. 보고되는 크기는 RAM 의 절반 넘게 잡힌 공유 한도(학교 PC: RAM 15.7GB 에 8,978MB)이고
                 // 전용 사용량은 0 으로 읽혀, 이미지 원본 4.9GB 맵을 "비어 있는 VRAM 6.6GB" 로 보고 원본 그대로 올렸다(게임 공유 3.7GB).
                 // 게임 힙·윈도우와 같은 RAM 을 나누므로 RAM 의 35% 를 그림 몫으로 보고, 사용량은 게임의 공유 메모리로 읽는다.
@@ -571,21 +568,92 @@ namespace StutterFix
                     if (Math.Max(w, h) > PredictSide) big++;
                 };
                 foreach (var img in ImageNames(g)) look(img);   // 노이펙 모드로 안 만들 장식은 빼고(ImageNames)
-                double needMB = bytes / 1048576.0;
-                string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
-                // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
-                fitPaths = null; FitNote = ""; FitRejectSide = 0; FitAllPlanned = false; FitLowGate = false; FitPad = false; FitDeferred = false; FitSide = 0; AssetDiskCache.KeySide = 0; HashSet<string> sideCand = null;
-                bool gpuMap = IsGpuDecoMap(g.levelPath);
-                if (gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)) info += ", GPU 장식이 맡는 맵이라 VRAM 압축 안 함(형식이 갈리면 GPU 장식 배열이 깨진다)";
-                if (!gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !TexCompress.Planned && SfNative.Bc7 && !PcTune.Integrated)
+                var plan = new Prediction();
+                int side = plan.Choose(g.levelPath, freeMB, PcTune.Integrated, TexCompress.Planned,
+                    PadEnabled && scrController.instance != null && scrController.instance.disableV15Features,
+                    bytes, big, count, dims, byPath, out why);
+                fitPaths = plan.fitPaths; FitNote = plan.FitNote; FitRejectSide = plan.FitRejectSide;
+                FitAllPlanned = plan.FitAllPlanned; FitLowGate = plan.FitLowGate; FitPad = plan.FitPad;
+                FitDeferred = plan.FitDeferred; FitSide = plan.FitSide;
+                return side;
+            }
+            catch (Exception ex) { why = "어림 실패: " + ex.Message; return 0; }
+#if AUTOTEST
+            finally { LoadRAudit.End("image.predict", start); }
+#endif
+        }
+
+        // One policy for both opens and speculative menu work. Only an actual
+        // open can publish global state or schedule background cache writes.
+        private sealed class Prediction
+        {
+            internal HashSet<string> fitPaths;
+            internal string FitNote = "";
+            internal int FitRejectSide, FitSide;
+            internal bool FitAllPlanned, FitLowGate, FitPad, FitDeferred;
+            internal bool speculative;
+            internal CancellationToken cancel;
+
+            void SetKeySide(int side)
+            {
+                if (speculative) AssetDiskCache.ThreadSide = side + 1;
+                else AssetDiskCache.KeySide = side;
+            }
+
+            bool KnownReject(string p) => FitLowGate ? AssetDiskCache.IsBc7RejectLow(p) : AssetDiskCache.IsBc7Reject(p);
+            bool HasUsableBc7ForPlan(string path, bool fast)
+            {
+                if (!fast) return AssetDiskCache.HasBc7(path) && !(FitLowGate && AssetDiskCache.IsBc7Reject(path) && !AssetDiskCache.IsBc7RejectLow(path));
+                long length = AssetDiskCache.Bc7Length(path);
+                return length > 0 && (!FitLowGate || length >= 256 || length == 104 + AssetDiskCache.LowRejectBlob);
+            }
+
+            // 계획한 그림 중 캐시 없는 것이 DeferMissRatio 를 넘으면 미루고 true(이번 열기는 원래 규칙)
+            private bool Defer(HashSet<string> plan, string info, ref string why)
+            {
+                if (!DeferEnabled || AssetDiskCache.Store == null) return false;
+                bool fast = Main.Config?.LoadRPredict == true;
+                var miss = new List<string>();
+                foreach (var p in plan)
                 {
-                    int fitLevel = VramGuard.FitLevelFor(g.levelPath); bool deferred = false;
+                    cancel.ThrowIfCancellationRequested();
+                    bool usable = HasUsableBc7ForPlan(p, fast);
+#if AUTOTEST
+                    if (!speculative && LoadRAudit.Check)
+                    {
+                        bool other = HasUsableBc7ForPlan(p, !fast);
+                        LoadRAudit.Cache(usable == other);
+                        if (fast) usable = other;
+                    }
+#endif
+                    if (!usable) miss.Add(p);
+                }
+                if (miss.Count <= plan.Count * DeferMissRatio) return false;
+                if (!speculative) lock (bgGate) foreach (var p in miss) { var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); }
+                FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
+                why = info + ", " + FitNote; fitPaths = null;
+                return true;
+            }
+
+            internal int Choose(string level, double freeMB, bool integrated, bool texCompress, bool allowPad,
+                long bytes, int big, int count, List<long> dims, List<KeyValuePair<string, long>> byPath, out string why)
+            {
+                why = "";
+                double needMB = bytes / 1048576.0;
+                string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
+                // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
+                SetKeySide(0); HashSet<string> sideCand = null;
+                bool gpuMap = IsGpuDecoMap(level);
+                if (gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)) info += ", GPU 장식이 맡는 맵이라 VRAM 압축 안 함(형식이 갈리면 GPU 장식 배열이 깨진다)";
+                if (!gpuMap && Main.Config != null && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) && !texCompress && SfNative.Bc7 && !integrated)
+                {
+                    int fitLevel = VramGuard.FitLevelFor(level); bool deferred = false;
                     double budget = Math.Max(0, freeMB) * (FitBudgetRatio - 0.10 * fitLevel);
                     bool overflow = needMB > Math.Max(0, freeMB) * PredictRatio;
                     int rejectSide = overflow ? (fitLevel >= 1 ? 2048 : PredictSide) : 0;
                     FitLowGate = fitLevel >= 1;
                     // 4의 배수가 아닌 그림은 채워서 압축. v15 기능을 쓰는 맵은 장식을 메시(텍스처 전체 0~1)로 그릴 수 있어 채우지 않는다
-                    bool padOk = PadEnabled && scrController.instance != null && scrController.instance.disableV15Features; FitPad = padOk;   // 화질 기준을 낮추는 것은 압축하고도 넘친 기록이 있을 때만
+                    bool padOk = allowPad; FitPad = padOk;   // 화질 기준을 낮추는 것은 압축하고도 넘친 기록이 있을 때만
                     if (FitAll || Main.Config.ImageBc7All)
                     {
                         // 전부 압축(설정 ImageBc7All, 시험 fitall): 넘치지 않는 맵이어도 조건에 맞는 이미지를 모두 BC7 로 (VRAM·GPU 읽기 양을 줄였을 때 FPS 가 달라지는지)
@@ -593,6 +661,7 @@ namespace StutterFix
                         var rest = new List<long>(); double bc7MB = 0;   // 압축하지 않고 올라갈 그림(미달·대상 아님)과 BC7 로 올라갈 크기
                         foreach (var kv in byPath)
                         {
+                            cancel.ThrowIfCancellationRequested();
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitAllMinPixels) { rest.Add(kv.Value); continue; }
                             all.Add(kv.Key);
@@ -617,6 +686,7 @@ namespace StutterFix
                         double want = (needMB - budget) * FitMargin, saved = 0; var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         foreach (var kv in byPath)
                         {
+                            cancel.ThrowIfCancellationRequested();
                             if (saved >= want) break;
                             long w0 = kv.Value >> 32, h0 = kv.Value & 0xffffffff;
                             if ((w0 % 4 != 0 || h0 % 4 != 0) && !padOk || w0 * h0 < FitMinPixels) continue;
@@ -663,8 +733,8 @@ namespace StutterFix
                     if (sideCand != null && sideCand.Count > 0)
                     {
                         int sideBc7 = deeper(S => SizeAtBc7(byPath, sideCand, S), side);
-                        int rc = VramGuard.CapFor(g.levelPath); if (rc > 0 && rc < sideBc7) sideBc7 = rc;   // 기억된 한도가 더 작으면 그 크기(풀 크기와 캐시 키 크기가 같아야 한다)
-                        FitSide = sideBc7; AssetDiskCache.KeySide = sideBc7;
+                        int rc = VramGuard.CapFor(level); if (rc > 0 && rc < sideBc7) sideBc7 = rc;   // 기억된 한도가 더 작으면 그 크기(풀 크기와 캐시 키 크기가 같아야 한다)
+                        FitSide = sideBc7; SetKeySide(sideBc7);
                         string why2 = info;
                         if (Defer(sideCand, info, ref why2)) { FitDeferred = true; info = why2 + string.Format("(뒤에서 긴 변 {0} BC7)", sideBc7); }
                         else { fitPaths = sideCand; FitAllPlanned = true; FitRejectSide = sideBc7; FitNote = string.Format("줄인 크기(긴 변 {0})에서 BC7 {1}장", sideBc7, sideCand.Count); info += ", " + FitNote; why = info; return sideBc7; }
@@ -674,10 +744,6 @@ namespace StutterFix
                 why = info;
                 return 0;
             }
-            catch (Exception ex) { why = "어림 실패: " + ex.Message; return 0; }
-#if AUTOTEST
-            finally { LoadRAudit.End("image.predict", start); }
-#endif
         }
 
         // 긴 변을 side 로 줄였을 때 이미지 전체 크기(RGBA, MB)
@@ -781,7 +847,10 @@ namespace StutterFix
         {
 #if AUTOTEST
             BeginLoadBAudit();
+            dwellChecked = dwellDiffs = 0;
 #endif
+            dwellTotal = DwellTaken = 0;
+            if (staging != null) { staging.Seal(); dwellTotal = staging.Count; }
             if (!Enabled || swapped != 2) return;
             try
             {
@@ -920,6 +989,7 @@ namespace StutterFix
 
                 Compat.Refresh();   // PACL2 손실 압축이 켜져 있는지 (작업 스레드가 미리 압축할지 정한다)
                 AdoptEarly(__instance);
+                AdoptDwell(__instance);
                 Resilience.Phase("맵 이미지 불러오는 중");
                 // 코어 - 1 (최대 8). 메인 스레드가 대부분 기다리는 맵(Hello (BPM) 2026: 전체 11초 중 기다림 5초)은 작업 스레드가 많을수록
                 // 좋지만, 장식이 많거나 미리 압축하는 맵은 메인 스레드도 바쁘다(Arche: 기다림 0.3~0.4초). 6코어 6스레드(i5-9400F)에서
@@ -1156,6 +1226,7 @@ namespace StutterFix
                             {
                                 IntPtr pointer=Marshal.AllocHGlobal(cnt);
                                 try{if(cpk>0){if(!AssetDiskCache.UnRle(blob,off,cpk,pointer,cnt,cbc1?8:16))throw new InvalidDataException("rle");}else Marshal.Copy(blob,off,pointer,cnt);}catch{Marshal.FreeHGlobal(pointer);throw;}
+                                if (it.Dwell != null) VerifyDwell(it, cbc1 ? TextureFormat.DXT1 : TextureFormat.BC7, cw, ch, pointer, cnt);
                                 lock(gate)
                                 {
                                     if(!running||it.State!=1||it.Index<consumed)Marshal.FreeHGlobal(pointer);
@@ -1245,6 +1316,8 @@ namespace StutterFix
                 if (compress) { try { blocks = Marshal.AllocHGlobal((IntPtr)bsize); } catch { blocks = IntPtr.Zero; bsize = 0; } }
                 ulong[] cells = null;
                 ShapeCellsCpu.OpaqueInfo opaque = null;
+                if (it.Dwell != null && ok && !compress && !bc7 && f == PngDecoder.FormatRGBA32)
+                    VerifyDwell(it, TextureFormat.RGBA32, w, h, px, size);
                 long tc0 = Stopwatch.GetTimestamp();
                 if (ok) { try { cells = ShapeCellsCpu.Compute(px, w, h, f, out opaque); } catch { cells = null; opaque = null; } }
                 Interlocked.Add(ref wCellsTicks, Stopwatch.GetTimestamp() - tc0);
@@ -1421,31 +1494,6 @@ namespace StutterFix
         private static Thread[] bgThreads = new Thread[0]; private static volatile bool bgStop; private static long bgVerify; internal static long BgVerifyOk, BgVerifyBad;
         internal static long BgDone, BgKept, BgRejected, BgErrors, BgSkipped, bgWaitTicks, bgSongWaitTicks, bgWorkTicks; private static long bgStartTicks;
         internal static int BgPending { get { lock (bgGate) return bgQueue.Count; } }
-        // 계획한 그림 중 캐시 없는 것이 DeferMissRatio 를 넘으면 미루고 true(이번 열기는 원래 규칙)
-        private static bool Defer(HashSet<string> plan, string info, ref string why)
-        {
-            if (!DeferEnabled || AssetDiskCache.Store == null) return false;
-            bool fast = Main.Config?.LoadRPredict == true;
-            var miss = new List<string>();
-            foreach (var p in plan)
-            {
-                bool usable = HasUsableBc7ForPlan(p, fast);
-#if AUTOTEST
-                if (LoadRAudit.Check)
-                {
-                    bool other = HasUsableBc7ForPlan(p, !fast);
-                    LoadRAudit.Cache(usable == other);
-                    if (fast) usable = other;
-                }
-#endif
-                if (!usable) miss.Add(p);
-            }
-            if (miss.Count <= plan.Count * DeferMissRatio) return false;
-            lock (bgGate) foreach (var p in miss) { var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); }
-            FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
-            why = info + ", " + FitNote; fitPaths = null;
-            return true;
-        }
         private static void BgStart()
         {
             lock (bgGate)
@@ -1786,12 +1834,7 @@ namespace StutterFix
                     // 미리 압축한 것은 압축 순간(PACL2 의 Compress, 또는 저사양 옵션의 Apply)에 넣도록 맡긴다
                     if (it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Bc7) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
                 }
-                if (it.Factor < 1f) shrunk[tex] = it.Factor;
-                texLogical.Remove(tex);
-                if (it.LogicalW > 0) texLogical.Add(tex, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });   // 채운 텍스처
-                else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0) texLogical.Add(tex, new[] { it.OrigW, it.OrigH, tex.width, tex.height });   // 스프라이트를 만들 때 크기 기준을 맞춘다
-                ShapeCellsCpu.Register(tex, it.Cells);
-                ShapeCellsCpu.RegisterOpaque(tex, it.Opaque);
+                RegisterTextureMetadata(tex, it);
                 used++;
                 putMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 return true;
@@ -1802,17 +1845,29 @@ namespace StutterFix
                 fallback++;
                 return ImageConversion.LoadImage(tex, File.ReadAllBytes(it.Path));
             }
-            finally
+            finally { ReleaseTakenImage(it); }
+        }
+
+        static void RegisterTextureMetadata(Texture2D tex, Item it)
+        {
+            if (it.Factor < 1f) shrunk[tex] = it.Factor;
+            texLogical.Remove(tex);
+            if (it.LogicalW > 0) texLogical.Add(tex, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });   // 채운 텍스처
+            else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0) texLogical.Add(tex, new[] { it.OrigW, it.OrigH, tex.width, tex.height });   // 스프라이트를 만들 때 크기 기준을 맞춘다
+            ShapeCellsCpu.Register(tex, it.Cells);
+            ShapeCellsCpu.RegisterOpaque(tex, it.Opaque);
+        }
+
+        static void ReleaseTakenImage(Item it)
+        {
+            // 작업 스레드가 아직 이 픽셀로 압축 중인 묶음이 있으면 풀기를 그쪽에 맡긴다(마지막 묶음이 끝나면 작업 스레드가 푼다)
+            lock (gate)
             {
-                // 작업 스레드가 아직 이 픽셀로 압축 중인 묶음이 있으면 풀기를 그쪽에 맡긴다(마지막 묶음이 끝나면 작업 스레드가 푼다)
-                lock (gate)
+                if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
+                else
                 {
-                    if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
-                    else
-                    {
-                        Marshal.FreeHGlobal(it.Pixels); it.Pixels = IntPtr.Zero;
-                        if (it.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(it.Blocks); it.Blocks = IntPtr.Zero; }
-                    }
+                    Marshal.FreeHGlobal(it.Pixels); it.Pixels = IntPtr.Zero;
+                    if (it.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(it.Blocks); it.Blocks = IntPtr.Zero; }
                 }
             }
         }
@@ -1883,7 +1938,10 @@ namespace StutterFix
         {
 #if AUTOTEST
             EndLoadBAudit(__exception == null);
+            if (LoadRAudit.Check && DwellTaken > 0)
+                LoadRAudit.Result("dwell.gpu", dwellChecked, dwellDiffs, "taken=" + DwellTaken);
 #endif
+            EndDwell();
             UploadBudget.Restore();
             CloseEarly();
             try { BgStart(); } catch { }   // 이번 열기에서 미룬 BC7 압축을 뒤에서

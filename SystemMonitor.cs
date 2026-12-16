@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -21,6 +22,14 @@ namespace StutterFix
         internal static volatile float RamLoad = -1, RamTotalMB = -1, RamGameMB = -1;
         internal static volatile bool GpuAvailable;
 
+        internal sealed class VideoMemorySample
+        {
+            internal readonly long Timestamp = Stopwatch.GetTimestamp();
+            internal readonly long UsedBytes;
+            internal VideoMemorySample(long usedBytes) { UsedBytes = usedBytes; }
+        }
+        internal static volatile VideoMemorySample VideoMemory;
+
         private static Thread thread;
         private static volatile bool running;
         internal static volatile bool Keep;   // 모니터를 숨겨도 계속 읽는다 (큰 이미지 줄이기 자동이 VRAM 을 볼 때)
@@ -42,6 +51,7 @@ namespace StutterFix
             var t = thread;
             thread = null;
             if (t != null) { try { t.Join(2000); } catch { } }
+            VideoMemory = null;
         }
 
         private static void Loop()
@@ -98,8 +108,11 @@ namespace StutterFix
                         }
 
                         double adapter = 0;
-                        pdh.ForEach(pdh.AdapterDedicated, (name, v) => { if (v > adapter) adapter = v; });
+                        bool adapterSampled = false;
+                        pdh.ForEach(pdh.AdapterDedicated, (name, v) => { adapterSampled = true; if (v > adapter) adapter = v; });
                         VramUsedMB = (float)(adapter / 1048576.0);
+                        if (Main.Config?.LoadVTexPre == true)
+                            VideoMemory = adapterSampled ? new VideoMemorySample((long)adapter) : null;
 
                         double gded = 0, gsh = 0;
                         pdh.ForEach(pdh.ProcDedicated, (name, v) => { if (name.StartsWith(tag, StringComparison.Ordinal)) gded += v; });

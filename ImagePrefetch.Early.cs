@@ -161,7 +161,7 @@ namespace StutterFix
             uploadAudit?.Dispose();
             uploadAudit = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         }
-        static void AuditUpload(Texture2D texture, bool loaded)
+        static void AuditUpload(Texture2D texture, bool loaded, IntPtr source = default, int length = 0)
         {
             if (uploadAudit == null) return;
             try
@@ -169,12 +169,15 @@ namespace StutterFix
                 string row = auditPath + "\0" + (loaded ? "ok" : "error");
                 if (loaded)
                 {
-                    var data = texture.GetRawTextureData<byte>();
-                    var ptr = AuditBuffer(data);
-                    var hash = ImageOffloadHash.Compute(ptr, data.Length);
+                    if (source == IntPtr.Zero)
+                    {
+                        var data = texture.GetRawTextureData<byte>();
+                        source = AuditBuffer(data); length = data.Length;
+                    }
+                    var hash = ImageOffloadHash.Compute(source, length);
                     shrunk.TryGetValue(texture, out var factor);
                     texLogical.TryGetValue(texture, out var logical);
-                    row += FormattableString.Invariant($"\0{texture.width}/{texture.height}/{texture.format}/{texture.graphicsFormat}/{texture.mipmapCount}/{texture.isReadable}/{texture.filterMode}/{texture.wrapModeU}/{texture.wrapModeV}/{texture.anisoLevel}/{texture.mipMapBias:R}/{data.Length}/{hash:x16}/{factor:R}");
+                    row += FormattableString.Invariant($"\0{texture.width}/{texture.height}/{texture.format}/{texture.graphicsFormat}/{texture.mipmapCount}/{texture.isReadable}/{texture.filterMode}/{texture.wrapModeU}/{texture.wrapModeV}/{texture.anisoLevel}/{texture.mipMapBias:R}/{length}/{hash:x16}/{factor:R}");
                     if (logical != null) row += "/" + string.Join("/", logical);
                 }
                 uploadAudit.AppendData(System.Text.Encoding.UTF8.GetBytes(row + "\n"));
