@@ -36,3 +36,13 @@
 - 측정 중 빌드·다른 작업 금지. 같은 세션 ABBA 만 비교. 시험 뒤 설치 DLL 복원.
 - 열기 전 `wait 10~15` 를 꼭 둔다(없으면 메뉴 장면 패치 0.7초+가 열기 안에 섞인다).
 - profsamp 는 네이티브 시간을 못 잡는다(복제가 0.1% 로 보였다). 단계 시간은 startprobe-hot.txt 합계로.
+
+## Codex 작업 규칙 (12-16)
+- 작업 폴더 E:/StutterFixWork/wt-loadV (브랜치 claude/load-v, 71473dd 기준). 게임 실행·DLL 설치·커밋 금지(Claude 가 한다).
+- 빌드: Player 와 PlayerAuto(`-p:Edition=Player -p:AutoTestBuild=1`) 둘 다 오류 0. 새 설정은 기본 꺼짐(LoadVDecoPool, LoadVTexPre).
+- 1단계(장식 보관)를 먼저 끝내고, 2단계는 claude/load-tm 77b6983 의 T5 코드를 가져와(cherry-pick 또는 필요한 부분만) 붙인다.
+- 자동 시험 명령이 필요하면 AutoTest.cs 에 넣는다(예: `vpool` 상태 출력, 보관 수·꺼낸 수·원래 길 수·채우는 데 쓴 메뉴 프레임 최악 ms).
+  로그 한 줄: `[미리 하기] 장식 보관 꺼냄 N / 원래 길 M, 텍스처 받음 K / 버림 J`.
+- Main.Unload 에서 보관 부모·텍스처·이벤트 모두 해제.
+- 결과는 docs/handoff/load-v-cls-dwell-20261216-result.md: 바꾼 파일, 설계, Claude 가 돌릴 검증·측정 명령(loadprof.py 단계 문자열 그대로)을 적는다.
+- 중간에 멈추지 말 것. 막히면 다른 방법을 시도하고 결과 문서에 적는다.
