@@ -168,10 +168,11 @@ namespace StutterFix
         private static string CheckLoad(scnGame game, Scope scope)
         {
             if (harmony == null || !awakeSite || !enableSite) return installBlock ?? "callback_il";
-            if (FastBlend.ObservesMaterialSetup) return "FastBlend";
+            // FastBlend: SetMaterialProperties 뒤 큐에 넣고 다음 프레임 TrySwap 은 enabled=false(블렌드 없음)면 바로 돌아간다 → 건너뛴 None 장식은 영향 없음.
+            // 블렌드 있는 장식은 원래 순서로 다시 돌려 FastBlend 도 같은 호출을 본다. (2026-12-16 Claude: 기본 켬 FastBlend 때문에 시간 대조 사용 0)
             if (DecoLoadBlend.Enabled) return "DecoLoadBlend";
             if (Main.Config.LoadWSetupFast) return "LoadWSetupFast";
-            if (GpuDecoPlayer.Product) return "GpuDeco";
+            // GpuDeco: Setup postfix(DecoBake.SetupPostfix)는 블렌드 상태를 다시 만든 뒤 최종 상태를 모은다. 준비(Prepared)도 장식 다 만든 뒤 → 막지 않음 (12-16 Claude, decoload+framecmp 로 확인)
             if (Edition.Dev) return "dev_batch_compare";
             if (!HasBody(nameof(ComponentExtension.GetPropertyBlock), 0x14, 0x2a)
                 || !HasBody(nameof(ComponentExtension.SetPropertyBlock), 0x2a)
