@@ -50,11 +50,32 @@ namespace StutterFix
             catch (Exception ex) { Enabled = false; Lg.I("[판정 글자] 설치 실패: " + ex.Message); }
         }
 
-        internal static void Unload() { hitTexts.Clear(); genLossy.Clear(); }
+        internal static void Unload() { hitTexts.Clear(); genLossy.Clear(); lastScene = 0; }
 
         public static void InitPostfix(scrHitTextMesh __instance)
         {
-            if (__instance != null && __instance.text != null) { hitTexts.Add(__instance.text); genLossy.Remove(__instance.text); }
+            if (__instance != null && __instance.text != null)
+            {
+                PruneOnNewScene(__instance.gameObject.scene.handle);
+                hitTexts.Add(__instance.text); genLossy.Remove(__instance.text);
+            }
+        }
+
+        // 판정 글자 풀(판정 종류마다 100개)은 게임 화면을 열 때마다 새로 만들어진다. 지운 장면의 글자를 이 표에 그대로 두면
+        // TextMeshPro 의 관리 쪽 데이터(글자 정보·메시 배열)가 풀리지 않아 맵을 열 때마다 약 14MB 씩 쌓였다
+        // (2.8.2, 같은 맵 8번: GC 뒤 힙 142→275MB, 유니티 에셋 정리 MarkObjects 33→290ms). 새 장면에서 처음 Init 될 때 지워진 것을 뺀다.
+        private static int lastScene;
+        internal static int Pruned;
+        private static readonly List<TMP_Text> deadKeys = new List<TMP_Text>();
+        private static void PruneOnNewScene(int scene)
+        {
+            if (scene == lastScene) return;
+            lastScene = scene;
+            Pruned += hitTexts.RemoveWhere(x => x == null);
+            deadKeys.Clear();
+            foreach (var k in genLossy.Keys) if (k == null) deadKeys.Add(k);
+            foreach (var k in deadKeys) genLossy.Remove(k);
+            deadKeys.Clear();
         }
 
         public static void GenPostfix(TextMeshPro __instance)
