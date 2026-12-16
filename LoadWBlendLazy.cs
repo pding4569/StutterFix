@@ -195,7 +195,16 @@ namespace StutterFix
                 if (method == null) return "unknown_hooks";
                 var info = Harmony.GetPatchInfo(method);
                 if (info == null) continue;
-                foreach (var patch in info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers))
+                // Setup·CreateDecoration 의 외부 postfix/finalizer 는 블렌드 상태를 다시 만든 뒤(Setup 안 SetBlendMode)에 돌아 최종 상태만 본다 → 허용.
+                // (Quartz 3.0.8 SetupInvalidatePatch 등. 2026-12-16 W5 첫 실기에서 이것 때문에 세 맵 모두 사용 0)
+                // SetPlacementType 의 Quartz PlacementInvalidatePatch postfix 는 위치 캐시 무효화만(블렌드·재질을 읽지 않음, alpha-11 디컴파일 확인).
+                bool afterOnly = method.Name == nameof(scrDecoration.Setup) || method.Name == nameof(scrDecorationManager.CreateDecoration)
+                    || method.Name == nameof(scrDecoration.SetPlacementType) || method.Name == nameof(scnGame.UpdateDecorationObjects);
+                // UpdateDecorationObjects 의 prefix 는 이 호출이 장식을 하나도 만들기 전에 돈다(Quartz DecorationPreloadPatches.UpdateDecorationsPatch = 미리 불러온 이미지 넘겨받기).
+                bool wholeCallOnly = method.Name == nameof(scnGame.UpdateDecorationObjects);
+                var checkedPatches = wholeCallOnly ? info.Transpilers.AsEnumerable()
+                    : afterOnly ? info.Prefixes.Concat(info.Transpilers) : info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers);
+                foreach (var patch in checkedPatches)
                     if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(LoadWBlendLazy).Assembly)
                         return $"foreign_patch:{method.DeclaringType.Name}.{method.Name}/{patch.owner}";
             }
