@@ -2920,7 +2920,28 @@ namespace StutterFix
             }
             foreach (var m in AccessTools.GetDeclaredMethods(typeof(scnGame))) if (m.Name == "PrepVfx" && m.GetParameters().Length == 4) P(m, "PrepVfx");
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (s, mode) => Mark("sceneLoaded " + s.name + " " + mode);
+            // 큰 단계에 붙은 패치(다른 모드 포함) 하나하나의 시간
+            foreach (var big in new System.Reflection.MethodBase[] { AccessTools.Method(typeof(scnGame), "Play"), AccessTools.Method(typeof(scnGame), "LoadAndPlayLevel"),
+                AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(System.Collections.Generic.List<scrFloor>), typeof(int), typeof(System.Collections.Generic.List<ADOFAI.LevelEvent>), typeof(bool) }) })
+            {
+                if (big == null) continue; var info = Harmony.GetPatchInfo(big); if (info == null) continue;
+                foreach (var pt in info.Prefixes.Concat(info.Postfixes).Concat(info.Finalizers))
+                {
+                    if (pt.owner == h.Id) continue;
+                    try { P(pt.PatchMethod, pt.owner + ":" + pt.PatchMethod.Name); } catch (Exception ex) { Lg.I("[열기 시간표] 패치 감싸기 실패 " + pt.PatchMethod.Name + " " + ex.Message); }
+                }
+            }
+            Application.onBeforeRender += () => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Mark("onBeforeRender"); };
+            Camera.onPreRender += c => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64 && c != null) Mark("카메라 그리기 시작 " + c.name); };
+            Camera.onPostRender += c => { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64 && c != null) Mark("카메라 그리기 끝 " + c.name); };
+            foreach (var n2 in new[] { "scrDecorationManager:LateUpdate", "scrVfxPlus:ScrubToTime", "scrVfxPlus:Reset", "scrController:Update", "scrController:LateUpdate", "scnGame:LateUpdate", "scrConductor:Update", "scrCamera:LateUpdate", "scrCamera:Update" })
+            {
+                var sp = n2.Split(':'); var ty = AccessTools.TypeByName(sp[0]); if (ty == null) continue;
+                var m = AccessTools.DeclaredMethod(ty, sp[1]); if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreLate)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinLate)) { priority = Priority.Last });
+            }
         }
+        static void PreLate(System.Reflection.MethodBase __originalMethod) { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Pre(__originalMethod); }
+        static Exception FinLate(System.Reflection.MethodBase __originalMethod, Exception __exception) { if (Active && Time.frameCount - f0 >= 56 && Time.frameCount - f0 <= 64) Fin(__originalMethod, __exception); return __exception; }
         static void Pre(System.Reflection.MethodBase __originalMethod) { Mark("> " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); }
         static Exception Fin(System.Reflection.MethodBase __originalMethod, Exception __exception) { Mark("< " + __originalMethod.DeclaringType.Name + "." + __originalMethod.Name); return __exception; }
     }
