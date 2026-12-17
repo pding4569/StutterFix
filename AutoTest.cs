@@ -303,6 +303,9 @@ namespace StutterFix
             {
 #if AUTOTEST
                 case "decoload": DecoLoadAudit.Command(arg); return true;
+                case "floorload": FloorLoadAudit.Command(arg); return true;
+                case "loadprof": LoadYProfile.Command(arg); return true;
+                case "loadaaplay": LoadAAPlay.Command(arg); return true;
                 case "setupbench": SetupBench.Command(arg); return true;
                 case "blendbench": BlendBench.Command(arg); return true;
                 case "setupfast": LoadWSetupFast.Check(arg); return true;
@@ -975,6 +978,9 @@ namespace StutterFix
                         BeginRun("Play");
                         return true;
                     }
+#if AUTOTEST
+                case "playpaused":
+#endif
                 case "play":
                     if (ed == null) throw new Exception("에디터가 아님");
                     if (ed.playMode) { Log("이미 재생 중"); return true; }
@@ -982,6 +988,9 @@ namespace StutterFix
                     Log("재생 (자동 플레이 " + (RDC.auto ? "켬" : "끔") + ")");
                     ed.Play();
                     BeginRun("Play");
+#if AUTOTEST
+                    if (cmd == "playpaused") FrameCompare.Pause();
+#endif
                     return true;
                 case "stop":
                     if (ed == null) throw new Exception("에디터가 아님");
@@ -2797,6 +2806,8 @@ namespace StutterFix
         {
 #if AUTOTEST
             DecoLoadAudit.Stop();
+            FloorLoadAudit.Stop();
+            LoadYProfile.Stop();
             SetupBench.Stop();
             BlendBench.Stop();
             GpuExactCensus.Stop();

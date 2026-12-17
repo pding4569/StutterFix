@@ -269,7 +269,7 @@ namespace StutterFix
         private static bool fpFromOpen, openSkipOff;
         internal static long OpenSkips;
         private static readonly HashSet<string> verifiedOpen = new HashSet<string>();
-        public static void CreatedPostfix(bool reloadDecorations)
+        public static void CreatedPostfix(scnGame __instance, bool reloadDecorations, bool __runOriginal)
         {
             if (!SkipDoubleReset || !reloadDecorations || inEditorPlay || openSkipOff) return;
             try
@@ -281,6 +281,7 @@ namespace StutterFix
                 if (Edition.Dev && all.Count > 0 && verifiedOpen.Add(ADOBase.levelPath ?? "")) VerifyOpen(mgr, all);
                 if (openSkipOff) return;
                 lastFp = Fingerprint(); haveFp = true; fpFromOpen = true;
+                if (__runOriginal) LoadAAPlay.MarkCreated(__instance);
             }
             catch (Exception ex) { fpFromOpen = false; Lg.I("[로딩] 맵 연 뒤 장식 지문 실패: " + ex.Message); }
         }
@@ -426,6 +427,28 @@ namespace StutterFix
             var e = v as System.Collections.IEnumerable;
             if (e != null) { long h = 17; unchecked { foreach (var x in e) h = h * 31 + ValueHash(x); } return h; }
             return v.GetHashCode();
+        }
+
+        internal static long DecorationFingerprint()
+        {
+            long h = 1469598103934665603L;
+            var decorations = ADOBase.customLevel.decorations;
+            unchecked
+            {
+                foreach (var ev in decorations)
+                {
+                    h = (h ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev)) * 1099511628211L;
+                    h = (h ^ ev.floor) * 1099511628211L;
+                    h = (h ^ (int)ev.eventType) * 1099511628211L;
+                    h = (h ^ (ev.active ? 1 : 0) ^ (ev.visible ? 2 : 0) ^ (ev.isFake ? 4 : 0)) * 1099511628211L;
+                    foreach (var kv in ev.GetData())
+                    {
+                        h = (h ^ kv.Key.GetHashCode()) * 1099511628211L;
+                        h = (h ^ ValueHash(kv.Value)) * 1099511628211L;
+                    }
+                }
+            }
+            return h;
         }
 
         // (개발자용) 재생 준비가 끝난 순간 모든 장식 상태를 비교

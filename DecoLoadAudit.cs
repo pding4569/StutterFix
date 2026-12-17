@@ -21,6 +21,7 @@ namespace StutterFix
     internal static class DecoLoadAudit
     {
         private static string label;
+        private static string playLabel;
         private static bool dump;
         private static string lastResult;
 
@@ -35,6 +36,7 @@ namespace StutterFix
         internal static void Stop()
         {
             label = null;
+            playLabel = null;
             lastResult = null;
         }
 
@@ -60,13 +62,21 @@ namespace StutterFix
             }
             if (args.Length == 1 && args[0] == "check")
             {
-                if (label != null || lastResult != "ok")
+                if (label != null || playLabel != null || lastResult != "ok")
                     throw new InvalidOperationException("decoload: " + (lastResult ?? "맵 열기 기록 없음"));
                 return;
             }
-            if (args.Length == 2 && args[0] == "edit")
+            if (args.Length == 2 && (args[0] == "edit" || args[0] == "editplay"))
             {
-                EditAndDump(args[1]);
+                EditAndDump(args[1], args[0] == "editplay");
+                return;
+            }
+            if (args.Length == 2 && args[0] == "play")
+            {
+                if (playLabel != null || label != null) throw new InvalidOperationException("앞의 decoload 요청 대기 중");
+                File.Delete(DumpPath(args[1]));
+                playLabel = args[1];
+                lastResult = null;
                 return;
             }
             if (args.Length == 2 && (args[0] == "now" || args[0] == "reset"))
@@ -90,7 +100,25 @@ namespace StutterFix
                 Lg.I($"DECOLOAD_COMPARE equal {args[1]} {args[2]} rows={rows}{ignored}");
                 return;
             }
-            throw new ArgumentException("decoload dump|time|edit|now|reset <label>, decoload check, decoload compare|compareblend <before> <after>");
+            throw new ArgumentException("decoload dump|time|edit|editplay|play|now|reset <label>, decoload check, decoload compare|compareblend <before> <after>");
+        }
+
+        internal static void CapturePlay()
+        {
+            string name = playLabel;
+            if (name == null) return;
+            playLabel = null;
+            try
+            {
+                var game = ADOBase.customLevel;
+                if (!game || !game.decManager || game.decManager.allDecorations.Count == 0)
+                    throw new InvalidOperationException("decoload play: 장식이 있는 커스텀 맵 필요");
+                using var snapshot = new Snapshot(game);
+                string hash = snapshot.Save(DumpPath(name));
+                lastResult = "ok";
+                Lg.I($"DECOLOAD_PLAY {name} sha256={hash} count={game.decManager.allDecorations.Count}");
+            }
+            catch (Exception ex) { lastResult = ex.Message; Lg.I("DECOLOAD_PLAY_ERROR " + name + " " + ex.Message); }
         }
 
         private static bool IsUnusedBlend(string line) => line.StartsWith("material-unused\t", StringComparison.Ordinal);
@@ -117,7 +145,7 @@ namespace StutterFix
             return (rows, unusedRemoved);
         }
 
-        private static void EditAndDump(string name)
+        private static void EditAndDump(string name, bool keepForPlay)
         {
             string path = DumpPath(name);
             var editor = ADOBase.editor;
@@ -138,6 +166,8 @@ namespace StutterFix
             while (manager.taggedDecorations.ContainsKey(changed) || (deco.tags != null && deco.tags.Contains(changed))) changed += "-x";
 
             File.Delete(path);
+            if (keepForPlay) editor.SaveState();
+            bool keep = false;
             try
             {
                 source["tag"] = changed;
@@ -147,13 +177,17 @@ namespace StutterFix
                 using var snapshot = new Snapshot(game);
                 string hash = snapshot.Save(path);
                 Lg.I($"DECOLOAD_EDIT {name} index={game.decorations.IndexOf(source)} sha256={hash}");
+                keep = keepForPlay;
             }
             finally
             {
-                source["tag"] = old;
-                editor.UpdateDecorationObject(source);
-                if (manager.taggedDecorations.TryGetValue(changed, out var added) && added.Count == 0)
-                    manager.taggedDecorations.Remove(changed);
+                if (!keep)
+                {
+                    source["tag"] = old;
+                    editor.UpdateDecorationObject(source);
+                    if (manager.taggedDecorations.TryGetValue(changed, out var added) && added.Count == 0)
+                        manager.taggedDecorations.Remove(changed);
+                }
             }
         }
 
