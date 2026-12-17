@@ -23,7 +23,7 @@ namespace StutterFix
             Root(editorPlay, "EDITOR_PLAY");
             Root(AccessTools.DeclaredMethod(typeof(scnEditor), nameof(scnEditor.SwitchToEditMode), new[] { typeof(bool) }), "EDITOR_EXIT");
             Exact(typeof(scnEditor), "editor_path", "RemakePath");
-            Exact(typeof(scnEditor), "editor_reset", "ResetScene");
+            // scnEditor.ResetScene 은 감싸지 않는다: 감싸기만 해도 나간 뒤 재생 중으로 남는다(Quartz 의 TogglePauseGame 패치와 얽힘, 12-18 확인)
             Exact(typeof(scnEditor), "draw_number", "DrawFloorNums");
             Exact(typeof(scnEditor), "draw_offsets", "DrawFloorOffsetLines");
             Exact(typeof(scnEditor), "draw_holds", "DrawHolds");
