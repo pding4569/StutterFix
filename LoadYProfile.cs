@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace StutterFix
 {
-    internal static class LoadYProfile
+    internal static partial class LoadYProfile
     {
         private const string Owner = "StutterFix.LoadYProfile";
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -19,7 +19,7 @@ namespace StutterFix
         private static readonly Dictionary<MethodBase, string> methods = new Dictionary<MethodBase, string>();
         private static Harmony hooks;
         private static int stride, passes, failures;
-        private static bool sawMake, meshReported, prepReported;
+        private static bool sawMake, meshReported, prepReported, editorProfile;
         private static uint random;
         [ThreadStatic] private static Pass current;
 
@@ -31,23 +31,31 @@ namespace StutterFix
         private sealed class Pass
         {
             internal string Phase;
-            internal int Number, Gen0;
-            internal long Start;
+            internal int Number, Gen0, Depth, Region;
+            internal long Start, StartAllocated, Covered;
             internal readonly Dictionary<string, Row> Rows = new Dictionary<string, Row>(StringComparer.Ordinal);
+            internal Dictionary<string, Row>[] RegionRows;
             internal readonly Dictionary<LevelEventType, Row> Events = new Dictionary<LevelEventType, Row>();
+            internal Sample[] Windows;
         }
 
         internal sealed class Row
         {
             internal int Calls, Samples, Depth;
-            internal long Ticks, Max;
+            internal long Ticks, Max, TopTicks;
+            internal bool Exact;
         }
 
         internal readonly struct Sample
         {
             internal readonly Row Row;
             internal readonly long Start;
-            internal Sample(Row row, long start) { Row = row; Start = start; }
+            internal readonly bool Top;
+            internal readonly int PreviousRegion;
+            internal Sample(Row row, long start, bool top, int previousRegion = -1)
+            {
+                Row = row; Start = start; Top = top; PreviousRegion = previousRegion;
+            }
         }
 
         internal static void Command(string arg)
@@ -56,32 +64,44 @@ namespace StutterFix
             if (words.Length == 1 && words[0] == "off") { Stop(); return; }
             if (words.Length == 1 && words[0] == "report")
             {
-                Lg.I($"LOADY_PROFILE active={hooks != null} stride={stride} passes={passes} failed_hooks={failures}");
+                Lg.I($"LOADY_PROFILE active={hooks != null} editor={editorProfile} stride={stride} passes={passes} failed_hooks={failures}");
                 return;
             }
             if (words.Length == 1 && words[0] == "count") { Start(0); return; }
+            if (words.Length == 2 && words[0] == "editor" &&
+                int.TryParse(words[1], NumberStyles.None, Inv, out int editorStride) && editorStride >= 0 && editorStride <= 4096)
+            {
+                Start(editorStride, true);
+                return;
+            }
             if (words.Length == 2 && words[0] == "sample" &&
                 int.TryParse(words[1], NumberStyles.None, Inv, out int n) && n >= 1 && n <= 4096)
             {
                 Start(n);
                 return;
             }
-            throw new ArgumentException("loadprof count | sample <1..4096> | report | off");
+            throw new ArgumentException("loadprof count | sample <1..4096> | editor <0..4096> | report | off");
         }
 
         private static HarmonyMethod Hook(string name, int priority) =>
             new HarmonyMethod(typeof(LoadYProfile), name) { priority = priority };
 
-        private static void Start(int sampleStride)
+        private static void Start(int sampleStride, bool editor = false)
         {
             Stop();
             stride = sampleStride;
+            editorProfile = editor;
             passes = failures = 0;
             sawMake = meshReported = prepReported = false;
             random = 0x61C88647;
             hooks = new Harmony(Owner);
             try
             {
+                if (editor)
+                {
+                    InstallEditorProfile();
+                    return;
+                }
                 Root(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), "MAKE");
                 Root(ApplyFloors, "AEF");
                 Root(AccessTools.Method(typeof(FloorMesh), "UpdateAllRequired"), "MESH");
@@ -150,8 +170,10 @@ namespace StutterFix
             hooks?.UnpatchAll(Owner);
             hooks = null;
             current = null;
+            editorProfile = false;
             roots.Clear();
             methods.Clear();
+            exactEditorRows.Clear();
         }
 
         private static void Root(MethodInfo method, string phase)
@@ -215,7 +237,12 @@ namespace StutterFix
                     break;
             }
             if (!__state) return;
-            current = new Pass { Phase = phase, Number = ++passes, Gen0 = GC.CollectionCount(0), Start = Stopwatch.GetTimestamp() };
+            current = new Pass
+            {
+                Phase = phase, Number = ++passes, Gen0 = GC.CollectionCount(0),
+                StartAllocated = editorProfile ? GC.GetAllocatedBytesForCurrentThread() : 0,
+                Start = Stopwatch.GetTimestamp()
+            };
         }
 
         public static void RootEnd(bool __state, Exception __exception)
@@ -225,6 +252,11 @@ namespace StutterFix
             int gc = GC.CollectionCount(0) - current.Gen0;
             var pass = current;
             current = null;
+            if (editorProfile)
+            {
+                ReportEditor(pass, elapsed, gc, __exception == null);
+                return;
+            }
             Lg.I(FormattableString.Invariant($"LOADY_PASS phase={pass.Phase} pass={pass.Number} editor_play={ExitFix.PlayStarting} ms={Ms(elapsed):F3} gc0={gc} stride={stride} ok={__exception == null}"));
             foreach (var pair in pass.Rows.OrderBy(p => p.Key, StringComparer.Ordinal))
                 ReportRow(pass, pair.Key, pair.Value);
@@ -243,21 +275,40 @@ namespace StutterFix
         {
             var pass = current;
             if (pass == null) return default;
-            if (!pass.Rows.TryGetValue(name, out Row row)) pass.Rows.Add(name, row = new Row());
-            return Enter(row);
+            var rows = pass.Rows;
+            if (pass.Region != 0)
+            {
+                pass.RegionRows ??= new Dictionary<string, Row>[4];
+                rows = pass.RegionRows[pass.Region] ??= new Dictionary<string, Row>(StringComparer.Ordinal);
+            }
+            if (!rows.TryGetValue(name, out Row row))
+                rows.Add(name, row = new Row { Exact = editorProfile && exactEditorRows.Contains(name) });
+            return Enter(pass, row);
         }
 
-        private static Sample Enter(Row row)
+        private static Sample Enter(Pass pass, Row row)
         {
-            if (row.Depth++ != 0) return new Sample(row, 0);
+            bool top = editorProfile && pass.Depth++ == 0;
+            if (row.Depth++ != 0) return new Sample(row, 0, top);
             row.Calls++;
             random = unchecked(random * 1664525 + 1013904223);
-            bool take = stride != 0 && (random >> 8) % stride == 0;
-            return new Sample(row, take ? Stopwatch.GetTimestamp() : 0);
+            bool take = stride != 0 && (row.Exact || (random >> 8) % stride == 0);
+            return new Sample(row, take ? Stopwatch.GetTimestamp() : 0, top);
         }
 
-        public static void Begin(MethodBase __originalMethod, out Sample __state) =>
-            __state = current == null ? default : Enter(methods[__originalMethod]);
+        public static void Begin(MethodBase __originalMethod, out Sample __state)
+        {
+            __state = default;
+            var pass = current;
+            if (pass == null) return;
+            string metric = methods[__originalMethod];
+            __state = Enter(metric);
+            if (!editorProfile) return;
+            int region = EditorRegion(metric);
+            if (region == 0) return;
+            __state = new Sample(__state.Row, __state.Start, __state.Top, pass.Region);
+            pass.Region = region;
+        }
 
         public static void EventBegin(LevelEvent __0, out Sample __state)
         {
@@ -265,19 +316,33 @@ namespace StutterFix
             var pass = current;
             if (pass == null || __0 == null) return;
             if (!pass.Events.TryGetValue(__0.eventType, out Row row)) pass.Events.Add(__0.eventType, row = new Row());
-            __state = Enter(row);
+            __state = Enter(pass, row);
         }
 
         public static void End(Sample __state)
         {
             var row = __state.Row;
             if (row == null) return;
+            if (editorProfile && current != null)
+            {
+                if (__state.PreviousRegion >= 0)
+                {
+                    EndEditorWindow();
+                    current.Region = __state.PreviousRegion;
+                }
+                current.Depth--;
+            }
             row.Depth--;
             if (__state.Start == 0) return;
             long ticks = Stopwatch.GetTimestamp() - __state.Start;
             row.Ticks += ticks;
             row.Samples++;
             row.Max = Math.Max(row.Max, ticks);
+            if (__state.Top && row.Exact && current != null)
+            {
+                current.Covered += ticks;
+                row.TopTicks += ticks;
+            }
         }
 
         public static IEnumerable<CodeInstruction> CallSites(IEnumerable<CodeInstruction> source, MethodBase __originalMethod)

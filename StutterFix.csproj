@@ -311,8 +311,10 @@
     <Compile Include="LoadWSetupFast.cs" />
     <Compile Include="LoadWBlendLazy.cs" />
     <Compile Include="LoadAAPlay.cs" />
+    <Compile Include="LoadABPrepScratch.cs" />
     <Compile Include="FloorLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="LoadYProfile.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="LoadYProfile.Editor.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="SetupBench.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="BlendBench.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="DecoBatch.cs" />
