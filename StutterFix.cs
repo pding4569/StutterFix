@@ -2800,7 +2800,7 @@ BlendProbe.Tick();
         public bool LoadBSetupPathMemo = true;    // 12-16: 장식 Setup 의 맵 폴더 경로 계산(GetDirectoryName·Combine) 결과 기억
         public bool LoadWSetupFast = false;       // 장식 Setup 후보의 실기 대조가 끝날 때까지 기본 끔
         public bool LoadWBlendLazy = true;        // 장식 복제 때 블렌드 효과 초기화를 Setup 까지 미룸(블렌드 없는 장식은 원래 끝 상태만 만듦). 12-16: 3맵 decoload 같음·행성 숨긴 픽셀 0·곡 중 블렌드 켜기 같음, Arche 장식 단계 5.88→5.40초
-        public bool LoadAAPlayDecorations = false; // 첫 Play 전용 장식 재설정 후보. 실기 대조 전까지 끔.
+        public bool LoadAAPlayDecorations = true;  // 12-18: 에디터에서 맵을 연 뒤 첫 Play 의 장식 전체 다시 설정을 열기 때 기준으로 가볍게(편집하면 원래대로). Arche 2.74->2.11초, DD 2.76->2.68, 4맵 상태·픽셀 같음
         public bool LoadWSetupTags = true;
         public bool LoadWSetupSpriteHits = true;
         public bool LoadWSetupNames = true;
