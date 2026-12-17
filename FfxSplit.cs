@@ -250,6 +250,19 @@ namespace StutterFix
 
         private static T AddMeasured<T>(GameObject host) where T : Component
         {
+#if AUTOTEST
+            if (typeof(T) == typeof(ffxMoveDecorationsPlus) && LoadYProfile.CollectingEditor)
+            {
+                var time = LoadYProfile.EnterEditor("move_ffx_add_component");
+                try { return AddNative<T>(host); }
+                finally { LoadYProfile.End(time); }
+            }
+#endif
+            return AddNative<T>(host);
+        }
+
+        private static T AddNative<T>(GameObject host) where T : Component
+        {
             if (!measuringSplit) return host.AddComponent<T>();
             long start = Stopwatch.GetTimestamp();
             addDepth++;

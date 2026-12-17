@@ -33,7 +33,7 @@ namespace StutterFix
         {
             "This game is modded", "[안정성]", "[곡]", "Version '",
             "켜짐: 패치 설치 완료", "[곡 시작]", "[캐시] 남은 공간 부족",
-            "[프레임 통계] 게임 기본:", "지금 Direct3D", "LOADAB_PREP "
+            "[프레임 통계] 게임 기본:", "지금 Direct3D", "LOADAB_PREP ", "LOADAC_BLOCK ", "LOADAC_FFX ", "LOADAC_PREP "
         };
 
         internal static bool IsEssential(string message)

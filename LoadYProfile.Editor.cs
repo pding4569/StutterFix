@@ -79,6 +79,7 @@ namespace StutterFix
                 AccessTools.DeclaredMethod(typeof(FfxReuse), nameof(FfxReuse.ComponentEffectsForCleanup))
             })
                 Patch(method, transpiler: Hook(nameof(EditorCallSites), Priority.Last));
+            InstallACProfile();
             Lg.I($"LOADAB_PROFILE stride={stride} methods={methods.Count} failed_hooks={failures}");
         }
 

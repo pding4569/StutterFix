@@ -308,6 +308,7 @@ namespace StutterFix
                 case "loadprof": LoadYProfile.Command(arg); return true;
                 case "loadaaplay": LoadAAPlay.Command(arg); return true;
                 case "loadabprep": LoadABPrepScratch.Command(arg); return true;
+                case "loadac": LoadAC.Command(arg); return true;
                 case "setupbench": SetupBench.Command(arg); return true;
                 case "blendbench": BlendBench.Command(arg); return true;
                 case "setupfast": LoadWSetupFast.Check(arg); return true;

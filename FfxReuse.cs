@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -50,6 +51,8 @@ namespace StutterFix
             public readonly Dictionary<Type, int> used = new Dictionary<Type, int>();
             public readonly List<Component> logical = new List<Component>();   // 이번 붙이기에서 돌려준 순서
             public bool active;
+            public List<ffxPlusBase> moveDecos;
+            public int moveUsed;
         }
         private static readonly Dictionary<Component, int> age = new Dictionary<Component, int>(RefEq<Component>.I);
         // 붙인 순서 기록: 다시 쓴 효과는 게임오브젝트 안에서 원래 자리에 있으므로, 게임의 효과 찾기가 이 순서로 돌려준다
@@ -70,7 +73,16 @@ namespace StutterFix
         }
 
         // ── 종류별 정보 ──
-        private sealed class Info { public bool ok; public string why; public Action<object> reset; public FieldInfo[] fields; }
+        private sealed class Info
+        {
+            public bool ok;
+            public string why;
+            public Action<object> reset;
+            public FieldInfo[] fields;
+#if AUTOTEST
+            public Action<object> profiledReset;
+#endif
+        }
         private static readonly Dictionary<Type, Info> infos = new Dictionary<Type, Info>();
         private static readonly string[] Messages = { "Start", "Update", "LateUpdate", "FixedUpdate", "OnEnable", "OnDisable", "OnDestroy", "OnBecameVisible", "OnBecameInvisible",
             "OnGUI", "OnRenderObject", "OnWillRenderObject", "OnPreCull", "OnPreRender", "OnPostRender", "OnRenderImage", "OnValidate", "Reset", "OnApplicationFocus", "OnApplicationPause",
@@ -111,21 +123,102 @@ namespace StutterFix
                 foreach (var f in x.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) fields.Add(f);
             }
             inf.fields = fields.ToArray();
-            // 되돌리기: 필드 전부 기본값 -> 생성자 다시 실행
+            inf.reset = BuildReset(t, ctor, inf.fields, null);
+            inf.ok = true;
+        }
+
+        private static Action<object> BuildReset(Type t, ConstructorInfo ctor, FieldInfo[] fields,
+            HashSet<FieldInfo> constructorWrites, bool measure = false)
+        {
             var dm = new DynamicMethod("SF_FfxReset_" + t.Name, typeof(void), new[] { typeof(object) }, typeof(FfxReuse), true);
             var il = dm.GetILGenerator();
             var loc = il.DeclareLocal(t);
             il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Castclass, t); il.Emit(OpCodes.Stloc, loc);
+#if AUTOTEST
+            LocalBuilder sample = measure ? il.DeclareLocal(typeof(LoadYProfile.Sample)) : null;
+            if (measure) EmitResetBegin(il, sample, "move_ffx_zero_fields");
+#endif
             foreach (var f in fields)
             {
+                if (constructorWrites != null && constructorWrites.Contains(f)) continue;
                 il.Emit(OpCodes.Ldloc, loc);
                 if (f.FieldType.IsValueType) { il.Emit(OpCodes.Ldflda, f); il.Emit(OpCodes.Initobj, f.FieldType); }
                 else { il.Emit(OpCodes.Ldnull); il.Emit(OpCodes.Stfld, f); }
             }
+#if AUTOTEST
+            if (measure)
+            {
+                EmitResetEnd(il, sample);
+                EmitResetBegin(il, sample, "move_ffx_ctor");
+            }
+#endif
             il.Emit(OpCodes.Ldloc, loc); il.Emit(OpCodes.Call, ctor);
+#if AUTOTEST
+            if (measure) EmitResetEnd(il, sample);
+#endif
             il.Emit(OpCodes.Ret);
-            inf.reset = (Action<object>)dm.CreateDelegate(typeof(Action<object>));
-            inf.ok = true;
+            return (Action<object>)dm.CreateDelegate(typeof(Action<object>));
+        }
+
+#if AUTOTEST
+        private static void EmitResetBegin(ILGenerator il, LocalBuilder sample, string metric)
+        {
+            il.Emit(OpCodes.Ldstr, metric);
+            il.Emit(OpCodes.Call, AccessTools.DeclaredMethod(typeof(LoadYProfile), nameof(LoadYProfile.EnterEditor)));
+            il.Emit(OpCodes.Stloc, sample);
+        }
+
+        private static void EmitResetEnd(ILGenerator il, LocalBuilder sample)
+        {
+            il.Emit(OpCodes.Ldloc, sample);
+            il.Emit(OpCodes.Call, AccessTools.DeclaredMethod(typeof(LoadYProfile), nameof(LoadYProfile.End)));
+        }
+#endif
+
+        private static readonly Type MoveType = typeof(ffxMoveDecorationsPlus);
+        private static readonly ConstructorInfo MoveCtor = MoveType.GetConstructor(Type.EmptyTypes);
+        private static Action<object> moveReset;
+#if AUTOTEST
+        private static Action<object> moveResetProfiled;
+#endif
+        private static bool fastMovePass;
+        private static int fastMoveCount;
+        private static GameObject lastSlotObject;
+        private static Slot lastSlot;
+
+        internal static string MoveResetBlock()
+        {
+            if (!installed || MoveCtor == null) return "reuse_unavailable";
+            // 생성자 prefix는 원래 0으로 지운 필드를 읽을 수 있다. postfix는 초기값 대입 이후에 실행된다.
+            var info = Harmony.GetPatchInfo(MoveCtor);
+            if (info != null && info.Prefixes.Count != 0) return "constructor_prefix";
+            string reason = LoadAC.TranspilerBlock(MoveCtor);
+            if (reason != null) return reason;
+            if (moveReset != null) return null;
+            var move = GetInfo(MoveType);
+            if (!move.ok) return "reuse_type:" + move.why;
+            var writes = MoveConstructorWrites(PatchProcessor.ReadMethodBody(MoveCtor).ToArray());
+            if (writes.Count == 0) return "constructor_il";
+            moveReset = BuildReset(MoveType, MoveCtor, move.fields, writes);
+#if AUTOTEST
+            moveResetProfiled = BuildReset(MoveType, MoveCtor, move.fields, writes, true);
+#endif
+            Lg.I($"LOADAC_FFX ctor_overwrites={writes.Count}");
+            return null;
+        }
+
+        private static HashSet<FieldInfo> MoveConstructorWrites(KeyValuePair<OpCode, object>[] body)
+        {
+            var writes = new HashSet<FieldInfo>();
+            // 첫 호출이나 분기 전에 실행되는 상수 대입만 인정한다. 생성자·Awake·Decode 호출 자체는 유지한다.
+            for (int i = 0; i + 2 < body.Length; i += 3)
+            {
+                var constant = body[i + 1].Key;
+                if (body[i].Key != OpCodes.Ldarg_0 || (constant != OpCodes.Ldc_I4_1 && constant != OpCodes.Ldc_R4) ||
+                    body[i + 2].Key != OpCodes.Stfld || !(body[i + 2].Value is FieldInfo field) || field.DeclaringType != MoveType) break;
+                writes.Add(field);
+            }
+            return writes;
         }
 
         private static readonly MethodInfo[] CoroutineCalls = BuildCoroutineCalls();
@@ -274,7 +367,12 @@ namespace StutterFix
                 var s = SlotOf(f.gameObject);
                 List<ffxPlusBase> q;
                 var t = f.GetType();
-                if (!s.byType.TryGetValue(t, out q)) { q = new List<ffxPlusBase>(); s.byType[t] = q; }
+                if (!s.byType.TryGetValue(t, out q))
+                {
+                    q = new List<ffxPlusBase>();
+                    s.byType[t] = q;
+                    if (fastMovePass && t == MoveType) s.moveDecos = q;
+                }
                 q.Add(f);
             }
         }
@@ -295,11 +393,14 @@ namespace StutterFix
 
         private static Slot SlotOf(GameObject go)
         {
-            Slot s;
-            if (slots.TryGetValue(go, out s)) return s;
-            s = new Slot { active = go.activeInHierarchy };
-            slots[go] = s;
-            order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
+            if (fastMovePass && lastSlot != null && ReferenceEquals(lastSlotObject, go)) return lastSlot;
+            if (!slots.TryGetValue(go, out var s))
+            {
+                s = new Slot { active = go.activeInHierarchy };
+                slots[go] = s;
+                order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
+            }
+            if (fastMovePass) { lastSlotObject = go; lastSlot = s; }
             return s;
         }
 
@@ -315,13 +416,46 @@ namespace StutterFix
             T r;
             List<ffxPlusBase> q;
             int idx;
-            s.used.TryGetValue(typeof(T), out idx);
-            if (s.active && s.byType.TryGetValue(typeof(T), out q) && idx < q.Count)
+            bool fast = fastMovePass && typeof(T) == MoveType;
+            if (fast)
+            {
+                idx = s.moveUsed;
+                q = s.moveDecos;
+            }
+            else
+            {
+                s.used.TryGetValue(typeof(T), out idx);
+                q = null;
+                if (s.active) s.byType.TryGetValue(typeof(T), out q);
+            }
+            if (s.active && q != null && idx < q.Count)
             {
                 var c = q[idx];
-                s.used[typeof(T)] = idx + 1;
+                if (fast) s.moveUsed = idx + 1;
+                else s.used[typeof(T)] = idx + 1;
                 pending.Remove(c); age.Remove(c);
-                GetInfo(typeof(T)).reset(c);
+                if (fast)
+                {
+#if AUTOTEST
+                    if (LoadYProfile.CollectingEditor) moveResetProfiled(c);
+                    else
+#endif
+                        moveReset(c);
+                    fastMoveCount++;
+                }
+                else
+                {
+                    var info = GetInfo(typeof(T));
+#if AUTOTEST
+                    if (typeof(T) == MoveType && MoveCtor != null && LoadYProfile.CollectingEditor)
+                    {
+                        info.profiledReset ??= BuildReset(MoveType, MoveCtor, info.fields, null, true);
+                        info.profiledReset(c);
+                    }
+                    else
+#endif
+                        info.reset(c);
+                }
                 if (!c.enabled) c.enabled = true;
                 c.Awake();
                 Reused++;
@@ -467,6 +601,10 @@ namespace StutterFix
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
             try { var allFloors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (allFloors != null && floors != null && (ReferenceEquals(floors, allFloors) || floors.Count == allFloors.Count)) holdAdded = false; } catch { }
             inPass = Enabled && !ForceOff;
+            lastSlotObject = null;
+            lastSlot = null;
+            fastMoveCount = 0;
+            fastMovePass = LoadAC.BeginFfx(inPass);
             slots.Clear();
             Reused = Fresh = Dropped = 0;
             passSw.Restart();
@@ -525,7 +663,8 @@ namespace StutterFix
                 foreach (var kv in s.byType)
                 {
                     int used;
-                    s.used.TryGetValue(kv.Key, out used);
+                    if (fastMovePass && kv.Key == MoveType) used = s.moveUsed;
+                    else s.used.TryGetValue(kv.Key, out used);
                     for (int j = used; j < kv.Value.Count; j++)
                     {
                         var c = kv.Value[j];
@@ -537,6 +676,10 @@ namespace StutterFix
                     }
                 }
             slots.Clear();
+            fastMovePass = false;
+            lastSlotObject = null;
+            lastSlot = null;
+            LoadAC.EndFfx(fastMoveCount);
             passSw.Stop();
             EndSplitPass();
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
