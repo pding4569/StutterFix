@@ -116,6 +116,7 @@ namespace StutterFix
             new[] { "scnEditor", "Play" }, new[] { "scnEditor", "RemakePath" }, new[] { "scnEditor", "DrawFloorOffsetLines" },
             new[] { "scnEditor", "DrawHolds" }, new[] { "scnEditor", "DrawFloorNums" }, new[] { "scnEditor", "DrawMultiPlanet" },
             new[] { "scnEditor", "ClearFloorGlows" }, new[] { "scnEditor", "DeselectFloors" }, new[] { "scnEditor", "DeselectAllDecorations" },
+            // scnEditor.ResetScene 은 감싸지 않는다: 빈 패치만 걸어도 나간 뒤 일시정지가 안 되고 재생 중으로 남는다(Quartz 가 TogglePauseGame 에 건 패치와 얽힘, 12-18 wrapempty 로 확인)
             new[] { "scnEditor", "SwitchToEditMode" }, new[] { "scnEditor", "OpenLevel" }, new[] { "scnEditor", "OpenLevelCo" },
             // 맵을 연 뒤 처음 타일을 누를 때 60ms 멈춤 (편집 화면)
             new[] { "scnEditor", "SelectFloor" }, new[] { "scnEditor", "OnSelectedFloorChange" }, new[] { "InspectorPanel", "ShowTabsForFloor" },
@@ -126,7 +127,7 @@ namespace StutterFix
             new[] { "scnGame", "UpdateFloorSprites" }, new[] { "scnGame", "SetBackground" }, new[] { "scnGame", "UpdateVideo" },
             new[] { "scnGame", "ReloadCustomSounds" }, new[] { "scnGame", "Play" }, new[] { "scnGame", "FinishCustomLevelLoading" },
             new[] { "scnGame", "PrepVfx" }, new[] { "scnGame", "LoadLevel" }, new[] { "scnGame", "ResetScene" }, new[] { "scnGame", "DisableFilters" },
-            new[] { "scnGame", "SetStartingBG" }, new[] { "scrVfxPlus", "Reset" }, new[] { "scnEditor", "ResetScene" }, new[] { "scnEditor", "UpdateSongAndLevelSettings" },
+            new[] { "scnGame", "SetStartingBG" }, new[] { "scrVfxPlus", "Reset" }, new[] { "scnEditor", "UpdateSongAndLevelSettings" },
             new[] { "ADOBase", "FlushUnusedMemory" },
             new[] { "LevelData", "LoadLevel" }, new[] { "LevelData", "Decode" }, new[] { "RDFile", "ReadAllText" },
             new[] { "scrUIController", "LevelFinishedLoading" },

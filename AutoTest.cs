@@ -149,6 +149,7 @@ namespace StutterFix
         }
 
         static int fpsMarkFrames;static long fpsMarkTicks;
+        public static void WrapEmptyPrefix() { }
         private static void Log(string s) { Lg.I("[자동 시험] " + s); }
 
         private static float watchStart = -1, watchNext; private static int watchBad, watchChecks; private static readonly HashSet<int> watchSeen = new HashSet<int>();
@@ -683,6 +684,27 @@ namespace StutterFix
                 case "tilecullmin": TileCull.MinFloors = int.Parse(arg.Trim()); Log("화면 밖 타일 최소 타일 수 " + TileCull.MinFloors); return true;
                 case "tilecull":
                     TileCull.ForceOff = arg == "off"; Log("화면 밖 타일 " + (TileCull.ForceOff ? "끔" : "켬")); return true;
+                case "wrapempty":
+                    {
+                        // wrapempty <타입.메서드> ...: 빈 prefix 를 건다(측정 도구나 다른 모드가 감싸기만 해도 게임이 달라지는 함수 찾기). 로그에 지금 걸린 패치 소유자도.
+                        var hw = new Harmony("StutterFix.WrapEmpty");
+                        foreach (var full in arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            int dot = full.LastIndexOf('.'); var ty = AccessTools.TypeByName(full.Substring(0, dot)); int n = 0;
+                            foreach (var m in ty.GetMethods(AccessTools.allDeclared))
+                                if (m.Name == full.Substring(dot + 1) && !m.IsAbstract && !m.IsGenericMethodDefinition)
+                                {
+                                    var inf = Harmony.GetPatchInfo(m); var own = inf == null ? "-" : string.Join(",", new List<string>(inf.Owners).ToArray());
+                                    hw.Patch(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(WrapEmptyPrefix))); n++;
+                                    Log("wrapempty " + full + " 이미 걸린 곳: " + own + (inf != null ? ", transpiler " + inf.Transpilers.Count : ""));
+                                }
+                            if (n == 0) throw new Exception("wrapempty 함수 없음 " + full);
+                        }
+                        return true;
+                    }
+                case "pausestate":
+                    Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
+                    return true;
                 case "gcloadhold":
                     GcControl.LoadHold = arg.Trim() == "on"; Log("맵 열기 자동 GC 막기(시험) " + (GcControl.LoadHold ? "켬" : "끔")); return true;
                 case "gcfull":
