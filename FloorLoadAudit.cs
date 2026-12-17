@@ -156,6 +156,10 @@ namespace StutterFix
         {
             if (floors == null || floors.Count == 0) throw new InvalidOperationException("floorload 타일 목록 없음");
             string path = FilePath(name, stage);
+            // 재생 준비·맵 열기 구간은 자동 GC 가 꺼져 있다(StartHold/LoadGcHold). 그대로 효과 11만 개를 덤프하면 쓰레기가 하나도 안 치워져
+            // 가상 메모리를 47GB 까지 쓰고 시스템 전체가 멈췄다(2026-12-17 두 번). 덤프하는 동안만 자동 GC 를 켠다.
+            var gcMode = UnityEngine.Scripting.GarbageCollector.GCMode;
+            try { UnityEngine.Scripting.GarbageCollector.GCMode = UnityEngine.Scripting.GarbageCollector.Mode.Enabled; } catch { }
             var snapshot = new Snapshot(floors, lm);
             try
             {
@@ -164,7 +168,11 @@ namespace StutterFix
                 if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
                 else File.Move(path + ".tmp", path);
             }
-            finally { if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp"); }
+            finally
+            {
+                if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
+                try { GC.Collect(); UnityEngine.Scripting.GarbageCollector.GCMode = gcMode; } catch { }
+            }
             Lg.I($"LOADY_DUMP name={name} stage={stage} floors={floors.Count} freeroam={snapshot.FreeFloors} effects={snapshot.Effects} depth_limited={snapshot.Limited} unreadable_meshes={snapshot.Unreadable} file={path}");
         }
 
@@ -300,6 +308,7 @@ namespace StutterFix
                         Effects++;
                         WriteRow(w, row, effect.GetType().FullName, effect.enabled, effect.gameObject, effect.gameObject.activeSelf);
                         WriteFields(w, row, effect, typeof(MonoBehaviour));
+                        if ((Effects & 4095) == 0 && GC.GetTotalMemory(false) > 4L << 30) GC.Collect();
                     }
                 }
                 if (stage == "prep") WriteRow(w, "vfx_schedule", scrVfxPlus.instance.effects);
@@ -384,11 +393,13 @@ namespace StutterFix
                 w.WriteLine();
             }
 
+            private readonly StringBuilder digestBuffer = new StringBuilder(4096);
             private string Digest(object value)
             {
-                var s = new StringBuilder();
-                Value(s, value, 0);
-                return Hash(s);
+                // 필드마다 새로 만들지 않고 하나를 다시 쓴다(안쪽 Value 는 Digest 를 부르지 않음)
+                digestBuffer.Length = 0;
+                Value(digestBuffer, value, 0);
+                return Hash(digestBuffer);
             }
 
             private static string Hash(StringBuilder text)
