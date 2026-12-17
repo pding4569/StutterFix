@@ -2090,7 +2090,7 @@ BlendProbe.Tick();
 
             bool low = !Resilience.Off("LowEnd");   // 저사양 그래픽 기능 묶음
 
-            GcControl.Enabled = E("GcPause", Config.GcPause); GcControl.LoadHold = Config.LoadGcHold;
+            GcControl.Enabled = E("GcPause", Config.GcPause); GcControl.LoadHold = Config.LoadGcHold; GcControl.QuickClean = Config.GcQuickClean; LoadFix.EarlyToggle = Config.PlayCollidersEarly;
 
             ApplyExperimentalOptions();
 
@@ -2812,6 +2812,8 @@ BlendProbe.Tick();
         public bool LoadBSkipGameLoadUnload = true;   // 12-16: 목록에서 연 맵의 scnGame.LoadLevel 에셋 정리 건너뛰기(장면 전환이 직전에 함, Arche 445ms)
         public bool LoadBTitleScan = true;   // 12-16: 일시정지 메뉴 곡 이름을 맨 위 settings 만 읽어 계산(맵 전체 해석 기다리지 않음)
         public bool LoadBMaskCacheFast = true;   // 12-16: 알파 마스크 캐시 다시 만들기에서 태그 있는 마스크가 없으면 장면 전체 훑기 건너뛰기(MaskCacheFix.cs)
+        public bool PlayCollidersEarly = true;   // 12-18: 에디터 재생 때 장식 클릭용 충돌 상자를 타일 다시 만들기 전에 먼저 끔
+        public bool GcQuickClean = true;   // 12-18: 곡 사이 메모리 정리를 한 번으로(지난 수준으로 돌아오면 끝), 편집으로 나갈 때는 충분히 쌓였을 때만
         public bool LoadGcHold = true;   // 12-17: 맵 파일 읽기 뒤에도 열기 프레임 끝(재생 준비)까지 자동 GC 막고, 600MB 넘게 늘었으면 한 번 정리. ABBA 3쌍 Arche 12.6->12.1초, DD 15.7->15.4, HELLO 9.5->9.3, Lost 10.8->10.5, 곡 시작 끊김 0
         public bool JitWarm = true;         // 모드·게임 효과 함수를 켤 때 미리 컴파일 (곡 초반 첫 효과의 JIT)       // 곡 중에 처음 쓰는 효과음(박자 소리 등)을 재생 준비 때 미리 불러오기
 

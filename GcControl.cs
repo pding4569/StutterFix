@@ -424,6 +424,7 @@ namespace StutterFix
         // 아니면 GC 만 다시 켠다(다음 곡에서 또 멈추므로 쌓인 것은 몇 판 뒤 한 번에 치운다). 새 맵 불러오기·화면 전환은 어차피 멈추는
         // 순간이라 전처럼 치운다. 다른 모드(Quartz 의 부드러운 GC 등)가 이미 치웠으면 쌓인 양이 적어 자연히 건너뛴다.
         internal static int DebtMinMB = 192;
+        internal static bool QuickClean = true;   // 설정 GcQuickClean
         private static long lastCleanMB = -1;
         // GPU 장식 준비가 관리 힙에 쓰레기를 1GB 넘게 남기면(맵 연 뒤 첫 준비), 첫 죽음·다시 하기의 정리가 0.8초 멈춘다(힙 2.5GB -> 1.3GB, 766~778ms).
         // 그 정리를 이미 멈춰 있는 준비(로딩) 끝에서 한 번에 해 둔다: 곡 중·죽은 뒤 끊김 대신 첫 로딩이 그만큼 길어진다.
@@ -582,7 +583,9 @@ namespace StutterFix
                     long need = Math.Max(DebtMinMB, lastCleanMB * 35 / 100);
                     // 편집으로 나가기는 건너뛰어도 소용이 없다: 곧 곡이 다시 멈춰 주는 재시작과 달리 편집 화면에서는 GC 가 켜진 채라, 곡 중
                     // 쌓인 것 때문에 몇 프레임 뒤 유니티 자동 GC 가 바로 돈다(9만 타일 맵 69~79ms, "편집 화면에서 끊김"). 나가기 멈춤 안에서 치운다.
-                    if (reason == "SwitchToEditMode") need = 32;
+                    // 12-18: 편집 화면 자동 GC 막기(EditHold)가 생긴 뒤로는 건너뛰어도 바로 돌지 않는다. 다른 짧은 전환처럼 충분히 쌓였을 때만 치운다
+                    // (Arche 나가기 1.63초 중 정리 0.62초, DD 1.58초 중 0.61초).
+                    if (reason == "SwitchToEditMode" && !(QuickClean && EditHold)) need = 32;
                     if (debt < need)
                     {
                         GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
@@ -622,13 +625,17 @@ namespace StutterFix
                 // 유니티의 점진적 GC는 한 번 불러서는 한 주기를 끝내지 않는다.
                 // 실제로 6001MB가 704ms 걸려 5671MB로만 줄었고, 4초 뒤 다시 불렀을 때 비로소 757MB가 됐다.
                 // 그러니 더 이상 줄지 않을 때까지 이어서 돌린다. 어차피 멈출 거면 한 번에 끝내는 편이 낫다.
-                long prev = before;
+                long prev = before; int rounds = 0;
                 for (int i = 0; i < 5; i++)
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
+                    rounds++;
                     long now = GC.GetTotalMemory(false) / 1048576;
                     if (now > prev - 50) break;   // 50MB도 안 줄면 끝난 것이다
+                    // 12-18: 첫 정리로 지난 정리 뒤 수준까지 돌아왔으면 다 치운 것이다. "더 줄었나" 보려고 한 번 더 도는 데 같은 시간(살아 있는 힙 훑기)이 또 들었다.
+                    // 위의 덜 끝난 경우(6001 -> 5671MB)는 지난 수준보다 훨씬 커서 그대로 이어 돈다.
+                    if (QuickClean && lastCleanMB > 0 && now <= lastCleanMB * 115 / 100 + 64) break;
                     prev = now;
                 }
 
@@ -637,8 +644,8 @@ namespace StutterFix
                 ModCost.Add(SettingsWindow.T("메모리 정리 (모드)", "Memory cleanup (mod)"), sw.Elapsed.TotalMilliseconds);
                 ForcedCollects++;
                 if (RestartAt != 0) RestartGcMs += sw.ElapsedMilliseconds;
-                Lg.I(string.Format("GC 재개 및 정리 ({0}) {1}MB -> {2}MB, {3}ms",
-                    reason, before, GC.GetTotalMemory(false) / 1048576, sw.ElapsedMilliseconds));
+                Lg.I(string.Format("GC 재개 및 정리 ({0}) {1}MB -> {2}MB, {3}ms ({4}번)",
+                    reason, before, GC.GetTotalMemory(false) / 1048576, sw.ElapsedMilliseconds, rounds));
                 if (reason == "SwitchToEditMode") BeginEditHold(lastCleanMB);
             }
             catch (Exception ex) { Lg.E("GC 재개 실패: " + ex.Message); }

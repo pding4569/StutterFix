@@ -192,9 +192,39 @@ namespace StutterFix
             catch (Exception ex) { Lg.I("[로딩] 장식 다시 설정 줄이기 설치 실패: " + ex.Message); }
         }
 
-        public static void PlayPrefix() { inEditorPlay = true; }
+        // 12-18: 장식 클릭용 충돌 상자를 타일 다시 만들기 전에 먼저 끄면, 타일이 많은 맵에서 타일 충돌 상자를 다시 넣을 때 장식 충돌 상자와 얽히는 비용이 준다.
+        // 원래의 끄기(scnEditor.Play 끝)도 그대로 불려 마지막 상태는 같다. 그 사이 게임 코드에서 이 충돌 상자를 읽는 곳은 없다(크기 쓰기만).
+        // 타일이 하나뿐이면 Play 가 바로 돌아가므로 하지 않고, Play 가 예외로 끝나면 다시 켠다.
+        internal static bool EarlyToggle = true; private static bool earlyToggled;
+        internal static double EarlyMs;
+        public static void PlayPrefix(scnEditor __instance)
+        {
+            inEditorPlay = true; earlyToggled = false; EarlyMs = 0;
+            if (!EarlyToggle || !ReverseToggle || setCollider == null) return;
+            try
+            {
+                var mgr = scrDecorationManager.instance;
+                if (mgr == null || __instance == null || __instance.floors == null || __instance.floors.Count <= 1) return;
+                // 실측(2쌍 x 재생 5번): 타일이 많은 Lost(타일 15,001 / 장식 3,173) 재생 1.91 -> 1.74초, HELLO 같음. 장식이 많은 Arche(4,139 / 28,835)는
+                // 오히려 +0.06~0.3초(먼저 끄는 쪽이 느림), DD(5,318 / 6,314) 이득 없음 -> 타일이 장식의 두 배를 넘을 때만.
+                var decos = allRef(mgr);
+                if (decos == null || __instance.floors.Count <= decos.Count * 2) return;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                earlyToggled = true;
+                ToggleReverse(false);
+                EarlyMs = sw.Elapsed.TotalMilliseconds;
+            }
+            catch (Exception ex) { EarlyToggle = false; Lg.I("[로딩] 충돌 상자 먼저 끄기 실패 - 끔: " + ex.Message); }
+        }
         public static void PlayPostfix() { if (Edition.Dev) VerifyAfterPlay(); }
-        public static Exception PlayFinalizer(Exception __exception) { inEditorPlay = false; inReload = false; skipping = false; return __exception; }
+        public static Exception PlayFinalizer(Exception __exception)
+        {
+            inEditorPlay = false; inReload = false; skipping = false;
+            if (__exception != null && earlyToggled)
+                try { scrDecorationManager.instance.ToggleClickableBoxColliderForLevelEditor(true); } catch { }
+            earlyToggled = false;
+            return __exception;
+        }
         public static void ReloadPrefix()
         {
             inReload = true; skipping = false;
