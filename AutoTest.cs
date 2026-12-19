@@ -702,6 +702,28 @@ namespace StutterFix
                         }
                         return true;
                     }
+                case "modtoggle":
+                    {
+                        // modtoggle: 모드를 껐다 켠다(UMM 의 켜기/끄기와 같은 함수). 끈 동안 이 모드 어셈블리의 패치가 하나라도 남으면 실패.
+                        int Own(out string left)
+                        {
+                            int n = 0; var names = new List<string>();
+                            foreach (var m in new List<System.Reflection.MethodBase>(Harmony.GetAllPatchedMethods()))
+                            {
+                                var inf = Harmony.GetPatchInfo(m); if (inf == null) continue;
+                                foreach (var grp in new[] { inf.Prefixes, inf.Postfixes, inf.Transpilers, inf.Finalizers })
+                                    foreach (var q in grp)
+                                        if (q.owner != null && q.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) { n++; if (names.Count < 8) names.Add((m.DeclaringType != null ? m.DeclaringType.Name : "?") + "." + m.Name + "<" + q.owner + ">"); }
+                            }
+                            left = string.Join(" ", names.ToArray()); return n;
+                        }
+                        var tog = AccessTools.Method(typeof(Main), "OnToggle"); string l0, l1, l2; int n0 = Own(out l0);
+                        bool off = (bool)tog.Invoke(null, new object[] { Main.Entry, false }); int n1 = Own(out l1);
+                        bool on = (bool)tog.Invoke(null, new object[] { Main.Entry, true }); int n2 = Own(out l2);
+                        Log("modtoggle 패치 " + n0 + " -> 끔 " + n1 + " -> 켬 " + n2 + ", 끄기 " + off + " 켜기 " + on + (n1 > 0 ? ", 남은 것 " + l1 : ""));
+                        if (!off || !on || n1 != 0 || n2 != n0) throw new Exception("modtoggle 패치 수가 맞지 않음");
+                        return true;
+                    }
                 case "pausestate":
                     Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
                     return true;
@@ -1335,15 +1357,19 @@ namespace StutterFix
                 case "ummopen": { var ui = UnityModManagerNet.UnityModManager.UI.Instance; if (ui != null) ui.ToggleWindow(arg.Trim() == "on"); Log("[ummopen] opened=" + (ui != null && ui.Opened) + " " + GameMemo.State()); return true; }
                 case "natlocal": { var q = arg.Trim(); if (q == "on") MoveApply.NativeLocal = true; else if (q == "off") MoveApply.NativeLocal = false; else if (q == "verify") MoveApply.NativeVerify = true; Log("[natlocal] on=" + MoveApply.NativeLocal + " ok=" + EngineRead.LocalOk + " hits=" + EngineRead.LocalHits + " fallbacks=" + EngineRead.LocalFallbacks + " checks=" + MoveApply.NativeChecks + " mismatch=" + MoveApply.NativeMismatch); return true; }
                 case "songpos": { var c = scrConductor.instance; Log("[songpos] " + (c != null ? c.songposition_minusi.ToString("R") : "none") + " frame=" + Time.frameCount); return true; }
+#if AUTOTEST
                 case "matprobe": Log("[matprobe] " + MatShareProbe.Command(arg)); return true;
                 case "texneed": Log("[texneed] " + TexNeed.Command(arg)); return true;
                 case "padcheck": Log("[padcheck] " + PadCheck.Run()); return true;
                 case "texmem": Log("[texmem] " + TexMem.Run()); return true;
                 case "bc7gpu": Log("[bc7gpu] " + Bc7GpuCheck.Run(arg)); return true;
                 case "meshcheck": Log("[meshcheck] " + ImagePrefetch.MeshCheck()); return true;
+#endif
                 case "fitall": ImagePrefetch.FitAll = arg.Trim() != "off"; Log("[fitall] " + ImagePrefetch.FitAll); return true;
                 case "fitside": ImagePrefetch.FitSideBc7 = arg.Trim() != "off"; Log("[fitside] 줄인 크기 BC7 " + ImagePrefetch.FitSideBc7); return true;
+#if AUTOTEST
                 case "spritesizes": Log("[spritesizes] " + PadCheck.DumpSizes(arg.Trim())); return true;
+#endif
                 case "fxcount":
                     {
                         // 타일 오브젝트마다 붙은 컴포넌트 수(효과 붙이기 비용이 오브젝트당 개수에 비례하므로): 상위 타일, 개수 제곱 합
@@ -1698,7 +1724,9 @@ namespace StutterFix
                 case "floorcensus": Log("[floorcensus] " + ObjCensus.Floors()); return true;
                 case "floorscriptsoff": Log("[floorscriptsoff] " + ObjCensus.FloorScriptsOff()); return true;
                 case "parallaxcensus": Log("[parallaxcensus] " + ObjCensus.Parallax()); return true;
+#if AUTOTEST
                 case "leankw": Log("[leankw] " + DecoBake.LeanKeyword(arg.Trim() != "off")); return true;
+#endif
                 case "fxstate":
                     Log("[화면효과상태] "+ScreenEffects.Describe());
 #if DEV || AUTOTEST
@@ -2192,7 +2220,9 @@ namespace StutterFix
                 case "colorfast": Log("[colorfast] " + ColorFast.Command(arg)); return true;
                 case "groupstep": Log("[groupstep] " + DecoAnim.GroupCommand(arg)); return true;
                 case "fastlane": Log("[fastlane] " + DecoAnim.FastCommand(arg)); return true;
+#if AUTOTEST
                 case "helpdump": Log("[helpdump] " + HelpMenuFix.Dump()); return true;
+#endif
                 case "helpfix": HelpMenuFix.Enabled = arg.Trim() != "off"; Log("[helpfix] " + HelpMenuFix.Enabled); return true;
                 case "patchinfo":   // patchinfo <형식> <메서드> : 그 함수에 걸린 Harmony 패치(주인·종류·패치 함수)
                     {
