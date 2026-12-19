@@ -641,6 +641,7 @@ UiProf.Install(harmony);
                 Try(() => FilterIdentity.Install(harmony));
 
                 Try(() => TypeCache.Install(harmony));
+                Try(() => ShakeFast.Install(harmony));   // 화면 흔들기 시작 끊김 (ShakeFast.cs)
                 Try(() => GameMemo.Install(harmony));   // 게임 읽기 전용 속성 기억 (GameMemo.cs)
                 Try(GameMemo.InstallGuiGate);   // UMM 창이 닫혀 있을 때 GUILayout 준비 건너뛰기 (GameMemo.cs)   // 고급 필터 형식 찾기 기억 (TypeCache.cs)
 
@@ -2207,6 +2208,7 @@ BlendProbe.Tick();
             TextFix.SkipSameText = E("SkipSameText", Config.SkipSameText);
 
             TypeCache.Enabled = E("FilterTypeCache", Config.FilterTypeCache);
+            ShakeFast.Enabled = E("ShakeFast", Config.ShakeFast);
 
             FilterIdentity.Enabled = E("FilterIdentity", Config.FilterIdentity);
 
@@ -2790,6 +2792,7 @@ BlendProbe.Tick();
 
         public bool FilterIdentity = false; // (실험) 픽셀 대조를 통과한 효과 없는 필터만 건너뛰기. HELLO 2026 에서 이득이 프레임당 0.03ms 이하라 기본 끔
 
+        public bool ShakeFast = true;      // 화면 흔들기 위치를 시작할 때 전부 계산하지 않고 쓸 때 계산 (한 프레임 16~20ms)
         public bool FilterTypeCache = true; // 고급 필터의 형식 찾기(Type.GetType, 한 번 약 0.7ms) 결과를 기억
 
         public bool MeshWarm = true;        // 색 바꾸기가 곡 중에 만들 타일 메시를 재생 준비 때 미리 만들기

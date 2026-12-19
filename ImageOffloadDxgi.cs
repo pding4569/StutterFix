@@ -86,6 +86,25 @@ namespace StutterFix
             Check(hr);
         }
 
+        // Copies the pixels into the texture on the render thread, in order with the draws. The pixels must stay until UploadDone.
+        internal IntPtr Upload(IntPtr texture, IntPtr pixels, int width, int height)
+        {
+            var job = Create(4, new[] { texture }, 1);
+            var header = Marshal.PtrToStructure<Job>(job);
+            header.Usage = (ulong)pixels.ToInt64(); header.Budget = (uint)width | (ulong)(uint)height << 32;
+            Marshal.StructureToPtr(header, job, false);
+            Issue(job);
+            return job;
+        }
+        internal bool UploadDone(IntPtr job, bool wait, out int hr)
+        {
+            hr = 0;
+            if (wait) Wait(job);
+            if (!IsDone(job)) return false;
+            hr = Marshal.ReadInt32(job, HrOffset); Marshal.FreeHGlobal(job);
+            return true;
+        }
+
         // Fire and forget; completed jobs are collected by Poll. The caller keeps its resource references until reclaimed.
         internal void Offer(IntPtr[] resources, int count)
         {

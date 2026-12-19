@@ -15,7 +15,19 @@ namespace StutterFix
         private static Dictionary<string,List<scrDecoration>> source;
         private static CompiledTagTable<scrDecoration> table;
         private static int version;
-        private static ConditionalWeakTable<ffxMoveDecorationsPlus,Plan> plans;
+        // 곡 중에 하나씩 늘어나므로 ConditionalWeakTable 은 커질 때마다 다시 정리하느라 5ms 걸렸다(DDONGSSADA 281초, 2026-12-20).
+        // 수명은 source/table 과 같다(Forget 이 함께 놓는다).
+        private static Dictionary<ffxMoveDecorationsPlus,Plan> plans;
+        private sealed class ByReference:IEqualityComparer<ffxMoveDecorationsPlus>
+        {
+            internal static readonly ByReference One=new ByReference();
+            public bool Equals(ffxMoveDecorationsPlus a,ffxMoveDecorationsPlus b){return ReferenceEquals(a,b);}
+            public int GetHashCode(ffxMoveDecorationsPlus x){return RuntimeHelpers.GetHashCode(x);}
+        }
+        private static int ExpectedEffects()
+        {
+            try{var vfx=scrVfxPlus.instance;return vfx!=null&&vfx.effects!=null?Math.Min(vfx.effects.Count,1<<18):0;}catch{return 0;}
+        }
         private static PrimitiveIdStore primitive;
         internal static int PrimitiveUsed=>primitive?.Used??0;
         internal static int PrimitiveCapacity=>primitive?.Capacity??0;
@@ -78,7 +90,7 @@ namespace StutterFix
                 var src=mgr.taggedDecorations;if(src==null)return;
                 int v=dictVersion(src);var built=new CompiledTagTable<scrDecoration>(src);
                 if(v!=dictVersion(src))return;
-                plans=new ConditionalWeakTable<ffxMoveDecorationsPlus,Plan>();source=src;version=v;table=built;
+                plans=new Dictionary<ffxMoveDecorationsPlus,Plan>(ExpectedEffects(),ByReference.One);source=src;version=v;table=built;
                 // 효과를 미리 찾으려는 장면 전체 훑기(FindObjectsOfType)는 엔진 안에서 80ms 걸려 곡 시작 끊김이 됐다(HELLO, 2026-11-22 프로파일; 에셋 포함/정렬 여부와 무관). 효과별 계획은 TryPlan 이 처음 쓸 때 만든다(효과당 약 2us). 정수 영역(실험)만 총 개수를 미리 알아야 해서 그때만 훑는다.
                 var effects=NativePlans?UnityEngine.Object.FindObjectsByType<ffxMoveDecorationsPlus>(UnityEngine.FindObjectsInactive.Include,UnityEngine.FindObjectsSortMode.None):null;
                 if(NativePlans)

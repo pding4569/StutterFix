@@ -28,6 +28,30 @@ namespace StutterFix
         // 맡기기 Ahead·이미지 한도는 메모리 카운터만 쓴다(2026-11-30: Ahead 켬, 맡긴 것 0인 맵에서 HELLO -1.5%, Arche -1.3%, 7777 -0.9%).
         internal static volatile bool EngineWanted;
 
+#if AUTOTEST
+        // 시험: 성능 카운터 읽는 간격(ms). -1 = 원래대로 1초, 0 = 그래픽 카운터를 안 읽음. 읽은 구간은 프레임 기록(DropScan)과 같은 시계로 남긴다.
+        internal static volatile int TestInterval = -1;
+        private const int TestCap = 65536;
+        private static readonly long[] testA = new long[TestCap], testB = new long[TestCap];
+        private static int testN;
+        internal static string TestCommand(string arg, string dir)
+        {
+            if (arg != "end") { TestInterval = int.Parse(arg); testN = 0; return "간격 " + TestInterval + "ms, 도는 중 " + running; }
+            int n = Math.Min(Volatile.Read(ref testN), TestCap); double f = System.Diagnostics.Stopwatch.Frequency, max = 0, sum = 0;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            using (var w = new System.IO.StreamWriter(System.IO.Path.Combine(dir, "sysmon.csv"), false))
+            {
+                w.WriteLine("start_s,end_s");
+                for (int i = 0; i < n; i++)
+                {
+                    double ms = (testB[i] - testA[i]) * 1000 / f; sum += ms; if (ms > max) max = ms;
+                    w.WriteLine((testA[i] / f).ToString("R", inv) + "," + (testB[i] / f).ToString("R", inv));
+                }
+            }
+            return string.Format("간격 {0}ms, 읽기 {1}번, 평균 {2:0.00}ms, 최대 {3:0.00}ms", TestInterval, n, n > 0 ? sum / n : 0, max);
+        }
+#endif
+
         internal static void Start()
         {
             if (running) return;
@@ -82,6 +106,10 @@ namespace StutterFix
                     if (K32GetProcessMemoryInfo(GetCurrentProcess(), ref pmc, pmc.cb)) RamGameMB = pmc.WorkingSetSize.ToUInt64() / 1048576f;
 
                     // GPU / VRAM (PDH). 사용률은 두 번 읽은 차이라 첫 값은 버린다.
+#if AUTOTEST
+                    long testStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (TestInterval != 0)
+#endif
                     if (gpuOk && pdh.Collect())
                     {
                         if (EngineWanted && pdh.CollectEngine())
@@ -109,6 +137,10 @@ namespace StutterFix
                         GpuAvailable = true;
                     }
 
+#if AUTOTEST
+                    if (TestInterval != 0 && testN < TestCap) { testA[testN] = testStart; testB[testN] = System.Diagnostics.Stopwatch.GetTimestamp(); Volatile.Write(ref testN, testN + 1); }
+                    if (TestInterval > 0) { Thread.Sleep(TestInterval); continue; }
+#endif
                     for (int i = 0; i < 10 && running; i++) Thread.Sleep(100);
                 }
             }

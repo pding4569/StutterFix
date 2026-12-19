@@ -42,6 +42,11 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows3(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shape_scan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_res_probe100(byte* px, int w, int h, int bpp, int k, int step);
+        // 화면 흔들기 준비(ShakeFast.cs). 같은 DLL 부터 이미지를 있던 텍스처에 바로 올리는 작업(offer.cpp op 4)도 있다.
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shake(float duration, float strength, int n, float randomness, int fade, uint* state, float* until, float* angle, float* turn, float* size, float* scale);
+        internal static bool ShakeReady;
+        internal static bool Shake(float duration, float strength, int n, float randomness, bool fade, uint* state, float* until, float* angle, float* turn, float* size, out float scale)
+        { float k = 0f; bool ok = Use && ShakeReady && sf_shake(duration, strength, n, randomness, fade ? 1 : 0, state, until, angle, turn, size, &k) == 0; scale = k; return ok; }
         internal static bool ResProbeReady;
         internal static double ResProbe(byte* px, int w, int h, int bpp, int k, int step) { return sf_res_probe100(px, w, h, bpp, k, step) / 100.0; }   // 표본 없으면 -0.01
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_upsample_psnr100(byte* o, int w, int h, int bpp, byte* s, int sw, int sh, int rowStep);
@@ -99,6 +104,7 @@ namespace StutterFix
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
                 ResProbeReady = GetProcAddress(mod, "sf_res_probe100") != IntPtr.Zero;
+                ShakeReady = GetProcAddress(mod, "sf_shake") != IntPtr.Zero;
                 AlphaCountReady = GetProcAddress(mod, "sf_alpha_count") != IntPtr.Zero;
                 Bc1Ready = GetProcAddress(mod, "sf_alpha_min") != IntPtr.Zero && GetProcAddress(mod, "sf_dxt1_psnr100") != IntPtr.Zero;
                 Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;

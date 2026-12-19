@@ -17,6 +17,7 @@ namespace StutterFix
                 try { Buffer.MemoryCopy(source.ToPointer(), p.ToPointer(), length, length); return new Payload(p, length); }
                 catch { Marshal.FreeHGlobal(p); throw; }
             }
+            internal Payload Detach() { var p = new Payload(Pixels, Length); Pixels = IntPtr.Zero; return p; }
             public void Dispose() { if (Pixels != IntPtr.Zero) { Marshal.FreeHGlobal(Pixels); Pixels = IntPtr.Zero; } }
         }
         // Same decoder/downscale entry points as ImagePrefetch.WorkLoop.

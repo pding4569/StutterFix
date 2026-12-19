@@ -1949,6 +1949,8 @@ namespace StutterFix
                 case "dropscan":
                     if (arg != "begin" && arg != "end") throw new ArgumentException("dropscan begin|end");
                     Log("[dropscan] " + (arg == "begin" ? DropScan.Begin() : DropScan.End(modDir))); return true;
+                case "sysmon": Log("[sysmon] " + SystemMonitor.TestCommand(arg, modDir)); return true;
+                case "shaketest": Log("[shaketest] " + ShakeFast.Verify()); return true;
                 case "floatsem": Log("[floatsem] " + FloatSem.Run()); return true;
                 case "hitsound": Log("[히트음 예약 묶기] " + HitSoundBatch.Command(arg)); return true;
                 case "audiotap": Log("[audiotap] " + AudioTap.Command(arg)); return true;

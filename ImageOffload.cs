@@ -711,6 +711,7 @@ namespace StutterFix
         // Background refill, soonest needed first: decode on workers, upload at most about 2 ms per frame.
         internal static void Pump()
         {
+            if (uploads.Count > 0) { try { FinishUploads(false); } catch (Exception e) { Lg.I("[offload] upload: " + e.Message); } }
             if (draining && !restoring && liveOffers == 0 && dirty.Count == 0 && inFlight.Count == 0) { Lg.I("[offload] drained"); Shutdown(); return; }
             if (!enabled || restoring || quitting || liveOffers == 0 && dirty.Count == 0 && inFlight.Count == 0) return;
             try
@@ -1027,9 +1028,44 @@ namespace StutterFix
             finally { if (fresh) { records.Remove(fresh); UnityEngine.Object.DestroyImmediate(fresh); } }
         }
         static readonly Dictionary<Texture2D, TextureManager.CustomSprite> replacements = new Dictionary<Texture2D, TextureManager.CustomSprite>();
+        // Pixels are copied straight into the discarded texture on the render thread. The older way made a second texture of the same size
+        // and asked both for their native pointers, which waits for the render thread (DDONGSSADA song 304: 19.5 ms), while video memory was full.
+        internal static bool NativeUpload = true;
+        static long nativeUploads, nativeUploadFails;
+        static readonly List<(IntPtr job, Entry entry, ImageOffloadPngReplay.Payload pixels)> uploads = new List<(IntPtr, Entry, ImageOffloadPngReplay.Payload)>();
+        static long uploadBytes;
         static void Upload(Entry e, ImageOffloadPngReplay.Payload pixels)
         {
             if (!DescriptorMatches(e)) throw new InvalidOperationException("texture changed while offered");
+            if (NativeUpload && SfNative.ShakeReady && e.NativeTexture != IntPtr.Zero && pixels.Length == (long)e.Width * e.Height * 4)
+            {
+                if (dxgi == null) dxgi = new ImageOffloadDxgi();
+                FinishUploads(uploadBytes > (192L << 20));
+                var job = dxgi.Upload(e.NativeTexture, pixels.Pixels, e.Width, e.Height);
+                uploads.Add((job, e, pixels.Detach())); uploadBytes += pixels.Length; nativeUploads++;
+                return;
+            }
+            UploadThroughTexture(e, pixels);
+        }
+        // Frees the pixels of finished uploads. wait: also the ones the render thread has not reached yet.
+        static void FinishUploads(bool wait)
+        {
+            while (uploads.Count > 0)
+            {
+                var u = uploads[0];
+                int hr; if (!dxgi.UploadDone(u.job, wait, out hr)) return;
+                uploads.RemoveAt(0); uploadBytes -= u.pixels.Length;
+                using (u.pixels)
+                    if (hr < 0)
+                    {
+                        nativeUploadFails++; NativeUpload = false;
+                        Lg.I("[offload] native upload 0x" + hr.ToString("X8") + " " + u.entry.Key + ": using the texture copy");
+                        if (u.entry.Texture && DescriptorMatches(u.entry)) UploadThroughTexture(u.entry, u.pixels);
+                    }
+            }
+        }
+        static void UploadThroughTexture(Entry e, ImageOffloadPngReplay.Payload pixels)
+        {
             var temp = new Texture2D(e.Width, e.Height, e.Texture.graphicsFormat, TextureCreationFlags.None);
             try
             {
@@ -1085,7 +1121,9 @@ namespace StutterFix
             prepCheckResult = "idle";
 #endif
             if (!enabled && hooks == null) return;
-            RestoreAll(true); ClearPlan(); entries?.Clear();
+            RestoreAll(true);
+            try { FinishUploads(true); } catch (Exception e) { Lg.I("[offload] upload: " + e.Message); }
+            ClearPlan(); entries?.Clear();
             bindings = default;
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
@@ -1100,6 +1138,7 @@ namespace StutterFix
             + " offered=" + (entries?.Values.Count(e => e.Offered) ?? 0) + " MB=" + ((entries?.Values.Where(e => e.Offered).Sum(e => (long)e.Width * e.Height * 4) ?? 0) >> 20)
             + " reclaimed=" + reclaimed + " discarded=" + discarded + " reloaded=" + reloaded + " reloadMs=" + reloadMs.ToString("F1")
             + " safety=" + safety + " dirty=" + dirty.Count + " startFills=" + startFills + " startFillMs=" + startFillMs.ToString("F1") + " backgroundFills=" + backgroundFills + " syncFills=" + syncFills + " verified=" + verified + " different=" + different + " verifySkipped=" + VerifySkipped + " sourceFallback=" + sourceFallbacks
+            + " nativeUploads=" + nativeUploads + " nativeUploadFails=" + nativeUploadFails + " uploadsPending=" + uploads.Count
             + " restoreMs=" + restoreMs.ToString("F1") + " sourceMB=0"
             + " songMainMs=" + songMainMs.ToString("F3") + " songMaxFrameMs=" + songMaxFrameMs.ToString("F3")
             + " scanMaxMs=" + scanMaxMs.ToString("F3") + " restoreWorkers=" + ImagePrefetch.OffloadWorkerCount + " gpuOwner=" + gpuOwner
@@ -1315,10 +1354,42 @@ namespace StutterFix
             return "WARM sec=" + sec + " mode=" + mode + " images=" + list.Count + " done=" + done + " ms=" + sw.Elapsed.TotalMilliseconds.ToString("F0") + " before[" + before + "] after[" + Res() + "]";
         }
         static void DestroyImmediate(UnityEngine.Object o) => UnityEngine.Object.DestroyImmediate(o);
+        // Overwrites up to count images with black, refills them the product way and compares the GPU bytes with the ones before.
+        static int uploadTestAt, uploadTestSame, uploadTestDiff, uploadTestBlackSame, uploadTestErrors;
+        static string UploadTest(int count)
+        {
+            var list = entries?.Values.Where(e => e.Excluded == null && !e.Offered && e.Texture && e.NativeTexture != IntPtr.Zero && !dirty.ContainsKey(e.Texture)).OrderBy(e => e.Key, StringComparer.Ordinal).ToArray() ?? new Entry[0];
+            long before = nativeUploads, bytes = 0; int end = Math.Min(list.Length, uploadTestAt + count);
+            for (; uploadTestAt < end && bytes < (512L << 20); uploadTestAt++)
+            {
+                var e = list[uploadTestAt]; bytes += Bytes(e) * 3;
+                ulong original = Gpu(e);
+                using (var black = new ImageOffloadPngReplay.Payload(System.Runtime.InteropServices.Marshal.AllocHGlobal(e.Width * e.Height * 4), e.Width * e.Height * 4))
+                {
+                    for (int i = 0; i < black.Length; i += 8) System.Runtime.InteropServices.Marshal.WriteInt64(black.Pixels, Math.Min(i, black.Length - 8), 0);
+                    Upload(e, black);
+                }
+                if (Gpu(e) == original) uploadTestBlackSame++;
+                using (var replay = Read(e))
+                {
+                    if (replay.Error != null) { uploadTestErrors++; LoadChangedFile(e); continue; }
+                    Upload(e, replay.Pixels);
+                }
+                if (Gpu(e) == original) uploadTestSame++;
+                else { uploadTestDiff++; if (uploadTestDiff <= 5) Lg.I("[offload] UPLOADTEST DIFF " + e.Key + " " + e.Width + "x" + e.Height + " " + e.Texture.graphicsFormat); }
+            }
+            return "UPLOADTEST at=" + uploadTestAt + "/" + list.Length + " native=" + (nativeUploads - before) + " fails=" + nativeUploadFails + " same=" + uploadTestSame + " different=" + uploadTestDiff + " black_unchanged=" + uploadTestBlackSame + " read_errors=" + uploadTestErrors;
+        }
+        static ulong Gpu(Entry e)
+        {
+            var request = AsyncGPUReadback.Request(e.Texture, 0); request.WaitForCompletion();
+            return request.hasError ? (ulong)DateTime.Now.Ticks : Xx(request.GetData<byte>());
+        }
         internal static string Command(string command)
         {
             var words = command.Trim().Split(' ');
             if (words[0] == "warm") return Warm(double.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture), words.Length > 2 ? words[2] : "none");
+            if (words[0] == "uploadtest") return UploadTest(int.Parse(words[1]));
             switch (command.Trim())
             {
                 case "on": Main.Config.ImageOffload = true; Configure(true); break;
@@ -1326,6 +1397,8 @@ namespace StutterFix
                 case "force": force = true; nextPoll = 0; break;
                 case "restore": RestoreAll(true); force = false; prepared = false; break;
                 case "verify": verify = true; break;
+                case "nativeupload on": NativeUpload = true; break;
+                case "nativeupload off": NativeUpload = false; break;
                 case "keys": return Status() + " " + OfferKeys();
                 case "prepcheck": prepCheckArmed = true; prepCheckResult = "armed for next PrepVfx"; break;
                 case "prepcheck status": break;

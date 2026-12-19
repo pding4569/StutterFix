@@ -150,6 +150,7 @@
     <Compile Include="ScriptProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="FloorProf.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TypeCache.cs" />
+    <Compile Include="ShakeFast.cs" />
     <Compile Include="FilterIdentity.cs" />
     <Compile Include="FilterGpuProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="FilterChainProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
