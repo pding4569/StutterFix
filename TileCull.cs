@@ -63,7 +63,7 @@ namespace StutterFix
         private static bool haveRect;
         private static int lastStep = -10, frames;
         internal static long Culls, Unculls, Pins, Violations, Moved, ReadHits;
-        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept; } }
+        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept + " 칠하기 넘김 " + PaintSkips; } }
 
         private sealed class RefEq<T> : IEqualityComparer<T> where T : class
         {
@@ -320,6 +320,12 @@ namespace StutterFix
         }
 
         // ── 매 프레임 ──
+        internal static bool PaintAfter = true;
+        internal static long PaintSkips;
+        private static int paintSkips;
+        // 이 프레임의 나눠 칠하기를 Step 이 맡는가 (모드 OnUpdate 가 묻는다). Step 이 멈추거나 안 돌면 OnUpdate 가 예전처럼 칠한다.
+        internal static bool PaintsThisFrame { get { return PaintAfter && active && Hitch.Playing && lastStep >= Time.frameCount - 1; } }
+
         private static void Step()
         {
             lastStep = Time.frameCount;
@@ -345,8 +351,24 @@ namespace StutterFix
                 int y0 = Mathf.FloorToInt((c.y - r) / Cell), y1 = Mathf.FloorToInt((c.y + r) / Cell);
                 long cellWidth=(long)x1-x0+1,cellHeight=(long)y1-y0+1;
                 if (cellWidth<=0 || cellHeight<=0 || cellWidth>200000 || cellHeight>200000 || cellWidth*cellHeight>200000) { StopReason("너무 멀리 줌아웃", cellWidth + "x" + cellHeight + " size=" + h.ToString("F1")); StopAll(); return; }   // 너무 멀리 줌아웃: 하지 않음
+                long move0 = Stopwatch.GetTimestamp();
+#if AUTOTEST
+                long u0 = Unculls, c0 = Culls, f0 = RecolorDefer.FlushedFloors; double m0 = RecolorDefer.FlushMs; int ox0 = rx0, oy0 = ry0, ox1 = rx1, oy1 = ry1, wait0 = RecolorDefer.Count;
+#endif
                 Move(x0, y0, x1, y1);
-                RecolorDefer.AfterStep();
+                double probeMs = (Stopwatch.GetTimestamp() - move0) * 1000.0 / Stopwatch.Frequency;
+#if AUTOTEST
+                if (probeMs > 2) Lg.I(string.Format("[화면 밖 타일] 옮기기 {0:F1}ms 칸 {1},{2}~{3},{4} -> {5},{6}~{7},{8} 켬 {9} 끔 {10} 밀린 색 적용 {11}개 {12:F1}ms (밀려 있던 것 {13}) 조각 {14} | 곡 {15:F2}초", probeMs, ox0, oy0, ox1, oy1, x0, y0, x1, y1, Unculls - u0, Culls - c0, RecolorDefer.FlushedFloors - f0, RecolorDefer.FlushMs - m0, wait0, RecolorSplit.Pending, scrConductor.instance.songposition_minusi));
+#endif
+                // 타일 색 나눠 칠하기: 카메라가 확 멀어져 타일을 많이 켠 프레임에는 그만큼 덜 칠하고, 무거웠으면 다음 프레임으로 넘긴다(두 번까지만).
+                bool busy = false, painted = false;
+                if (PaintAfter && RecolorSplit.Pending > 0 && !RecolorSplit.OnlyNew)
+                {
+                    busy = probeMs >= RecolorSplit.FrameMs * 0.5 && paintSkips < 2;
+                    if (busy) { paintSkips++; PaintSkips++; }
+                    else { paintSkips = 0; painted = true; RecolorSplit.Tick(Math.Max(0.5, RecolorSplit.FrameMs - probeMs)); }
+                }
+                RecolorDefer.AfterStep(busy, painted);
                 if (++frames % 30 == 0) Requalify();
             }
             catch (Exception ex) { StopAll(); Lg.I("[화면 밖 타일] 오류로 멈춤: " + ex.Message); loopLost = true; }

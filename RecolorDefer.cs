@@ -211,9 +211,11 @@ namespace StutterFix
         }
 
         // PlayerLoop 의 TileCull 단계가 끝난 뒤: 방금 적용한 타일 메시를 그리기 전에 만든다
-        internal static void AfterStep()
+        // busy: 이 프레임은 타일을 켜느라 이미 무거웠다 -> 쌓인 것 줄이기는 쉰다. painted: 방금 화면 안 타일도 칠했다(메시 갱신 필요).
+        internal static void AfterStep(bool busy = false, bool painted = false)
         {
-            if (pending.Count > 0 && DrainMs > 0f) Drain();
+            if (painted) flushedThisStep = true;
+            if (!busy && pending.Count > 0 && DrainMs > 0f) Drain();
             if (pending.Count == 0 && order.Count > 0) { order.Clear(); drainAt = 0; }
             if (!flushedThisStep) return;
             flushedThisStep = false;

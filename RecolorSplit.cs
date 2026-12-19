@@ -34,7 +34,7 @@ namespace StutterFix
         internal static long SplitEffects, DeferredTiles, FlushedForOrder;
         internal static bool Patched;
 
-        private class Piece { public ffxRecolorFloorPlus Effect; public int Start, End; }
+        private class Piece { public ffxRecolorFloorPlus Effect; public int Start, End, Frame; }
         private static readonly List<Piece> pending = new List<Piece>();
 
         private static readonly AccessTools.FieldRef<ffxRecolorFloorPlus, int> startRef = AccessTools.FieldRefAccess<ffxRecolorFloorPlus, int>("start");
@@ -147,7 +147,7 @@ namespace StutterFix
 
                 loopEnd = nowEnd;
                 for (long from = start + span; from <= end; from += span)
-                    pending.Add(new Piece { Effect = self, Start = (int)from, End = (int)Math.Min(end, from + span - step) });
+                    pending.Add(new Piece { Effect = self, Start = (int)from, End = (int)Math.Min(end, from + span - step), Frame = UnityEngine.Time.frameCount });
 
                 SplitEffects++;
                 DeferredTiles += tiles - ChunkTiles;
@@ -189,11 +189,12 @@ namespace StutterFix
         }
 
         // 밀린 조각을 프레임마다 FrameMs 만큼 칠한다.
-        internal static void Tick()
+        internal static void Tick() { Tick(FrameMs); }
+        internal static void Tick(double ms)
         {
             if (pending.Count == 0) return;
             long t0 = Stopwatch.GetTimestamp();
-            long limit = (long)(FrameMs / 1000.0 * Stopwatch.Frequency);
+            long limit = (long)(ms / 1000.0 * Stopwatch.Frequency);
             while (pending.Count > 0 && Stopwatch.GetTimestamp() - t0 < limit)
             {
                 var p = pending[0];
@@ -245,5 +246,7 @@ namespace StutterFix
         internal static void Reset() { pending.Clear(); replay = null; loopOwner = null; }
 
         internal static int Pending { get { return pending.Count; } }
+        // 밀린 조각이 모두 이 프레임에 생겼는가: 첫 조각을 이미 칠한 프레임이므로 나머지는 다음 프레임부터(예전 순서와 같다)
+        internal static bool OnlyNew { get { return pending.Count > 0 && pending[0].Frame == UnityEngine.Time.frameCount; } }
     }
 }

@@ -641,6 +641,9 @@ UiProf.Install(harmony);
                 Try(() => FilterIdentity.Install(harmony));
 
                 Try(() => TypeCache.Install(harmony));
+                FloorIds.Enabled = Config == null || Config.FloorIds;
+                Try(() => FloorIds.Install(harmony));     // 타일 재질 값을 이름 대신 번호로 (FloorIds.cs)
+                Try(() => ClearCheck.Install(harmony));   // 곡을 깨는 순간의 "모두 완벽" 확인 (ClearCheck.cs)
                 Try(() => ShakeFast.Install(harmony));   // 화면 흔들기 시작 끊김 (ShakeFast.cs)
                 Try(() => GameMemo.Install(harmony));   // 게임 읽기 전용 속성 기억 (GameMemo.cs)
                 Try(GameMemo.InstallGuiGate);   // UMM 창이 닫혀 있을 때 GUILayout 준비 건너뛰기 (GameMemo.cs)   // 고급 필터 형식 찾기 기억 (TypeCache.cs)
@@ -1596,7 +1599,7 @@ AutoTest.Tick();
 
             EffectBudget.Tick(); Tk(2, ref q);
 
-            RecolorSplit.Tick(); Tk(3, ref q);
+            if (!TileCull.PaintsThisFrame) RecolorSplit.Tick(); Tk(3, ref q);
 
             FastBlend.Tick(); Tk(4, ref q);
 
@@ -2109,6 +2112,7 @@ BlendProbe.Tick();
             RecolorSplit.Enabled = E("RecolorSplit", Config.RecolorSplit);
 
             RecolorDefer.Enabled = E("RecolorDefer", Config.RecolorDefer);
+            TileCull.PaintAfter = Config.RecolorAfterCull;
 
             if (!RecolorDefer.Enabled) RecolorDefer.FlushAll();
 
@@ -2209,6 +2213,7 @@ BlendProbe.Tick();
 
             TypeCache.Enabled = E("FilterTypeCache", Config.FilterTypeCache);
             ShakeFast.Enabled = E("ShakeFast", Config.ShakeFast);
+            ClearCheck.Enabled = E("ClearCheck", Config.ClearCheck);
 
             FilterIdentity.Enabled = E("FilterIdentity", Config.FilterIdentity);
 
@@ -2792,6 +2797,9 @@ BlendProbe.Tick();
 
         public bool FilterIdentity = false; // (실험) 픽셀 대조를 통과한 효과 없는 필터만 건너뛰기. HELLO 2026 에서 이득이 프레임당 0.03ms 이하라 기본 끔
 
+        public bool FloorIds = true;       // 타일 재질 값을 이름 대신 번호로 쓰기 (게임을 다시 켜야 바뀜)
+        public bool RecolorAfterCull = true;   // 타일 색 나눠 칠하기를 화면 밖 타일 정리 뒤로 옮기고, 타일을 많이 켠 프레임에는 쉬기
+        public bool ClearCheck = true;     // 곡을 깨는 순간 "모두 완벽"을 세는 방법 (HELLO 10.5ms)
         public bool ShakeFast = true;      // 화면 흔들기 위치를 시작할 때 전부 계산하지 않고 쓸 때 계산 (한 프레임 16~20ms)
         public bool FilterTypeCache = true; // 고급 필터의 형식 찾기(Type.GetType, 한 번 약 0.7ms) 결과를 기억
 
