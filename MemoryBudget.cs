@@ -36,6 +36,13 @@ namespace StutterFix
                 return legacy;
             }
         }
+        // 지금 남은 실제 메모리와 커밋(MB)
+        internal static bool Available(out double physMB, out double commitMB)
+        {
+            physMB = commitMB = 0; var m = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+            try { if (!GlobalMemoryStatusEx(ref m)) return false; } catch { return false; }
+            physMB = m.AvailablePhysical / 1048576.0; commitMB = m.AvailablePageFile / 1048576.0; return true;
+        }
         internal static void Reset(){next=0;cached=0;failed=false;}
         [StructLayout(LayoutKind.Sequential)] private struct MemoryStatus
         {

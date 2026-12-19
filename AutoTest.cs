@@ -1748,6 +1748,7 @@ namespace StutterFix
                     }
                 case "fitgate": ImagePrefetch.FitMinPsnr = double.Parse(arg.Trim(), System.Globalization.CultureInfo.InvariantCulture); Log("[fitgate] BC7 화질 기준 " + ImagePrefetch.FitMinPsnr + "dB (시험)"); return true;
                 case "bc7nocache": ImagePrefetch.Bc7CacheRead = arg.Trim() == "off"; Log("[bc7nocache] 캐시 읽기 " + ImagePrefetch.Bc7CacheRead); return true;
+                case "fitmem": { var fm = arg.Trim().Split(' '); bool off = fm[0] == "off"; var ci = System.Globalization.CultureInfo.InvariantCulture; ImagePrefetch.TightPhysMB = off ? -1 : double.Parse(fm[0], ci); ImagePrefetch.TightCommitMB = off || fm.Length < 2 ? -1 : double.Parse(fm[1], ci); Log("[fitmem] 남은 메모리를 " + (off ? "실제 값" : arg.Trim() + "MB") + " 로 봄"); return true; }
                 case "compresswait": ImagePrefetch.WaitAllCompress = arg.Trim() != "off"; Log("[compresswait] " + ImagePrefetch.WaitAllCompress); return true;
                 case "engsmb": Log("[engsmb] " + EnginePatch.SmbFast(arg.Trim() == "on")); return true;
                 case "objbatch": Log("[objbatch] " + ObjFloorBatch.State()); return true;
