@@ -150,6 +150,30 @@ namespace StutterFix
 
         static int fpsMarkFrames;static long fpsMarkTicks;
         public static void WrapEmptyPrefix() { }
+        private static SortedDictionary<string, int> modPatchBase; private static float modPatchNext;
+        private static SortedDictionary<string, int> OwnPatches()
+        {
+            var r = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (var m in new List<System.Reflection.MethodBase>(Harmony.GetAllPatchedMethods()))
+            {
+                var inf = Harmony.GetPatchInfo(m); if (inf == null) continue;
+                foreach (var grp in new[] { inf.Prefixes, inf.Postfixes, inf.Transpilers, inf.Finalizers })
+                    foreach (var q in grp)
+                        if (q.owner != null && q.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var ty = q.PatchMethod != null ? q.PatchMethod.DeclaringType : null; while (ty != null && ty.DeclaringType != null) ty = ty.DeclaringType;
+                            string k = ty != null ? ty.Name : "?"; int c; r.TryGetValue(k, out c); r[k] = c + 1;
+                        }
+            }
+            return r;
+        }
+        private static int OwnTotal(SortedDictionary<string, int> d) { int n = 0; foreach (var v in d.Values) n += v; return n; }
+        private static string OwnDiff(SortedDictionary<string, int> a, SortedDictionary<string, int> b)
+        {
+            var sb = new System.Text.StringBuilder(); var keys = new SortedSet<string>(a.Keys, StringComparer.Ordinal); keys.UnionWith(b.Keys);
+            foreach (var k in keys) { int x, y; a.TryGetValue(k, out x); b.TryGetValue(k, out y); if (x != y) sb.Append(k).Append('=').Append(x).Append('-').Append(y).Append(' '); }
+            return sb.ToString();
+        }
         private static void Log(string s) { Lg.I("[자동 시험] " + s); }
 
         private static float watchStart = -1, watchNext; private static int watchBad, watchChecks; private static readonly HashSet<int> watchSeen = new HashSet<int>();
@@ -704,25 +728,46 @@ namespace StutterFix
                     }
                 case "modtoggle":
                     {
-                        // modtoggle: 모드를 껐다 켠다(UMM 의 켜기/끄기와 같은 함수). 끈 동안 이 모드 어셈블리의 패치가 하나라도 남으면 실패.
-                        int Own(out string left)
-                        {
-                            int n = 0; var names = new List<string>();
-                            foreach (var m in new List<System.Reflection.MethodBase>(Harmony.GetAllPatchedMethods()))
-                            {
-                                var inf = Harmony.GetPatchInfo(m); if (inf == null) continue;
-                                foreach (var grp in new[] { inf.Prefixes, inf.Postfixes, inf.Transpilers, inf.Finalizers })
-                                    foreach (var q in grp)
-                                        if (q.owner != null && q.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) { n++; if (names.Count < 8) names.Add((m.DeclaringType != null ? m.DeclaringType.Name : "?") + "." + m.Name + "<" + q.owner + ">"); }
-                            }
-                            left = string.Join(" ", names.ToArray()); return n;
-                        }
-                        var tog = AccessTools.Method(typeof(Main), "OnToggle"); string l0, l1, l2; int n0 = Own(out l0);
-                        bool off = (bool)tog.Invoke(null, new object[] { Main.Entry, false }); int n1 = Own(out l1);
-                        bool on = (bool)tog.Invoke(null, new object[] { Main.Entry, true }); int n2 = Own(out l2);
-                        Log("modtoggle 패치 " + n0 + " -> 끔 " + n1 + " -> 켬 " + n2 + ", 끄기 " + off + " 켜기 " + on + (n1 > 0 ? ", 남은 것 " + l1 : ""));
-                        if (!off || !on || n1 != 0 || n2 != n0) throw new Exception("modtoggle 패치 수가 맞지 않음");
+                        // modtoggle: 모드를 껐다 켠다(UMM 의 켜기/끄기와 같은 함수). 끈 동안 이 모드의 패치가 하나라도 남으면 실패.
+                        // 켠 뒤의 개수는 modpatchwait 로 본다(화면 밖 타일 끄기는 뒤에서 게임 코드를 훑은 다음 건다).
+                        modPatchBase = OwnPatches(); int n0 = OwnTotal(modPatchBase);
+                        var tog = AccessTools.Method(typeof(Main), "OnToggle");
+#if AUTOTEST
+                        int bad = DetourCheck.Run("끄기 전");
+#endif
+                        bool off = (bool)tog.Invoke(null, new object[] { Main.Entry, false }); var left = OwnPatches(); int n1 = OwnTotal(left);
+#if AUTOTEST
+                        bad += DetourCheck.Run("끈 직후");
+                        // gc: 버려진 연결의 마무리(finalizer)까지 돌린 뒤에도 그대로인지
+                        if (arg.Trim() == "gc") { GC.Collect(); GC.WaitForPendingFinalizers(); bad += DetourCheck.Run("끈 뒤 GC"); }
+                        if (bad > 0) throw new Exception("modtoggle 잘못된 연결 " + bad + "개: 켜지 않고 멈춤");
+#endif
+                        bool on = (bool)tog.Invoke(null, new object[] { Main.Entry, true }); int n2 = OwnTotal(OwnPatches());
+#if AUTOTEST
+                        bad += DetourCheck.Run("켠 직후");
+                        if (arg.Trim() == "gc") { GC.Collect(); GC.WaitForPendingFinalizers(); bad += DetourCheck.Run("켠 뒤 GC"); }
+                        if (bad > 0) throw new Exception("modtoggle 켠 뒤 잘못된 연결 " + bad + "개");
+#endif
+                        Log("modtoggle 패치 " + n0 + " -> 끔 " + n1 + " -> 켬 직후 " + n2 + ", 끄기 " + off + " 켜기 " + on + (n1 > 0 ? ", 남은 것 " + OwnDiff(left, new SortedDictionary<string, int>()) : ""));
+                        if (!off || !on || n1 != 0) throw new Exception("modtoggle 끌 때 패치가 남음");
                         return true;
+                    }
+#if AUTOTEST
+                case "jitbytes": Log("[jitbytes] " + DetourCheck.Dump(arg, "E:/StutterFixWork/jit")); return true;
+                case "detourcheck": if (DetourCheck.Run(arg) > 0) throw new Exception("잘못된 연결"); return true;
+#endif
+                case "modpatchwait":
+                    {
+                        // modpatchwait [최대 초=60]: 켠 뒤 패치가 종류별로 처음과 같아질 때까지 1초마다 본다. 시간이 지나도 모자라면 빠진 종류를 적고 실패.
+                        if (modPatchBase == null) throw new Exception("modtoggle 먼저");
+                        if (now < modPatchNext) return false;
+                        modPatchNext = now + 1f;
+                        float lim; if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out lim)) lim = 60f;
+                        var cur = OwnPatches(); string diff = OwnDiff(modPatchBase, cur);
+                        if (diff.Length == 0) { Log("modpatchwait 처음과 같음: " + OwnTotal(cur) + "개, " + (now - stepStart).ToString("F0") + "초 뒤"); modPatchNext = 0f; return true; }
+                        if (now - stepStart < lim) return false;
+                        modPatchNext = 0f;
+                        throw new Exception("modpatchwait " + OwnTotal(cur) + "/" + OwnTotal(modPatchBase) + " 다른 종류(처음 - 지금): " + diff);
                     }
                 case "pausestate":
                     Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
