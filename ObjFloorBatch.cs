@@ -395,6 +395,7 @@ namespace StutterFix
             if (hooked) { Camera.onPreCull -= PreCull; hooked = false; }
             if (touchHarmony != null) { try { touchHarmony.UnpatchAll("StutterFix.objfloorbatch"); } catch { } touchHarmony = null; }
             Enabled = false; TeardownAll("shutdown");
+            triedThisSong = false; songOwner = null; census = null; lastFrame = -1;   // 다시 켜면 같은 맵에서도 새로 묶게 (남아 있으면 안 묶어 Lost 298 -> 193 FPS)
             if (bundle) { try { bundle.Unload(true); } catch { } bundle = null; shader = null; shaderTried = false; }
         }
         internal static void ForgetLevel() { TeardownAll("level"); triedThisSong = false; census = null; }

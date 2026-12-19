@@ -162,7 +162,7 @@ namespace StutterFix
                         if (q.owner != null && q.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase))
                         {
                             var ty = q.PatchMethod != null ? q.PatchMethod.DeclaringType : null; while (ty != null && ty.DeclaringType != null) ty = ty.DeclaringType;
-                            string k = ty != null ? ty.Name : "?"; int c; r.TryGetValue(k, out c); r[k] = c + 1;
+                            string k = ty != null ? ty.Name : "?"; if (k == "AutoTest") continue; int c; r.TryGetValue(k, out c); r[k] = c + 1;
                         }
             }
             return r;
@@ -730,10 +730,10 @@ namespace StutterFix
                     {
                         // modtoggle: 모드를 껐다 켠다(UMM 의 켜기/끄기와 같은 함수). 끈 동안 이 모드의 패치가 하나라도 남으면 실패.
                         // 켠 뒤의 개수는 modpatchwait 로 본다(화면 밖 타일 끄기는 뒤에서 게임 코드를 훑은 다음 건다).
-                        modPatchBase = OwnPatches(); int n0 = OwnTotal(modPatchBase);
+                        var before = OwnPatches(); if (modPatchBase == null) modPatchBase = before; int n0 = OwnTotal(before);
                         var tog = AccessTools.Method(typeof(Main), "OnToggle");
 #if AUTOTEST
-                        int bad = DetourCheck.Run("끄기 전");
+                        int bad = DetourCheck.Run("끄기 전"); var flags = DetourCheck.Flags();
 #endif
                         bool off = (bool)tog.Invoke(null, new object[] { Main.Entry, false }); var left = OwnPatches(); int n1 = OwnTotal(left);
 #if AUTOTEST
@@ -744,7 +744,7 @@ namespace StutterFix
 #endif
                         bool on = (bool)tog.Invoke(null, new object[] { Main.Entry, true }); int n2 = OwnTotal(OwnPatches());
 #if AUTOTEST
-                        bad += DetourCheck.Run("켠 직후");
+                        bad += DetourCheck.Run("켠 직후"); Log("[값 비교] 끄기 전>켠 뒤 " + DetourCheck.FlagDiff(flags, DetourCheck.Flags()));
                         if (arg.Trim() == "gc") { GC.Collect(); GC.WaitForPendingFinalizers(); bad += DetourCheck.Run("켠 뒤 GC"); }
                         if (bad > 0) throw new Exception("modtoggle 켠 뒤 잘못된 연결 " + bad + "개");
 #endif

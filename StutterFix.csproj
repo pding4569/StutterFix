@@ -57,6 +57,7 @@
     <Compile Include="ImageOffloadPngReplay.cs" />
     <Compile Include="ImageOffloadRecord.cs" />
     <Compile Include="HitMeterShaderAlpha.cs" />
+    <Compile Include="HarmonyPageGuard.cs" />
     <Compile Include="HitMeterAlphaProbe.cs" />
     <EmbeddedResource Include="tools/hitmeter-alpha/hitmeteralpha.bundle" LogicalName="StutterFix.hitmeteralpha" Condition="Exists('tools/hitmeter-alpha/hitmeteralpha.bundle')" />
     <Compile Include="FillGeometry.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

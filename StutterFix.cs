@@ -188,23 +188,7 @@ namespace StutterFix
 
             if (Edition.Dev || Edition.AutoTest) DevPresentFlags(modEntry.Path);
 
-            TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "tightlate-off"));
-
-            TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
-
-#if DEV || AUTOTEST
-
-            TightLate.SkipSame = System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "tightskip-on"));   // 2026-10-19: 건너뛴 비율 위치 1%·회전 9%·크기 34% 로 이득이 작아 기본 끔
-
-#else
-
-            TightLate.SkipSame = false;
-
-#endif
-
-            PosFast.Configure(modEntry.Path);
-
-            ColorFast.Configure(modEntry.Path);
+            AfterInstall(modEntry.Path);
 
             if (Edition.AutoTest) {
 
@@ -233,6 +217,28 @@ bool atFail = false; try { AutoTest.Init(modEntry.Path); } catch (Exception ex) 
         }
 
 
+
+        // 설치한 뒤에 켜는 것들. 시작할 때와 모드를 다시 켤 때 모두 부른다: 예전에는 시작할 때만 불러, 껐다 켜면 꺼진 채로 남았다.
+        private static void AfterInstall(string path)
+        {
+            TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(path, "tightlate-off"));
+
+            TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
+
+#if DEV || AUTOTEST
+
+            TightLate.SkipSame = System.IO.File.Exists(System.IO.Path.Combine(path, "tightskip-on"));   // 2026-10-19: 건너뛴 비율 위치 1%·회전 9%·크기 34% 로 이득이 작아 기본 끔
+
+#else
+
+            TightLate.SkipSame = false;
+
+#endif
+
+            PosFast.Configure(path);
+
+            ColorFast.Configure(path);
+        }
 
         private static void DevPresentFlags(string dir)
 
@@ -339,7 +345,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
             if (!value) TileRender.Shutdown();
 #endif
 
-            if (value) { Resilience.Init(); ApplyExperimentalOptions(); InstallAll(); } else UninstallAll();
+            if (value) { Resilience.Init(); ApplyConfig(); InstallAll(); AfterInstall(modEntry.Path); } else UninstallAll();   // 시작할 때(Load)와 같은 순서
 
             // 모드를 끄면 게임 파일도 원래대로 돌려놓는다(다음 실행부터 원래 방식).
 
@@ -430,6 +436,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
         {
 
             if (installed) return true;
+            HarmonyPageGuard.Hold();   // 패치를 걸고 풀기 전에 (Harmony 의 페이지 정리 버그로 꺼지지 않게)
             installFailed = false;
 
             installed = true;
@@ -1125,7 +1132,7 @@ ParticleTextWatch.Install(harmony);
             ImageOffload.Shutdown();
 
             if (!installed) return;
-
+            HarmonyPageGuard.Hold();
             installed = false;
 
             Try(BeatFix.Shutdown);
@@ -1421,6 +1428,8 @@ Try(RenderCallbackScan.Shutdown);
             foreach (var id in HarmonyIds)
 
                 Try(() => new Harmony(id).UnpatchAll(id));
+            // 패치를 풀었으니 "이미 설치함" 표시도 지운다. 남겨 두면 다시 켤 때 설치를 건너뛴다(2026-12-20: 255개가 안 돌아왔다).
+            LowEnd.ForgetInstall(); UndoCopySkip.ForgetInstall(); ImagePrefetch.ForgetInstall();
 
 
 
@@ -1572,7 +1581,7 @@ AutoTest.Tick();
 
 #endif
 
-} FrameGen.Tick(); TwoScale.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} FrameGen.Tick(); TwoScale.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 

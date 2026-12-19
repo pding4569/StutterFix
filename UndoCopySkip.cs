@@ -20,6 +20,7 @@ namespace StutterFix
         private static bool installed;
         private static readonly MethodInfo copy = AccessTools.Method(typeof(LevelData), nameof(LevelData.Copy), Type.EmptyTypes);
 
+        internal static void ForgetInstall() { installed = false; }
         internal static void Install(Harmony h)
         {
             if (installed) return;

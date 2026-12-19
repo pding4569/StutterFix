@@ -53,7 +53,7 @@ namespace StutterFix
                 }
             int bad = zero + other + notJump + noNative + unread;
             Lg.I("[detourcheck] " + label + ": 연결 " + n + "개, 잘못 " + bad + " (주소 0 " + zero + ", 다른 곳 " + other + ", 점프 아님 " + notJump + ", 없음 " + noNative + ", 못 읽음 " + unread
-                + ") 방식 가까운 " + rel + " 칸 " + cell + " 직접 " + abs + (bad > 0 ? " | " + sb : ""));
+                + ") 방식 가까운 " + rel + " 칸 " + cell + " 직접 " + abs + " | Harmony 보호: " + HarmonyPageGuard.State() + (bad > 0 ? " | " + sb : ""));
             return bad;
         }
         // 함수의 JIT 기계어를 파일로 (크래시 주소가 어느 호출인지 가릴 때). "형식.메서드 바이트수"
@@ -69,6 +69,30 @@ namespace StutterFix
                 System.IO.File.WriteAllBytes(file, b); sb.Append(m.Name).Append(" @").Append(at.ToString("x")).Append(' ').Append(n).Append("B; ");
             }
             return sb.Length > 0 ? sb.ToString() : "함수 없음";
+        }
+        // 모드 안의 모든 정적 bool 과, 있고 없고(null)가 뜻이 있는 참조(Harmony·델리게이트·저장소)를 찍어 둔다
+        internal static System.Collections.Generic.Dictionary<string, string> Flags()
+        {
+            var r = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (var t in typeof(Main).Assembly.GetTypes())
+            {
+                if (t.Name[0] == '<' || t.ContainsGenericParameters || t == typeof(AutoTest) || t.DeclaringType == typeof(AutoTest)) continue;
+                foreach (var f in t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (f.IsLiteral || f.Name.Contains("<>")) continue;
+                    var y = f.FieldType; bool num = y == typeof(int) || y == typeof(float) || y.IsEnum;
+                    if (y != typeof(bool) && y != typeof(Harmony) && !typeof(Delegate).IsAssignableFrom(y) && f.Name != "Store" && !(num && char.IsUpper(f.Name[0]))) continue;
+                    object v; try { v = f.GetValue(null); } catch { continue; }
+                    r[t.Name + "." + f.Name] = y == typeof(bool) || num ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : v == null ? "없음" : "있음";
+                }
+            }
+            return r;
+        }
+        internal static string FlagDiff(System.Collections.Generic.Dictionary<string, string> a, System.Collections.Generic.Dictionary<string, string> b)
+        {
+            var l = new System.Collections.Generic.List<string>();
+            foreach (var k in a) { string v; if (b.TryGetValue(k.Key, out v) && v != k.Value) l.Add(k.Key + "=" + k.Value + ">" + v); }
+            l.Sort(StringComparer.Ordinal); return l.Count + "개 " + string.Join(" ", l.ToArray());
         }
         private static int added;
         private static void Add(StringBuilder sb, MethodBase m, string why)

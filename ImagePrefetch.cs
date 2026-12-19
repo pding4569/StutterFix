@@ -126,6 +126,7 @@ namespace StutterFix
             catch (Exception ex) { Lg.I("[이미지] " + name + " 꺼내기 실패: " + ex.Message); return null; }
         }
 
+        internal static void ForgetInstall() { usPatched = false; RectSites = FileSites = 0; }
         internal static void Install(Harmony harmony)
         {
             try

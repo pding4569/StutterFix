@@ -337,6 +337,7 @@ namespace StutterFix
         }
         internal static long SharpenFrames;
 
+        internal static void ForgetInstall() { installed = false; }
         internal static void Install(Harmony h)
         {
             if (installed) return;

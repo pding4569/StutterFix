@@ -186,7 +186,7 @@ namespace StutterFix
             int g = gen;
             try
             {
-                System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤
+                if (g == 1) System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤 (다시 켤 때는 이미 다 올라와 있다)
                 var asms = new List<Assembly>();
                 var key = new System.Text.StringBuilder();
                 foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
@@ -275,7 +275,7 @@ namespace StutterFix
             var list = found;
             var psw = Stopwatch.StartNew();
             // 맵을 불러오는 중에만 한다(한 번에 0.7초쯤, 큰 함수 하나가 90ms): 메뉴·편집 화면에서 끊기지 않게
-            if (!PerfOverlay.InLoading) return;
+            if (!PerfOverlay.InLoading && gen == 1) return;   // 다시 켠 직후에는 바로 한다: 지금 열려 있는 맵에서도 돌아오게
             for (; patchAt < list.Count && psw.ElapsedMilliseconds < 1000; patchAt++)
             {
                 var m = list[patchAt];
