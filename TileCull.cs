@@ -180,13 +180,15 @@ namespace StutterFix
         }
 #endif
 
+        // 게임을 켠 채 모드를 다시 불러왔나(Ctrl+F5): 옛 StutterFix 어셈블리가 이미 올라와 있다. 정적 값이 새것이라 gen 으로는 모른다.
+        private static readonly bool Reloaded = Array.FindAll(AppDomain.CurrentDomain.GetAssemblies(), x => x.GetName().Name == typeof(TileCull).Assembly.GetName().Name).Length > 1;
         private static int gen;   // 설치 세대: 해제 뒤 끝난 옛 훑기 결과를 쓰지 않게
         private static void Scan()
         {
             int g = gen;
             try
             {
-                if (g == 1) System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤 (다시 켤 때는 이미 다 올라와 있다)
+                if (g == 1 && !Reloaded) System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤 (다시 켤 때는 이미 다 올라와 있다)
                 var asms = new List<Assembly>();
                 var key = new System.Text.StringBuilder();
                 foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
@@ -275,7 +277,7 @@ namespace StutterFix
             var list = found;
             var psw = Stopwatch.StartNew();
             // 맵을 불러오는 중에만 한다(한 번에 0.7초쯤, 큰 함수 하나가 90ms): 메뉴·편집 화면에서 끊기지 않게
-            if (!PerfOverlay.InLoading && gen == 1) return;   // 다시 켠 직후에는 바로 한다: 지금 열려 있는 맵에서도 돌아오게
+            if (!PerfOverlay.InLoading && gen == 1 && !Reloaded) return;   // 다시 켠 직후에는 바로 한다: 지금 열려 있는 맵에서도 돌아오게
             for (; patchAt < list.Count && psw.ElapsedMilliseconds < 1000; patchAt++)
             {
                 var m = list[patchAt];
