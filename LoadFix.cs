@@ -351,7 +351,13 @@ namespace StutterFix
         private static long memoFp; private static int memoFrame = -1, memoCount; private static List<scrDecoration> memoList; private static scrDecoration memoFirst, memoLast;
         private static long FingerprintMemo()
         {
+#if AUTOTEST
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), h0 = FpHits, m0 = FpMisses;
+#endif
             long fp = Fingerprint();
+#if AUTOTEST
+            Lg.I(string.Format("[로딩] (시험) 장식 지문 {0:F1}ms {1:X} (기억 {2}, 다시 씀 {3}, 새로 {4}, 다름 {5})", (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, fp, FpCache, FpHits - h0, FpMisses - m0, FpDiff));
+#endif
             var all = AllDecorations();
             memoFp = fp; memoFrame = Time.frameCount; memoList = all; memoCount = all == null ? -1 : all.Count;
             memoFirst = all != null && all.Count > 0 ? all[0] : null; memoLast = all != null && all.Count > 0 ? all[all.Count - 1] : null;
@@ -495,6 +501,51 @@ namespace StutterFix
         }
 
         // 장식 목록(순서, 객체), 각 장식의 이벤트 객체와 그 모든 값
+        // 값 사전이 같은 객체이고 바뀐 횟수(Dictionary._version: 넣기·덮어쓰기·지우기·비우기마다 오른다)도 그대로면 그 이벤트의 지난 지문을 그대로 쓴다 (2026-12-20).
+        // Arche 는 재생할 때와 나갈 때 2만 8천 개 x 값 30개를 매번 다시 재어 109ms 씩 썼다. 안쪽이 따로 바뀔 수 있는 값(목록 등)이 든 이벤트는 기억하지 않는다.
+        internal static bool FpCache = true; internal static long FpHits, FpMisses, FpDiff;
+#if AUTOTEST
+        internal static bool FpVerify;
+#endif
+        private static Dictionary<string, object>[] fpDict = new Dictionary<string, object>[0]; private static int[] fpVer = new int[0]; private static long[] fpHash = new long[0];
+        private static AccessTools.FieldRef<ADOFAI.LevelEvent, Dictionary<string, object>> dataRef; private static AccessTools.FieldRef<Dictionary<string, object>, int> verRef; private static bool fpTried;
+        internal static void ForgetFingerprints() { fpDict = new Dictionary<string, object>[0]; fpVer = new int[0]; fpHash = new long[0]; }
+        private static bool FpReady(int count)
+        {
+            if (!fpTried)
+            {
+                fpTried = true;
+                try { dataRef = AccessTools.FieldRefAccess<ADOFAI.LevelEvent, Dictionary<string, object>>("data"); verRef = AccessTools.FieldRefAccess<Dictionary<string, object>, int>("_version"); if (!VersionMoves()) throw new InvalidOperationException("사전의 바뀐 횟수가 예상과 다름"); }
+                catch (Exception ex) { dataRef = null; verRef = null; Lg.I("[로딩] 장식 지문 기억 안 씀: " + ex.Message); }
+            }
+            if (!FpCache || dataRef == null || verRef == null) return false;
+            if (fpDict.Length < count) { Array.Resize(ref fpDict, count); Array.Resize(ref fpVer, count); Array.Resize(ref fpHash, count); }
+            return true;
+        }
+        // 이 실행 환경의 사전이 넣기·덮어쓰기(같은 값이어도)·지우기·비우기마다 횟수를 올리는지 한 번 본다. 하나라도 아니면 기억하지 않는다
+        private static bool VersionMoves()
+        {
+            var d = new Dictionary<string, object> { { "a", 1 } }; int v = verRef(d);
+            d["a"] = 2; if (verRef(d) == v) return false; v = verRef(d);
+            d["b"] = 3; if (verRef(d) == v) return false; v = verRef(d);
+            d.Remove("b"); if (verRef(d) == v) return false; v = verRef(d);
+            d.Clear(); return verRef(d) != v;
+        }
+        private static long EventHash(Dictionary<string, object> typed, out bool stable)
+        {
+            stable = true;
+            unchecked
+            {
+                long eh = typed.Count;
+                foreach (var kv in typed)
+                {
+                    if (stable && kv.Value is System.Collections.IEnumerable && !(kv.Value is string)) stable = false;
+                    eh += (long)(kv.Key == null ? 0 : kv.Key.GetHashCode()) * 31 + ValueHash(kv.Value);   // 순서와 상관없게 더한다
+                }
+                return eh;
+            }
+        }
+
         private static long Fingerprint()
         {
             var mgr = scrDecorationManager.instance;
@@ -502,21 +553,43 @@ namespace StutterFix
             if (all == null) return 0;
             unchecked
             {
-                long h = 1469598103934665603L ^ all.Count;
+                long h = 1469598103934665603L ^ all.Count; bool cache = FpReady(all.Count); int at = -1;
                 foreach (var d in all)
                 {
+                    at++;
                     h = (h ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(d)) * 1099511628211L;
                     if ((object)d == null) continue;
                     var ev = d.sourceLevelEvent;
                     if (ev == null) continue;
                     h = (h ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev)) * 1099511628211L;
+                    long eh; bool stable;
+                    if (cache)
+                    {
+                        var dict = dataRef(ev);
+                        if (dict != null)
+                        {
+                            int ver = verRef(dict);
+                            if (ReferenceEquals(fpDict[at], dict) && fpVer[at] == ver)
+                            {
+                                eh = fpHash[at]; FpHits++;
+#if AUTOTEST
+                                if (FpVerify && EventHash(dict, out stable) != eh) FpDiff++;
+#endif
+                            }
+                            else
+                            {
+                                eh = EventHash(dict, out stable); FpMisses++;
+                                fpDict[at] = stable ? dict : null; fpVer[at] = ver; fpHash[at] = eh;
+                            }
+                            h = (h ^ eh) * 1099511628211L;
+                            continue;
+                        }
+                    }
                     object raw = dataField.GetValue(ev);
-                    long eh;
                     var typed = raw as Dictionary<string, object>;   // 박싱 없이 (Arche 2만 8천 개 x 값 30개)
                     if (typed != null)
                     {
-                        eh = typed.Count;
-                        foreach (var kv in typed) eh += (long)(kv.Key == null ? 0 : kv.Key.GetHashCode()) * 31 + ValueHash(kv.Value);   // 순서와 상관없게 더한다
+                        eh = EventHash(typed, out stable);
                     }
                     else
                     {
