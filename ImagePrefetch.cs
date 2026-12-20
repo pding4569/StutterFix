@@ -1442,41 +1442,28 @@ namespace StutterFix
                 if (!usable) miss.Add(p);
             }
             if (miss.Count <= plan.Count * DeferMissRatio) return false;
-            if (sizes != null) miss = Tight(plan, miss, sizes, freeMB);
-            if (TightNote.Length > 0) { lock (bgGate) foreach (var p in miss) { plan.Remove(p); var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); } FitDeferred = true; return false; }
+            if (sizes != null && Tight(miss.Count, sizes, freeMB)) return false;   // 미루지 않고 이번 열기에서 모두 압축
             lock (bgGate) foreach (var p in miss) { var q = p + "|" + FitSide; if (bgQueued.Add(q)) bgQueue.Enqueue(q); }
             FitNote = string.Format("VRAM 압축: 캐시 없는 그림 {0}/{1}장은 맵을 연 뒤 뒤에서 압축(이번 열기는 원래 방식, 다음 열기부터 압축)", miss.Count, plan.Count);
             why = info + ", " + FitNote; fitPaths = null;
             return true;
         }
         // 캐시 없이 여는 첫 판을 원래 방식으로 열면 그림이 압축 없이(RGBA) 모두 메모리에 올라간다. 12-20 PLUM MEGAMIX(원본 27GB): 커밋이 24~28GB 늘어
-        // RAM 24GB PC 에서 남은 커밋 4~7GB 까지 떨어졌다. 메모리가 모자랄 것 같을 때만 큰 그림부터 모자란 만큼 이번 열기에서 바로 압축하고, 나머지는 뒤로 미룬다.
-        // 돌려주는 것: 뒤로 미룰 그림. TightNote 가 비어 있으면 메모리가 넉넉한 것(모두 미룸).
+        // RAM 24GB PC 에서 남은 커밋 4~7GB 까지 떨어졌다. 메모리가 모자랄 것 같으면 미루지 않고 이번 열기에서 모두 압축한다.
+        // 모자란 만큼만 큰 그림부터 압축하는 것도 재 봤다(PLUM 빈 캐시 각 1판): 열기 32초·남은 커밋 8GB, 모두 압축은 36초·13GB 에 다음 열기 캐시까지 끝나 모두 쪽을 쓴다.
         internal static string TightNote = ""; internal static double TightPhysMB = -1, TightCommitMB = -1;   // 자동 시험 fitmem: 남은 메모리를 이 값으로 본다
-        private const double TightPhysKeepMB = 4096, TightCommitKeepMB = 8192, TightGain = 0.75 * 0.55;   // 화질 미달로 원본이 되는 몫을 빼고 줄어드는 비율
-        private static List<string> Tight(HashSet<string> plan, List<string> miss, List<KeyValuePair<string, long>> sizes, double freeMB)
+        private const double TightPhysKeepMB = 4096, TightCommitKeepMB = 8192;
+        private static bool Tight(int miss, List<KeyValuePair<string, long>> sizes, double freeMB)
         {
-            TightNote = "";
-            if (!MemoryBudget.Available(out double phys, out double commit)) return miss;
+            if (!MemoryBudget.Available(out double phys, out double commit)) return false;
             if (TightPhysMB >= 0) phys = TightPhysMB;
             if (TightCommitMB >= 0) commit = TightCommitMB;
             double room = Math.Min(phys - TightPhysKeepMB + Math.Max(0, freeMB), commit - TightCommitKeepMB);
             var dims = new List<long>(sizes.Count); foreach (var kv in sizes) dims.Add(kv.Value);
             double raw = SizeAt(dims, PredictSide);
-            if (raw <= room) return miss;
-            var missSet = new HashSet<string>(miss, StringComparer.OrdinalIgnoreCase); var cand = new List<KeyValuePair<string, double>>(); var one = new List<long>(1) { 0 };
-            double est = raw;
-            foreach (var kv in sizes)
-            {
-                one[0] = kv.Value; double mb = SizeAt(one, PredictSide);
-                if (missSet.Contains(kv.Key)) cand.Add(new KeyValuePair<string, double>(kv.Key, mb));
-                else if (plan.Contains(kv.Key) && !KnownReject(kv.Key)) est -= mb * 0.75;   // 캐시에 있는 그림은 압축된 것을 바로 쓴다
-            }
-            cand.Sort((x, y) => y.Value.CompareTo(x.Value));
-            int n = 0; while (n < cand.Count && est > room) est -= cand[n++].Value * TightGain;
-            var later = new List<string>(cand.Count - n); for (int i = n; i < cand.Count; i++) later.Add(cand[i].Key);
-            TightNote = string.Format(", 남은 메모리 {0:F0}MB(커밋 {1:F0}MB)로는 압축 없이 약 {2:F0}MB 를 올리기 모자라 큰 그림 {3}장은 열면서 바로 압축, {4}장은 뒤에서", phys, commit, raw, n, later.Count);
-            return later;
+            if (raw <= room) return false;
+            TightNote = string.Format(", 캐시 없는 그림 {0}장도 이번 열기에서 바로 압축(남은 메모리 {1:F0}MB·커밋 {2:F0}MB 에 압축 없이 약 {3:F0}MB 를 올리기 모자람)", miss, phys, commit, raw);
+            return true;
         }
         private static void BgStart()
         {
