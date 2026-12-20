@@ -31,6 +31,7 @@ namespace StutterFix
             return f;
         }
 
+        internal static bool TweenHashMode;
         internal static long Hash(object v, int depth = 0)
         {
             unchecked
@@ -42,6 +43,7 @@ namespace StutterFix
                 var t = v.GetType();
                 if (t.IsPrimitive || t.IsEnum || t.IsValueType) return v.GetHashCode();
                 if (v is Delegate) return 11;
+                if (v is DG.Tweening.Tween tw) return TweenHashMode ? (tw.active ? 101 : 103) * 1000003L + tw.GetType().FullName.GetHashCode() : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v);   // (검증) 트윈은 객체 대신 살아 있는지·종류로
                 if (depth > 3) return 13;
                 var dict = v as IDictionary;
                 if (dict != null)
