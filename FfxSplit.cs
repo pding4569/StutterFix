@@ -37,6 +37,9 @@ namespace StutterFix
         // (게임의 GetComponentsInChildren 은 꺼진 자식을 보지 않는다). 다음에 같은 타일에서 나눠 붙이기가 시작되면 켜서, 같은 종류를 붙인
         // 순서대로 되돌려 쓴다(되돌리기는 FfxReuse.Add 와 같음). 남은 것은 붙이기가 끝날 때 지운다.
         internal static bool KeepSplit = true;
+        // 되돌려 쓰는 자식 물체는 다시 켜지 않는다 (2026-12-20). 남겨 두는 종류(GetInfo)는 유니티 메시지도 코루틴도 없고, 게임의 효과 찾기는 이 파일의 목록으로
+        // 답하므로 켜져 있을 필요가 없다. 켜면 컴포넌트마다 엔진 등록이 다시 돈다: DD 12만 5,578개, 재생 준비마다 145ms(끄기 23ms).
+        internal static bool StayOff = true;
         internal static int SplitParked, SplitRevived, SplitLeft;
         private sealed class Parked
         {
@@ -252,7 +255,7 @@ namespace StutterFix
                     {
                         if (h == null) continue;
                         splitHosts.Add(h, owner); floor.Hosts.Add(h); floor.KeepHosts.Add(h);
-                        h.SetActive(true);
+                        if (!StayOff) h.SetActive(true);
                     }
                     floor.Queue = p; revived.Add(floor);
                 }
