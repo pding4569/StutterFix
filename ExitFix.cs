@@ -137,7 +137,7 @@ namespace StutterFix
             filled = 0; baseList = null; baseCount = 0; haveBase = baseFromOpen = false;
             touched.Clear(); ForgetObjects();
         }
-        public static void LoadLevelPrefix() { try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); } catch { } try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } }
+        public static void LoadLevelPrefix() { try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); } catch { } try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } }
 
         internal static bool CaptureOpen(scrDecorationManager mgr)
         {

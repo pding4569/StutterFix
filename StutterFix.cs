@@ -646,6 +646,7 @@ UiProf.Install(harmony);
                 Try(() => GlowReuse.Install(harmony));   // 타일 초기화 때 위 발광을 지우고 새로 만들지 않고 되돌려 쓰기 (GlowReuse.cs)
                 Try(() => ScrubFix.Install(harmony));   // 곡 중간부터 재생: 지나간 효과를 한 번에 지우기 (ScrubFix.cs)
                 Try(() => TypeCache.Install(harmony));
+                Try(() => TilePrep.Install(harmony));   // 타일·필터 준비의 되풀이 (TilePrep.cs)
                 FloorIds.Enabled = Config == null || Config.FloorIds;
                 Try(() => FloorIds.Install(harmony));     // 타일 재질 값을 이름 대신 번호로 (FloorIds.cs)
                 Try(() => ClearCheck.Install(harmony));   // 곡을 깨는 순간의 "모두 완벽" 확인 (ClearCheck.cs)
