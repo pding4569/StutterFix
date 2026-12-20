@@ -100,6 +100,13 @@ namespace StutterFix
             // 뒤에서 압축하느라 원래 방식으로 연 판: 다음 열기는 압축으로 연다. 여기서 줄이기 한도를 적으면 압축 단계 기억(음수)을 덮어
             // 1단계 맵이 다시 45dB 로 돌아갔다(12-13 PLUM).
             if (ImagePrefetch.FitDeferred) return;
+            if (ImagePrefetch.FitBumped && FitLevelFor(Level) == 0)
+            {
+                // 이번 열기에서 이미 1단계 기준으로 바꿨다: 다음 열기도 처음부터 1단계로(안 적으면 45dB 로 돌아가 다시 넘친다)
+                if (ImagePrefetch.FitBumpNeeded) { var bd = Load(); bd[Level] = -1; Save(bd); }
+                Lg.I(string.Format("[이미지] 자동: 화질 미달 그림까지 올리면 VRAM 이 넘쳐 이번 열기부터 VRAM 맞춤 압축 1단계 (지금 {0:F0}MB, {1}) {2}", used, Level, ImagePrefetch.FitBumpNote));
+                noted = true; return;   // 이번 열기는 도중에 바꾼 것이라 앞쪽 그림이 원본으로 남았다: 2단계로 올리지 않고 다음 열기(처음부터 1단계)를 본다
+            }
             long total = SystemInfo.graphicsMemorySize;
             if (total <= 0 || used < total * 0.88f || game < total * 0.5f) return;
             // 이 이유로는 2048 까지만. 대부분의 그림은 이미 압축(DXT)돼 있어 더 줄여도 VRAM 은 거의 안 빠지고 화질만 떨어진다
