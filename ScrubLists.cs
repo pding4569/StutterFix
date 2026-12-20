@@ -23,12 +23,16 @@ namespace StutterFix
         // 아직 진행 중인 효과는 게임이 중간 시점으로 옮기고(Goto) 잠시 멈춰 두므로(pausedTweens) 진짜 DOTween 이어야 한다: 예전처럼 원래 코드.
         internal static bool PassedNow;
         internal static bool Passed = true;
+        // 방금 실행한 완전히 지나간 효과: 이 효과의 목록은 전부 Kill(true) 할 것이므로 이미 끝난 애니메이션(끊어도 아무 일 없음)은 넣지 않는다
+        private static ffxPlusBase passedFx;
+        internal static bool SkipDone = true;
         internal static long PassedRuns;
         public static void RunEffect(ffxPlusBase e, float t)
         {
             // 공식 레벨은 StartEffect 안에서 길이를 재생 속도로 나눈다(AdjustDurationForHardbake): 느린 속도면 길어져 아직 안 끝났을 수 있으므로 맡지 않는다.
             PassedNow = Enabled && Passed && listsOn && ADOBase.customLevel && (double)t >= e.startTime + (double)e.duration;
             if (PassedNow) PassedRuns++;
+            passedFx = PassedNow && SkipDone ? e : null; RecolorDefer.SlowOf = null;
             try { e.StartEffect(); } finally { PassedNow = false; }
         }
         internal static long ListFast, ListOrig;
@@ -156,11 +160,22 @@ namespace StutterFix
                 for (int i = 0; i < f.Count; i++) if (ReferenceEquals(f[i], null) || f[i].seqID != i || f[i].moveTweens == null) { seqOk = false; break; }
             }
             if (!seqOk) return false;
-            int a = Math.Max(0, e.start), b = Math.Min(f.Count - 1, e.end);
+            int a = Math.Max(0, e.start), b = Math.Min(f.Count - 1, e.end); bool skip = ReferenceEquals(passedFx, e);
+            if (skip && e.gapLength == 0 && ReferenceEquals(RecolorDefer.SlowOf, e))
+            {
+                // 한 번에 처리한 타일에는 끊을 것이 없다: 원래 길로 간 타일만
+                var slow = RecolorDefer.Slow;
+                for (int k = 0; k < slow.Count; k++)
+                {
+                    int i = slow[k]; if (i < a || i > b) continue;
+                    foreach (var p in f[i].moveTweens) if ((p.Key == global::TweenType.Color || p.Key == global::TweenType.Glow) && !RecolorDefer.Finished(p.Value)) buf.Add(p.Value);
+                }
+                return true;
+            }
             for (int i = a; i <= b; i++)
             {
                 var d = f[i].moveTweens; if (d.Count == 0) continue;
-                foreach (var p in d) if (p.Key == global::TweenType.Color || p.Key == global::TweenType.Glow) buf.Add(p.Value);
+                foreach (var p in d) if ((p.Key == global::TweenType.Color || p.Key == global::TweenType.Glow) && !(skip && RecolorDefer.Finished(p.Value))) buf.Add(p.Value);
             }
             return true;
         }
@@ -169,11 +184,12 @@ namespace StutterFix
         {
             var lm = floorMakerRef(e); if (ReferenceEquals(lm, null)) return false;
             var f = lm.listFloors; if (f == null || e.gapLength < 0 || e.start < 0 || e.end >= f.Count) return false;
+            bool skip = ReferenceEquals(passedFx, e);
             for (int i = e.start; i <= e.end; i += 1 + e.gapLength)
             {
                 var fl = f[i]; if (ReferenceEquals(fl, null) || fl.moveTweens == null) { buf.Clear(); return false; }
                 if (fl.moveTweens.Count == 0) continue;
-                foreach (var p in fl.moveTweens) buf.Add(p.Value);
+                foreach (var p in fl.moveTweens) if (!(skip && RecolorDefer.Finished(p.Value))) buf.Add(p.Value);
             }
             return true;
         }
@@ -194,11 +210,12 @@ namespace StutterFix
                 }
             }
             if (src == null) return true;   // 없는 태그: 빈 목록
+            bool skip = ReferenceEquals(passedFx, e);
             for (int i = 0; i < src.Count; i++)
             {
                 var d = src[i].eventTweens; if (d == null) return false;
                 if (d.Count == 0) continue;
-                foreach (var p in d) buf.Add(p.Value);
+                foreach (var p in d) if (!(skip && RecolorDefer.Finished(p.Value))) buf.Add(p.Value);
             }
             return true;
         }
@@ -225,6 +242,7 @@ namespace StutterFix
             if (Shots) shotFrame = UnityEngine.Time.frameCount;
 #endif
             RecolorLean.EndScrub();
+            passedFx = null; RecolorDefer.SlowOf = null;
             runReady = false; seqList = null; byTag.Clear(); buf.Clear(); seen.Clear(); multi.Clear();
         }
 
@@ -233,10 +251,11 @@ namespace StutterFix
         // 원래 타일 색 목록은 끊는 동안 조금씩 만들어지므로, 끊기가 목록을 바꾸지 않는 것까지 확인해야 같다고 할 수 있다.
         internal static long ListChecks, ListItems, ListDiff, ListAfterDiff;
         private static ffxPlusBase lastFx; private static readonly List<Tween> lastList = new List<Tween>();
+        private static bool Done(Tween t) { return t is null || !(ReferenceEquals(t.id, null) ? t.active : t.active || DecoAnim.IsRunning(t) || t.id is FloorAnim.Rec r && r.Running); }
         private static bool SameAs(List<Tween> mine, ffxPlusBase e)
         {
             int i = 0;
-            foreach (var t in getter(e)) { if (i >= mine.Count || !ReferenceEquals(mine[i], t)) return false; i++; }
+            foreach (var t in getter(e)) { if (ReferenceEquals(passedFx, e) && Done(t)) continue; if (i >= mine.Count || !ReferenceEquals(mine[i], t)) return false; i++; }
             return i == mine.Count;
         }
         private static void VerifyList(ffxPlusBase e)
@@ -248,6 +267,7 @@ namespace StutterFix
         {
             if (ReferenceEquals(lastFx, null)) return;
             var e = lastFx; lastFx = null;
+            if (ReferenceEquals(passedFx, e)) { foreach (var t in getter(e)) if (!Done(t)) { ListAfterDiff++; break; } lastList.Clear(); return; }   // 다 끊었으면 살아 있는 것이 없어야 한다
             if (e is ffxMoveDecorationsPlus || e is ffxMoveFloorPlus) { lastList.Clear(); return; }   // 원래도 끊기 전에 다 만들어 둔 목록
             if (!SameAs(lastList, e)) ListAfterDiff++;
             lastList.Clear();

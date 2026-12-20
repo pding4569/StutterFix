@@ -50,21 +50,31 @@ namespace StutterFix
             cGlow = e.usedGlowMult; cGlowVal = e.glowMult; cLength = e.duration; cEase = e.ease;
             cPitch = e.cond.song.pitch; cTime = Time.time;
             e.enabled = false;   // 원래는 타일마다
+            SlowOf = e; Slow.Clear();
             return ctxOk = true;
         }
 
-        private static bool Finished(Tween t)
+        internal static bool Finished(Tween t)
         {
             if ((object)t == null || ReferenceEquals(t, FloorAnim.Dead())) return true;
             if (t.active) return false;
             if (t.id == null) return true;
-            var r = t.id as FloorAnim.Rec; return r != null && !r.Running;
+            var r = t.id as FloorAnim.Rec; if (r != null) return !r.Running;
+            return t.id is DecoAnim.Rec d && !d.Running && d.BatchSlot < 0 && d.Engine == null;   // 자리가 남아 있으면 끊을 때 치우는 일이 있다
         }
 
         private static void GlowTween(scrFloor f) { f.moveTweens[global::TweenType.Glow] = DOTween.To(() => f.glowMultiplier, x => f.glowMultiplier = x, cGlowVal, cLength).SetEase(cEase).Done(); }
 
+        // 지금 효과에서 원래 길로 간 타일 번호. 한 번에 처리한 타일은 끊을 애니메이션이 없음을 확인했고 새로 만들지도 않았다(지나간 효과일 때)
+        internal static readonly List<int> Slow = new List<int>(); internal static ffxRecolorFloorPlus SlowOf;
         // 반복문 첫머리. 참이면 이 타일은 끝났다
         public static bool Tile(ffxRecolorFloorPlus e, int i)
+        {
+            if (Fill(e, i)) return true;
+            if (!ReferenceEquals(SlowOf, e)) { SlowOf = e; Slow.Clear(); }
+            Slow.Add(i); return false;
+        }
+        private static bool Fill(ffxRecolorFloorPlus e, int i)
         {
             if (!(ReferenceEquals(ctx, e) ? ctxOk : Begin(e))) return false;
             var f = cFloors[i];

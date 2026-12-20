@@ -862,7 +862,7 @@ namespace StutterFix
                 case "tilelazy": TileCull.LazyPin = arg.Trim() != "off"; Log("[tilelazy] " + TileCull.LazyPin); return true;
                 case "animpool": AnimPool.Enabled = arg.Trim() != "off"; Log("[animpool] " + AnimPool.Enabled); return true;
 #if AUTOTEST
-                case "scrubfix": if (arg.Trim() == "verify") ScrubFix.Verify = true; else if (arg.Trim() == "shot") ScrubFix.Shots = true; else if (arg.Trim().StartsWith("passed ")) ScrubFix.Passed = arg.Trim() != "passed off"; else if (arg.Trim().StartsWith("plan ")) ImageOffload.PlanSkip = arg.Trim() != "plan off"; else if (arg.Trim().StartsWith("lists ")) ScrubFix.Lists = arg.Trim() != "lists off"; else if (arg.Trim() != "") ScrubFix.Enabled = arg.Trim() != "off"; Log("[scrubfix] " + ScrubFix.State()); return true;
+                case "scrubfix": if (arg.Trim() == "verify") ScrubFix.Verify = true; else if (arg.Trim() == "noverify") ScrubFix.Verify = false; else if (arg.Trim().StartsWith("skipdone ")) ScrubFix.SkipDone = arg.Trim() != "skipdone off"; else if (arg.Trim() == "shot") ScrubFix.Shots = true; else if (arg.Trim().StartsWith("passed ")) ScrubFix.Passed = arg.Trim() != "passed off"; else if (arg.Trim().StartsWith("plan ")) ImageOffload.PlanSkip = arg.Trim() != "plan off"; else if (arg.Trim().StartsWith("lists ")) ScrubFix.Lists = arg.Trim() != "lists off"; else if (arg.Trim() != "") ScrubFix.Enabled = arg.Trim() != "off"; Log("[scrubfix] " + ScrubFix.State()); return true;
 #endif
                 case "animpoolstate": Log("[animpool] " + AnimPool.Status); return true;
                 case "floorpin": FloorAnim.PinTileCull = arg.Trim() != "off"; Log("[floorpin] " + FloorAnim.PinTileCull); return true;
