@@ -453,7 +453,7 @@ namespace StutterFix
             HashSet<scrVisualDecoration> alphaBefore = null; HashSet<string> tileBefore = null; bool refreshBefore = SpriteAlphaMaskUtils.doRefreshMaskCache;
             if (Verify) { alphaBefore = new HashSet<scrVisualDecoration>(alphaSetRef(mgr)); tileBefore = new HashSet<string>(tileKeysRef(mgr)); }
 
-            tagged.Clear();
+            tagged.Clear(); ForgetPass();
             mgr.hitboxEventTags.Clear();
             mgr.hitboxEventTagDecorations.Clear();
             int light = 0, full = 0;
@@ -477,6 +477,7 @@ namespace StutterFix
                 }
                 d.hitOnce = false;
             }
+            ForgetPass();
             try { Dormancy.MarkHitboxDirty(); } catch { }
 #if AUTOTEST
             if (WhyFull) { Lg.I(Label + " 전체 설정 이유 " + StateDump.Top(whyCount, 14)); whyCount.Clear(); }
@@ -541,6 +542,15 @@ namespace StutterFix
             colliderWait = true; ColliderSkips++; return false;
         }
 
+        // 같은 이미지를 쓰는 장식이 많다(Arche 2만 8,835개). 한 번 도는 동안 이미지마다 한 번이면 되는 일은 기억한다 (2026-12-20):
+        // 경로 합치기 + GetOrAddSprite(파일 시각은 이미 한 프레임에 한 번만 읽으므로 그 안에서 그림이 바뀔 수 없다), 타일링 갱신 알림(같은 이름을 집합에 넣기만 함),
+        // 텍스처 반복 끔(Setup 안에서 반복으로 되돌리는 코드는 없다). 태그 목록도 바로 앞 장식과 같은 태그면 다시 찾지 않는다(목록 객체는 Setup 이 바꾸지 않는다).
+        internal static bool ImageOnce = true;
+        private sealed class ImgPass { public TextureManager.CustomSprite Cs; public bool Told; public Sprite Clamped; }
+        private static readonly Dictionary<string, ImgPass> imgPass = new Dictionary<string, ImgPass>();
+        private static string lastTag; private static List<scrDecoration> lastTagList;
+        private static void ForgetPass() { imgPass.Clear(); lastTag = null; lastTagList = null; }
+
         private static bool LightOne(scrDecorationManager mgr, scrVisualDecoration v, ref Base b, List<scrFloor> floors, string dir,
             Dictionary<string, TextureManager.CustomSprite> sprites, Dictionary<string, List<scrDecoration>> tagged, bool editor)
         {
@@ -552,7 +562,8 @@ namespace StutterFix
             int fn = Math.Clamp(ev.floor, 0, floors.Count - 1);
             if (fn != v.parentFloorNum || fn < 0 || fn >= floors.Count || !ReferenceEquals(floors[fn], v.parentFloor)) return false;
             string img = ev["decorationImage"] as string;
-            if (string.IsNullOrEmpty(img) || img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) return false;
+            ImgPass ip = null;
+            if (string.IsNullOrEmpty(img) || !(ImageOnce && imgPass.TryGetValue(img, out ip)) && img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) return false;
             // SetBlendMode(None) 가 두는 상태 그대로인가(블렌드 효과 꺼짐, 그림 재질 셰이더, 메시 재질). 누가 바꿨으면 원래 Setup
             var sr = v.spriteRenderer;
             var sm = sr.sharedMaterial;
@@ -573,9 +584,15 @@ namespace StutterFix
             // 마스크: SetMaskingType(같은 값) 은 상호작용 값만 다시 쓴다. 1.5 기능을 끈 맵은 렌더러·마스크 켜짐도 쓰지만 뒤의 SetVisible 이 다시 정한다
             if (b.Mask != MaskingType.None && (!Wide || sr.maskInteraction != Interaction(b.Mask))) return false;
             // Setup 의 첫 일: 이미지 확인(파일이 바뀌었으면 다시 부름). 그 결과가 지금 그림과 다르면 원래 Setup (다시 불러도 같은 결과)
-            ADOBase.customLevel.imgHolder.GetOrAddSprite(img, System.IO.Path.Combine(dir, img), out _);
             TextureManager.CustomSprite cs;
-            if (!sprites.TryGetValue(img, out cs) || cs == null || !ReferenceEquals(cs, b.Sprite)) return false;
+            if (ip != null) cs = ip.Cs;
+            else
+            {
+                ADOBase.customLevel.imgHolder.GetOrAddSprite(img, System.IO.Path.Combine(dir, img), out _);
+                if (!sprites.TryGetValue(img, out cs) || cs == null) return false;
+                if (ImageOnce) imgPass[img] = ip = new ImgPass { Cs = cs };
+            }
+            if (!ReferenceEquals(cs, b.Sprite)) return false;
 
             // 여기부터 Setup 과 같은 순서
             if (b.Blend != DecorationBlendMode.None) v.blendModeEffect.UsePointSampling = !v.smoothing;
@@ -583,8 +600,10 @@ namespace StutterFix
             foreach (string tag in v.tags)
             {
                 List<scrDecoration> l;
+                if (ImageOnce && lastTagList != null && string.Equals(tag, lastTag)) { lastTagList.Add(v); continue; }
                 if (!tagged.TryGetValue(tag, out l)) { l = new List<scrDecoration>(); tagged[tag] = l; }
                 l.Add(v);
+                lastTag = tag; lastTagList = l;
             }
             // Setup 은 "예전 태그 중 새 태그에 없는 것" 목록에서 이 장식을 뺀다(RemoveAll(Equals)). 태그 없는 장식은 예전 태그가 "NO TAG" 이고
             // 새 태그가 비어 있어서, 방금 넣은 "NO TAG" 목록에서 바로 다시 빠진다(게임 동작 그대로 따라 함)
@@ -595,10 +614,14 @@ namespace StutterFix
             if ((bool)spr)
             {
                 if (!swapped) sr.material.SetPointSamplingVariant(!v.smoothing);
-                if (!ADOBase.controller.disableV15Features) spr.texture.wrapMode = TextureWrapMode.Clamp;
+                if (ip == null || !ReferenceEquals(ip.Clamped, spr))
+                {
+                    if (!ADOBase.controller.disableV15Features) spr.texture.wrapMode = TextureWrapMode.Clamp;
+                    if (ip != null) ip.Clamped = spr;
+                }
             }
             // SetTile: 그림이 있으면 타일링 갱신 알림 / SetMaskingTarget: 같은 태그를 마스크 대상으로 하는 장식들의 마스크 캐시 갱신 알림
-            if (spr != null) mgr.UpdateDecorationTiling(img);
+            if (spr != null && (ip == null || !ip.Told)) { mgr.UpdateDecorationTiling(img); if (ip != null) ip.Told = true; }
             List<scrDecoration> same;
             if (b.MaskTarget != null && tagged.TryGetValue(b.MaskTarget, out same))
                 for (int k = 0; k < same.Count; k++) { var sv = same[k] as scrVisualDecoration; if ((object)sv != null) mgr.ForceUpdateAlphaMaskCache(sv); }
