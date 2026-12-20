@@ -31,6 +31,8 @@
   <ItemGroup>
     <Compile Include="StutterFix.cs" />
     <Compile Include="Lg.cs" />
+    <Compile Include="HarmonyPageGuard.cs" />
+    <Compile Include="DetourCheck.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="HitchHistogram.cs" />
     <Compile Include="HitchHeatmap.cs" />
     <Compile Include="CpuSetPolicy.cs" />

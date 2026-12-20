@@ -63,7 +63,7 @@ namespace StutterFix
         private static bool haveRect;
         private static int lastStep = -10, frames;
         internal static long Culls, Unculls, Pins, Violations, Moved, ReadHits;
-        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept; } }
+        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept + " 직접 그리기 전 먼저 함 " + EarlySteps + (Verify ? " | 검증: 확인한 그리기 " + VerifyDraws + " 화면과 겹친 꺼진 타일 " + Violations + " 꺼진 채 움직인 타일 " + Moved : ""); } }
 
         private sealed class RefEq<T> : IEqualityComparer<T> where T : class
         {
@@ -110,7 +110,7 @@ namespace StutterFix
         internal static void Install(Harmony h, string modDir)
         {
             harmony = h;
-            gen++; shut = false; Ready = false; found = null; patchAt = 0; patchFail = 0; loopLost = false; blocked = false; pauseDepth = 0;
+            gen++; shut = false; Ready = false; found = null; patchAt = 0; patchFail = 0; loopLost = false; blocked = needReset = false; pauseDepth = 0;
             cachePath = Path.Combine(modDir, "tilecull-scan.txt");
             var patchMover = new HarmonyMethod(typeof(TileCull), nameof(PinSelf));
             // 타일을 움직이거나 모양을 바꾸는 곳
@@ -163,7 +163,7 @@ namespace StutterFix
             int g = gen;
             try
             {
-                System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤
+                if (g == 1) System.Threading.Thread.Sleep(8000);   // 모드들이 다 올라온 뒤 (다시 켤 때는 이미 다 올라와 있다)
                 var asms = new List<Assembly>();
                 var key = new System.Text.StringBuilder();
                 foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
@@ -248,11 +248,13 @@ namespace StutterFix
         {
             if (shut) return;
             if (active && lastStep < Time.frameCount - 1) { StopAll(); Lg.I("[화면 밖 타일] 단계가 한 프레임 안 돌아 전부 켜고 멈춤"); loopLost = true; }
-            if (Ready || found == null || Hitch.Playing) return;
+            // 곡 중에는 걸지 않는다. 단 모드를 막 다시 켠 때는 건다: 이미 켜느라 멈춘 참이고, 게임 화면의 다시 하기는 곡이 바로 이어져
+            // 곡 밖인 프레임이 없어서 곡에서 나갈 때까지 안 걸렸다(2026-12-20, HELLO 패치 520/718).
+            if (Ready || found == null || (Hitch.Playing && gen == 1)) return;
             var list = found;
             var psw = Stopwatch.StartNew();
             // 맵을 불러오는 중에만 한다(한 번에 0.7초쯤, 큰 함수 하나가 90ms): 메뉴·편집 화면에서 끊기지 않게
-            if (!PerfOverlay.InLoading) return;
+            if (!PerfOverlay.InLoading && gen == 1) return;   // 다시 켠 직후에는 바로 한다: 지금 열려 있는 맵에서도 돌아오게
             for (; patchAt < list.Count && psw.ElapsedMilliseconds < 1000; patchAt++)
             {
                 var m = list[patchAt];
@@ -264,6 +266,7 @@ namespace StutterFix
             if (patchAt >= list.Count)
             {
                 Ready = patchFail == 0;
+                needReset = Hitch.Playing;   // 곡 중에 걸었으면 이미 움직이던 타일을 모른다: 타일이 처음 상태로 돌아간 뒤에 시작
                 InstallLoop();
                 Lg.I("[화면 밖 타일] 렌더러 켜기/끄기 부르는 함수 " + list.Count + "개 바꿔 끼움, 세대 " + gen + (scanMs >= 0 ? " (훑기 " + scanMs + "ms)" : " (지난 결과)")
                     + ", " + patchFrames + "프레임에 나눠 " + patchMs + "ms, 한 프레임 최대 " + patchWorst + "ms"
@@ -271,7 +274,7 @@ namespace StutterFix
                 found = null;
             }
         }
-        private static bool loopLost;
+        private static bool loopLost, needReset;
 
         // ── PlayerLoop: PostLateUpdate 맨 앞 ──
         private struct TileCullStep { }
@@ -297,8 +300,14 @@ namespace StutterFix
         // 이 단계(PostLateUpdate)보다 앞이라, 카메라가 확 멀어진 프레임에는 새로 보일 타일이 꺼진 채 그려졌다(HELLO 2026 172.0초). 그리기 바로 전에 밀린 색을 다 칠하고 한 번 먼저 한다.
         internal static long EarlySteps;
         private static bool early;
+#if AUTOTEST
+        internal static bool ManualFix = true;   // 자동 시험에서만 끌 수 있다 (고치기 전과 비교)
+#endif
         public static void BeforeManualRender()
         {
+#if AUTOTEST
+            if (!ManualFix) return;
+#endif
             try
             {
                 if (RecolorSplit.Pending > 0) RecolorSplit.FlushAll();
@@ -313,10 +322,10 @@ namespace StutterFix
             lastStep = Time.frameCount;
             try
             {
-                if (!Hitch.Playing) blocked = false;
+                if (!Hitch.Playing) blocked = needReset = false;
                 // 곡이 끝나도(완주·실패) 바로 전부 켜지 않는다: 큰 맵에서 수만 개 렌더러를 한 프레임에 켜면 곡 끝 순간 끊겼다(2.4.4).
                 // 이미 돌던 것은 카메라를 따라 계속 돌리고, 다시 켜기는 멈추는 순간(타일 다시 만들기·장면 초기화·편집으로 나가기·장면 바뀜)에 한다.
-                bool want = !shut && !blocked && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
+                bool want = !shut && !blocked && !needReset && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
                     && ADOBase.lm.listFloors.Count >= MinFloors && ADOBase.controller != null && ADOBase.controller.camy != null
                     && (!active || Hitch.Playing || (ReferenceEquals(ADOBase.lm.listFloors, builtList) && builtList.Count == fl.Length));   // 곡 뒤에 계속 돌 때: 같은 타일 목록일 때만 (장면이 바뀌면 멈춤)
                 if (!want) { if (active) StopAll(); return; }
@@ -529,7 +538,7 @@ namespace StutterFix
         internal static void SongBegin() { blocked = false; }
         private static int pauseDepth;
         public static void PauseHook() { pauseDepth++; StopAll(); }
-        public static void ResumeHook() { if (pauseDepth > 0) pauseDepth--; }
+        public static void ResumeHook() { if (pauseDepth > 0) pauseDepth--; if (pauseDepth == 0) needReset = false; }
         public static void StopHook() { if (Hitch.Playing) blocked = true; StopAll(); }
 
         // 전부 원래대로
@@ -569,10 +578,12 @@ namespace StutterFix
         }
 
         // ── (개발자용) 검증: 메인 카메라 그리기 직전 ──
+        private static long VerifyDraws;   // 검사가 실제로 돌았는지 (0 이면 겹침 0 은 뜻이 없다)
         internal static void VerifyInstall() { Camera.onPreCull += VerifyPreCull; }
         private static void VerifyPreCull(Camera cam)
         {
             if (!active || !Verify || ADOBase.controller == null || ADOBase.controller.camy == null || cam != ADOBase.controller.camy.camobj) return;
+            VerifyDraws++;
             // 실제 화면 사각형(회전 포함)을 감싸는 상자
             float h = cam.orthographicSize, w = h * cam.aspect;
             var t = cam.transform;

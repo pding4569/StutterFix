@@ -91,15 +91,7 @@ namespace StutterFix
             if (Edition.Dev) WindowGhost.StartWatch();   // 윈도우의 멈춘 창 판정 기록
             // (개발자용 시험) 모드 폴더의 파일로 멈춘 동안 화면 다시 내보내기를 바꾼다: present-keepalive 켬(효과 없어 기본은 끔), present-flip 보통 Present, present-screen-check 화면 비교
             if (Edition.Dev || Edition.AutoTest) DevPresentFlags(modEntry.Path);
-            TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "tightlate-off"));
-            TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
-#if DEV || AUTOTEST
-            TightLate.SkipSame = System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "tightskip-on"));   // 2026-10-19: 건너뛴 비율 위치 1%·회전 9%·크기 34% 로 이득이 작아 기본 끔
-#else
-            TightLate.SkipSame = false;
-#endif
-            PosFast.Configure(modEntry.Path);
-            ColorFast.Configure(modEntry.Path);
+            AfterInstall(modEntry.Path);
             if (Edition.AutoTest) {
 #if DEV || AUTOTEST
 AutoTest.Init(modEntry.Path);
@@ -111,6 +103,20 @@ AutoTest.Init(modEntry.Path);
             try { Lg.I("[프레임 통계] 게임 기본: " + (FrameTimingManager.IsFeatureEnabled() ? "켜짐" : "꺼짐") + ", 이 모드: " + (Config.FrameStats ? "켬(GPU 시간 측정)" : "안 켬") + (PerfOverlay.FrameStatsOff ? " -> 이번 실행 꺼짐" : "")); } catch { }
             if (LaunchWarning.Length > 0) Lg.I(LaunchWarning.Trim());
             return true;
+        }
+
+        // 설치한 뒤에 켜는 것들. 시작할 때와 모드를 다시 켤 때 모두 부른다: 예전에는 시작할 때만 불러, 껐다 켜면 꺼진 채로 남았다.
+        private static void AfterInstall(string path)
+        {
+            TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(path, "tightlate-off"));
+            TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
+#if DEV || AUTOTEST
+            TightLate.SkipSame = System.IO.File.Exists(System.IO.Path.Combine(path, "tightskip-on"));   // 2026-10-19: 건너뛴 비율 위치 1%·회전 9%·크기 34% 로 이득이 작아 기본 끔
+#else
+            TightLate.SkipSame = false;
+#endif
+            PosFast.Configure(path);
+            ColorFast.Configure(path);
         }
 
         private static void DevPresentFlags(string dir)
@@ -161,7 +167,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
         // 이제 끄면 다시 불러오기 때와 똑같이 전부 풀고, 켜면 다시 건다.
         private static bool OnToggle(UnityModManager.ModEntry modEntry, bool value)
         {
-            if (value) { Resilience.Init(); ApplyExperimentalOptions(); InstallAll(); } else UninstallAll();
+            if (value) { Resilience.Init(); ApplyConfig(); InstallAll(); AfterInstall(modEntry.Path); } else UninstallAll();   // 시작할 때(Load)와 같은 순서
             // 모드를 끄면 게임 파일도 원래대로 돌려놓는다(다음 실행부터 원래 방식).
             // 다시 불러오기도 내부에서 끄기 -> 켜기를 거치므로 그때는 건드리지 않는다
             // (중간에 실패하면 legacy 줄이 빠진 채로 남았다).
@@ -202,6 +208,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
         private static void InstallAll()
         {
             if (installed) return;
+            HarmonyPageGuard.Hold();   // 패치를 걸고 풀기 전에 (Harmony 의 페이지 정리 버그로 꺼지지 않게)
             installed = true;
             capacityApplied = false;   // 모드별 감시, 단계 표시 같은 늦은 설치도 다시 하게 한다
             elapsed = 0f;
@@ -496,6 +503,7 @@ ParticleTextWatch.Install(harmony);
         private static void UninstallAll()
         {
             if (!installed) return;
+            HarmonyPageGuard.Hold();
             installed = false;
             EndDisplayTransition();
 #if DEV || AUTOTEST
@@ -586,6 +594,7 @@ Try(RenderCallbackScan.Shutdown);
 
             foreach (var id in HarmonyIds)
                 Try(() => new Harmony(id).UnpatchAll(id));
+            LowEnd.ForgetInstall();   // 패치를 풀었으니 "이미 설치함" 표시도 지운다. 남겨 두면 다시 켤 때 설치를 건너뛴다
 
             Try(Compat.UninstallQuartzPreloadGuard);
             Try(TightLate.Uninstall);
@@ -658,7 +667,7 @@ if (Edition.AutoTest && AutoTest.ReloadNow) { AutoTest.ReloadNow = false; Reques
 #if DEV || AUTOTEST
 AutoTest.Tick();
 #endif
-} FrameGen.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); LeakGuard.Tick(); Resilience.Tick(); if (!Hitch.Playing && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} FrameGen.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (!Hitch.Playing && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
             EffectBudget.Tick(); Tk(2, ref q);
             RecolorSplit.Tick(); Tk(3, ref q);
             FastBlend.Tick(); Tk(4, ref q);
