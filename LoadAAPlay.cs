@@ -52,6 +52,9 @@ namespace StutterFix
             harmony.Patch(edit, prefix: Hook(nameof(BeforeDecorationEdit)));
             harmony.Patch(EditorRefresh, prefix: Hook(nameof(BeforeRefresh)), finalizer: Hook(nameof(AfterRefresh)));
             harmony.Patch(quit, prefix: Hook(nameof(Forget)));
+            harmony.Patch(OpenDecorations, finalizer: Hook(nameof(AfterGameOpen)));
+            var finishUpdate = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "FinishUpdateDecorations", Type.EmptyTypes);
+            if (finishUpdate != null) harmony.Patch(finishUpdate, finalizer: Hook(nameof(AfterFinishUpdate)));
             installed = true;
         }
 
@@ -219,8 +222,75 @@ namespace StutterFix
 
         private static double Ms(long start) => (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
 
+        // 12-21: 게임 화면(목록에서 연 맵)의 첫 다시 하기. 게임 화면은 재생 시작에 장식 다시 설정이 없고 첫 다시 하기의 ResetScene 에서
+        //   처음 한 번 전체 다시 설정을 했다(Arche 1.25초, 두 번째부터 0.26초). 에디터 첫 Play 와 같이 맵을 연 직후 값을 기준으로
+        //   판 중에 안 바뀐 장식은 가볍게 한다(ExitFix.ResetPrefix). 검증은 개발자용 exit-verify 로 같은 프레임 원래 방식과 비교.
+        internal static bool GameRetry = true;
+        private static scnGame gameOpened, gamePending; private static LevelData gameData; private static string gamePath;
+        private static float gameTile; private static bool gameV15; private static long gameFingerprint;
+        internal static string GameBlock;
+
+        // 게임 화면 열기 순서: UpdateDecorationObjects -> ApplyEventsToFloors(타일이 옮겨짐) -> FinishUpdateDecorations(startPos·위치 다시 계산).
+        // 그래서 값은 FinishUpdateDecorations 끝에서 찍는다(UpdateDecorationObjects 끝에서 찍으면 startPos 가 달라 거의 못 씀).
+        private static void AfterGameOpen(scnGame __instance, Exception __exception)
+        {
+            gamePending = null;
+            if (__exception == null && Enabled && GameRetry && !ADOBase.isLevelEditor && !Hitch.Playing && !SceneReset.Resetting &&
+                !TransitionFix.InRestart && !TransitionFix.InRestartGame) gamePending = __instance;
+        }
+
+        private static void AfterFinishUpdate(scrDecorationManager __instance, Exception __exception)
+        {
+            var pending = gamePending; gamePending = null;
+            if (ReferenceEquals(pending, null) || !pending || pending.decManager != __instance) return;
+            CaptureGame(pending, __exception);
+        }
+
+        private static void CaptureGame(scnGame __instance, Exception __exception)
+        {
+            if (__exception != null || !Enabled || !GameRetry || ADOBase.isLevelEditor) return;
+            if (Hitch.Playing || SceneReset.Resetting || TransitionFix.InRestart || TransitionFix.InRestartGame) return;
+            var game = __instance;
+            if (!game || game != ADOBase.customLevel || !game.decManager || game.decManager.allDecorations.Count == 0) return;
+            if (ADOBase.controller.visualQuality == VisualQuality.Low && (ADOBase.isOfficialLevel || Persistence.forceVisualSettings) &&
+                !ADOBase.levelIsMikoSkip) return;
+            var start = Stopwatch.GetTimestamp();
+            string block = ForeignTranspiler(OpenDecorations, CreateDecoration, Reset);
+            gameOpened = null;
+            try
+            {
+                if (block == null)
+                {
+                    gameFingerprint = LoadFix.DecorationFingerprint();
+                    gameData = game.levelData; gamePath = game.levelPath;
+                    gameTile = ADOBase.controller.tileSize; gameV15 = ADOBase.controller.disableV15Features;
+                    if (ExitFix.CaptureOpen(game.decManager)) { gameOpened = game; captures++; }
+                    else block = "capture";
+                }
+            }
+            catch (Exception ex) { block = "capture_" + ex.GetType().Name; }
+            Lg.I(FormattableString.Invariant($"LOADAA_GAME_OPEN captured={gameOpened != null} block={block ?? "-"} ms={Ms(start):F3}"));
+        }
+
+        // 게임 화면 첫 다시 하기의 ResetDecorations 에서 맵을 연 직후 값을 쓸 수 있는가 (null 이면 됨)
+        internal static string GameRetryBlock(scrDecorationManager manager)
+        {
+            if (!Enabled || !GameRetry) return "disabled";
+            if (ReferenceEquals(gameOpened, null)) return "no_game_open";
+            if (!ExitFix.HaveOpenBase) return "open_baseline_lost";
+            if (ADOBase.isLevelEditor || !gameOpened || gameOpened != ADOBase.customLevel || gameOpened.decManager != manager ||
+                !ReferenceEquals(gameOpened.levelData, gameData) || !string.Equals(gameOpened.levelPath, gamePath, StringComparison.Ordinal)) return "level_changed";
+            if (gameTile != ADOBase.controller.tileSize || gameV15 != ADOBase.controller.disableV15Features) return "setup_context";
+            string block = ForeignTranspiler(OpenDecorations, CreateDecoration, Reset);
+            if (block != null) return block;
+            return LoadFix.DecorationFingerprint() == gameFingerprint ? null : "decoration_data";
+        }
+
+        internal static void GameRetryDone() { gameOpened = gamePending = null; gameData = null; gamePath = null; }
+
         internal static void Forget()
         {
+            GameRetryDone();
             ExitFix.ForgetOpen();
             created = opened = null;
             data = null;

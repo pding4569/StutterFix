@@ -167,6 +167,21 @@ namespace StutterFix
             lightRan = false;
             if (!__runOriginal) return false;
             if (baseFromOpen && LoadAAPlay.AtFirstReset) return true;
+            if (baseFromOpen && GameRestartReset && Enabled && haveBase)
+            {
+                // 게임 화면 첫 다시 하기: 맵을 연 직후 값으로 (LoadAAPlay.AfterGameOpen)
+                string block = null;
+                try
+                {
+                    block = LoadAAPlay.GameRetryBlock(__instance);
+                    if (block == null && Light(__instance, true)) { lightRan = true; haveBase = false; LoadAAPlay.GameRetryDone(); return false; }
+                }
+                catch (Exception ex) { Fallbacks++; block = ex.GetType().Name; Lg.I("[다시 하기] 연 직후 값으로 가볍게 실패, 원래대로: " + ex.Message); }
+                LoadAAPlay.GameBlock = block;
+                LoadAAPlay.GameRetryDone();
+                haveBase = false;
+                return true;
+            }
             bool restartOk = TransitionFix.InRestart && (SceneReset.Resetting || baseAtSceneReset);
             if (!baseFromOpen && ((Exiting || PlayStarting || restartOk) && ADOBase.isLevelEditor || GameRestartReset) && Enabled && haveBase)
             {
@@ -235,7 +250,7 @@ namespace StutterFix
 
 #if AUTOTEST
         // 가볍게 못 한 장식의 이유: 종류가 안 맞음 / 판 중에 손댐 / 값이 바뀜 / 그 밖의 판단
-        internal static bool WhyFull;
+        internal static bool WhyFull; private static bool whyFirst;
         private static string MatWhy(scrVisualDecoration v, ref Base b)
         {
             var sr = v.spriteRenderer; var sm = sr.sharedMaterial; BlendModes.BlendMode want;
@@ -262,7 +277,8 @@ namespace StutterFix
             if (d is scrObjectDecoration ob && i < objs.Length) w = "타일 장식: " + (touched.Contains(d) ? "손댐" : !objs[i].Ok ? "종류 " + ob.objectType + (ob.floor ? " " + ob.floor.specialColorType + " " + ob.floor.floorIcon : "") : ObjDiff(ob, ref objs[i]));
             else if ((object)v == null) w = d.GetType().Name + (touched.Contains(d) ? " 손댐" : " 안 손댐");
             else if (!bases[i].Ok) { Why(v, v.sourceLevelEvent); return; }
-            else w = touched.Contains(d) ? "그림: 손댐" : !HardSame(v, ref bases[i]) ? "그림: 값 바뀜" : "그림: " + MatWhy(v, ref bases[i]);
+            else if (whyFirst && !ReferenceEquals(bases[i].Source, d.sourceLevelEvent)) w = "그림: 출처 이벤트 다름";
+            else w = touched.Contains(d) ? "그림: 손댐" : !HardSame(v, ref bases[i]) ? "그림: 값 바뀜 " + HardWhy(v, ref bases[i]) : "그림: " + MatWhy(v, ref bases[i]);
             int n; whyCount.TryGetValue(w, out n); whyCount[w] = n + 1;
         }
 #endif
@@ -318,6 +334,27 @@ namespace StutterFix
                 && v.hitbox == HitboxType.None && blendRef(v) == b.Blend && maskRef(v) == b.Mask && !v.stickToFloor && !v.syncFloorDepth
                 && (object)v.followPlanet == null && v.decType == DecorationType.Image;
         }
+#if AUTOTEST
+        private static string HardWhy(scrVisualDecoration v, ref Base b)
+        {
+            if (!Eq(v.startPos, b.StartPos)) return "startPos";
+            if (!Eq(v.textureScaleMultiplier, b.TexScale)) return "texScale";
+            if (!Eq(v.startRot, b.StartRot)) return "startRot";
+            if (!Eq(v.scaleMultiplier, b.ScaleMul)) return "scaleMul";
+            if (!Eq(v.repeatX, b.RepX) || !Eq(v.repeatY, b.RepY)) return "repeat";
+            if ((object)v.parallax == null || !Eq(v.parallax.multiplier_x, b.MulX) || !Eq(v.parallax.multiplier_y, b.MulY)) return "parallax";
+            if (v.forceHide != b.ForceHide) return "forceHide";
+            if (v.lockRotation != b.LockRot || v.lockScale != b.LockScale) return "lock";
+            if (v.smoothing != b.Smooth) return "smooth";
+            if (v.placementType != b.Place) return "place";
+            if (!ReferenceEquals(spriteRef(v), b.Sprite)) return "sprite";
+            if (!ReferenceEquals(v.parentFloor, b.Floor) || v.parentFloorNum != b.FloorNum) return "floor";
+            if (!ReferenceEquals(v.tags, b.Tags) || v.tags.Count != b.TagsCount) return "tags";
+            if (v.spriteAlphaMask == null || !string.Equals(v.spriteAlphaMask.targetTag, b.MaskTarget, StringComparison.Ordinal)) return "maskTarget";
+            if (!ReferenceEquals(v.decorationTag, b.DecoTag)) return "decoTag";
+            return "기타(히트박스·블렌드·마스크·붙기)";
+        }
+#endif
         private static bool Eq(float a, float b) { return BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b); }
         private static bool Eq(Vector2 a, Vector2 b) { return Eq(a.x, b.x) && Eq(a.y, b.y); }
 
@@ -457,6 +494,9 @@ namespace StutterFix
             mgr.hitboxEventTags.Clear();
             mgr.hitboxEventTagDecorations.Clear();
             int light = 0, full = 0;
+#if AUTOTEST
+            whyFirst = first;
+#endif
             for (int i = 0; i < all.Count; i++)
             {
                 var d = all[i];
