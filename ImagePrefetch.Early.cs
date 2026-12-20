@@ -15,8 +15,12 @@ namespace StutterFix
     {
         // Use the raw chart as a hint. The authoritative plan, load order and
         // texture upload still belong to UpdateDecorationObjects.
-        const long EarlyBytes = 128L << 20;
-        const int EarlyPaths = 768;
+        // 미리 풀어 둘 총량: 메모리 16GB 이상 768MB, 12GB 이상 384MB, 그 아래 128MB
+        static readonly int earlyRam = SystemInfo.systemMemorySize;
+        internal static int EarlyMB = earlyRam >= 15000 ? 768 : earlyRam >= 11000 ? 384 : 128, EarlyThreads = 3, EarlySide = 3072;
+        internal static bool EarlyRejected = true;   // 캐시에 '화질 미달(원본 사용)' 로 적힌 그림은 원본을 미리 푼다
+        static long EarlyBytes => (long)EarlyMB << 20;
+        const int EarlyPaths = 4096;
         static EarlyBatch early, earlyForWorkers;
         static readonly List<EarlyBatch> retiringEarly = new List<EarlyBatch>();
         [ThreadStatic] static scnGame earlySource;
@@ -277,7 +281,7 @@ namespace StutterFix
             }
             internal void Start()
             {
-                for (int i = 0; i < Math.Min(2, OffloadWorkerCount); i++)
+                for (int i = 0; i < Math.Min(EarlyThreads, OffloadWorkerCount); i++)
                 {
                     var thread = new Thread(Work) { Name = "StutterFix.Image.Early", IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal };
                     thread.Start();
@@ -352,11 +356,12 @@ namespace StutterFix
                             else result.Blob = null;
                         }
                     }
-                    if (result.Blob == null && result.Length <= 16L << 20 && ReadDims(path, out int width, out int height, header))
+                    bool rejected = EarlyRejected && result.Blob != null && AssetDiskCache.UnpackBc7(result.Blob, out _, out _, out _, out _, out _, out _, out _, out _, out int blocks, out _) && blocks == 0;
+                    if ((result.Blob == null || rejected) && result.Length <= 32L << 20 && ReadDims(path, out int width, out int height, header))
                     {
                         if (captureDims) { result.HeaderWidth = width; result.HeaderHeight = height; }
                         long bytes = (long)width * height;
-                        if (bytes > 0 && bytes <= (16L << 20) / 4 && Reserve(bytes * 4))
+                        if (bytes > 0 && width <= EarlySide && height <= EarlySide && Reserve(bytes * 4))
                         {
                             held += bytes * 4;
                             if (!DecodeFile(path, ref buffer, decodeSide, maxTexture, extra, out result.Decoded, false))
@@ -420,7 +425,7 @@ namespace StutterFix
             internal bool TakeDecode(string path, int side, int limit, bool allowExtra, out DecodedImage decoded)
             {
                 decoded = default;
-                if (decodeSide != side || maxTexture != limit || extra != allowExtra) return false;
+                if (maxTexture != limit || extra != allowExtra) return false;
                 try
                 {
                     var file = new FileInfo(path);
@@ -429,6 +434,8 @@ namespace StutterFix
                     {
                         if (!ready.TryGetValue(file.FullName, out var result) || result.Decoded.Pixels == IntPtr.Zero
                             || result.Length != length || result.Ticks != ticks) return false;
+                        // 한도가 달라도 양쪽 다 줄이지 않는 크기면 결과가 같다
+                        if (decodeSide != side && (result.Decoded.Factor < 1f || side > 0 && Math.Max(result.Decoded.Width, result.Decoded.Height) > side)) return false;
                         decoded = result.Decoded;
                         result.Decoded = default;
                     }

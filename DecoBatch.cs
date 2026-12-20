@@ -21,7 +21,7 @@ namespace StutterFix
     internal static class DecoBatch
     {
         internal static bool Enabled = true;
-        internal static bool PipelineEnabled;
+        internal static bool PipelineEnabled, EditorPipeline = true;   // 더 깊게(6묶음·12묶음) 미리 요청하면 오히려 느렸다(Arche 10.98 -> 11.07 / 11.32초)
         private const int MinRun = 64;
         private const int PipelineBatchSize = 2048;
 
@@ -87,7 +87,7 @@ namespace StutterFix
             bool customGame = reloadDecorations && __instance == ADOBase.customLevel && !ADOBase.isLevelEditor;
             LoadWBlendLazy.BeginLoad(__instance, reloadDecorations);
             if (customGame) DecoLoadBlend.Begin();
-            pipeline = customGame && PipelineEnabled;
+            pipeline = (customGame || EditorPipeline && reloadDecorations) && PipelineEnabled;
             if (!Enabled || !reloadDecorations) return;
             try
             {
