@@ -1451,18 +1451,22 @@ namespace StutterFix
         // 캐시 없이 여는 첫 판을 원래 방식으로 열면 그림이 압축 없이(RGBA) 모두 메모리에 올라간다. 12-20 PLUM MEGAMIX(원본 27GB): 커밋이 24~28GB 늘어
         // RAM 24GB PC 에서 남은 커밋 4~7GB 까지 떨어졌다. 메모리가 모자랄 것 같으면 미루지 않고 이번 열기에서 모두 압축한다.
         // 모자란 만큼만 큰 그림부터 압축하는 것도 재 봤다(PLUM 빈 캐시 각 1판): 열기 32초·남은 커밋 8GB, 모두 압축은 36초·13GB 에 다음 열기 캐시까지 끝나 모두 쪽을 쓴다.
+        // 압축 없이는 비어 있는 VRAM 에 다 안 들어가는 맵도 미루지 않는다. 빈 캐시 첫 판, 곡 끝까지 각 2판(12-20): Windflower 긴 프레임 6·5 -> 0·0개(168.8·289.0초 36~51ms 사라짐),
+        // DD 50·53 -> 11·15개(5~8초에 20~29ms 이어지던 것 사라짐). 열기는 Windflower 11.8 -> 18.0초, DD 19.2 -> 21.7초.
         internal static string TightNote = ""; internal static double TightPhysMB = -1, TightCommitMB = -1;   // 자동 시험 fitmem: 남은 메모리를 이 값으로 본다
         private const double TightPhysKeepMB = 4096, TightCommitKeepMB = 8192;
         private static bool Tight(int miss, List<KeyValuePair<string, long>> sizes, double freeMB)
         {
             if (!MemoryBudget.Available(out double phys, out double commit)) return false;
+            if (TightPhysMB >= 999999) return false;   // 시험: 예전처럼 언제나 미룸
             if (TightPhysMB >= 0) phys = TightPhysMB;
             if (TightCommitMB >= 0) commit = TightCommitMB;
             double room = Math.Min(phys - TightPhysKeepMB + Math.Max(0, freeMB), commit - TightCommitKeepMB);
             var dims = new List<long>(sizes.Count); foreach (var kv in sizes) dims.Add(kv.Value);
             double raw = SizeAt(dims, PredictSide);
-            if (raw <= room) return false;
-            TightNote = string.Format(", 캐시 없는 그림 {0}장도 이번 열기에서 바로 압축(남은 메모리 {1:F0}MB·커밋 {2:F0}MB 에 압축 없이 약 {3:F0}MB 를 올리기 모자람)", miss, phys, commit, raw);
+            bool vram = raw > Math.Max(0, freeMB);
+            if (!vram && raw <= room) return false;
+            TightNote = string.Format(", 캐시 없는 그림 {0}장도 이번 열기에서 바로 압축(압축 없이는 약 {1:F0}MB: {2})", miss, raw, raw > room ? string.Format("남은 메모리 {0:F0}MB·커밋 {1:F0}MB 로 모자람", phys, commit) : "비어 있는 VRAM 에 다 안 들어감");
             return true;
         }
         private static void BgStart()
