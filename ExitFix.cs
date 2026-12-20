@@ -32,7 +32,7 @@ namespace StutterFix
     //   Battle Against A True Hero, 7777, Plum - Timeline 에서 가볍게 한 장식 전부 원래 방식과 같음, 매니저 목록도 같음.
     //   검증이 잡은 것: 태그 없는 장식을 Setup 이 "NO TAG" 목록에 넣었다가 곧바로 빼는 동작(따라 하게 고침).
     //   검증기 시험("sabotage"): 500개마다 하나씩 정렬·위치·색·태그 목록을 일부러 틀리게 하면 4종류 모두 잡음.
-    internal static class ExitFix
+    internal static partial class ExitFix
     {
         internal static bool Enabled = true;
         internal static bool Verify;   // (개발자용) exit-verify.txt
@@ -68,6 +68,8 @@ namespace StutterFix
                 // 필드에 흔적이 안 남는 설정: 불리면 그 장식은 "바뀜"
                 var touch = new HarmonyMethod(typeof(ExitFix), nameof(Touch));
                 h.Patch(setup, prefix: touch);
+                InstallCollider(h, setup);
+                InstallObject(h, touch);
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrVisualDecoration) && (m.Name == "SetDepth" || m.Name == "SetMaskingDepth" || m.Name == "UpdateHitbox"))
                         h.Patch(m, prefix: touch);
@@ -114,6 +116,7 @@ namespace StutterFix
             public bool RendEn, ForceHide, LockRot, LockScale, Smooth;
             public DecPlacementType Place;
             public TextureManager.CustomSprite Sprite;
+            public DecorationBlendMode Blend; public MaskingType Mask;
             public scrFloor Floor;
             public int FloorNum;
             public LevelEvent Source;
@@ -132,7 +135,7 @@ namespace StutterFix
         {
             if (filled > 0) Array.Clear(bases, 0, filled);
             filled = 0; baseList = null; baseCount = 0; haveBase = baseFromOpen = false;
-            touched.Clear();
+            touched.Clear(); ForgetObjects();
         }
         public static void LoadLevelPrefix() { try { LoadAAPlay.NewLevel(); Forget(); } catch { } try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } }
 
@@ -208,11 +211,12 @@ namespace StutterFix
                 var ev = v.sourceLevelEvent;
                 b.Source = ev;
                 b.Ok = ev != null && ev.eventType == LevelEventType.AddDecoration && v.decType == DecorationType.Image && v.hitbox == HitboxType.None
-                    && blendRef(v) == DecorationBlendMode.None && maskRef(v) == MaskingType.None && !v.stickToFloor && !v.syncFloorDepth
+                    && !v.stickToFloor && !v.syncFloorDepth
                     && (object)v.followPlanet == null && spriteRef(v) != null && v.tags != null && (object)v.parallax != null && !HasComponents(ev);
                 if (!b.Ok) { if (Edition.Dev) Why(v, ev); continue; }
                 try { Read(v, ref b); } catch { b.Ok = false; }   // 읽다 실패한 장식만 원래대로
             }
+            CaptureObjects(all);
             baseList = all; baseCount = all.Count;
             touched.Clear();
             haveBase = true;
@@ -229,6 +233,39 @@ namespace StutterFix
             int n; whyCount.TryGetValue(w, out n); whyCount[w] = n + 1;
         }
 
+#if AUTOTEST
+        // 가볍게 못 한 장식의 이유: 종류가 안 맞음 / 판 중에 손댐 / 값이 바뀜 / 그 밖의 판단
+        internal static bool WhyFull;
+        private static string MatWhy(scrVisualDecoration v, ref Base b)
+        {
+            var sr = v.spriteRenderer; var sm = sr.sharedMaterial; BlendModes.BlendMode want;
+            string n = b.Blend + "/" + b.Mask + " ";
+            if (sm == null) return n + "재질 없음";
+            if (b.Blend == DecorationBlendMode.None) { if (sm.shader != scrDecorationManager.tileShader) return n + "셰이더 " + sm.shader.name; if (v.blendModeEffect.enabled || v.meshBlendModeEffect.enabled) return n + "블렌드 켜짐"; if (meshMatRef(v) == null || v.meshRenderer.sharedMaterial != meshMatRef(v)) return n + "메시 재질"; }
+            else { bool sw = FastBlend.Settled(v.blendModeEffect, sr); if (!sw && !v.blendModeEffect.enabled) return n + "블렌드 꺼짐 " + sm.name; if (!v.meshBlendModeEffect.enabled) return n + "메시 블렌드 꺼짐"; BlendKind(b.Blend, out want); if (v.blendModeEffect.BlendMode != want || v.meshBlendModeEffect.BlendMode != want) return n + "종류 다름"; if (v.blendModeEffect.UsePointSampling != !v.smoothing) return n + "샘플링"; }
+            if (b.Mask != MaskingType.None) { if (sr.maskInteraction != Interaction(b.Mask)) return n + "상호작용 " + sr.maskInteraction; }
+            return n + "타일·그림";
+        }
+        private static string ObjDiff(scrObjectDecoration o, ref ObjBase b)
+        {
+            var f = o.floor; var r = f.floorRenderer as FloorMeshRenderer; var s = new List<string>();
+            if (!Eq(ADOBase.conductor.song.pitch, basePitch)) s.Add("곡 속도"); if (!Eq(ADOBase.conductor.bpm, baseBpm)) s.Add("bpm"); if (!ReferenceEquals(r.material, b.Mat)) s.Add("재질");
+            if (!Eq(o.pivotPosVec, b.PivotPos)) s.Add("위치"); if (!Eq(o.pivotOffsetVec, b.PivotOff)) s.Add("중심"); if (!Eq(o.parallaxOffset, b.ParOff)) s.Add("시차 위치"); if (!Eq(o.scaleVec, b.Scale)) s.Add("크기"); if (!Eq(o.startPos, b.StartPos)) s.Add("시작 위치");
+            if (!Eq(o.rotAngle, b.Rot) || !Eq(o.startRot, b.StartRot)) s.Add("회전"); if (!Eq(o.opacity, b.Opa)) s.Add("투명도"); if (!Eq(f.opacity, b.FloorOpa)) s.Add("타일 투명도"); if (!Eq(o.parallax.multiplier_x, b.MulX) || !Eq(o.parallax.multiplier_y, b.MulY)) s.Add("시차");
+            if (!Eq(o.color, b.Col)) s.Add("색"); if (rendEnRef(o) != b.RendEn) s.Add("보임"); if (!Eq(f.specialAnimDuration, b.AnimDur)) s.Add("색 길이"); if (!Eq(f.speed, b.Speed)) s.Add("속도"); if (!Eq(r.color, b.Shown)) s.Add("보이는 색"); if (!Eq(f.topGlow.color, b.GlowShown)) s.Add("빛 색");
+            if (f.topGlow.gameObject.activeSelf != b.GlowOn) s.Add("빛 켜짐"); if (f.floorIcon != b.Icon) s.Add("아이콘"); if (r.sortingOrder != b.Order) s.Add("순서"); if (!Eq(r.floorMesh._angle0, b.Angle0) || !Eq(r.floorMesh._angle1, b.Angle1)) s.Add("각도");
+            return s.Count == 0 ? "그 밖" : string.Join("+", s.ToArray());
+        }
+        private static void CountFull(scrDecoration d, int i)
+        {
+            string w; var v = d as scrVisualDecoration;
+            if (d is scrObjectDecoration ob && i < objs.Length) w = "타일 장식: " + (touched.Contains(d) ? "손댐" : !objs[i].Ok ? "종류 " + ob.objectType + (ob.floor ? " " + ob.floor.specialColorType + " " + ob.floor.floorIcon : "") : ObjDiff(ob, ref objs[i]));
+            else if ((object)v == null) w = d.GetType().Name + (touched.Contains(d) ? " 손댐" : " 안 손댐");
+            else if (!bases[i].Ok) { Why(v, v.sourceLevelEvent); return; }
+            else w = touched.Contains(d) ? "그림: 손댐" : !HardSame(v, ref bases[i]) ? "그림: 값 바뀜" : "그림: " + MatWhy(v, ref bases[i]);
+            int n; whyCount.TryGetValue(w, out n); whyCount[w] = n + 1;
+        }
+#endif
         private static bool HasComponents(LevelEvent ev)
         {
             string s = "";   // Setup 과 같은 방법으로 읽는다
@@ -242,7 +279,7 @@ namespace StutterFix
             b.Rot = v.rotAngle; b.StartRot = v.startRot; b.ScaleMul = v.scaleMultiplier; b.Opa = v.opacity; b.RepX = v.repeatX; b.RepY = v.repeatY;
             b.MulX = v.parallax.multiplier_x; b.MulY = v.parallax.multiplier_y;
             b.Col = v.color; b.RendEn = rendEnRef(v); b.ForceHide = v.forceHide; b.LockRot = v.lockRotation; b.LockScale = v.lockScale; b.Smooth = v.smoothing;
-            b.Place = v.placementType; b.Sprite = spriteRef(v); b.Floor = v.parentFloor; b.FloorNum = v.parentFloorNum;
+            b.Place = v.placementType; b.Sprite = spriteRef(v); b.Blend = blendRef(v); b.Mask = maskRef(v); b.Floor = v.parentFloor; b.FloorNum = v.parentFloorNum;
             b.Tags = v.tags; b.TagsCount = v.tags.Count; b.MaskTarget = v.spriteAlphaMask != null ? v.spriteAlphaMask.targetTag : null; b.DecoTag = v.decorationTag;
             // Setup 의 계산은 tags.Except(ev["tag"].ToString().Split(' ', 빈 것 빼고)). tags 는 방금 Setup 이 그 나눈 결과로 만든 집합(비었으면 {"NO TAG"})이고
             // 게임 코드는 tags 를 통째로 바꿀 뿐 안을 고치지 않으므로(IL: stfld 만), 결과는 "태그 없는 장식이면 NO TAG, 아니면 없음" 이다.
@@ -260,16 +297,25 @@ namespace StutterFix
         // 찍어 둔 값과 지금 값이 모두 같은가 (float 는 비트까지: 같은 계산이면 같은 값)
         private static bool Same(scrVisualDecoration v, ref Base b)
         {
+            return SoftSame(v, ref b) && HardSame(v, ref b);
+        }
+        // 효과가 바꿔도 같은 설정 함수로 되돌릴 수 있는 값 (위치·크기·회전·색·투명도·보임)
+        private static bool SoftSame(scrVisualDecoration v, ref Base b)
+        {
             return Eq(v.pivotPosVec, b.PivotPos) && Eq(v.pivotOffsetVec, b.PivotOff) && Eq(v.parallaxOffset, b.ParOff) && Eq(v.scaleVec, b.Scale)
-                && Eq(v.startPos, b.StartPos) && Eq(v.textureScaleMultiplier, b.TexScale)
-                && Eq(v.rotAngle, b.Rot) && Eq(v.startRot, b.StartRot) && Eq(v.scaleMultiplier, b.ScaleMul) && Eq(v.opacity, b.Opa) && Eq(v.repeatX, b.RepX) && Eq(v.repeatY, b.RepY)
+                && Eq(v.rotAngle, b.Rot) && Eq(v.opacity, b.Opa) && rendEnRef(v) == b.RendEn
+                && Eq(v.color.r, b.Col.r) && Eq(v.color.g, b.Col.g) && Eq(v.color.b, b.Col.b) && Eq(v.color.a, b.Col.a);
+        }
+        private static bool HardSame(scrVisualDecoration v, ref Base b)
+        {
+            return Eq(v.startPos, b.StartPos) && Eq(v.textureScaleMultiplier, b.TexScale)
+                && Eq(v.startRot, b.StartRot) && Eq(v.scaleMultiplier, b.ScaleMul) && Eq(v.repeatX, b.RepX) && Eq(v.repeatY, b.RepY)
                 && (object)v.parallax != null && Eq(v.parallax.multiplier_x, b.MulX) && Eq(v.parallax.multiplier_y, b.MulY)
-                && Eq(v.color.r, b.Col.r) && Eq(v.color.g, b.Col.g) && Eq(v.color.b, b.Col.b) && Eq(v.color.a, b.Col.a)
-                && rendEnRef(v) == b.RendEn && v.forceHide == b.ForceHide && v.lockRotation == b.LockRot && v.lockScale == b.LockScale && v.smoothing == b.Smooth
+                && v.forceHide == b.ForceHide && v.lockRotation == b.LockRot && v.lockScale == b.LockScale && v.smoothing == b.Smooth
                 && v.placementType == b.Place && ReferenceEquals(spriteRef(v), b.Sprite) && ReferenceEquals(v.parentFloor, b.Floor) && v.parentFloorNum == b.FloorNum
                 && ReferenceEquals(v.tags, b.Tags) && v.tags.Count == b.TagsCount && v.spriteAlphaMask != null && string.Equals(v.spriteAlphaMask.targetTag, b.MaskTarget, StringComparison.Ordinal)
                 && ReferenceEquals(v.decorationTag, b.DecoTag)
-                && v.hitbox == HitboxType.None && blendRef(v) == DecorationBlendMode.None && maskRef(v) == MaskingType.None && !v.stickToFloor && !v.syncFloorDepth
+                && v.hitbox == HitboxType.None && blendRef(v) == b.Blend && maskRef(v) == b.Mask && !v.stickToFloor && !v.syncFloorDepth
                 && (object)v.followPlanet == null && v.decType == DecorationType.Image;
         }
         private static bool Eq(float a, float b) { return BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b); }
@@ -418,11 +464,23 @@ namespace StutterFix
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
                     (!first || ReferenceEquals(bases[i].Source, d.sourceLevelEvent)))
                     done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
-                if (done) { light++; invalidate?.Invoke(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
-                else { d.Setup(d.sourceLevelEvent, out _); full++; }
+                else if (!first && i < objs.Length && objs[i].Ok && ReferenceEquals(objs[i].D, d) && d != null && !touched.Contains(d))
+                    done = LightObject(objs[i].D, ref objs[i], floors, tagged, editor);
+                if (done) { light++; invalidate?.Invoke(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0 && d is scrVisualDecoration) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
+                else
+                {
+#if AUTOTEST
+                    if (WhyFull) CountFull(d, i);
+#endif
+                    d.Setup(d.sourceLevelEvent, out _); full++;
+                    if (lightIdx != null && d is scrObjectDecoration) lightIdx.Add(i);   // 충돌체 한 번만 켜기·같은 점 건너뛰기도 비교한다
+                }
                 d.hitOnce = false;
             }
             try { Dormancy.MarkHitboxDirty(); } catch { }
+#if AUTOTEST
+            if (WhyFull) { Lg.I(Label + " 전체 설정 이유 " + StateDump.Top(whyCount, 14)); whyCount.Clear(); }
+#endif
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             LightTotal += light; FullTotal += full;
             LastLine = string.Format("장식 {0}개 중 판 중에 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms);
@@ -436,12 +494,61 @@ namespace StutterFix
             return true;
         }
 
+        internal static bool Restore = true; internal static long Restored;   // 위치·크기·색·투명도만 바뀐 장식도 가볍게
+        internal static bool Wide = true;   // 블렌드·마스크 장식도 가볍게
+        private static readonly Dictionary<DecorationBlendMode, BlendModes.BlendMode> blendKinds = new Dictionary<DecorationBlendMode, BlendModes.BlendMode>();
+        private static bool BlendKind(DecorationBlendMode m, out BlendModes.BlendMode k)
+        {
+            if (blendKinds.TryGetValue(m, out k)) return true;
+            if (!Enum.TryParse(m.ToString(), out k)) return false;   // 원래 코드와 같은 이름 변환
+            blendKinds[m] = k; return true;
+        }
+        private static SpriteMaskInteraction Interaction(MaskingType t)
+        {
+            return t == MaskingType.VisibleInsideMask ? SpriteMaskInteraction.VisibleInsideMask : t == MaskingType.VisibleOutsideMask ? SpriteMaskInteraction.VisibleOutsideMask : SpriteMaskInteraction.None;
+        }
+
+        // ── 타일·행성 장식: Setup 하나 안에서 편집용 충돌체 켜기는 끝에 한 번만 ──
+        // SetType 과 Setup 끝이 각각 SetCollider(true)(둘 다 끄고 하나를 켬)를 부르고, 그 사이에 켜진 채로 점을 두 번 다시 넣는다(Lost 타일 장식 1,628개).
+        // Setup 안에서 켜짐을 읽는 곳은 없으므로 켜는 것만 끝으로 미룬다. 끝 상태는 같다.
+        internal static bool OneCollider = true; internal static long ColliderSkips;
+        private static scrObjectDecoration colliderOf; private static bool colliderWait;
+        private static AccessTools.FieldRef<scrObjectDecoration, Behaviour> activeColl, polyColl; private static AccessTools.FieldRef<scrDecoration, Behaviour> editColl;
+        private static void InstallCollider(Harmony h, MethodInfo setup)
+        {
+            try
+            {
+                var sc = AccessTools.DeclaredMethod(typeof(scrObjectDecoration), "SetCollider", new[] { typeof(bool) });
+                if (sc == null) return;
+                activeColl = AccessTools.FieldRefAccess<scrObjectDecoration, Behaviour>("activeEditorCollider"); polyColl = AccessTools.FieldRefAccess<scrObjectDecoration, Behaviour>("polygonCollider");
+                editColl = AccessTools.FieldRefAccess<scrDecoration, Behaviour>("editorCollider");
+                h.Patch(sc, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ColliderPrefix)));
+                h.Patch(setup, prefix: new HarmonyMethod(typeof(ExitFix), nameof(SetupEnter)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(SetupLeave)));
+            }
+            catch (Exception ex) { OneCollider = false; Lg.I("[나가기] 충돌체 한 번만 켜기 설치 실패: " + ex.Message); }
+        }
+        public static void SetupEnter(scrDecoration __instance) { colliderWait = false; colliderOf = OneCollider ? __instance as scrObjectDecoration : null; }
+        public static Exception SetupLeave(Exception __exception)
+        {
+            var d = colliderOf; colliderOf = null;
+            if (colliderWait && (object)d != null) { colliderWait = false; activeColl(d).enabled = true; }
+            return __exception;
+        }
+        public static bool ColliderPrefix(scrObjectDecoration __instance, bool enable)
+        {
+            if (!ReferenceEquals(colliderOf, __instance) || !enable) { if (ReferenceEquals(colliderOf, __instance)) colliderWait = false; return true; }
+            var e = editColl(__instance); e.enabled = false; polyColl(__instance).enabled = false; e.gameObject.SetActive(true);
+            colliderWait = true; ColliderSkips++; return false;
+        }
+
         private static bool LightOne(scrDecorationManager mgr, scrVisualDecoration v, ref Base b, List<scrFloor> floors, string dir,
             Dictionary<string, TextureManager.CustomSprite> sprites, Dictionary<string, List<scrDecoration>> tagged, bool editor)
         {
             var ev = v.sourceLevelEvent;
             // 판단 (아무것도 바꾸기 전)
-            if (!Same(v, ref b)) return false;
+            if (!HardSame(v, ref b)) return false;
+            bool soft = !SoftSame(v, ref b);
+            if (soft && (!Restore || !Eq(b.Rot, 0f))) return false;
             int fn = Math.Clamp(ev.floor, 0, floors.Count - 1);
             if (fn != v.parentFloorNum || fn < 0 || fn >= floors.Count || !ReferenceEquals(floors[fn], v.parentFloor)) return false;
             string img = ev["decorationImage"] as string;
@@ -449,14 +556,29 @@ namespace StutterFix
             // SetBlendMode(None) 가 두는 상태 그대로인가(블렌드 효과 꺼짐, 그림 재질 셰이더, 메시 재질). 누가 바꿨으면 원래 Setup
             var sr = v.spriteRenderer;
             var sm = sr.sharedMaterial;
-            if (v.blendModeEffect.enabled || v.meshBlendModeEffect.enabled || sm == null || sm.shader != scrDecorationManager.tileShader
-                || meshMatRef(v) == null || v.meshRenderer.sharedMaterial != meshMatRef(v)) return false;
+            bool swapped = false;   // 화면 복사 없는 공유 재질로 바꿔 끼운 장식(FastBlend): 원래 Setup 은 되돌렸다가 다음 프레임에 다시 바꿔 끼운다
+            if (b.Blend == DecorationBlendMode.None)
+            {
+                if (v.blendModeEffect.enabled || v.meshBlendModeEffect.enabled || sm == null || sm.shader != scrDecorationManager.tileShader
+                    || meshMatRef(v) == null || v.meshRenderer.sharedMaterial != meshMatRef(v)) return false;
+            }
+            else
+            {
+                // 블렌드: SetBlendMode(같은 값) 은 켜짐·종류가 그대로면 "재질 다시 확인" 표시(UsePointSampling 대입)만 남긴다
+                BlendModes.BlendMode want;
+                swapped = Wide && FastBlend.Settled(v.blendModeEffect, sr);
+                if (!Wide || sm == null || !BlendKind(b.Blend, out want) || !swapped && !v.blendModeEffect.enabled || !v.meshBlendModeEffect.enabled
+                    || v.blendModeEffect.BlendMode != want || v.meshBlendModeEffect.BlendMode != want || v.blendModeEffect.UsePointSampling != !v.smoothing) return false;
+            }
+            // 마스크: SetMaskingType(같은 값) 은 상호작용 값만 다시 쓴다. 1.5 기능을 끈 맵은 렌더러·마스크 켜짐도 쓰지만 뒤의 SetVisible 이 다시 정한다
+            if (b.Mask != MaskingType.None && (!Wide || sr.maskInteraction != Interaction(b.Mask))) return false;
             // Setup 의 첫 일: 이미지 확인(파일이 바뀌었으면 다시 부름). 그 결과가 지금 그림과 다르면 원래 Setup (다시 불러도 같은 결과)
             ADOBase.customLevel.imgHolder.GetOrAddSprite(img, System.IO.Path.Combine(dir, img), out _);
             TextureManager.CustomSprite cs;
             if (!sprites.TryGetValue(img, out cs) || cs == null || !ReferenceEquals(cs, b.Sprite)) return false;
 
             // 여기부터 Setup 과 같은 순서
+            if (b.Blend != DecorationBlendMode.None) v.blendModeEffect.UsePointSampling = !v.smoothing;
             v.SetPlacementType(v.placementType);   // 붙은 타일 위치로 startPos 다시 계산 (타일이 옮겨졌을 수 있다)
             foreach (string tag in v.tags)
             {
@@ -472,7 +594,7 @@ namespace StutterFix
             var spr = sr.sprite;
             if ((bool)spr)
             {
-                sr.material.SetPointSamplingVariant(!v.smoothing);
+                if (!swapped) sr.material.SetPointSamplingVariant(!v.smoothing);
                 if (!ADOBase.controller.disableV15Features) spr.texture.wrapMode = TextureWrapMode.Clamp;
             }
             // SetTile: 그림이 있으면 타일링 갱신 알림 / SetMaskingTarget: 같은 태그를 마스크 대상으로 하는 장식들의 마스크 캐시 갱신 알림
@@ -480,9 +602,21 @@ namespace StutterFix
             List<scrDecoration> same;
             if (b.MaskTarget != null && tagged.TryGetValue(b.MaskTarget, out same))
                 for (int k = 0; k < same.Count; k++) { var sv = same[k] as scrVisualDecoration; if ((object)sv != null) mgr.ForceUpdateAlphaMaskCache(sv); }
-            v.SetPosition(v.startPos, v.pivotOffsetVec);   // 위치·시차·회전·크기 (카메라 기준도 지금 카메라로)
-            applyColor(v);
+            if (soft)
+            {
+                // 효과가 바꾼 값만 되돌린다. Setup 과 같은 함수·같은 순서(시차 배율이 바뀐 장식은 원래 Setup: 위치가 옛 배율로 계산되는 순서까지 따라야 한다)
+                v.scaleVec = b.Scale; v.parallaxOffset = b.ParOff;
+                v.SetPosition(v.startPos, b.PivotOff);
+                v.SetScale(b.Scale); v.SetColor(b.Col); v.SetOpacity(b.Opa);
+                Restored++;
+            }
+            else
+            {
+                v.SetPosition(v.startPos, v.pivotOffsetVec);   // 위치·시차·회전·크기 (카메라 기준도 지금 카메라로)
+                applyColor(v);
+            }
             v.SetVisible(ev.visible && !v.forceHide);
+            if (soft) v.SetRotation(0f);
             SpriteAlphaMaskUtils.doRefreshMaskCache = true;
             v.cfpCache = CfpCache(v);
             if (editor) v.SetCollider(true);
@@ -517,7 +651,10 @@ namespace StutterFix
                 var tset = tileKeysRef(mgr); tset.Clear(); tset.UnionWith(tileBefore);
                 SpriteAlphaMaskUtils.doRefreshMaskCache = refreshBefore;
                 mgr.taggedDecorations.Clear(); mgr.hitboxEventTags.Clear(); mgr.hitboxEventTagDecorations.Clear();
-                foreach (var d in all) { d.Setup(d.sourceLevelEvent, out _); d.hitOnce = false; }
+                bool oc = OneCollider, sp = SamePoints; OneCollider = SamePoints = false;
+                try { foreach (var d in all) { d.Setup(d.sourceLevelEvent, out _); d.hitOnce = false; } }
+                finally { OneCollider = oc; SamePoints = sp; }
+                FastBlend.Tick();   // 원래는 다음 프레임에 바꿔 끼운다
                 var byKey = new Dictionary<string, int>(); var first = new List<string>(); int diffDecos = 0;
                 var ex = new System.Text.StringBuilder();
                 for (int k = 0; k < lightIdx.Count; k++)

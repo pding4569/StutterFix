@@ -773,6 +773,7 @@ namespace StutterFix
                     Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
                     return true;
 #if AUTOTEST
+                case "exitwhy": ExitFix.WhyFull = arg.Trim() != "off"; return true;
                 case "floormat": { var a = arg.Trim(); if (a == "verify") FloorMatReset.Verify = true; else if (a == "noverify") FloorMatReset.Verify = false; else if (a != "") FloorMatReset.Enabled = a != "off"; Log("[floormat] " + FloorMatReset.State()); return true; }
                 case "recolorfast": { var a = arg.Trim(); if (a != "") RecolorDefer.Fast = a != "off"; Log("[recolorfast] 켬 " + RecolorDefer.Fast + " 한 번에 " + RecolorDefer.FastTiles + " 원래 길 " + RecolorDefer.FastBack + " 미룬 색 " + RecolorDefer.Deferred); return true; }
                 case "recolorlean": { var a = arg.Trim(); if (a == "verify") RecolorLean.Verify = true; else if (a == "noverify") RecolorLean.Verify = false; else if (a != "") RecolorLean.Enabled = a != "off"; Log("[recolorlean] " + RecolorLean.State()); return true; }

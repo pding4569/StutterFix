@@ -41,6 +41,30 @@ namespace StutterFix
         {
             h.Patch(AccessTools.Method(typeof(BlendModeEffect), "SetMaterialProperties"),
                 postfix: new HarmonyMethod(typeof(FastBlend), nameof(AfterMaterial)));
+            try
+            {
+                var t = AccessTools.Method(typeof(scrDecorationManager), "UpdateDecorationTilingLateUpdate");
+                if (t != null) h.Patch(t, transpiler: new HarmonyMethod(typeof(FastBlend), nameof(TilingIl)));
+            }
+            catch (System.Exception ex) { Lg.I("[블렌드] 공유 재질 지키기 설치 실패: " + ex.Message); }
+        }
+
+        // 옛 기능 맵(disableV15Features)의 타일링 갱신은 재질이 있는지만 보려고 spriteRenderer.material 을 읽는데, 그것만으로 우리가 끼운
+        // 공유 재질이 장식마다 복제된다(DDONGSSADA 1,634개, 2026-12-20). 값은 쓰지 않으므로 우리 재질일 때만 공유 재질로 답한다.
+        internal static bool KeepShared = true; internal static long Kept;
+        public static Material PeekMaterial(Renderer r)
+        {
+            if (KeepShared && active) { var s = r.sharedMaterial; if (IsOurs(s)) { Kept++; return s; } }
+            return r.material;
+        }
+        public static IEnumerable<CodeInstruction> TilingIl(IEnumerable<CodeInstruction> il)
+        {
+            var get = AccessTools.PropertyGetter(typeof(Renderer), "material"); var mine = AccessTools.Method(typeof(FastBlend), nameof(PeekMaterial));
+            foreach (var c in il)
+            {
+                if ((c.opcode == System.Reflection.Emit.OpCodes.Callvirt || c.opcode == System.Reflection.Emit.OpCodes.Call) && Equals(c.operand, get)) { c.opcode = System.Reflection.Emit.OpCodes.Call; c.operand = mine; }
+                yield return c;
+            }
         }
 
         internal static void Uninstall() { if (active) RestoreAll(); active = false; }
@@ -100,6 +124,13 @@ namespace StutterFix
         }
 
         private static bool IsOurs(Material m) { return m != null && (m == add || m == screen || m == multiply); }
+
+        // 이미 바꿔 끼운 상태 그대로인가 (장식 다시 설정 건너뛰기용)
+        internal static bool Settled(BlendModeEffect b, SpriteRenderer r)
+        {
+            if (!active || suspended || b == null || b.enabled || !swapped.Contains(b)) return false;
+            var m = For(b.BlendMode); return m != null && r.sharedMaterial == m && r.maskInteraction == SpriteMaskInteraction.None;
+        }
 
         private static bool TrySwap(BlendModeEffect b)
         {
