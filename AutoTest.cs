@@ -772,6 +772,10 @@ namespace StutterFix
                 case "pausestate":
                     Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
                     return true;
+#if AUTOTEST
+                case "gcwho": if (arg.Trim() == "off") GcWho.Stop(); else GcWho.Start(); return true;
+#endif
+                case "gcidle": if (arg.Trim() != "") GcControl.IdleClean = arg.Trim() == "on"; Log("[gcidle] " + GcControl.IdleClean + " 미룸 " + GcControl.IdleDeferred + " 치움 " + GcControl.IdleCleans + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true;
                 case "gcloadhold":
                     GcControl.LoadHold = arg.Trim() == "on"; Log("맵 열기 자동 GC 막기(시험) " + (GcControl.LoadHold ? "켬" : "끔")); return true;
                 case "gcfull":
@@ -1048,7 +1052,7 @@ namespace StutterFix
                     openPhase = 0; memWatchGen++; Log(string.Format("맵 열림 ({0:F1}초, 열기 요청부터 2초 기다림 포함)", now - openStartedAt));
                     return true;
                 case "select":
-                    { if (ed == null) throw new Exception("에디터가 아님"); int si = int.Parse(arg); ed.SelectFloor(ADOBase.lm.listFloors[Math.Min(si, ADOBase.lm.listFloors.Count - 1)], true); Log("타일 " + si + " 선택"); return true; }
+                    { if (ed == null) throw new Exception("에디터가 아님"); int si = int.Parse(arg); var ssw = System.Diagnostics.Stopwatch.StartNew(); ed.SelectFloor(ADOBase.lm.listFloors[Math.Min(si, ADOBase.lm.listFloors.Count - 1)], true); Log("타일 " + si + " 선택 " + ssw.Elapsed.TotalMilliseconds.ToString("F1") + "ms"); return true; }
                 case "seek":
                     {
                         // seek <곡 초> [앞 여유 초=8]: 그 시점 조금 앞 타일을 골라 재생한다 (곡 전체를 돌리지 않고 볼 구간만)
@@ -1893,6 +1897,10 @@ namespace StutterFix
                 case "renderthreadstate":Log("[렌더 스레드 예약 상태] "+RenderThreadScheduling.FixtureState);return true;
                 case "renderthreadstopfixture":RenderThreadScheduling.Shutdown();Log("[렌더 스레드 내리기 시험] "+RenderThreadScheduling.FixtureState);return true;
                 case "constantringstate":Log("[보간 상수 버퍼 링] "+FrameGen.DescribeConstantRing());return true;
+                case "keepmove": FfxReuse.SetKeepMove(arg.Trim() != "off"); Log("[keepmove] " + arg); return true;
+                case "coltoggle": if (arg.Trim().StartsWith("shot ")) Log("[coltoggle] " + LoadFix.ClickShot(arg.Trim().Substring(5))); else { LoadFix.SkipOnToggle = arg.Trim() != "off"; Log("[coltoggle] " + LoadFix.SkipOnToggle); } return true;
+                case "fxsort": { var a = arg.Trim(); if (a == "verify") FfxSort.Verify = true; else if (a == "noverify") FfxSort.Verify = false; else if (a == "on" || a == "off") FfxSort.Enabled = a == "on"; Log("[fxsort] " + FfxSort.Enabled + " 정렬 " + FfxSort.Sorted + " 원래대로 " + FfxSort.Fallback + " 대조 " + FfxSort.Checked + " 다름 " + FfxSort.Different); return true; }
+                case "floorevents": if (arg.Trim() == "verify") FloorEvents.Verify = true; else if (arg.Trim().Length > 0) FloorEvents.Enabled = arg.Trim() != "off"; Log("[floorevents] " + (FloorEvents.Enabled ? "켬" : "끔") + " 훑기 " + FloorEvents.Scans + "번, 대답 " + FloorEvents.Answers + "번, 대조 " + FloorEvents.Checked + "번 다름 " + FloorEvents.Wrong); return true;
                 case "glowreuse": if (arg.Trim().Length > 0) GlowReuse.Enabled = arg.Trim() != "off"; Log("[glowreuse] " + (GlowReuse.Enabled ? "켬" : "끔") + " 다시 쓴 것 " + GlowReuse.Reused + "개, 새로 만든 것 " + GlowReuse.Fresh + "개, 거절(꺼짐/가짜·공식/프리팹/보임/레이어/재질/뒤집기/자식) " + string.Join("/", System.Linq.Enumerable.Skip(GlowReuse.Refused, 1))); return true;
                 case "exitdrop": if (arg.Trim().Length > 0) TileCull.ExitDrop = arg.Trim() != "off"; Log("[exitdrop] " + (TileCull.ExitDrop ? "켬" : "끔") + " 버린 타일 " + RecolorDefer.Dropped + "개, 적용한 타일 " + RecolorDefer.FlushedFloors + "개"); return true;
                 case "tilesig": Log("[타일 상태 기록] "+TileSig.Run(modDir,arg)); Log("[색 바꾸기 미루기] "+RecolorDefer.State); return true;

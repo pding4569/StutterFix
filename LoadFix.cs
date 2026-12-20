@@ -112,15 +112,87 @@ namespace StutterFix
         internal static long ToggleTicks;
         public static bool ToggleReverse(bool __0)
         {
-            if (!ReverseToggle || __0 || setCollider == null) return true;
+            if (!ReverseToggle || setCollider == null) return true;
             var mgr = scrDecorationManager.instance;
             var all = mgr == null ? null : allRef(mgr);
             if (all == null) return true;
+            if (__0) return !ToggleOn(all);
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int i = all.Count - 1; i >= 0; i--) { setCollider(all[i], false); if ((i & 255) == 0) WindowGhost.Tick(); }   // 원래는 foreach (null 이면 원래도 예외)
             ToggleTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; ColCalls += all.Count;
             return false;
         }
+
+        // 편집으로 나갈 때의 켜기 (2026-12-20). 물체 장식(scrObjectDecoration)의 SetCollider(true)는 충돌 상자 둘을 껐다가 쓰는 쪽만 다시 켠다.
+        // 그런데 바로 앞의 장식 다시 설정(Setup)이 이미 켜 두었으므로, 켜진 것을 빼고(물리 엔진이 타일까지 든 목록을 앞에서부터 찾는다) 다시 넣는
+        // 일만 한다: Lost(타일 1만 5천, 물체 장식 3,173) 나가기 1.3초 중 0.15초. 이미 끝 상태이면 건너뛴다.
+        internal static bool SkipOnToggle = true;
+        internal static long OnToggleSkipped, OnToggleRan;
+        private static AccessTools.FieldRef<scrDecoration, BoxCollider2D> boxRef;
+        private static AccessTools.FieldRef<scrObjectDecoration, PolygonCollider2D> polyRef;
+        private static AccessTools.FieldRef<scrObjectDecoration, Collider2D> activeColRef;
+        private static bool onToggleTried;
+        private static bool ToggleOn(List<scrDecoration> all)
+        {
+            if (!SkipOnToggle) return false;
+            if (!onToggleTried)
+            {
+                onToggleTried = true;
+                try
+                {
+                    boxRef = AccessTools.FieldRefAccess<scrDecoration, BoxCollider2D>("editorCollider");
+                    polyRef = AccessTools.FieldRefAccess<scrObjectDecoration, PolygonCollider2D>("polygonCollider");
+                    activeColRef = AccessTools.FieldRefAccess<scrObjectDecoration, Collider2D>("activeEditorCollider");
+                }
+                catch (Exception ex) { activeColRef = null; Lg.I("[로딩] 충돌 상자 켜기 줄이기 안 씀: " + ex.Message); }
+            }
+            if (activeColRef == null) return false;
+            for (int i = 0; i < all.Count; i++)   // 원래는 foreach
+            {
+                var d = all[i];
+                if (d is scrObjectDecoration o)
+                {
+                    var box = boxRef(o); var poly = polyRef(o); var act = activeColRef(o);
+                    if (box != null && poly != null && act != null && box.gameObject.activeSelf && act.enabled
+                        && (ReferenceEquals(act, box) ? !poly.enabled : ReferenceEquals(act, poly) && !box.enabled)) { OnToggleSkipped++; continue; }
+                }
+                setCollider(d, true); OnToggleRan++;
+            }
+            return true;
+        }
+#if AUTOTEST
+        // 편집기 클릭이 쓰는 물리 검사(scnEditor.ObjectsAtMouse 와 같은 레이)의 결과가 원래 방식(껐다 켜기)과 같은지: 물체 장식 자리마다
+        // 지금 클릭 순서를 찍어 앞서 찍은 것들과 비교한다 (나가기를 되풀이했을 때 원래 방식이 늘 같은 순서를 주는지). 값: 맞은 것 집합/정렬 뒤 순서/맨 위
+        private static readonly List<KeyValuePair<string, string[][]>> clickShots = new List<KeyValuePair<string, string[][]>>();
+        internal static string ClickShot(string name)
+        {
+            var all = allRef(scrDecorationManager.instance);
+            int mask = LayerMask.GetMask("Foreground");
+            Func<GameObject, int> key = g => { var r = g.GetComponentInParent<Renderer>(); if (r != null) return r.sortingOrder; var c = g.GetComponentInParent<Canvas>(); return c != null ? c.sortingOrder : g.layer; };
+            Physics2D.SyncTransforms();
+            var shot = new List<string[]>(); int ties = 0;
+            foreach (var d in all)
+            {
+                if (!(d is scrObjectDecoration) || d == null) continue;
+                var hits = Physics2D.RaycastAll(d.transform.position, Vector2.zero, 0f, mask);
+                var go = new GameObject[hits.Length]; for (int k = 0; k < go.Length; k++) go[k] = hits[k].collider.gameObject;
+                Array.Sort(go, (x, y) => key(y).CompareTo(key(x)));   // scnEditor.ObjectsAtMouse 와 같은 정렬
+                if (go.Length > 1 && key(go[0]) == key(go[1])) ties++;
+                var ids = Array.ConvertAll(go, g => g.GetInstanceID().ToString());
+                var set = (string[])ids.Clone(); Array.Sort(set);
+                shot.Add(new[] { string.Join(",", set), string.Join(",", ids), ids.Length > 0 ? ids[0] : "" });
+            }
+            var now = shot.ToArray(); var sb = new System.Text.StringBuilder(name + ": 점 " + now.Length + ", 맨 위가 같은 깊이로 겹친 곳 " + ties + " |");
+            foreach (var old in clickShots)
+            {
+                int a0 = 0, a1 = 0, a2 = 0;
+                for (int i = 0; i < now.Length && i < old.Value.Length; i++) { if (now[i][0] != old.Value[i][0]) a0++; if (now[i][1] != old.Value[i][1]) a1++; if (now[i][2] != old.Value[i][2]) a2++; }
+                sb.Append(" ").Append(old.Key).Append("=").Append(a0).Append("/").Append(a1).Append("/").Append(a2);
+            }
+            clickShots.Add(new KeyValuePair<string, string[][]>(name, now));
+            return sb.Append(" | 건너뜀 " + OnToggleSkipped + " 실행 " + OnToggleRan).ToString();
+        }
+#endif
 
         // (개발자용) 이미지 올리기(Texture2D.Apply) 비용: 크기와 시간
         [ThreadStatic] private static long applyT0;

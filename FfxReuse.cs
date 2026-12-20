@@ -99,7 +99,7 @@ namespace StutterFix
             {
                 foreach (var m in x.GetMethods(D))
                 {
-                    if (Array.IndexOf(Messages, m.Name) >= 0 && !m.IsStatic && !EmptyBody(m)) { inf.why = "유니티 메시지 " + x.Name + "." + m.Name; return; }
+                    if (Array.IndexOf(Messages, m.Name) >= 0 && !m.IsStatic && !EmptyBody(m) && !IdleStart(x, m)) { inf.why = "유니티 메시지 " + x.Name + "." + m.Name; return; }
                     if (m.Name == "Awake" && !m.IsStatic && m.GetParameters().Length == 0)
                     {
                         // 유니티가 부를 Awake 가 ffxPlusBase.Awake 를 덮어쓴 것이어야 가상 호출로 같은 함수를 부를 수 있다
@@ -128,6 +128,18 @@ namespace StutterFix
             inf.ok = true;
         }
 
+        // ffxMoveFloorPlus.Start 는 targetScale 이 NaN 이 아닐 때만 targetScaleV2 를 채운다. targetScale 은 필드 초기값이 NaN 이고 게임 어디에서도
+        // 쓰지 않는다(확인한 게임 판에서만). 그래서 게임이 붙인 타일 이동 효과의 Start 는 아무 일도 하지 않고, 되돌려 쓸 수 있다.
+        // 2026-12-20: Lost 재생마다 새로 붙이던 3만 6천 개 대부분이 이 종류였다.
+        internal static bool KeepMoveFloor = true;
+        private static bool IdleStart(Type t, MethodInfo m)
+        {
+            return KeepMoveFloor && t == typeof(ffxMoveFloorPlus) && m.Name == "Start" && typeof(scnGame).Module.ModuleVersionId == SplitGame;
+        }
+
+#if AUTOTEST
+        internal static void SetKeepMove(bool on) { GetInfo(typeof(ffxMoveFloorPlus)).ok = on; }   // 되돌리는 함수는 남긴다(이미 남겨 둔 것을 쓸 때 필요)
+#endif
         private static readonly MethodInfo[] CoroutineCalls = BuildCoroutineCalls();
         private static MethodInfo[] BuildCoroutineCalls()
         {
@@ -330,10 +342,14 @@ namespace StutterFix
             }
             else
             {
-                var host = SplitHost<T>(go, s);
-                r = AddMeasured<T>(host);
-                if (ReferenceEquals(host, go)) ours.Add(r);
-                Fresh++;
+                var host = SplitHost<T>(go, s, out r);
+                if (!ReferenceEquals(r, null)) Reused++;
+                else
+                {
+                    r = AddMeasured<T>(host);
+                    if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(go, host, r);
+                    Fresh++;
+                }
             }
             logicalIndex[r] = s.logical.Count;
             s.logical.Add(r);
@@ -537,6 +553,7 @@ namespace StutterFix
                     }
                 }
             slots.Clear();
+            EndParked();
             passSw.Stop();
             EndSplitPass();
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
@@ -634,9 +651,10 @@ namespace StutterFix
                 for (int k = 0; k < cs.Length; k++) canon[cs[k]] = i + "#" + k;
                 live.Add(cs);
             }
-            var all = new List<List<CompSnap>>();
+            var all = new List<List<CompSnap>>(); int snapN = 0;
             foreach (var cs in live)
             {
+                if ((snapN += cs.Length) > 15000) { snapN = 0; GC.Collect(); }   // 곡 준비 중엔 자동 GC 가 멈춰 있어 직접 치운다 (DD 20만 개에서 메모리 25GB)
                 var l = new List<CompSnap>();
                 foreach (var c in cs)
                 {

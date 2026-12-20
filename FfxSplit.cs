@@ -24,10 +24,29 @@ namespace StutterFix
         {
             internal readonly scrFloor Owner;
             internal readonly List<Component> Effects;
-            internal readonly List<GameObject> Hosts = new List<GameObject>();
-            internal int Used;
+            internal readonly List<GameObject> Hosts = new List<GameObject>();   // 전부
+            internal readonly List<GameObject> KeepHosts = new List<GameObject>();   // 그중 다시 쓸 수 있는 효과만 붙인 것
+            internal List<ffxPlusBase> Kept = new List<ffxPlusBase>();   // KeepHosts 에 붙은 효과 (붙인 순서)
+            internal Parked Queue;   // 지난 재생에서 남긴 것 (이번 붙이기에서 차례로 꺼내 쓴다)
+            internal GameObject KeepHost, DropHost;
+            internal int KeepUsed, DropUsed;
             internal SplitFloor(scrFloor owner, List<Component> effects) { Owner = owner; Effects = effects; }
         }
+        // 나눠 붙인 효과도 남겨 두기 (2026-12-20). 전에는 편집으로 나갈 때 통째로 지우고 재생마다 새로 붙였다: DD 12만 5,578개, 재생 준비
+        // 1.9초 중 AddComponent 0.54초 + 나가기 0.09초. 다시 쓸 수 있는 종류(GetInfo)만 따로 모아 붙인 자식 물체는 지우지 않고 꺼 둔다
+        // (게임의 GetComponentsInChildren 은 꺼진 자식을 보지 않는다). 다음에 같은 타일에서 나눠 붙이기가 시작되면 켜서, 같은 종류를 붙인
+        // 순서대로 되돌려 쓴다(되돌리기는 FfxReuse.Add 와 같음). 남은 것은 붙이기가 끝날 때 지운다.
+        internal static bool KeepSplit = true;
+        internal static int SplitParked, SplitRevived, SplitLeft;
+        private sealed class Parked
+        {
+            internal List<GameObject> Hosts;
+            internal readonly Dictionary<Type, List<ffxPlusBase>> ByType = new Dictionary<Type, List<ffxPlusBase>>();
+            internal readonly Dictionary<Type, int> Next = new Dictionary<Type, int>();
+            internal int Age;
+        }
+        private static readonly Dictionary<GameObject, Parked> parked = new Dictionary<GameObject, Parked>(RefEq<GameObject>.I);
+        private static readonly List<SplitFloor> revived = new List<SplitFloor>();
         private static readonly Dictionary<GameObject, SplitFloor> splitFloors = new Dictionary<GameObject, SplitFloor>(RefEq<GameObject>.I);
         private static readonly Dictionary<GameObject, scrFloor> splitHosts = new Dictionary<GameObject, scrFloor>(RefEq<GameObject>.I);
 
@@ -123,16 +142,65 @@ namespace StutterFix
         private static void RemoveSplitFloor(GameObject go)
         {
             if (!splitFloors.TryGetValue(go, out var floor)) return;
+            bool keep = KeepSplit && Enabled && !ForceOff && !verifying && go != null && floor.Kept.Count > 0;
+            if (keep && checkpointHeld.Count > 0)
+                foreach (var e in floor.Kept) if (checkpointHeld.Contains(e)) { keep = false; break; }   // 체크포인트 목록은 게임이 비우지 않는다: 원래대로 지운다
             foreach (var host in floor.Hosts)
             {
-                if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 splitHosts.Remove(host);
+                if (host != null && !(keep && floor.KeepHosts.Contains(host))) UnityEngine.Object.DestroyImmediate(host);
             }
             splitFloors.Remove(go);
+            if (!keep) return;
+            var p = new Parked { Hosts = floor.KeepHosts };
+            Type last = null; List<ffxPlusBase> q = null;
+            foreach (var e in floor.Kept)
+            {
+                var t = e.GetType();
+                if (t != last) { last = t; if (!p.ByType.TryGetValue(t, out q)) p.ByType[t] = q = new List<ffxPlusBase>(); }
+                q.Add(e);
+            }
+            foreach (var host in p.Hosts) if (host != null) host.SetActive(false);
+            parked[go] = p;
+            SplitParked += floor.Kept.Count;
+        }
+
+        private static void DestroyParked(Parked p) { foreach (var h in p.Hosts) if (h != null) UnityEngine.Object.DestroyImmediate(h); }
+        internal static void DropParked()
+        {
+            foreach (var p in parked.Values) DestroyParked(p);
+            parked.Clear(); revived.Clear();
+        }
+
+        // 붙이기가 끝날 때: 꺼냈는데 쓰지 않은 효과는 지우고, 오래 안 꺼낸 것도 지운다
+        private static void EndParked()
+        {
+            foreach (var f in revived)
+            {
+                var p = f.Queue; f.Queue = null;
+                if (p == null) continue;
+                foreach (var kv in p.ByType)
+                {
+                    p.Next.TryGetValue(kv.Key, out int used);
+                    for (int i = used; i < kv.Value.Count; i++) if (kv.Value[i] != null) { UnityEngine.Object.DestroyImmediate(kv.Value[i]); SplitLeft++; }
+                }
+            }
+            revived.Clear();
+            if (parked.Count == 0) return;
+            List<GameObject> old = null;
+            foreach (var kv in parked)
+                if (kv.Key == null || ++kv.Value.Age >= MaxAge) { DestroyParked(kv.Value); (old ?? (old = new List<GameObject>())).Add(kv.Key); }
+            if (old != null) foreach (var g in old) parked.Remove(g);
         }
 
         private static void PruneSplit()
         {
+            if (parked.Count > 0)
+            {
+                var gone = new List<GameObject>();
+                foreach (var kv in parked) if (kv.Key == null) { DestroyParked(kv.Value); gone.Add(kv.Key); }
+                foreach (var g in gone) parked.Remove(g);
+            }
             if (splitFloors.Count == 0) return;
             var dead = new List<GameObject>();
             foreach (var floor in splitFloors.Keys)
@@ -148,15 +216,28 @@ namespace StutterFix
             return false;
         }
 
+        // 모드를 끌 때: 게임에는 없는 것으로 보이던 효과를 지운다(패치가 풀리면 게임의 찾기에 보이게 된다)
+        private static void DropPending()
+        {
+            int n = 0;
+            foreach (var c in pending) { age.Remove(c); ours.Remove(c); if (c != null) { UnityEngine.Object.DestroyImmediate(c); n++; } }
+            pending.Clear();
+            if (n > 0) Lg.I("[효과 재사용] 남겨 둔 효과 " + n + "개를 지움");
+        }
+
         internal static void UninstallSplit()
         {
+            DropParked();
+            DropPending();
             splitReady = splitPass = profileSplit = measuringSplit = awakeOverridesPatched = dumpSplit = Verify = false;
             splitHarmony = null;
         }
 
-        private static GameObject SplitHost<T>(GameObject go, Slot slot) where T : Component
+        // host != go 이면 나눠 붙일 자리, reused 가 null 이 아니면 지난번 것을 되돌려 쓴 것
+        private static GameObject SplitHost<T>(GameObject go, Slot slot, out T reused) where T : Component
         {
-            if (!splitPass || !slot.active || !CanSplit(typeof(T)) || slot.logical.Count < SplitThreshold) return go;
+            reused = null;
+            if (!splitPass || !slot.active || slot.logical.Count < SplitThreshold || !CanSplit(typeof(T))) return go;
             if (!splitFloors.TryGetValue(go, out var floor))
             {
                 if (!go.activeInHierarchy) return go;
@@ -164,19 +245,56 @@ namespace StutterFix
                 if (owner == null) return go;
                 floor = new SplitFloor(owner, slot.logical);
                 splitFloors.Add(go, floor);
+                if (parked.Count > 0 && parked.TryGetValue(go, out var p))
+                {
+                    parked.Remove(go);
+                    foreach (var h in p.Hosts)
+                    {
+                        if (h == null) continue;
+                        splitHosts.Add(h, owner); floor.Hosts.Add(h); floor.KeepHosts.Add(h);
+                        h.SetActive(true);
+                    }
+                    floor.Queue = p; revived.Add(floor);
+                }
             }
-            if (floor.Used == SplitCapacity || floor.Hosts.Count == 0)
+            var info = GetInfo(typeof(T));
+            bool keep = KeepSplit && info.ok;
+            splitAdded++;
+            if (floor.Queue != null && floor.Queue.ByType.TryGetValue(typeof(T), out var q))
             {
-                var host = new GameObject("StutterFix effects");
-                host.transform.SetParent(go.transform, false);
-                splitHosts.Add(host, floor.Owner);
-                floor.Hosts.Add(host);
-                floor.Used = 0;
+                floor.Queue.Next.TryGetValue(typeof(T), out int i);
+                while (i < q.Count && q[i] == null) i++;
+                if (i < q.Count)
+                {
+                    var c = q[i];
+                    floor.Queue.Next[typeof(T)] = i + 1;
+                    info.reset(c);
+                    if (!c.enabled) c.enabled = true;
+                    c.Awake();
+                    floor.Kept.Add(c);
+                    SplitRevived++;
+                    reused = (T)(Component)c;
+                    return c.gameObject;
+                }
+                floor.Queue.Next[typeof(T)] = i;
+            }
+            var cur = keep ? floor.KeepHost : floor.DropHost;
+            if (cur == null || (keep ? floor.KeepUsed : floor.DropUsed) == SplitCapacity)
+            {
+                cur = new GameObject("StutterFix effects");
+                cur.transform.SetParent(go.transform, false);
+                splitHosts.Add(cur, floor.Owner);
+                floor.Hosts.Add(cur);
+                if (keep) { floor.KeepHosts.Add(cur); floor.KeepHost = cur; floor.KeepUsed = 0; }
+                else { floor.DropHost = cur; floor.DropUsed = 0; }
                 splitCreated++;
             }
-            floor.Used++;
-            splitAdded++;
-            return floor.Hosts[floor.Hosts.Count - 1];
+            if (keep) floor.KeepUsed++; else floor.DropUsed++;
+            return cur;
+        }
+        private static void NoteKept(GameObject go, GameObject host, Component added)
+        {
+            if (splitFloors.TryGetValue(go, out var f) && ReferenceEquals(host, f.KeepHost) && added is ffxPlusBase e) f.Kept.Add(e);
         }
 
         internal static long sgCalls, sgTicks, sgMax;
@@ -319,7 +437,8 @@ namespace StutterFix
         private static void EndSplitPass()
         {
             if (splitPass || splitAdded != 0)
-                Lg.I($"[효과 분산] moved={splitAdded} hosts={splitCreated} live_tiles={splitFloors.Count} pass_ms={passSw.Elapsed.TotalMilliseconds:F2}");
+                Lg.I($"[효과 분산] moved={splitAdded} hosts={splitCreated} live_tiles={splitFloors.Count} pass_ms={passSw.Elapsed.TotalMilliseconds:F2} parked={SplitParked} revived={SplitRevived} left={SplitLeft} waiting={parked.Count}");
+            SplitParked = SplitRevived = SplitLeft = 0;
             splitPass = false;
             if (!measuringSplit) return;
             measuringSplit = false;
@@ -335,6 +454,8 @@ namespace StutterFix
             {
                 case "on": Main.Config.SplitFloorEffects = true; break;
                 case "off": Main.Config.SplitFloorEffects = false; break;
+                case "keep on": KeepSplit = true; break;
+                case "keep off": KeepSplit = false; break;
                 case "profile on": InstallAwakeMeasurements(); profileSplit = splitReady; break;
                 case "profile off": profileSplit = false; break;
                 case "verify on": Verify = true; break;

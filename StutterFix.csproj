@@ -146,6 +146,9 @@
     <Compile Include="AnimPool.cs" />
     <Compile Include="ScrubFix.cs" />
     <Compile Include="GlowReuse.cs" />
+    <Compile Include="FloorEvents.cs" />
+    <Compile Include="FfxSort.cs" />
+    <Compile Include="GcWho.cs" />
     <Compile Include="ScrubLists.cs" />
     <Compile Include="TileSim.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

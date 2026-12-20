@@ -640,6 +640,8 @@ UiProf.Install(harmony);
 
                 Try(() => FilterIdentity.Install(harmony));
 
+                Try(() => FfxSort.Install(harmony));   // 재생 준비 끝의 효과 정렬을 빠르게 (FfxSort)
+                Try(() => FloorEvents.Install(harmony));   // 편집기에서 타일을 고를 때 이벤트를 종류마다 다시 훑지 않기 (FloorEvents.cs)
                 Try(() => GlowReuse.Install(harmony));   // 타일 초기화 때 위 발광을 지우고 새로 만들지 않고 되돌려 쓰기 (GlowReuse.cs)
                 Try(() => ScrubFix.Install(harmony));   // 곡 중간부터 재생: 지나간 효과를 한 번에 지우기 (ScrubFix.cs)
                 Try(() => TypeCache.Install(harmony));

@@ -470,6 +470,57 @@ namespace StutterFix
         internal static bool EditHold = true;
         internal static long EditHoldMB = 400;
         private static bool editHoldOn; private static long editHoldBase;
+        // ── 나갈 때 치울 것을 편집 화면에서 손을 떼고 있을 때 치우기 (2026-12-20) ──
+        // 나가기 2~3번에 한 번 정리가 나가는 멈춤에 더해졌다(Lost 155~180ms, Arche 310ms, DD 350ms). 조금씩 치우기(ExitSlices)는 큰 힙에서
+        // 한 조각이 40ms 넘어 편집 중 끊김이 됐다. 그래서 미뤄 두었다가 IdleSeconds 동안 키·마우스 입력이 없을 때 한 번에 치운다.
+        // 손을 떼기 전에 다시 재생하면 그대로 쌓이고, 원래 기준의 2.5배가 되거나 힙이 RAM 의 1/6 을 넘으면 지금처럼 나갈 때 치운다. RAM 12GB 미만은 원래대로.
+        internal static bool IdleClean = true;
+        internal static float IdleSeconds = 3f;
+        internal static int IdleCleans, IdleDeferred;
+        private static bool idlePending; private static float idleSince; private static Vector3 idleMouse;
+        private static bool CanDefer(long debt, long need, long heap)
+        {
+            if (!IdleClean || !QuickClean || !EditHold) return false;
+            int ram = SystemInfo.systemMemorySize;
+            return ram >= 12000 && debt < need * 5 / 2 && heap < ram / 6;
+        }
+        private static void IdleStep()
+        {
+            float now = Time.realtimeSinceStartup; var m = Input.mousePosition;
+            if (Input.anyKey || m != idleMouse || Input.mouseScrollDelta.y != 0f) { idleMouse = m; idleSince = now; return; }
+            if (now - idleSince < IdleSeconds) return;
+            idlePending = false;
+            if (!PerfOverlay.IsLoadingNow)
+                PerfOverlay.MarkLoading(SettingsWindow.T("곡 밖 메모리 정리", "Memory cleanup outside play"),
+                    SettingsWindow.T("곡 중에 끊기지 않게 미뤄 둔 메모리 정리를 곡 밖에서 했습니다. 끊김으로 세지 않습니다",
+                        "Memory cleanup postponed from gameplay ran outside play; not counted as a hitch"));
+            long before = GC.GetTotalMemory(false) / 1048576; var sw = System.Diagnostics.Stopwatch.StartNew();
+            int rounds = CollectAll(before);
+            lastCleanMB = editHoldBase = GC.GetTotalMemory(false) / 1048576;
+            IdleCleans++; ForcedCollects++;
+            ModCost.Add(SettingsWindow.T("메모리 정리 (모드)", "Memory cleanup (mod)"), sw.Elapsed.TotalMilliseconds);
+            Lg.I(string.Format("[GC] 편집 화면에서 입력이 없는 동안 정리 {0}MB -> {1}MB, {2}ms ({3}번)", before, lastCleanMB, sw.ElapsedMilliseconds, rounds));
+        }
+        private static int CollectAll(long before)
+        {
+            // 유니티의 점진적 GC는 한 번 불러서는 한 주기를 끝내지 않는다.
+            // 실제로 6001MB가 704ms 걸려 5671MB로만 줄었고, 4초 뒤 다시 불렀을 때 비로소 757MB가 됐다.
+            // 그러니 더 이상 줄지 않을 때까지 이어서 돌린다. 어차피 멈출 거면 한 번에 끝내는 편이 낫다.
+            long prev = before; int rounds = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                rounds++;
+                long now = GC.GetTotalMemory(false) / 1048576;
+                if (now > prev - 50) break;   // 50MB도 안 줄면 끝난 것이다
+                // 12-18: 첫 정리로 지난 정리 뒤 수준까지 돌아왔으면 다 치운 것이다. "더 줄었나" 보려고 한 번 더 도는 데 같은 시간(살아 있는 힙 훑기)이 또 든다.
+                // 위의 덜 끝난 경우(6001 -> 5671MB)는 지난 수준보다 훨씬 커서 그대로 이어 돈다.
+                if (QuickClean && lastCleanMB > 0 && now <= lastCleanMB * 115 / 100 + 64) break;
+                prev = now;
+            }
+            return rounds;
+        }
         private static void BeginEditHold(long baseMB)
         {
             if (!EditHold) return;
@@ -479,6 +530,7 @@ namespace StutterFix
         }
         private static void EndEditHold(string why)
         {
+            idlePending = false;
             if (!editHoldOn) return;
             editHoldOn = false;
             try { if (!Paused) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
@@ -494,6 +546,7 @@ namespace StutterFix
 #endif
                 EndEditHold(null); return;
             }
+            if (idlePending) IdleStep();
             long heap = GC.GetTotalMemory(false) / 1048576;
             if (heap - editHoldBase > EditHoldMB) EndEditHold("쓰레기 " + (heap - editHoldBase) + "MB 쌓임");
         }
@@ -586,13 +639,20 @@ namespace StutterFix
                     // 12-18: 편집 화면 자동 GC 막기(EditHold)가 생긴 뒤로는 건너뛰어도 바로 돌지 않는다. 다른 짧은 전환처럼 충분히 쌓였을 때만 치운다
                     // (Arche 나가기 1.63초 중 정리 0.62초, DD 1.58초 중 0.61초).
                     if (reason == "SwitchToEditMode" && !(QuickClean && EditHold)) need = 32;
-                    if (debt < need)
+                    bool defer = reason == "SwitchToEditMode" && debt >= need && CanDefer(debt, need, heap);
+                    if (debt < need || defer)
                     {
                         GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
                         Paused = false;
                         resumeCountdown = -1f;
                         SkippedCollects++;
                         if (reason == "SwitchToEditMode") BeginEditHold(heap);
+                        if (defer)
+                        {
+                            idlePending = editHoldOn; idleSince = Time.realtimeSinceStartup; idleMouse = Input.mousePosition; IdleDeferred++;
+                            Lg.I(string.Format("GC 재개 ({0}) 정리를 미룸: 쌓인 것 {1}MB (힙 {2}MB), 편집 화면에서 입력이 {3}초 없으면 치움", reason, debt, heap, IdleSeconds));
+                            return;
+                        }
                         Lg.I(string.Format("GC 재개 ({0}) 정리 생략: 지난 정리 뒤 쌓인 것 {1}MB < {2}MB (힙 {3}MB)", reason, debt, need, heap));
                         return;
                     }
@@ -622,23 +682,7 @@ namespace StutterFix
                 resumeCountdown = -1f;
                 long before = GC.GetTotalMemory(false) / 1048576;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                // 유니티의 점진적 GC는 한 번 불러서는 한 주기를 끝내지 않는다.
-                // 실제로 6001MB가 704ms 걸려 5671MB로만 줄었고, 4초 뒤 다시 불렀을 때 비로소 757MB가 됐다.
-                // 그러니 더 이상 줄지 않을 때까지 이어서 돌린다. 어차피 멈출 거면 한 번에 끝내는 편이 낫다.
-                long prev = before; int rounds = 0;
-                for (int i = 0; i < 5; i++)
-                {
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    rounds++;
-                    long now = GC.GetTotalMemory(false) / 1048576;
-                    if (now > prev - 50) break;   // 50MB도 안 줄면 끝난 것이다
-                    // 12-18: 첫 정리로 지난 정리 뒤 수준까지 돌아왔으면 다 치운 것이다. "더 줄었나" 보려고 한 번 더 도는 데 같은 시간(살아 있는 힙 훑기)이 또 들었다.
-                    // 위의 덜 끝난 경우(6001 -> 5671MB)는 지난 수준보다 훨씬 커서 그대로 이어 돈다.
-                    if (QuickClean && lastCleanMB > 0 && now <= lastCleanMB * 115 / 100 + 64) break;
-                    prev = now;
-                }
-
+                int rounds = CollectAll(before);
                 sw.Stop();
                 lastCleanMB = GC.GetTotalMemory(false) / 1048576;
                 ModCost.Add(SettingsWindow.T("메모리 정리 (모드)", "Memory cleanup (mod)"), sw.Elapsed.TotalMilliseconds);
