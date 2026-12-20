@@ -11,7 +11,9 @@ namespace StutterFix
     internal static class AnimPool
     {
         private const int ProxyMax = 32000, DecoMax = 24000, FloorMax = 12000, RefillPerFrame = 32;
-        internal static bool Enabled = true;
+        // 기본 끔(2026-12-20). 전체 곡 비교(DD·Lost Requiem, 켬·끔 각 2판)에서 평균 FPS 와 큰 프레임은 그대로였고
+        // (DD 221.4초 11 -> 9.4ms 한 곳만 차이), 곡 준비에 14.5ms 와 객체 6만 8천 개의 메모리만 더 들었다.
+        internal static bool Enabled = false;
         private static readonly Tween[] proxy = new Tween[ProxyMax];
         private static readonly DecoAnim.Rec[] deco = new DecoAnim.Rec[DecoMax];
         private static readonly FloorAnim.Rec[] floor = new FloorAnim.Rec[FloorMax];
