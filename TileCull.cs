@@ -142,6 +142,8 @@ namespace StutterFix
             // 타일 다시 만들기·장면 초기화: 하는 동안만 전부 켜 두고, 끝나면 새 상태로 다시 시작
             var pause = new HarmonyMethod(typeof(TileCull), nameof(PauseHook));
             var resume = new HarmonyMethod(typeof(TileCull), nameof(ResumeHook));
+            var manual = AccessTools.Method(typeof(scrCamera), "UpdateCustomFrameRateScreen");
+            if (manual != null) h.Patch(manual, prefix: new HarmonyMethod(typeof(TileCull), nameof(BeforeManualRender)));
             h.Patch(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: pause, finalizer: resume);
             h.Patch(AccessTools.Method(typeof(scnGame), "ResetScene"), prefix: pause, finalizer: resume);
             var sw = AccessTools.Method(typeof(scnEditor), "SwitchToEditMode");
@@ -291,6 +293,21 @@ namespace StutterFix
         }
 
         // ── 매 프레임 ──
+        // 게임의 "프레임 속도 바꾸기" 효과(scrCamera.UpdateCustomFrameRateScreen)는 LateUpdate 에서 메인 카메라를 직접 그려 그 그림을 다음 직접 그리기까지 보여 준다.
+        // 이 단계(PostLateUpdate)보다 앞이라, 카메라가 확 멀어진 프레임에는 새로 보일 타일이 꺼진 채 그려졌다(HELLO 2026 172.0초). 그리기 바로 전에 밀린 색을 다 칠하고 한 번 먼저 한다.
+        internal static long EarlySteps;
+        private static bool early;
+        public static void BeforeManualRender()
+        {
+            try
+            {
+                if (RecolorSplit.Pending > 0) RecolorSplit.FlushAll();
+                if (active) { early = true; EarlySteps++; Step(); }
+            }
+            catch (Exception ex) { Lg.I("[화면 밖 타일] 직접 그리기 전 처리 실패: " + ex.Message); }
+            finally { early = false; }
+        }
+
         private static void Step()
         {
             lastStep = Time.frameCount;
@@ -316,7 +333,7 @@ namespace StutterFix
                 if (cellWidth<=0 || cellHeight<=0 || cellWidth>200000 || cellHeight>200000 || cellWidth*cellHeight>200000) { StopAll(); return; }   // 너무 멀리 줌아웃: 하지 않음
                 Move(x0, y0, x1, y1);
                 RecolorDefer.AfterStep();
-                if (++frames % 30 == 0) Requalify();
+                if (!early && ++frames % 30 == 0) Requalify();
             }
             catch (Exception ex) { StopAll(); Lg.I("[화면 밖 타일] 오류로 멈춤: " + ex.Message); loopLost = true; }
         }
