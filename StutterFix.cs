@@ -605,7 +605,7 @@ UiProf.Install(harmony);
                 Try(() => ExitFix.Install(harmony));   // 편집으로 나가기 멈춤 (ExitFix.cs)
                 Try(() => LoadAAPlay.Install(harmony));
 
-                Try(() => { FfxReuse.Install(harmony); FfxReuse.InstallMakeLevel(harmony); });   // 효과 컴포넌트 다시 쓰기 (FfxReuse.cs)
+                Try(() => { FfxReuse.Install(harmony); FfxReuse.InstallMakeLevel(harmony); FfxReuse.InstallTrack(harmony); });   // 효과 컴포넌트 다시 쓰기 (FfxReuse.cs)
                 Try(() => MoveDecoPreDecode.Install(harmony));
 
                 GcControl.Install();

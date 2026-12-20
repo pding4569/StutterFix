@@ -224,7 +224,7 @@ namespace StutterFix
         {
             int n = 0;
             foreach (var c in pending) { age.Remove(c); ours.Remove(c); if (c != null) { UnityEngine.Object.DestroyImmediate(c); n++; } }
-            pending.Clear();
+            pending.Clear(); trackParked.Clear(); trackOurs.Clear();
             if (n > 0) Lg.I("[효과 재사용] 남겨 둔 효과 " + n + "개를 지움");
         }
 

@@ -272,6 +272,7 @@ namespace StutterFix
         {
             var f = o as ffxPlusBase;
             if (verifying && !ReferenceEquals(f, null) && pending.Contains(f)) return;   // (검증) 원래라면 이미 없는 것
+            if (!verifying && !ReferenceEquals(f, null) && ParkTrack(f)) return;
             if (!Enabled || ForceOff || verifying || ReferenceEquals(f, null) || !GetInfo(f.GetType()).ok || checkpointHeld.Contains(f) || !ours.Contains(f))
             {
                 if (!ReferenceEquals(f, null)) { pending.Remove(f); age.Remove(f); ours.Remove(f); }
@@ -503,7 +504,7 @@ namespace StutterFix
         // 지워진 것(맵을 바꾸면 타일째 없어짐)을 모든 기록에서 뺀다. age 에서 안 빼서 맵을 바꿔도 지난 맵 효과 10만 개(와 그 타일)를 붙잡고 있었다.
         internal static void Prune()
         {
-            PruneSplit();
+            PruneSplit(); PruneTrack();
             if (pending.Count > 0) pending.RemoveWhere(c => c == null);
             if (ours.Count > 0) ours.RemoveWhere(c => c == null);
             if (touched.Count > 0) touched.RemoveWhere(g => g == null);
