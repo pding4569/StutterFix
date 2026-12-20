@@ -16,6 +16,7 @@ namespace StutterFix
         internal static bool Enabled = true;
         internal static string Last = "";
         private const int MinEvents = 4000;
+        internal static int MaxLanes = 6;
 
         [ThreadStatic] private static Context workerContext;
         internal static bool OnWorker => workerContext != null;
@@ -259,7 +260,7 @@ namespace StutterFix
             long t0 = Stopwatch.GetTimestamp();
             var results = new LevelEvent[total];
             int next = 0, failed = 0;
-            int lanes = Math.Max(1, Math.Min(6, Environment.ProcessorCount - 1));
+            int lanes = Math.Max(1, Math.Min(MaxLanes, Environment.ProcessorCount - 1));
             Parallel.For(0, lanes, new ParallelOptions { MaxDegreeOfParallelism = lanes, CancellationToken = cancellation }, _ =>
             {
                 var previousCulture = CultureInfo.CurrentCulture;

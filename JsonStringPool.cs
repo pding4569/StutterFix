@@ -10,9 +10,13 @@ namespace StutterFix
         private int[] slots;
         private string[] strings;
         private int count;
-        private const int Capacity=4096, SlotCount=8192, MaxLength=128;
-        internal JsonStringPool()
+        private const int MaxLength=128;
+        private readonly int Capacity, SlotCount;
+        internal JsonStringPool():this(16384,32768){}
+        // slotCount 는 2의 거듭제곱
+        internal JsonStringPool(int capacity,int slotCount)
         {
+            Capacity=capacity; SlotCount=slotCount;
             try
             {
                 slots=ArrayPool<int>.Shared.Rent(SlotCount);
@@ -26,6 +30,12 @@ namespace StutterFix
             if(length>MaxLength||length==0||count>=Capacity)return source.Substring(start,length);
             uint hash=2166136261;
             for(int i=0;i<length;i++)hash=unchecked((hash^source[start+i])*16777619);
+            return Get(source,start,length,hash);
+        }
+        // hash: 같은 FNV-1a (길이 128 이하일 때만 쓰임)
+        internal string Get(string source,int start,int length,uint hash)
+        {
+            if(length>MaxLength||length==0||count>=Capacity)return source.Substring(start,length);
             int slot=(int)(hash&(SlotCount-1));
             for(int probe=0;probe<16;probe++,slot=(slot+1)&(SlotCount-1))
             {
