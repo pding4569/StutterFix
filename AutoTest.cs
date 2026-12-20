@@ -1893,6 +1893,7 @@ namespace StutterFix
                 case "renderthreadstate":Log("[렌더 스레드 예약 상태] "+RenderThreadScheduling.FixtureState);return true;
                 case "renderthreadstopfixture":RenderThreadScheduling.Shutdown();Log("[렌더 스레드 내리기 시험] "+RenderThreadScheduling.FixtureState);return true;
                 case "constantringstate":Log("[보간 상수 버퍼 링] "+FrameGen.DescribeConstantRing());return true;
+                case "glowreuse": if (arg.Trim().Length > 0) GlowReuse.Enabled = arg.Trim() != "off"; Log("[glowreuse] " + (GlowReuse.Enabled ? "켬" : "끔") + " 다시 쓴 것 " + GlowReuse.Reused + "개, 새로 만든 것 " + GlowReuse.Fresh + "개, 거절(꺼짐/가짜·공식/프리팹/보임/레이어/재질/뒤집기/자식) " + string.Join("/", System.Linq.Enumerable.Skip(GlowReuse.Refused, 1))); return true;
                 case "exitdrop": if (arg.Trim().Length > 0) TileCull.ExitDrop = arg.Trim() != "off"; Log("[exitdrop] " + (TileCull.ExitDrop ? "켬" : "끔") + " 버린 타일 " + RecolorDefer.Dropped + "개, 적용한 타일 " + RecolorDefer.FlushedFloors + "개"); return true;
                 case "tilesig": Log("[타일 상태 기록] "+TileSig.Run(modDir,arg)); Log("[색 바꾸기 미루기] "+RecolorDefer.State); return true;
                 case "matstate": Log("[재질 만들기] "+MatProbe.State); return true;

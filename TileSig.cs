@@ -145,6 +145,18 @@ namespace StutterFix
                               .Append(',').Append(C(m.GetColor("_ShadowColor"))).Append(',').Append(m.GetInt("_Sprite"));
                         }
                     }
+                    sb.Append("|script=").Append(f.enabled ? 1 : 0).Append(",kids=").Append(f.transform.childCount);
+                    var g = f.topGlow;
+                    if (g == null) sb.Append("|noglow");
+                    else
+                    {
+                        var gt = g.transform; var tv = g.GetComponent<ToggleVisible>(); var q = gt.localRotation;
+                        sb.Append("|glow=").Append(g.name).Append(',').Append(g.gameObject.activeSelf ? 1 : 0).Append(g.enabled ? 1 : 0).Append(g.forceRenderingOff ? 1 : 0).Append(',').Append(C(g.color)).Append(',')
+                          .Append(g.sprite == null ? "null" : g.sprite.name).Append(',').Append(g.sortingOrder).Append(',').Append(g.sortingLayerID).Append(',').Append(g.gameObject.layer).Append(',')
+                          .Append(g.sharedMaterial == null ? "null" : g.sharedMaterial.name).Append(',').Append(g.flipX ? 1 : 0).Append(g.flipY ? 1 : 0).Append((int)g.drawMode).Append((int)g.maskInteraction).Append(g.HasPropertyBlock() ? 1 : 0)
+                          .Append(',').Append(gt.localPosition.ToString("R")).Append(q.ToString("R")).Append(gt.localScale.ToString("R")).Append(",sib=").Append(gt.parent == f.transform ? f.transform.childCount - gt.GetSiblingIndex() : -1)
+                          .Append(",tv=").Append(tv == null ? -1 : (tv.enabled ? 1 : 0) + (ReferenceEquals(tv.scriptToToggle, f) ? 2 : 0) + (tv.ignoreIfDisabled ? 4 : 0)).Append(",comps=").Append(g.gameObject.GetComponentCount());
+                    }
                     string line = sb.ToString();
                     w.Write(i); w.Write('|'); w.WriteLine(line);
                     for (int k = 0; k < line.Length; k++) { all ^= line[k]; all *= 1099511628211UL; }

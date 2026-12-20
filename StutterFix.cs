@@ -640,6 +640,7 @@ UiProf.Install(harmony);
 
                 Try(() => FilterIdentity.Install(harmony));
 
+                Try(() => GlowReuse.Install(harmony));   // 타일 초기화 때 위 발광을 지우고 새로 만들지 않고 되돌려 쓰기 (GlowReuse.cs)
                 Try(() => ScrubFix.Install(harmony));   // 곡 중간부터 재생: 지나간 효과를 한 번에 지우기 (ScrubFix.cs)
                 Try(() => TypeCache.Install(harmony));
                 FloorIds.Enabled = Config == null || Config.FloorIds;
