@@ -224,7 +224,7 @@ namespace StutterFix
         {
             int n = 0;
             foreach (var c in pending) { age.Remove(c); ours.Remove(c); if (c != null) { UnityEngine.Object.DestroyImmediate(c); n++; } }
-            pending.Clear(); trackParked.Clear(); trackOurs.Clear();
+            pending.Clear(); trackParked.Clear(); trackOurs.Clear(); ForgetKept();
             if (n > 0) Lg.I("[효과 재사용] 남겨 둔 효과 " + n + "개를 지움");
         }
 
@@ -271,9 +271,7 @@ namespace StutterFix
                 {
                     var c = q[i];
                     floor.Queue.Next[typeof(T)] = i + 1;
-                    info.reset(c);
-                    if (!c.enabled) c.enabled = true;
-                    c.Awake();
+                    Revive<T>(c, info);
                     floor.Kept.Add(c);
                     SplitRevived++;
                     reused = (T)(Component)c;
@@ -419,9 +417,11 @@ namespace StutterFix
 
         public static void DecodeMeasured(ffxPlusBase effect, LevelEvent evnt)
         {
-            if (!measuringSplit) { effect.Decode(evnt); return; }
+            if (TryKeep(effect, evnt)) return;
+            if (!measuringSplit) { effect.Decode(evnt); if (inPass) NoteDecoded(effect); return; }
             long start = Stopwatch.GetTimestamp();
             effect.Decode(evnt);
+            if (inPass) NoteDecoded(effect);
             decodeSamples++;
             decodeTicks += Stopwatch.GetTimestamp() - start;
         }
@@ -440,7 +440,7 @@ namespace StutterFix
         private static void EndSplitPass()
         {
             if (splitPass || splitAdded != 0)
-                Lg.I($"[효과 분산] moved={splitAdded} hosts={splitCreated} live_tiles={splitFloors.Count} pass_ms={passSw.Elapsed.TotalMilliseconds:F2} parked={SplitParked} revived={SplitRevived} left={SplitLeft} waiting={parked.Count}");
+                Lg.I($"[효과 분산] moved={splitAdded} hosts={splitCreated} live_tiles={splitFloors.Count} pass_ms={passSw.Elapsed.TotalMilliseconds:F2} parked={SplitParked} revived={SplitRevived} left={SplitLeft} waiting={parked.Count} kept={KeptDecode} stale={KeepStale} bad={KeepBad}");
             SplitParked = SplitRevived = SplitLeft = 0;
             splitPass = false;
             if (!measuringSplit) return;

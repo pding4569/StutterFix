@@ -324,6 +324,7 @@ namespace StutterFix
             {
                 return AddMeasured<T>(go);
             }
+            if (!ReferenceEquals(lazy, null)) FinishLazy();
             var s = SlotOf(go);
             T r;
             List<ffxPlusBase> q;
@@ -334,9 +335,7 @@ namespace StutterFix
                 var c = q[idx];
                 s.used[typeof(T)] = idx + 1;
                 pending.Remove(c); age.Remove(c);
-                GetInfo(typeof(T)).reset(c);
-                if (!c.enabled) c.enabled = true;
-                c.Awake();
+                Revive<T>(c, GetInfo(typeof(T)));
                 Reused++;
                 touched.Add(go);
                 r = (T)(Component)c;
@@ -488,6 +487,7 @@ namespace StutterFix
             Reused = Fresh = Dropped = 0;
             passSw.Restart();
             BeginSplitPass(events);
+            BeginKeep(floors, events);
             if (!inPass) return;
             // 지워진 물체(타일째 없어진 것)는 목록에서 뺀다
             Prune();
@@ -507,6 +507,7 @@ namespace StutterFix
             PruneSplit(); PruneTrack();
             if (pending.Count > 0) pending.RemoveWhere(c => c == null);
             if (ours.Count > 0) ours.RemoveWhere(c => c == null);
+            if (swapped.Count > 0) swapped.RemoveWhere(c => c == null);
             if (touched.Count > 0) touched.RemoveWhere(g => g == null);
             if (age.Count > 0)
             {
@@ -554,6 +555,7 @@ namespace StutterFix
                     }
                 }
             slots.Clear();
+            EndKeep();
             EndParked();
             passSw.Stop();
             EndSplitPass();

@@ -1917,6 +1917,8 @@ namespace StutterFix
 #if AUTOTEST
                 case "tileprep": Log("[재생 준비 대조] "+TilePrep.SelfTest()); return true;
                 case "ffxorder": Log("[효과 순서] "+FfxReuse.OrderDump(System.IO.Path.Combine(modDir,"ffxorder-"+arg+".txt"))); return true;
+                case "keepedit": Log("[편집 흉내] " + FfxReuse.EditSome(int.Parse(arg))); return true;
+                case "keepstate": Log("[풀어 둔 값] " + FfxReuse.KeepState()); return true;
 #endif
                 case "tilesig": Log("[타일 상태 기록] "+TileSig.Run(modDir,arg)); Log("[색 바꾸기 미루기] "+RecolorDefer.State); return true;
                 case "matstate": Log("[재질 만들기] "+MatProbe.State); return true;
