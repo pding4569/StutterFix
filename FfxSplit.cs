@@ -14,8 +14,9 @@ namespace StutterFix
     {
         // Child GameObjects are owned by the floor. These types have no removal callbacks
         // and only use the logical floor (MoveFloor's Start initializes a value on itself).
-        internal static int SplitThreshold = 128;
-        internal static int SplitCapacity = 50;
+        // 한 오브젝트에 많이 붙을수록 AddComponent 하나가 비싸진다(16개 3.3us, 64개 4.5us, 256개 10us). 128/50 -> 32/32 (2026-12-21, 16/16 은 거의 같음)
+        internal static int SplitThreshold = 32;
+        internal static int SplitCapacity = 32;
         private static readonly Guid SplitGame = new Guid("fb63caec-cafd-4f16-b465-a2f54fd038b5");
         private static bool splitReady, splitPass;
         private static Harmony splitHarmony;
