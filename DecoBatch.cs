@@ -29,7 +29,9 @@ namespace StutterFix
         private static scrDecorationManager mgr;
         private static GameObject imagePrefab;
         private static Dictionary<LevelEvent, int> indexOf;
-        private static byte[] kind;          // 0 복제 안 함, 1 이미지 장식, 2 다른 프리팹
+        private static byte[] kind;          // 0 복제 안 함, 1 이미지 장식, 2 하나씩만 하는 프리팹, 3 물체, 4 글자, 5 파티클, 6 물체 가운데 타일(행성 부분 없이)
+        internal static bool Others = true;   // 3~6 도 한 번에
+        private static int poolKind;
         private static int cur = -1;
         private static GameObject[] pool; private static int poolPos;
         private static bool pipeline;
@@ -78,7 +80,7 @@ namespace StutterFix
 
         public static void UpdatePrefix(scnGame __instance, bool reloadDecorations)
         {
-            active = false; pool = null; poolPos = 0; cur = -1; Batches = Batched = Leftover = 0;
+            active = false; pool = null; poolPos = 0; poolKind = 0; devSeen = 0; cur = -1; Batches = Batched = Leftover = 0;
 #if AUTOTEST
             PreparedAhead = ReadyAhead = 0; WaitTicks = 0;
 #endif
@@ -112,7 +114,8 @@ namespace StutterFix
                         bool prefab = text != null && text.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase) && prefabAllowed;
                         kind[i] = prefab ? (byte)2 : (byte)1;
                     }
-                    else if (ev.eventType == LevelEventType.AddText || ev.eventType == LevelEventType.AddParticle || ev.eventType == LevelEventType.AddObject) kind[i] = 2;
+                    else if (ev.eventType == LevelEventType.AddText || ev.eventType == LevelEventType.AddParticle || ev.eventType == LevelEventType.AddObject)
+                        kind[i] = !Others ? (byte)2 : ev.eventType == LevelEventType.AddText ? (byte)4 : ev.eventType == LevelEventType.AddParticle ? (byte)5 : DecoTrim.Wants(ev) ? (byte)6 : (byte)3;
                 }
                 active = true;
             }
@@ -129,8 +132,11 @@ namespace StutterFix
         {
             if (!active || mgr == null || !ReferenceEquals(parent, mgr.transform))
                 return InstantiateSync(original, parent);
+            int k = cur >= 0 ? kind[cur] : 0;
+            if (k >= 3 && ReferenceEquals(original, k == 4 ? mgr.prefab_textDecoration : k == 5 ? mgr.prefab_particleDecoration : mgr.prefab_objectDecoration)) return Other(original, parent, k);
             if (cur >= 0 && ReferenceEquals(original, imagePrefab))
             {
+                if (poolKind != 1) EndRun();
                 if (pipeline && pool != null && poolPos < pool.Length && cur != poolNext) EndRun();
                 if (pool != null && poolPos < pool.Length) return Take();
                 int n = RunSize(cur, pipeline ? PipelineBatchSize : int.MaxValue, out int next);
@@ -164,7 +170,7 @@ namespace StutterFix
                     if (op != null) Discard(op);
                     throw;
                 }
-                pool = op.Result; poolPos = 0; Batches++; Batched += n;
+                pool = op.Result; poolPos = 0; poolKind = 1; Batches++; Batched += n;
                 if (Edition.Dev && Batches <= 3) DevCompare(original, parent, pool[0]);
                 poolNext = cur;
                 if (pipeline) PrepareAhead(next, parent);
@@ -174,6 +180,27 @@ namespace StutterFix
             CancelPending();
             return InstantiateSync(original, parent);
         }
+
+        // 물체·글자·파티클: 같은 종류가 이어지는 구간을 한 번에
+        private static GameObject Other(GameObject original, Transform parent, int k)
+        {
+            CancelPending();
+            if (pool != null && poolKind == k && poolPos < pool.Length) return pool[poolPos++];
+            EndRun();
+            var from = k == 6 ? DecoTrim.Template(original) : original; bool trim = from != null && k == 6; if (from == null) from = original;
+            int n = 0; for (int i = cur; i < kind.Length && (kind[i] == k || kind[i] == 0); i++) if (kind[i] == k) n++;
+            if (n < 2) { var one = InstantiateSync(from, parent); if (trim) DecoTrim.Mark(one); return one; }
+            var clone = LoadWBlendLazy.BeginClone(original, parent, batch: true);
+            AsyncInstantiateOperation<GameObject> op = null;
+            try { op = UnityEngine.Object.InstantiateAsync(from, n, parent); op.WaitForCompletion(); }
+            catch { if (op != null) Discard(op); throw; }
+            finally { LoadWBlendLazy.EndClone(clone); }
+            pool = op.Result; poolPos = 0; poolKind = k; Batches++; Batched += n;
+            if (trim) foreach (var g in pool) DecoTrim.Mark(g);
+            else if (Edition.Dev && (devSeen & 1 << k) == 0) { devSeen |= 1 << k; DevCompare(original, parent, pool[0]); }
+            return pool[poolPos++];
+        }
+        private static int devSeen;
 
         private static GameObject InstantiateSync(GameObject original, Transform parent)
         {
@@ -190,7 +217,7 @@ namespace StutterFix
 
         private static int FirstImage(int start)
         {
-            for (int i = start; i < kind.Length && kind[i] != 2; i++)
+            for (int i = start; i < kind.Length && kind[i] < 2; i++)
                 if (kind[i] == 1) return i;
             return -1;
         }
@@ -198,7 +225,7 @@ namespace StutterFix
         private static int RunSize(int start, int limit, out int next)
         {
             int count = 0, i = start;
-            for (; i < kind.Length && kind[i] != 2 && count < limit; i++)
+            for (; i < kind.Length && kind[i] < 2 && count < limit; i++)
                 if (kind[i] == 1 || i == start) count++;
             next = FirstImage(i);
             return count;

@@ -1917,6 +1917,9 @@ namespace StutterFix
 #if AUTOTEST
                 case "tileprep": Log("[재생 준비 대조] "+TilePrep.SelfTest()); return true;
                 case "ffxorder": Log("[효과 순서] "+FfxReuse.OrderDump(System.IO.Path.Combine(modDir,"ffxorder-"+arg+".txt"))); return true;
+                case "decotree": Log("[장식 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "decotree-" + arg + ".txt")) + " | 덜 복제 " + DecoTrim.Made + " 채움 " + DecoTrim.Filled + " 이유 " + (DecoTrim.Why ?? "-")); return true;
+                case "floortree": Log("[타일 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "floortree-" + arg + ".txt"), true)); return true;
+                case "toplanet": Log("[장식 종류] " + DecoTree.ToPlanet(int.Parse(arg))); return true;
                 case "texput": Log("[그림 넣기] " + TexPut.State()); return true;
                 case "fonttest": Log("[글꼴 대조] " + FontFeat.TestAll(string.IsNullOrEmpty(arg) ? 3000 : int.Parse(arg))); return true;
                 case "fontstate": Log("[글꼴 상태] 켬 " + FontFeat.Enabled + " 받은 글자 " + FontFeat.Served + " 글꼴 " + FontFeat.Fonts + " 읽기 " + FontFeat.LoadMs.ToString("F1") + "ms 맡긴 조회 " + FontFeat.Passed + "번 " + FontFeat.PassMs.ToString("F1") + "ms(최대 " + FontFeat.PassMax.ToString("F1") + ") 버리기 " + FontFeat.RestMs.ToString("F1") + "ms 대조 " + FontFeat.Checked + " 다름 " + FontFeat.Wrong); return true;

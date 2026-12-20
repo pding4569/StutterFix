@@ -56,18 +56,22 @@ namespace StutterFix
         public static void InstPrefix(scrLevelMaker __instance)
         {
             int n = Enabled ? FloorCount(__instance) : 0;
-            active = n >= MinFloors;
+            active = n >= MinFloors; FloorBatch.Begin(__instance, anglesRef(__instance), active);
             strip = active && n >= NoNumMin;
             if (strip) Lg.I("[큰 맵] 타일 " + n + "개: 타일마다 붙은 에디터 번호 표시를 없애 메모리를 줄임 (이 맵에서는 타일 번호 보기가 안 나옴)");
             if (active) { Maps++; Lg.I("[큰 맵] 타일 " + n + "개: 새 타일을 Floors 밑으로 옮기지 않고 각자 둠 (열기가 타일 수의 제곱으로 느려지는 것 막기)"); }
         }
-        public static Exception InstFinalizer(Exception __exception) { active = false; strip = false; return __exception; }
+        public static Exception InstFinalizer(Exception __exception)
+        {
+            active = false; strip = false; if (FloorBatch.Made > 0 || FloorBatch.Missed > 0) Lg.I("[타일 한 번에 복제] " + FloorBatch.Batches + "번에 " + FloorBatch.Made + "개 (위치 다름 " + FloorBatch.Missed + ")");
+            FloorBatch.End(); FloorBatch.Made = FloorBatch.Missed = 0; return __exception;
+        }
 
         // 타일 만들기(Instantiate) 대신. 아주 큰 맵이면 새 타일의 에디터 번호 표시(꺼져 있는 Canvas + UI 글자 + 그림자 + 외곽선, 컴포넌트 11개)를 바로 없앤다.
         // 타일 하나의 컴포넌트 절반이 이것이다. 이 필드를 확인 없이 쓰는 곳(scnEditor.DrawFloorNums, scnEditor.Play)은 NumObj 로 바꾼다.
         public static GameObject InstMaybe(GameObject original, Vector3 position, Quaternion rotation)
         {
-            var go = UnityEngine.Object.Instantiate(original, position, rotation);
+            var go = FloorBatch.Take(original, position, rotation); if ((object)go == null) go = UnityEngine.Object.Instantiate(original, position, rotation);
             if (strip)
             {
                 try

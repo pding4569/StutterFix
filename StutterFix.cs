@@ -648,6 +648,7 @@ UiProf.Install(harmony);
                 Try(() => TypeCache.Install(harmony));
                 Try(() => TilePrep.Install(harmony));   // 타일·필터 준비의 되풀이 (TilePrep.cs)
                 Try(() => FontFeat.Install(harmony));   // 새 글자의 합자·자간 표 (FontFeat.cs)
+                Try(() => DecoTrim.Install(harmony));   // 타일 모양 장식은 행성 부분 없이 복제 (DecoTrim.cs)
                 FloorIds.Enabled = Config == null || Config.FloorIds;
                 Try(() => FloorIds.Install(harmony));     // 타일 재질 값을 이름 대신 번호로 (FloorIds.cs)
                 Try(() => ClearCheck.Install(harmony));   // 곡을 깨는 순간의 "모두 완벽" 확인 (ClearCheck.cs)
@@ -1148,6 +1149,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(BeatFix.Shutdown);
             Try(DecoBatch.Stop);
+            Try(DecoTrim.FillAll);
 
             EndDisplayTransition();
 

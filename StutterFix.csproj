@@ -168,6 +168,9 @@
     <Compile Include="TilePrep.cs" />
     <Compile Include="FontFeat.cs" />
     <Compile Include="TexPut.cs" />
+    <Compile Include="DecoTrim.cs" />
+    <Compile Include="FloorBatch.cs" />
+    <Compile Include="DecoTree.cs" />
     <Compile Include="ShakeFast.cs" />
     <Compile Include="ClearCheck.cs" />
     <Compile Include="FloorIds.cs" />
