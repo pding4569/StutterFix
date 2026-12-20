@@ -53,6 +53,7 @@ namespace StutterFix
             v.x = f[0]; v.y = f[1]; v.z = f[2]; LocalHits++; return true;
         }
 
+        internal static bool MatchAt(int rva, byte[] b) { return Match(rva, b); }
         static bool Match(int rva, byte[] b) { byte* p = (byte*)(mod + rva); for (int i = 0; i < b.Length; i++) if (p[i] != b[i]) return false; return true; }
         static void Init()
         {

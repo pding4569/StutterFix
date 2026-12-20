@@ -118,7 +118,15 @@ namespace StutterFix
             if (all == null) return true;
             if (__0) return !ToggleOn(all);
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (int i = all.Count - 1; i >= 0; i--) { setCollider(all[i], false); if ((i & 255) == 0) WindowGhost.Tick(); }   // 원래는 foreach (null 이면 원래도 예외)
+#if AUTOTEST
+            long world = PhysMoves.World(all);
+#endif
+            bool moves = PhysMoves.Begin(all);
+            try { for (int i = all.Count - 1; i >= 0; i--) { setCollider(all[i], false); if ((i & 255) == 0) WindowGhost.Tick(); } }   // 원래는 foreach (null 이면 원래도 예외)
+            finally { if (moves) PhysMoves.End(); }
+#if AUTOTEST
+            Lg.I(string.Format("[로딩] (시험) 충돌 상자 {0}개 끄기 {1:F1}ms (이동 목록 {2}) {3}", all.Count, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, moves, world != 0 ? PhysMoves.Snapshot(all, world) : "모양 없음"));
+#endif
             ToggleTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; ColCalls += all.Count;
             return false;
         }

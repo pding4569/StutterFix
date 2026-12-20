@@ -79,6 +79,7 @@
     <Compile Include="FlashSkip.cs" />
     <Compile Include="ObjFloorBatch.cs" />
     <Compile Include="EngineRead.cs" />
+    <Compile Include="PhysMoves.cs" />
     <Compile Include="GameMemo.cs" />
     <Compile Include="TexNeed.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="Bc7GpuCheck.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
