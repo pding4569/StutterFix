@@ -493,7 +493,7 @@ namespace StutterFix
         private static bool ZeroOk { get { return ZeroTween.CanEase; } }
         internal static long ZeroEffects, ZeroWrites, ZeroChecked, ZeroMismatch;
         private static Tween dead;
-        private static Tween Dead() { if ((object)dead == null) { dead = NewProxy(); } return dead; }
+        internal static Tween Dead() { if ((object)dead == null) { dead = NewProxy(); } return dead; }
         private static float Calc(float s, float e, float k) { float ch = e - s; float m = ch * k; return s + m; }
         private static long zeroCounter;
         private static bool ZeroSample() { return Edition.Dev && (++zeroCounter & 63) == 0; }

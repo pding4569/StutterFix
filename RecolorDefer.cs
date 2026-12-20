@@ -115,6 +115,7 @@ namespace StutterFix
             if (!unsupportedNow || pending.Count == 0 || bypass) return;
             FlushIf(killTarget.GetValue(__instance) as scrFloor);
         }
+        internal static void BeforeKill(scrFloor f) { if (!unsupportedNow || pending.Count == 0 || bypass) return; FlushIf(f); }
         public static void ConsumerPrefix(scrFloor __instance) { if (!bypass && pending.Count > 0) FlushIf(__instance); }
 
         private static bool CanDefer(scrFloor f)

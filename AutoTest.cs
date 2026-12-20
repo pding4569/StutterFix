@@ -773,6 +773,8 @@ namespace StutterFix
                     Log("pausestate paused=" + (scrController.instance != null && scrController.instance.paused) + " playMode=" + (ed != null && ed.playMode) + " timeScale=" + Time.timeScale + " isLoading=" + (ADOBase.customLevel != null && ADOBase.customLevel.isLoading));
                     return true;
 #if AUTOTEST
+                case "recolorlean": { var a = arg.Trim(); if (a == "verify") RecolorLean.Verify = true; else if (a == "noverify") RecolorLean.Verify = false; else if (a != "") RecolorLean.Enabled = a != "off"; Log("[recolorlean] " + RecolorLean.State()); return true; }
+                case "allocwho": { var a = arg.Trim(); if (a == "on") AllocWho.Start(); else if (a == "off") AllocWho.Stop(); else if (a == "clear") AllocWho.Clear(); else AllocWho.Report(a); return true; }
                 case "gcwho": if (arg.Trim() == "off") GcWho.Stop(); else GcWho.Start(); return true;
 #endif
                 case "gcidle": if (arg.Trim() != "") GcControl.IdleClean = arg.Trim() == "on"; Log("[gcidle] " + GcControl.IdleClean + " 미룸 " + GcControl.IdleDeferred + " 치움 " + GcControl.IdleCleans + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true;

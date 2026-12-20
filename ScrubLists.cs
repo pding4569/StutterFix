@@ -26,7 +26,8 @@ namespace StutterFix
         internal static long PassedRuns;
         public static void RunEffect(ffxPlusBase e, float t)
         {
-            PassedNow = Enabled && Passed && listsOn && (double)t >= e.startTime + (double)e.duration;
+            // 공식 레벨은 StartEffect 안에서 길이를 재생 속도로 나눈다(AdjustDurationForHardbake): 느린 속도면 길어져 아직 안 끝났을 수 있으므로 맡지 않는다.
+            PassedNow = Enabled && Passed && listsOn && ADOBase.customLevel && (double)t >= e.startTime + (double)e.duration;
             if (PassedNow) PassedRuns++;
             try { e.StartEffect(); } finally { PassedNow = false; }
         }
@@ -37,6 +38,7 @@ namespace StutterFix
         private static readonly List<Tween> buf = new List<Tween>(256);
         private static Func<ffxPlusBase, IEnumerable<Tween>> getter;
         private static AccessTools.FieldRef<ffxRecolorFloorPlus, scrLevelMaker> makerRef;
+        private static AccessTools.FieldRef<ffxMoveFloorPlus, scrLevelMaker> floorMakerRef;
         private static List<scrFloor> seqList; private static int seqCount;
         // 태그 하나 -> 중복 없는 장식 목록(원래의 Distinct 결과). 되감기가 끝나면 비운다.
         private sealed class TagEntry { internal List<scrDecoration> Source, Distinct; internal int Count; }
@@ -53,6 +55,7 @@ namespace StutterFix
         private static void InstallLists(Harmony h)
         {
             listsOn = false; listSites = 0;
+            RecolorLean.Install(h);
             try
             {
                 var m = AccessTools.DeclaredMethod(typeof(ffxPlusBase), "ScrubToTime");
@@ -60,6 +63,7 @@ namespace StutterFix
                 if (m == null || g == null) { Lg.I("[중간부터 재생] 애니메이션 목록 함수를 못 찾음 - 원래대로"); return; }
                 getter = AccessTools.MethodDelegate<Func<ffxPlusBase, IEnumerable<Tween>>>(g);
                 makerRef = AccessTools.FieldRefAccess<ffxRecolorFloorPlus, scrLevelMaker>("levelMaker");
+                floorMakerRef = AccessTools.FieldRefAccess<ffxMoveFloorPlus, scrLevelMaker>("levelMaker");
                 h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(ListTranspiler)));
                 listsOn = listSites == 3;
 #if AUTOTEST
@@ -100,7 +104,7 @@ namespace StutterFix
             {
                 runReady = true; seqList = null; byTag.Clear();
                 // 다른 모드가 목록 함수 자체를 바꿨으면 그쪽 결과를 써야 한다
-                gettersClean = Unpatched(typeof(ffxRecolorFloorPlus)) && Unpatched(typeof(ffxMoveDecorationsPlus)) && Unpatched(typeof(scrDecorationManager), "GetTaggedDecorations");
+                gettersClean = Unpatched(typeof(ffxRecolorFloorPlus)) && Unpatched(typeof(ffxMoveDecorationsPlus)) && Unpatched(typeof(ffxMoveFloorPlus)) && Unpatched(typeof(scrDecorationManager), "GetTaggedDecorations");
             }
             return gettersClean;
         }
@@ -115,10 +119,10 @@ namespace StutterFix
             return true;
         }
 
-        // null 인지만 보는 첫 읽기. 이 두 효과의 목록은 null 이 될 수 없으므로 만들지 않는다.
+        // null 인지만 보는 첫 읽기. 이 세 효과의 목록은 null 이 될 수 없으므로 만들지 않는다.
         public static IEnumerable<Tween> HasTweens(ffxPlusBase e)
         {
-            if (!ReferenceEquals(e, null) && Ready()) { var t = e.GetType(); if (t == typeof(ffxRecolorFloorPlus) || t == typeof(ffxMoveDecorationsPlus)) return none; }
+            if (!ReferenceEquals(e, null) && Ready()) { var t = e.GetType(); if (t == typeof(ffxRecolorFloorPlus) || t == typeof(ffxMoveDecorationsPlus) || t == typeof(ffxMoveFloorPlus)) return none; }
             return getter(e);
         }
         public static IEnumerable<Tween> TweensOf(ffxPlusBase e)
@@ -128,6 +132,7 @@ namespace StutterFix
                 var t = e.GetType(); bool ok = false; buf.Clear();
                 if (t == typeof(ffxRecolorFloorPlus)) ok = Recolor((ffxRecolorFloorPlus)e);
                 else if (t == typeof(ffxMoveDecorationsPlus)) ok = Decorations((ffxMoveDecorationsPlus)e);
+                else if (t == typeof(ffxMoveFloorPlus)) ok = Floors((ffxMoveFloorPlus)e);
                 if (ok)
                 {
                     ListFast++;
@@ -156,6 +161,19 @@ namespace StutterFix
             {
                 var d = f[i].moveTweens; if (d.Count == 0) continue;
                 foreach (var p in d) if (p.Key == global::TweenType.Color || p.Key == global::TweenType.Glow) buf.Add(p.Value);
+            }
+            return true;
+        }
+        // 원래: new List 에 start~end 를 gapLength 간격으로 돌며 moveTweens.Values 를 더한다 (효과마다 두 번, HELLO 160초부터 재생에 쓰레기 100MB)
+        private static bool Floors(ffxMoveFloorPlus e)
+        {
+            var lm = floorMakerRef(e); if (ReferenceEquals(lm, null)) return false;
+            var f = lm.listFloors; if (f == null || e.gapLength < 0 || e.start < 0 || e.end >= f.Count) return false;
+            for (int i = e.start; i <= e.end; i += 1 + e.gapLength)
+            {
+                var fl = f[i]; if (ReferenceEquals(fl, null) || fl.moveTweens == null) { buf.Clear(); return false; }
+                if (fl.moveTweens.Count == 0) continue;
+                foreach (var p in fl.moveTweens) buf.Add(p.Value);
             }
             return true;
         }
@@ -206,6 +224,7 @@ namespace StutterFix
 #if AUTOTEST
             if (Shots) shotFrame = UnityEngine.Time.frameCount;
 #endif
+            RecolorLean.EndScrub();
             runReady = false; seqList = null; byTag.Clear(); buf.Clear(); seen.Clear(); multi.Clear();
         }
 
@@ -229,7 +248,7 @@ namespace StutterFix
         {
             if (ReferenceEquals(lastFx, null)) return;
             var e = lastFx; lastFx = null;
-            if (e is ffxMoveDecorationsPlus) { lastList.Clear(); return; }   // 원래도 끊기 전에 다 만들어 둔 목록
+            if (e is ffxMoveDecorationsPlus || e is ffxMoveFloorPlus) { lastList.Clear(); return; }   // 원래도 끊기 전에 다 만들어 둔 목록
             if (!SameAs(lastList, e)) ListAfterDiff++;
             lastList.Clear();
         }
