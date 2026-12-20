@@ -170,6 +170,7 @@
     <Compile Include="TexPut.cs" />
     <Compile Include="JsonBench.cs" />
     <Compile Include="FastJsonTape.cs" />
+    <Compile Include="EditPhysRest.cs" />
     <Compile Include="DecoTrim.cs" />
     <Compile Include="FloorBatch.cs" />
     <Compile Include="DecoTree.cs" />

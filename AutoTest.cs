@@ -1917,6 +1917,80 @@ namespace StutterFix
 #if AUTOTEST
                 case "tileprep": Log("[재생 준비 대조] "+TilePrep.SelfTest()); return true;
                 case "ffxorder": Log("[효과 순서] "+FfxReuse.OrderDump(System.IO.Path.Combine(modDir,"ffxorder-"+arg+".txt"))); return true;
+                case "physinfo":
+                    {
+                        var by = new Dictionary<string, int>();
+                        foreach (var c in UnityEngine.Object.FindObjectsByType<Collider2D>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                        {
+                            if (!c.enabled) continue;
+                            string k = LayerMask.LayerToName(c.gameObject.layer) + "(" + c.gameObject.layer + ")/" + c.gameObject.name + "/" + c.GetType().Name + (c.attachedRigidbody != null ? "/rb:" + c.attachedRigidbody.bodyType : "") + (c.isTrigger ? "/trig" : "");
+                            by.TryGetValue(k, out int n); by[k] = n + 1;
+                        }
+                        var sbp = new System.Text.StringBuilder();
+                        sbp.Append("mode " + Physics2D.simulationMode + " layers " + Physics2D.simulationLayers.value.ToString("X") + " autosync " + Physics2D.autoSyncTransforms + " |");
+                        foreach (var kv in by) if (kv.Value >= 3) sbp.Append(' ').Append(kv.Key).Append('=').Append(kv.Value);
+                        Log("[물리2D] " + sbp);
+                        return true;
+                    }
+                case "editphys": Log("[편집기 물리 쉬기] " + EditPhysRest.State); return true;
+                case "physmode":
+                    Physics2D.simulationMode = arg == "script" ? SimulationMode2D.Script : SimulationMode2D.FixedUpdate;
+                    Log("[물리2D] mode " + Physics2D.simulationMode); return true;
+                case "physray":
+                    {
+                        // 장식 위치마다 편집기와 같은 질의(RaycastAll, 방향 0, 거리 0, Foreground)로 맞은 장식 순번 목록을 해시
+                        var mgr = scrDecorationManager.instance;
+                        var list = mgr != null ? mgr.allDecorations : null;
+                        if (list == null) { Log("[물리2D] 장식 없음"); return true; }
+                        var idx = new Dictionary<scrDecoration, int>();
+                        for (int i = 0; i < list.Count; i++) if (list[i] != null) idx[list[i]] = i;
+                        ulong h = 1469598103934665603UL; int hits = 0, points = 0;
+                        int step = Math.Max(1, list.Count / 3000);
+                        for (int i = 0; i < list.Count; i += step)
+                        {
+                            if (list[i] == null) continue;
+                            var pos = (Vector2)list[i].transform.position; points++;
+                            foreach (var hit in Physics2D.RaycastAll(pos, Vector2.zero, 0f, 1 << 7))
+                            {
+                                var d = hit.collider != null ? hit.collider.GetComponentInParent<scrDecoration>() : null;
+                                int k = d != null && idx.TryGetValue(d, out var v) ? v : -1;
+                                h = (h ^ (ulong)(k + 2)) * 1099511628211UL; hits++;
+                            }
+                            h = (h ^ 0xFFFF) * 1099511628211UL;
+                        }
+                        Log("[물리2D] 질의 점 " + points + " 맞음 " + hits + " 해시 " + h.ToString("X16"));
+                        return true;
+                    }
+                case "physlayers":
+                    {
+                        int mask = arg == "all" ? -1 : Convert.ToInt32(arg, 16);
+                        Physics2D.simulationLayers = mask;
+                        Log("[물리2D] simulationLayers " + Physics2D.simulationLayers.value.ToString("X"));
+                        return true;
+                    }
+                case "prefabtree":
+                    {
+                        var mgr = UnityEngine.Object.FindObjectOfType<scrDecorationManager>();
+                        var sbp = new System.Text.StringBuilder();
+                        if (mgr != null)
+                            foreach (var f in typeof(scrDecorationManager).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                            {
+                                if (f.FieldType != typeof(GameObject)) continue;
+                                var go = f.GetValue(mgr) as GameObject; if (go == null) continue;
+                                sbp.Append("== ").Append(f.Name).Append('\n');
+                                void Dump(Transform t, int depth)
+                                {
+                                    sbp.Append(new string(' ', depth * 2)).Append(t.name).Append(t.gameObject.activeSelf ? "" : " [꺼짐]").Append(" :");
+                                    foreach (var c in t.GetComponents<Component>()) sbp.Append(' ').Append(c == null ? "null" : c.GetType().Name + (c is Behaviour bh && !bh.enabled ? "(끔)" : ""));
+                                    sbp.Append('\n');
+                                    for (int i = 0; i < t.childCount; i++) Dump(t.GetChild(i), depth + 1);
+                                }
+                                Dump(go.transform, 1);
+                            }
+                        System.IO.File.WriteAllText(System.IO.Path.Combine(modDir, "prefabtree.txt"), sbp.ToString());
+                        Log("[프리팹 나무] " + sbp.Length + "자");
+                        return true;
+                    }
                 case "decotree": Log("[장식 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "decotree-" + arg + ".txt")) + " | 덜 복제 " + DecoTrim.Made + " 채움 " + DecoTrim.Filled + " 이유 " + (DecoTrim.Why ?? "-")); return true;
                 case "floortree": Log("[타일 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "floortree-" + arg + ".txt"), true)); return true;
                 case "toplanet": Log("[장식 종류] " + DecoTree.ToPlanet(int.Parse(arg))); return true;
