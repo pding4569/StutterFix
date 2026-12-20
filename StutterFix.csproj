@@ -166,6 +166,7 @@
     <Compile Include="FloorProf.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TypeCache.cs" />
     <Compile Include="TilePrep.cs" />
+    <Compile Include="FontFeat.cs" />
     <Compile Include="ShakeFast.cs" />
     <Compile Include="ClearCheck.cs" />
     <Compile Include="FloorIds.cs" />
