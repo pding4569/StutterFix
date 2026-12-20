@@ -54,6 +54,7 @@ namespace StutterFix
         public static void EditorStartPostfix() { if (Enabled) prevMgr = scrDecorationManager.instance; }
         public static void EditorStartPrefix()
         {
+            FloorMatReset.Forget();
             if (!Enabled) return;
             try
             {

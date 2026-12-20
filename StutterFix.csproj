@@ -152,6 +152,7 @@
     <Compile Include="AllocWho.cs" />
     <Compile Include="RecolorLean.cs" />
     <Compile Include="RecolorFast.cs" />
+    <Compile Include="FloorMatReset.cs" />
     <Compile Include="ScrubLists.cs" />
     <Compile Include="TileSim.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

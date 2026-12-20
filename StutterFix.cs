@@ -620,6 +620,7 @@ UiProf.Install(harmony);
 
                 Try(() => PerfOverlay.Install(harmony));
 
+                Try(() => FloorMatReset.Install(harmony));   // 타일 재질 되돌리기 (FloorMatReset.cs)
                 Try(() => WindowGhost.Install(harmony));   // 긴 전환 중 윈도우 멈춘 창 판정 막기 자리 더하기
 
                 Try(() => BigLevel.Install(harmony));   // 타일이 아주 많은 맵 불러오기 (BigLevel.cs)
@@ -1293,6 +1294,7 @@ ParticleTextWatch.Install(harmony);
             Try(TileCull.Shutdown);
 
             Try(RecolorDefer.Shutdown);
+            Try(FloorMatReset.Forget);
 
             Try(HalfRender.Shutdown);
             Try(TwoScale.Shutdown);
