@@ -855,7 +855,7 @@ namespace StutterFix
                 case "tilelazy": TileCull.LazyPin = arg.Trim() != "off"; Log("[tilelazy] " + TileCull.LazyPin); return true;
                 case "animpool": AnimPool.Enabled = arg.Trim() != "off"; Log("[animpool] " + AnimPool.Enabled); return true;
 #if AUTOTEST
-                case "scrubfix": if (arg.Trim() == "verify") ScrubFix.Verify = true; else if (arg.Trim().StartsWith("lists ")) ScrubFix.Lists = arg.Trim() != "lists off"; else if (arg.Trim() != "") ScrubFix.Enabled = arg.Trim() != "off"; Log("[scrubfix] " + ScrubFix.State()); return true;
+                case "scrubfix": if (arg.Trim() == "verify") ScrubFix.Verify = true; else if (arg.Trim() == "shot") ScrubFix.Shots = true; else if (arg.Trim().StartsWith("passed ")) ScrubFix.Passed = arg.Trim() != "passed off"; else if (arg.Trim().StartsWith("plan ")) ImageOffload.PlanSkip = arg.Trim() != "plan off"; else if (arg.Trim().StartsWith("lists ")) ScrubFix.Lists = arg.Trim() != "lists off"; else if (arg.Trim() != "") ScrubFix.Enabled = arg.Trim() != "off"; Log("[scrubfix] " + ScrubFix.State()); return true;
 #endif
                 case "animpoolstate": Log("[animpool] " + AnimPool.Status); return true;
                 case "floorpin": FloorAnim.PinTileCull = arg.Trim() != "off"; Log("[floorpin] " + FloorAnim.PinTileCull); return true;
@@ -1893,6 +1893,7 @@ namespace StutterFix
                 case "renderthreadstate":Log("[렌더 스레드 예약 상태] "+RenderThreadScheduling.FixtureState);return true;
                 case "renderthreadstopfixture":RenderThreadScheduling.Shutdown();Log("[렌더 스레드 내리기 시험] "+RenderThreadScheduling.FixtureState);return true;
                 case "constantringstate":Log("[보간 상수 버퍼 링] "+FrameGen.DescribeConstantRing());return true;
+                case "exitdrop": if (arg.Trim().Length > 0) TileCull.ExitDrop = arg.Trim() != "off"; Log("[exitdrop] " + (TileCull.ExitDrop ? "켬" : "끔") + " 버린 타일 " + RecolorDefer.Dropped + "개, 적용한 타일 " + RecolorDefer.FlushedFloors + "개"); return true;
                 case "tilesig": Log("[타일 상태 기록] "+TileSig.Run(modDir,arg)); Log("[색 바꾸기 미루기] "+RecolorDefer.State); return true;
                 case "matstate": Log("[재질 만들기] "+MatProbe.State); return true;
                 case "psdump": Log("[파티클 목록] "+ParticleDump.Run(arg.Length>0?int.Parse(arg):8)); return true;

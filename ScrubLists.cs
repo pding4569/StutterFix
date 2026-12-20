@@ -18,6 +18,18 @@ namespace StutterFix
     internal static partial class ScrubFix
     {
         internal static bool Lists = true;
+        // 완전히 지나간 효과(끝 시각 <= 시작 지점)를 실행하는 동안만 참. 게임은 이런 효과도 DOTween 애니메이션을 만들었다가 바로 완료시킨다.
+        // 모드의 장식·타일 애니메이션(DecoAnim·FloorAnim)은 곡 중에 같은 "만들고 완료" 를 DOTween 과 같은 계산·순서로 하는 것이 확인돼 있어 그 길로 보낸다.
+        // 아직 진행 중인 효과는 게임이 중간 시점으로 옮기고(Goto) 잠시 멈춰 두므로(pausedTweens) 진짜 DOTween 이어야 한다: 예전처럼 원래 코드.
+        internal static bool PassedNow;
+        internal static bool Passed = true;
+        internal static long PassedRuns;
+        public static void RunEffect(ffxPlusBase e, float t)
+        {
+            PassedNow = Enabled && Passed && listsOn && (double)t >= e.startTime + (double)e.duration;
+            if (PassedNow) PassedRuns++;
+            try { e.StartEffect(); } finally { PassedNow = false; }
+        }
         internal static long ListFast, ListOrig;
         private static bool listsOn, runReady, seqOk, gettersClean;
         private static int listSites;
@@ -64,13 +76,20 @@ namespace StutterFix
             var g = AccessTools.PropertyGetter(typeof(ffxPlusBase), "eventTweens");
             var code = new List<CodeInstruction>(ins); var at = new List<int>();
             for (int i = 0; i < code.Count; i++) if ((code[i].opcode == OpCodes.Callvirt || code[i].opcode == OpCodes.Call) && Equals(code[i].operand, g)) at.Add(i);
-            listSites = at.Count;
-            if (at.Count == 3)
+            var run = AccessTools.DeclaredMethod(typeof(ffxPlusBase), "StartEffect", Type.EmptyTypes); int runAt = -1, runs = 0;
+            for (int i = 0; i < code.Count; i++) if ((code[i].opcode == OpCodes.Callvirt || code[i].opcode == OpCodes.Call) && Equals(code[i].operand, run)) { runAt = i; runs++; }
+            listSites = at.Count + (runs == 1 ? 0 : 100);
+            if (listSites == 3)
                 for (int k = 0; k < 3; k++)
                 {
                     code[at[k]].opcode = OpCodes.Call;
                     code[at[k]].operand = AccessTools.Method(typeof(ScrubFix), k == 0 ? nameof(HasTweens) : nameof(TweensOf));
                 }
+            if (listSites == 3)
+            {
+                code[runAt].opcode = OpCodes.Call; code[runAt].operand = AccessTools.Method(typeof(ScrubFix), nameof(RunEffect));
+                code.Insert(runAt, new CodeInstruction(OpCodes.Ldarg_1));
+            }
             return code;
         }
 
@@ -184,6 +203,9 @@ namespace StutterFix
 
         private static void EndLists()
         {
+#if AUTOTEST
+            if (Shots) shotFrame = UnityEngine.Time.frameCount;
+#endif
             runReady = false; seqList = null; byTag.Clear(); buf.Clear(); seen.Clear(); multi.Clear();
         }
 
@@ -211,9 +233,56 @@ namespace StutterFix
             if (!SameAs(lastList, e)) ListAfterDiff++;
             lastList.Clear();
         }
+        // 되감기한 프레임의 장식·타일 상태를 그리기 전(장식 관리자 LateUpdate 뒤)에 찍어 바로 앞 되감기와 비교한다. 미뤄 둔 이미지·위치는 먼저 반영한다.
+        // 모드의 애니메이션은 화면 객체의 회전·크기 쓰기를 LateUpdate 로 미루므로 되감기 함수가 끝난 순간에 찍으면 그것만 다르게 보인다.
+        private static int shotFrame = -1;
+        public static void ShootLate()
+        {
+            if (shotFrame < 0) return;
+            int d = UnityEngine.Time.frameCount - shotFrame; shotFrame = -1;
+            try { Shoot(); ShotLog = "(되감기 " + d + "프레임 뒤) " + ShotLog; } catch (Exception ex) { ShotLog = "비교 실패 " + ex; }
+        }
+        internal static bool Shots;
+        private struct F { internal UnityEngine.Vector3 P, S, T; internal UnityEngine.Quaternion R; internal float O; internal int Run; }
+        private static object lastDeco, lastForced; private static F[] lastFloor; private static int[] lastRun; private static int lastPaused;
+        internal static string ShotLog = "";
+        public static void SeedRandom() { if (Shots) UnityEngine.Random.InitState(20261220); }   // 타일 나타나기·사라지기가 난수를 쓴다
+        private static int Running(Dictionary<global::TweenType, Tween> d)
+        {
+            int n = 0; if (d == null) return -1;
+            foreach (var t in d.Values) if ((object)t != null) { var r = t.id as FloorAnim.Rec; if (t.active || DecoAnim.IsRunning(t) || r != null && r.Running) n++; }
+            return n;
+        }
+        private static bool Same(UnityEngine.Vector3 a, UnityEngine.Vector3 b) { return a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z); }
+        private static void Shoot()
+        {
+            LazySprite.FlushAll(); InvisibleSkip.ApplyAllLazy();
+            var decs = scrDecorationManager.instance.allDecorations; var fl = ADOBase.lm.listFloors;
+            var deco = FastMove.SnapAll(decs); var run = new int[decs.Count]; for (int i = 0; i < run.Length; i++) run[i] = decs[i] == null ? -1 : Running(decs[i].eventTweens);
+            // 게임의 위치 계산을 모든 장식에 한 번 더: 찍은 값이 낡은 것이었는지(보이는 장식), 값 자체가 같은지
+            foreach (var d in decs) if (d != null && d.parallax != null) d.UpdatePosition();
+            var forced = FastMove.SnapAll(decs); var stale = new System.Text.StringBuilder(); int staleN = FastMove.DiffAll(deco, forced, decs, stale);
+            var f = new F[fl.Count];
+            for (int i = 0; i < f.Length; i++) { var t = fl[i].transform; f[i] = new F { P = t.localPosition, S = t.localScale, R = t.localRotation, T = fl[i].tweenRot, O = fl[i].opacity, Run = Running(fl[i].moveTweens) }; }
+            int paused = 0; foreach (var t in scrVfxPlus.instance.pausedTweens) if (t != null && t.active) paused++;
+            if (lastFloor != null)
+            {
+                var first = new System.Text.StringBuilder(); int dn = FastMove.DiffAll(lastDeco, deco, decs, first), rn = 0, fn = 0;
+                first.Append(" || 위치 다시 계산 뒤: "); int gn = FastMove.DiffAll(lastForced, forced, decs, first); first.Append(" 보이는 장식 다름 " + gn + " || 이번 판에서 낡은 값이던 보이는 장식 " + staleN + stale);
+                for (int i = 0; i < run.Length && i < lastRun.Length; i++) if (run[i] != lastRun[i]) { if (++rn <= 2) first.Append(" [장식 " + i + " 진행 중 " + lastRun[i] + " -> " + run[i] + "]"); }
+                for (int i = 0; i < f.Length && i < lastFloor.Length; i++)
+                {
+                    var a = lastFloor[i]; var b = f[i];
+                    if (Same(a.P, b.P) && Same(a.S, b.S) && Same(a.T, b.T) && a.O.Equals(b.O) && a.Run == b.Run && UnityEngine.Quaternion.Angle(a.R, b.R) <= 0.001f) continue;
+                    if (++fn <= 3) first.Append(" [타일 " + i + " 위치 " + a.P.ToString("R") + " -> " + b.P.ToString("R") + " 크기 " + a.S.ToString("R") + " -> " + b.S.ToString("R") + " 회전 " + a.T.z + " -> " + b.T.z + " 불투명 " + a.O + " -> " + b.O + " 진행 중 " + a.Run + " -> " + b.Run + "]");
+                }
+                ShotLog = "장식 " + run.Length + "개 다름 " + dn + " 진행 중 다름 " + rn + ", 타일 " + f.Length + "개 다름 " + fn + ", 멈춰 둔 것 " + lastPaused + " -> " + paused + first;
+            }
+            lastDeco = deco; lastForced = forced; lastFloor = f; lastRun = run; lastPaused = paused;
+        }
         internal static string ListState()
         {
-            return "애니메이션 목록 " + (listsOn && Lists ? "켬" : "끔") + " 바꾼 곳 " + listSites + ", 빠른 " + ListFast + " 원래 " + ListOrig + ", 대조 " + ListChecks + "번(" + ListItems + "개) 다름 " + ListDiff + " 끊은 뒤 " + ListAfterDiff;
+            return "지나간 효과 빠른 길 " + (Passed ? "켬" : "끔") + " " + PassedRuns + "번" + (ShotLog.Length > 0 ? " | 앞 되감기와 상태 비교: " + ShotLog : "") + " | " + "애니메이션 목록 " + (listsOn && Lists ? "켬" : "끔") + " 바꾼 곳 " + listSites + ", 빠른 " + ListFast + " 원래 " + ListOrig + ", 대조 " + ListChecks + "번(" + ListItems + "개) 다름 " + ListDiff + " 끊은 뒤 " + ListAfterDiff;
         }
 #endif
     }

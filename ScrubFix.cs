@@ -39,12 +39,18 @@ namespace StutterFix
             h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(Transpiler)), finalizer: new HarmonyMethod(typeof(ScrubFix), nameof(Finish)));
             if (replaced != 1) Lg.I("[중간부터 재생] 목록에서 지우는 곳 " + replaced + "곳 (예상 1)");
             InstallLists(h);
+#if AUTOTEST
+            h.Patch(m, prefix: new HarmonyMethod(typeof(ScrubFix), nameof(SeedRandom)));
+            var late = AccessTools.Method(typeof(scrDecorationManager), "LateUpdate");
+            if (late != null) h.Patch(late, postfix: new HarmonyMethod(typeof(ScrubFix), nameof(ShootLate)) { priority = Priority.Last });
+#endif
         }
 
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> ins)
         {
             var orig = AccessTools.Method(typeof(List<ffxPlusBase>), "Remove", new[] { typeof(ffxPlusBase) });
             var mine = AccessTools.Method(typeof(ScrubFix), nameof(RemoveLater));
+            replaced = 0;   // 같은 함수를 다시 패치하면(다른 모드 포함) 이 함수도 다시 불린다
             foreach (var c in ins)
             {
                 if ((c.opcode == OpCodes.Callvirt || c.opcode == OpCodes.Call) && orig != null && Equals(c.operand, orig)) { c.opcode = OpCodes.Call; c.operand = mine; replaced++; }

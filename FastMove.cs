@@ -676,7 +676,7 @@ namespace StutterFix
         // 곡 시작 직후(되감기 구간)가 아님
         private static bool CanAnim(ffxMoveDecorationsPlus fx)
         {
-            if (!DecoAnim.Active || (DrawCollapsePolicy.ActivateInCatchUp && DrawCollapsePolicy.AdoptNativeTweens ? EffectBudget.InReplay : EffectBudget.InCatchUp)) return false;
+            if (!DecoAnim.Active || (DrawCollapsePolicy.ActivateInCatchUp && DrawCollapsePolicy.AdoptNativeTweens ? EffectBudget.InReplay : EffectBudget.InCatchUp) && !ScrubFix.PassedNow) return false;
             if (DecoAnim.CanPivotParallax) return true;   // 피벗·시차 오프셋·시차 배율도 모드 애니메이터가 맡는다 (시차 부품 확인은 대상 목록을 만든 뒤 ParallaxOk)
             if (parUsed(fx)) return false;
             if (!fdt(fx))
@@ -891,7 +891,7 @@ namespace StutterFix
         // ── 개발자용 검증: 루프 결과 뒤에 원래 코드를 한 번 더 돌려 아무것도 안 바뀌는지 ──
         private struct S
         {
-            public Vector2 Pp, Po, Par, Scale, Mul; public float Rot, Opa; public Color Col, Rc, Src; public bool En, Lz, Hid, Fro, Live;
+            public Vector2 Pp, Po, Par, Scale, Mul; public float Rot, Opa; public Color Col, Rc, Src; public bool En, Lz, Hid, Fro, Live, Vis;
             public Vector3 Child, PivPos, PivScale; public Quaternion PivRot; public int Order; public Sprite Spr; public Material Mat;
         }
         private static readonly AccessTools.FieldRef<scrDecoration, Vector2> pivotOffRef = AccessTools.FieldRefAccess<scrDecoration, Vector2>("pivotOffsetVec");
@@ -924,6 +924,22 @@ namespace StutterFix
             return s;
         }
 
+#if AUTOTEST
+        // 되감기가 끝난 순간의 모든 장식 상태 (ScrubFix 대조)
+        internal static object SnapAll(List<scrDecoration> decs) { var a = new S[decs.Count]; for (int i = 0; i < a.Length; i++) if (decs[i] != null) { a[i] = Snap(decs[i]); a[i].Vis = decs[i].GetVisible(); } return a; }
+        internal static int DiffAll(object x, object y, List<scrDecoration> decs, System.Text.StringBuilder first)
+        {
+            var a = (S[])x; var b = (S[])y; int n = Math.Abs(a.Length - b.Length), hid = 0;
+            for (int i = 0; i < a.Length && i < b.Length; i++) { var y2 = b[i];
+                // 재질 객체는 재생마다 새로 만들 수 있다: 이름·셰이더·그리는 순서가 같으면 같은 것으로 보고 뒤 항목까지 비교한다
+                if (a[i].Mat != null && y2.Mat != null && a[i].Mat.name == y2.Mat.name && a[i].Mat.shader == y2.Mat.shader && a[i].Mat.renderQueue == y2.Mat.renderQueue) y2.Mat = a[i].Mat;
+                string d = Diff(a[i], y2); if (d == null) continue;
+                if (!a[i].Vis && !b[i].Vis || a[i].Hid && b[i].Hid) { hid++; if (hid <= 2) first.Append(" [안 그리는 장식 " + i + " " + decs[i].name + ": " + d + "]"); continue; }
+                n++; if (n <= 4) first.Append(" [장식 " + i + " " + decs[i].name + ": " + d + "]"); }
+            first.Append(" (안 그리는 장식 중 다름 " + hid + ")");
+            return n;
+        }
+#endif
         private static void Verify(ffxMoveDecorationsPlus fx, object[] args)
         {
             if (posUsed(fx) && !fdt(fx) && (int)mtRef(fx) == 7) return;   // 상대 이동은 두 번 돌리면 두 번 움직인다

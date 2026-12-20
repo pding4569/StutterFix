@@ -256,6 +256,13 @@ namespace StutterFix
                     && s.texture && entries.TryGetValue(s.texture, out var e)) Exclude(e, "particle");
             }
         }
+        // 이 장면에서는 어떤 이미지도 맡기지 않는다
+        static bool SceneNever() => GpuOwns || scnEditor.instance != null || ADOBase.isBundleLevel || GCS.internalLevelName != null
+            || ADOBase.isFreeroamScene || ADOBase.isCLS;
+        internal static bool PlanSkip = true;
+        internal static long PlansSkipped;
+        static readonly Bindings noBindings = new Bindings
+        { Sprites = new SpriteRenderer[0], Masks = new SpriteMask[0], Materials = new Material[0], Renderers = new Renderer[0], Visuals = new scrVisualDecoration[0] };
         static void ApplySceneExclusions()
         {
             if (scnGame.instance.custBG?.baseSprite?.texture && entries.TryGetValue(scnGame.instance.custBG.baseSprite.texture, out var bgEntry)) Exclude(bgEntry, "background");
@@ -268,8 +275,7 @@ namespace StutterFix
                 .Any(p => p.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
             if (foreignSetter) foreach (var e in entries.Values) Exclude(e, "foreign-setter");
             // GPU batching can retain independent texture bindings outside the game setters.
-            if (GpuOwns || scnEditor.instance != null || ADOBase.isBundleLevel || GCS.internalLevelName != null
-                || ADOBase.isFreeroamScene || ADOBase.isCLS)
+            if (SceneNever())
                 foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
         }
         static void FillExclusionTable(Dictionary<string, int> table)
@@ -441,15 +447,24 @@ namespace StutterFix
 #endif
                 var byKey = RegisterSprites(fast || audit);
                 PrepMark("sprites done");
+                // 편집기에서는 마지막에 모든 이미지를 빼므로(SceneNever) 이벤트 계획과 장면 전체 훑기를 아무도 쓰지 않는다.
+                // 맵의 이미지가 모두 대상 밖(압축본 등)일 때도 같다. 재생할 때마다 DD 335ms, Lost Requiem 233ms 였다(2026-12-20 표본).
+                if (PlanSkip && !audit && SceneNever()) foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
+                bool skipPlan = PlanSkip && !audit && !entries.Values.Any(e => e.Excluded == null && e.Texture);
+#if AUTOTEST
+                if (LoadRAudit.Check) skipPlan = false;
+#endif
+                if (skipPlan) PlansSkipped++;
                 bool combined = Main.Config?.LoadROffload == true;
-                UnityEngine.Object[] decorations;
-                scrVisualDecoration[] visuals;
+                UnityEngine.Object[] decorations = null;
+                scrVisualDecoration[] visuals = null;
 #if AUTOTEST
                 PrepComparison comparison = null;
                 if (audit)
                     comparison = ComparePrepPlans(__0, byKey, fast, ref combined, out decorations, out visuals);
                 else
 #endif
+                if (!skipPlan)
                     decorations = BuildPlan(__0, fast ? byKey : null, ref combined, out visuals, checkLoadR: true);
                 censusEnded = -1000; nextAhead = 0;
                 FillExclusionTable(excluded);
@@ -461,7 +476,7 @@ namespace StutterFix
                     bindings = ComparePrepBindings(comparison, combined);
                 else
 #endif
-                    bindings = CaptureBindings(decorations, combined, visuals);
+                    bindings = skipPlan ? noBindings : CaptureBindings(decorations, combined, visuals);
                 PrepMark("bindings done");
 #if AUTOTEST
                 if (LoadRAudit.Check)

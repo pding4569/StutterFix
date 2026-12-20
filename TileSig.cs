@@ -128,6 +128,8 @@ namespace StutterFix
                       .Append(Tex(f.customTexture)).Append('|').Append(F(f.customTextureScale)).Append('|').Append(F(f.opacity));
                     var fr = f.floorRenderer;
                     sb.Append("|c=").Append(fr == null ? "null" : C(fr.color));
+                    if (fr != null) sb.Append("|cc=").Append(C(fr.cachedColor)).Append("|dc=").Append(C(fr.deselectedColor));
+                    sb.Append("|init=").Append((int)f.initialTrackStyle).Append("|tw=").Append(f.moveTweens == null ? -1 : f.moveTweens.Count);
                     var fm = fr as FloorMeshRenderer;
                     if (fm == null) { meshless++; sb.Append("|nomesh"); }
                     else

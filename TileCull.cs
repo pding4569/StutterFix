@@ -140,14 +140,13 @@ namespace StutterFix
             var manual = AccessTools.Method(typeof(scrCamera), "UpdateCustomFrameRateScreen");
             if (manual != null) h.Patch(manual, prefix: new HarmonyMethod(typeof(TileCull), nameof(BeforeManualRender)));
             // 타일이 다시 만들어지거나 장면이 초기화되면 전부 켜고 멈춘다
-            var off = new HarmonyMethod(typeof(TileCull), nameof(StopHook));
             // 타일 다시 만들기·장면 초기화: 하는 동안만 전부 켜 두고, 끝나면 새 상태로 다시 시작
             var pause = new HarmonyMethod(typeof(TileCull), nameof(PauseHook));
             var resume = new HarmonyMethod(typeof(TileCull), nameof(ResumeHook));
             h.Patch(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: pause, finalizer: resume);
             h.Patch(AccessTools.Method(typeof(scnGame), "ResetScene"), prefix: pause, finalizer: resume);
             var sw = AccessTools.Method(typeof(scnEditor), "SwitchToEditMode");
-            if (sw != null) h.Patch(sw, prefix: off);
+            if (sw != null) h.Patch(sw, prefix: new HarmonyMethod(typeof(TileCull), nameof(ExitHook)), finalizer: new HarmonyMethod(typeof(TileCull), nameof(ExitDone)));
             new System.Threading.Thread(Scan) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
         }
 
@@ -650,15 +649,27 @@ namespace StutterFix
         // 타일 다시 만들기·장면 초기화·편집으로 나가기 앞: 전부 켜고, 이 곡에서는 다시 시작하지 않는다
         internal static void SongBegin() { blocked = false; }
         private static int pauseDepth;
-        public static void PauseHook(System.Reflection.MethodBase __originalMethod) { if (active && Hitch.Playing) StopReason("다시 만들기 " + __originalMethod?.Name, ""); pauseDepth++; StopAll(); }
+        public static void PauseHook(System.Reflection.MethodBase __originalMethod) { if (active && Hitch.Playing) StopReason("다시 만들기 " + __originalMethod?.Name, ""); pauseDepth++;
+            // 편집으로 나가며 타일을 다시 만든다: 미뤄 둔 색은 곧 전부 덮어쓰이므로 버린다(ExitHook 설명)
+            if (exiting && __originalMethod?.Name == "MakeLevel") RecolorDefer.DropAll();
+            StopAll();
+        }
         public static void ResumeHook() { if (pauseDepth > 0) pauseDepth--; if (pauseDepth == 0) needReset = false; }
-        public static void StopHook() { if (Hitch.Playing) blocked = true; StopAll(); }
+        // 편집으로 나가기: 화면 밖이라 미뤄 둔 타일 색(색 바꾸기 효과)은 적용하지 않고 들고 있다가 타일을 다시 만들 때 버린다.
+        // SwitchToEditMode -> ResetScene(true) -> RemakePath -> MakeLevel(ResetFloor: 재질을 기본 재질에서 통째로 다시 복사, 타일 값·움직임 목록 초기화)
+        //   -> ApplyEventsToFloors(모든 타일에 SetColor·UpdateAngle·SetTrackStyle(initial))  이 미뤄 둔 것이 쓰는 값을 전부 다시 쓴다(게임 코드 확인).
+        // 다시 만들지 않고 끝나면(다른 모드가 막음·오류) 나가기가 끝날 때 예전처럼 적용한다.
+        internal static bool ExitDrop = true;
+        private static bool exiting;
+        public static void ExitHook() { if (Hitch.Playing) blocked = true; exiting = ExitDrop && RecolorDefer.Count > 0; StopAll(exiting); }
+        public static Exception ExitDone(Exception __exception) { if (exiting) { exiting = false; RecolorDefer.FlushAll(); } return __exception; }
 
         // 전부 원래대로
-        public static void StopAll()
+        public static void StopAll() { StopAll(false); }
+        private static void StopAll(bool keepColors)
         {
             if (!active) return;
-            RecolorDefer.FlushAll();
+            if (!keepColors) RecolorDefer.FlushAll();
             active = false;
             foreach (var kv in culled) { var r = kv.Key; int v = kv.Value; if (r != null && (v >= 0 ? want[v] : wantGlow[-v - 1])) r.enabled = true; }
             culled.Clear(); cells.Clear(); byGo.Clear(); floorIndex.Clear(); lazy.Clear(); lazyAdded = 0; haveRect = false;
