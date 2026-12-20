@@ -17,7 +17,7 @@ namespace StutterFix
     {
         internal static bool Enabled = true;
         internal static long Kills, Glows;
-        private static bool killOk, glowOk;
+        private static bool killOk, glowOk, fastOk;
         private static AccessTools.FieldRef<ffxRecolorFloorPlus, float> glowRef;
         private static AccessTools.FieldRef<ffxPlusBase, float> durRef;
         private static AccessTools.FieldRef<ffxPlusBase, Ease> easeRef;
@@ -25,7 +25,7 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            killOk = glowOk = false;
+            killOk = glowOk = fastOk = false;
             try
             {
                 glowRef = AccessTools.FieldRefAccess<ffxRecolorFloorPlus, float>("glowMult");
@@ -35,7 +35,7 @@ namespace StutterFix
                 foreach (var m in typeof(ffxRecolorFloorPlus).GetMethods(AccessTools.all))
                     if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxRecolorFloorPlus) && !m.IsAbstract) se = m;
                 if (se != null) h.Patch(se, transpiler: new HarmonyMethod(typeof(RecolorLean), nameof(Il)));
-                Lg.I("[타일 색] 쓰레기 줄이기: 움직임 정리 " + killOk + ", 발광 " + glowOk);
+                Lg.I("[타일 색] 쓰레기 줄이기: 움직임 정리 " + killOk + ", 발광 " + glowOk + ", 화면 밖 한 번에 " + fastOk);
             }
             catch (Exception ex) { Lg.I("[타일 색] 쓰레기 줄이기 설치 실패, 원래대로: " + ex.Message); }
         }
@@ -61,14 +61,28 @@ namespace StutterFix
                 code.InsertRange(g + 1, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(code[g + 2].opcode, code[g + 2].operand), new CodeInstruction(OpCodes.Ldfld, code[g + 3].operand), CodeInstruction.Call(typeof(RecolorLean), nameof(Glow)) });
                 glowOk = true;
             }
+            // 반복문 첫머리(묶음 객체 만들기)에서 화면 밖 타일을 한 번에 처리하고 다음 타일로 (RecolorDefer.Tile)
+            int head = -1, heads = 0;
+            for (int i = 0; i < code.Count; i++) if (code[i].opcode == OpCodes.Newobj && gShape && code[i].operand is System.Reflection.ConstructorInfo ci && ci.DeclaringType == ((System.Reflection.FieldInfo)code[g + 4 + 3].operand).DeclaringType) { head = i; heads++; }
+            CodeInstruction next = null; object to = heads == 1 ? code[g + 1 + 4].operand : null;
+            if (to != null) next = code.Find(c => Labels(c).Contains(to));
+            bool fShape = next != null && IsLoc(next) && Labels(code[head]).Count > 0;
             if (kShape)
             {
                 code[k + 2] = new CodeInstruction(OpCodes.Ldfld, code[g + 4 + 3].operand);
                 code[k + 3] = CodeInstruction.Call(typeof(RecolorLean), nameof(KillMoves));
                 code.RemoveAt(k + 4); killOk = true;
             }
+            if (fShape)
+            {
+                var first = new CodeInstruction(OpCodes.Ldarg_0); code[head].MoveLabelsTo(first);
+                code.InsertRange(head, new[] { first, new CodeInstruction(next.opcode, next.operand), CodeInstruction.Call(typeof(RecolorDefer), nameof(RecolorDefer.Tile)), new CodeInstruction(OpCodes.Brtrue, to) });
+                fastOk = true;
+            }
             return code;
         }
+        private static System.Collections.IList Labels(CodeInstruction c) { return (System.Collections.IList)labelsField.GetValue(c); }
+        private static readonly System.Reflection.FieldInfo labelsField = AccessTools.Field(typeof(CodeInstruction), "labels");
         private static bool IsLoc(CodeInstruction c) { return c.opcode.Name.StartsWith("ldloc"); }
         private static bool IsTarget(CodeInstruction c) { return c.opcode == OpCodes.Ldfld && c.operand is System.Reflection.FieldInfo f && f.Name == "target" && f.FieldType == typeof(scrFloor); }
 

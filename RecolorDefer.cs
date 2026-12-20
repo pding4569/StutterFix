@@ -21,7 +21,7 @@ namespace StutterFix
     //   색: 순서대로 목록. 마지막 하나는 지난 시간이 길이보다 짧으면 같은 애니메이션을 만들어 그 시간만큼 앞으로 보낸다(Goto).
     //   앞의 것은 원래도 다음 효과의 Kill(true)로 끝값이 되므로 끝값만 적용한다.
     // 어느 한 호출이라도 미룰 수 없으면 그 타일의 밀린 것을 먼저 적용하고 원래대로 부른다(순서 유지).
-    internal static class RecolorDefer
+    internal static partial class RecolorDefer
     {
         internal static bool Enabled;
         internal static bool Installed;
@@ -83,6 +83,7 @@ namespace StutterFix
                 var consumer = new HarmonyMethod(typeof(RecolorDefer), nameof(ConsumerPrefix));
                 foreach (var m in typeof(scrFloor).GetMethods(AccessTools.all))
                     if ((m.Name == "SetToRandomColor" || m.Name == "TweenColor") && m.DeclaringType == typeof(scrFloor) && !m.IsAbstract) h.Patch(m, prefix: consumer);
+                InstallFast(ua, st, cf);
                 Installed = true;
             }
             catch (Exception ex) { Lg.I("[색 바꾸기 미루기] 설치 실패: " + ex.Message); }
@@ -101,12 +102,12 @@ namespace StutterFix
         public static void EnterPrefix(ffxRecolorFloorPlus __instance)
         {
             if (depth < unsStack.Length) unsStack[depth] = unsupportedNow;
-            depth++;
+            depth++; ctx = null;
             unsupportedNow = __instance != null && usedTypeRef(__instance) && !Supported(typeRef(__instance));
         }
         public static void ExitFinalizer()
         {
-            if (depth > 0) depth--;
+            if (depth > 0) depth--; ctx = null;
             unsupportedNow = depth > 0 && depth < unsStack.Length && unsStack[depth];   // 들어오기 전 값 (맨 바깥이면 false)
         }
         // 효과 안 타일별 Kill(true) 람다 앞
@@ -159,7 +160,12 @@ namespace StutterFix
             if (bypass) return true;
             bool supported = Supported(colorType);
             if (!supported || !CanDefer(__instance)) { FlushIf(__instance); if (depth > 0 && Enabled) Fallbacks++; return true; }
-            var f = __instance;
+            Paint(__instance, null, colorType, color1, color2, animDuration, pulseType, pulseLength, startOfColorChange, duration, ease, Time.time);
+            return false;
+        }
+        private static void Paint(scrFloor f, Pending p, TrackColorType colorType, Color color1, Color color2, float animDuration, TrackColorPulse pulseType, float pulseLength, int startOfColorChange, float duration, Ease ease, float now)
+        {
+            if (colorType == TrackColorType.Volume) LowEnd.ColorFloorPrefix(colorType);
             // 원래 ColorFloor 의 관리 값 쓰기 (엔진 호출 앞부분)
             f.specialColorType = colorType;
             f.specialColorTypeStart = startOfColorChange;
@@ -169,8 +175,8 @@ namespace StutterFix
             f.specialColorPulse = pulseType;
             f.specialPulseLength = pulseLength;
             if ((colorType == TrackColorType.Single || colorType == TrackColorType.Stripes) && startOfColorChange == -1)
-            { Skipped++; return false; }   // 원래도 여기서 돌아간다 (펄스 계산 앞)
-            Get(f).Colors.Add(new ColorReq { Type = colorType, C1 = color1, C2 = color2, Start = startOfColorChange, Dur = duration, Ease = ease, Time = Time.time });
+            { Skipped++; return; }   // 원래도 여기서 돌아간다 (펄스 계산 앞)
+            (p ?? Get(f)).Colors.Add(new ColorReq { Type = colorType, C1 = color1, C2 = color2, Start = startOfColorChange, Dur = duration, Ease = ease, Time = now });
             switch (pulseType)
             {
                 case TrackColorPulse.None:
@@ -184,7 +190,6 @@ namespace StutterFix
                     break;
             }
             Deferred++;
-            return false;
         }
 
         // ── 적용 ──

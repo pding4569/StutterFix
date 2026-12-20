@@ -59,6 +59,7 @@ namespace StutterFix
         private static readonly Dictionary<scrFloor, int> floorIndex = new Dictionary<scrFloor, int>(RefEq<scrFloor>.I);
         // 지금 렌더러를 꺼 둔(화면 밖) 타일인가 (RecolorDefer 가 엔진 호출을 미룰 수 있는지 묻는다)
         internal static bool IsCulled(scrFloor f) { int i; return active && floorIndex.TryGetValue(f, out i) && (st[i] == 1 || st[i] == 4); }
+        internal static bool IsCulledAt(int i, scrFloor f) { return active && i < fl.Length && ReferenceEquals(fl[i], f) && (st[i] == 1 || st[i] == 4); }
         private static int rx0, ry0, rx1, ry1;   // 지금 켠 칸 범위 (포함)
         private static bool haveRect;
         private static int lastStep = -10, frames;
