@@ -91,6 +91,8 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | 화면 흔들기(`ffxShakeScreenPlus` → `DOTween.Shake`)가 흔들림 위치를 시작할 때 전부 계산(길이 x 세기, 수만~31만 개) | DDONGSSADA 354~365초 효과마다 21~23ms | 난수만 같은 순서로 먼저 뽑고 위치는 쓸 때 계산 (`ShakeFast`, `sf_shake`). 진짜 DOTween 과 값 252,992개 다름 0. 같은 시각 3~4ms |
 | 곡을 깨는 순간 `IsAllPurePerfect`(판정마다 Linq 로 배열 찾기)를 여러 번 | HELLO 2026 185초 10.5ms | 판정 종류마다 한 번만 묻고 목록을 훑음 (`ClearCheck`), 192가지 대조 다름 0 |
 | 카메라가 한 프레임에 확 멀어져 타일 2천여 개가 켜지는 프레임에 색 나눠 칠하기까지 겹침 | HELLO 2026 140.3초 21ms | 나눠 칠하기를 화면 밖 타일 정리 뒤로 옮기고 많이 켠 프레임은 쉼(`TileCull.PaintAfter`). 타일 재질 값은 이름 대신 번호로 (`FloorIds`, 타일당 2.20→1.57us). 네 판: 21·21 → 13ms, 다른 한 판은 36ms(그래픽 쪽 멈춤) |
+| (화면 오류, 2.8.2 에도 있는 코드) "프레임 속도 바꾸기" 효과(`scrCamera.UpdateCustomFrameRateScreen`)가 LateUpdate 에서 메인 카메라를 직접 그려, PostLateUpdate 의 화면 밖 타일 처리(`TileCull`)보다 앞선다. 카메라가 확 멀어진 프레임에는 새로 보일 타일이 꺼진 채 그려지고 그 그림이 다음 직접 그리기까지 남음 | 2026-12-20 검증(`tilecull-verify.txt`): HELLO 2026 172.0초 20~44개, Lost Requiem 73.2초 27~57개. 걸린 프레임은 모두 "그린 프레임 = 처리한 프레임 + 1" | 직접 그리기 바로 전에 나눠 칠하던 색을 다 칠하고 타일 처리를 먼저 한 번 함(`TileCull.BeforeManualRender`) |
+| 곡 중간부터 재생할 때 `scrVfxPlus.ScrubToTime` 이 지나간 효과를 `effects.Remove` 로 하나씩 지움(효과 수의 제곱) | DD 391.8초부터(편집기): 시작 프레임 18.7·18.8초, 그중 지우기 11.8초 | 모아서 한 번에 지움(`ScrubFix`) → 7.3·7.6초, 지우기 8.5ms. 지운 효과 201,643개, 남은 10,581개를 원래 방식과 순서까지 대조 다름 0. 남은 7초는 지나간 효과를 실제로 실행하는 비용 |
 
 ## 측정에서 배운 것 (반복하지 말 것)
 

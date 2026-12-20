@@ -51,6 +51,7 @@ namespace StutterFix
 
         public static void Postfix()
         {
+            AnimPool.Fill();
             if (!Enabled) return;
             try { Run(); } catch (Exception ex) { Lg.I("[타일 메시] 미리 만들기 실패: " + ex.Message); }
         }

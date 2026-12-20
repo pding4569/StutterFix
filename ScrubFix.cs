@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+
+namespace StutterFix
+{
+    // 곡 중간부터 재생할 때 지나간 효과를 목록에서 한 번에 지우기.
+    //
+    // scrVfxPlus.ScrubToTime 은 이미 지나간 효과를 실행한 뒤 effects.Remove(효과) 로 하나씩 지운다.
+    // 하나 지울 때마다 처음부터 찾고 뒤를 전부 당겨서 효과 수의 제곱으로 늘어난다.
+    // DD 391.8초부터 재생(편집기): 시작 프레임 19.3초 중 11.8초가 이것이었다(2026-12-20, 표본 27,022개).
+    //
+    // Remove 호출만 "나중에 지울 것"으로 모으고, 함수가 끝날 때(예외여도) 한 번에 지운다. 지우는 동안 목록을 읽는 코드는 없다.
+    // 지운 뒤 남는 효과와 순서는 같다. 같은 효과가 목록에 두 번 있으면 원래도 두 번 다 지운다(두 번 다 모이므로).
+    internal static class ScrubFix
+    {
+        internal static bool Enabled = true;
+        internal static long Runs, Removed;
+        internal static double LastMs;
+        private static int replaced;
+        private static readonly HashSet<ffxPlusBase> pending = new HashSet<ffxPlusBase>(new ByRef());
+        private static readonly List<ffxPlusBase> order = new List<ffxPlusBase>();
+        private static List<ffxPlusBase> target;
+
+        private sealed class ByRef : IEqualityComparer<ffxPlusBase>
+        {
+            public bool Equals(ffxPlusBase a, ffxPlusBase b) { return ReferenceEquals(a, b); }
+            public int GetHashCode(ffxPlusBase o) { return RuntimeHelpers.GetHashCode(o); }
+        }
+
+        internal static void Install(Harmony h)
+        {
+            replaced = 0;
+            var m = AccessTools.Method(typeof(scrVfxPlus), "ScrubToTime");
+            if (m == null) { Lg.I("[중간부터 재생] ScrubToTime 없음 - 원래대로"); return; }
+            h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(Transpiler)), finalizer: new HarmonyMethod(typeof(ScrubFix), nameof(Finish)));
+            if (replaced != 1) Lg.I("[중간부터 재생] 목록에서 지우는 곳 " + replaced + "곳 (예상 1)");
+        }
+
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> ins)
+        {
+            var orig = AccessTools.Method(typeof(List<ffxPlusBase>), "Remove", new[] { typeof(ffxPlusBase) });
+            var mine = AccessTools.Method(typeof(ScrubFix), nameof(RemoveLater));
+            foreach (var c in ins)
+            {
+                if ((c.opcode == OpCodes.Callvirt || c.opcode == OpCodes.Call) && orig != null && Equals(c.operand, orig)) { c.opcode = OpCodes.Call; c.operand = mine; replaced++; }
+                yield return c;
+            }
+        }
+
+        public static bool RemoveLater(List<ffxPlusBase> list, ffxPlusBase e)
+        {
+            if (!Enabled) return list.Remove(e);
+            if (target != null && !ReferenceEquals(target, list)) Flush();
+            target = list; pending.Add(e);
+#if AUTOTEST
+            if (Verify) order.Add(e);
+#endif
+            return true;
+        }
+
+        public static void Finish() { if (target != null) Flush(); }
+
+        private static void Flush()
+        {
+            var list = target; target = null;
+            try
+            {
+#if AUTOTEST
+                List<ffxPlusBase> want = null;
+                if (Verify) { want = new List<ffxPlusBase>(list); foreach (var e in order) want.Remove(e); }
+#endif
+                long t0 = Stopwatch.GetTimestamp();
+                int n = list.RemoveAll(e => pending.Contains(e));
+                LastMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency; Runs++; Removed += n;
+#if AUTOTEST
+                if (want != null)
+                {
+                    int diff = Math.Abs(want.Count - list.Count);
+                    for (int i = 0; i < want.Count && i < list.Count; i++) if (!ReferenceEquals(want[i], list[i])) diff++;
+                    Checks++; Different += diff;
+                }
+#endif
+            }
+            finally { pending.Clear(); order.Clear(); }
+        }
+
+#if AUTOTEST
+        internal static bool Verify;
+        internal static long Checks, Different;
+        internal static string State()
+        {
+            return (Enabled ? "켬" : "끔") + " 바꾼 곳 " + replaced + " | 실행 " + Runs + "번, 지운 효과 " + Removed + "개, 마지막 " + LastMs.ToString("F1") + "ms | 원래 방식과 대조 " + Checks + "번 다름 " + Different
+                + " | 남은 효과 " + (scrVfxPlus.instance != null && scrVfxPlus.instance.effects != null ? scrVfxPlus.instance.effects.Count : -1);
+        }
+#endif
+    }
+}

@@ -231,7 +231,7 @@ namespace StutterFix
                 r.Shadow = null; r.SDone = false; r.SStepped = false;
                 r.Dur = dur; r.E = ease;
             }
-            else r = new Rec { D = dec, Key = key, Dur = dur, E = ease };
+            else { r = AnimPool.Deco(); r.D = dec; r.Key = key; r.Dur = dur; r.E = ease; }
 #if DEV || AUTOTEST
             if (FuseProbe.On) FuseProbe.NewRec(dec, key, dur, (object)old != null, oldR != null && oldR.Running);
 #endif
@@ -245,7 +245,7 @@ namespace StutterFix
             PosFast.Bind(r);
             ZeroTween.EaseParams(ease, out r.Over, out r.Period);
             if (!reuseProxy) NewProxies++;
-            r.Proxy = reuseProxy ? old : FloorAnim.NewProxy();   // 리플렉션 생성(하나 약 2us) 대신 생성자 호출기
+            r.Proxy = reuseProxy ? old : AnimPool.Proxy();   // 리플렉션 생성(하나 약 2us) 대신 생성자 호출기
             r.Proxy.id = r;
 #if DEV || AUTOTEST
             UpdateCostProbe.DictionaryWrite();

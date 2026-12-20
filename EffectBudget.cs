@@ -38,6 +38,8 @@ namespace StutterFix
 
         private static readonly List<Pending> queue = new List<Pending>();
         private static double usedMs;
+        // 효과가 같은 프레임 뒤쪽으로 미룬 일의 몫 (TileCull 의 천천히 켜기)
+        internal static void Charge(double ms) { usedMs += ms; }
         private static int frame = -1;
         private static bool replaying;
         private static int depth;

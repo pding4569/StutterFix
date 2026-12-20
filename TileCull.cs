@@ -43,7 +43,7 @@ namespace StutterFix
         private static scrFloor[] fl = new scrFloor[0];
         private static Renderer[] rend = new Renderer[0];
         private static Bounds[] bnd = new Bounds[0];
-        private static byte[] st = new byte[0];      // 0 관리(켜짐), 1 꺼 둠, 2 관리 밖(움직임·모양 바뀜·너무 큼), 3 대상 아님
+        private static byte[] st = new byte[0];      // 0 관리(켜짐), 1 꺼 둠, 2 관리 밖(움직임·모양 바뀜·너무 큼), 3 대상 아님, 4 움직이기 시작했지만 아직 꺼 둠(LazyPin)
         private static bool[] want = new bool[0];    // 꺼 둔 동안 게임이 원하는 enabled
         // 타일 발광(topGlow, 자식 SpriteRenderer)도 같이 끈다. 평소 알파 0 이어도 켜져 있으면 카메라마다 컬링 목록에 들어간다
         // (HELLO 130초: 타일 14,721개 중 발광 활성 9,712개, 그중 보이는 것 64개). culled 사전에는 -(i+1) 로 넣는다.
@@ -58,12 +58,12 @@ namespace StutterFix
         private static readonly List<int> outList = new List<int>();
         private static readonly Dictionary<scrFloor, int> floorIndex = new Dictionary<scrFloor, int>(RefEq<scrFloor>.I);
         // 지금 렌더러를 꺼 둔(화면 밖) 타일인가 (RecolorDefer 가 엔진 호출을 미룰 수 있는지 묻는다)
-        internal static bool IsCulled(scrFloor f) { int i; return active && floorIndex.TryGetValue(f, out i) && st[i] == 1; }
+        internal static bool IsCulled(scrFloor f) { int i; return active && floorIndex.TryGetValue(f, out i) && (st[i] == 1 || st[i] == 4); }
         private static int rx0, ry0, rx1, ry1;   // 지금 켠 칸 범위 (포함)
         private static bool haveRect;
         private static int lastStep = -10, frames;
         internal static long Culls, Unculls, Pins, Violations, Moved, ReadHits;
-        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept + " 칠하기 넘김 " + PaintSkips; } }
+        internal static string Counters { get { return "끔 " + Culls + " 켬 " + Unculls + " 관리에서 뺌 " + Pins + " 미룬 메시 갱신에 그대로 둠 " + DeferMeshKept + " 칠하기 넘김 " + PaintSkips + " 천천히 켬 " + LazyDrained + "(화면 근처라 바로 " + LazyNear + ", 가장 많이 밀림 " + LazyMax + ") 직접 그리기 전 먼저 함 " + EarlySteps + "(먼저 칠한 조각 " + EarlyPaints + ")" + (Verify ? " | 검증: 화면과 겹친 꺼진 타일 " + Violations + " 꺼진 채 움직인 타일 " + Moved + " 천천히 켜는 중 확인 " + VerifyLazy + " 그중 경계 상자 다름 " + BoundsBad + "(최대 " + boundsWorst.ToString("G3") + ") 겹친 것 중 천천히 켜는 중 " + ViolationsLazy : ""); } }
 
         private sealed class RefEq<T> : IEqualityComparer<T> where T : class
         {
@@ -110,7 +110,7 @@ namespace StutterFix
         internal static void Install(Harmony h, string modDir)
         {
             harmony = h;
-            gen++; shut = false; Ready = false; found = null; patchAt = 0; patchFail = 0; loopLost = false; blocked = false; pauseDepth = 0;
+            gen++; shut = false; Ready = false; found = null; patchAt = 0; patchFail = 0; loopLost = false; blocked = needReset = false; pauseDepth = 0;
             cachePath = Path.Combine(modDir, "tilecull-scan.txt");
             var patchMover = new HarmonyMethod(typeof(TileCull), nameof(PinSelf));
             // 타일을 움직이거나 모양을 바꾸는 곳
@@ -137,6 +137,8 @@ namespace StutterFix
             }
             foreach (var m in typeof(ffxMoveFloorPlus).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
                 if (m.Name.Contains("TweenFloor")) h.Patch(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinArg)));
+            var manual = AccessTools.Method(typeof(scrCamera), "UpdateCustomFrameRateScreen");
+            if (manual != null) h.Patch(manual, prefix: new HarmonyMethod(typeof(TileCull), nameof(BeforeManualRender)));
             // 타일이 다시 만들어지거나 장면이 초기화되면 전부 켜고 멈춘다
             var off = new HarmonyMethod(typeof(TileCull), nameof(StopHook));
             // 타일 다시 만들기·장면 초기화: 하는 동안만 전부 켜 두고, 끝나면 새 상태로 다시 시작
@@ -273,7 +275,9 @@ namespace StutterFix
         {
             if (shut) return;
             if (active && lastStep < Time.frameCount - 1) { StopAll(); Lg.I("[화면 밖 타일] 단계가 한 프레임 안 돌아 전부 켜고 멈춤"); loopLost = true; }
-            if (Ready || found == null || Hitch.Playing) return;
+            // 곡 중에는 걸지 않는다. 단 모드를 막 다시 켠 때는 건다: 이미 켜느라 멈춘 참이고, 게임 화면의 다시 하기는 곡이 바로 이어져
+            // 곡 밖인 프레임이 없어서 곡에서 나갈 때까지 안 걸렸다(2026-12-20, HELLO 패치 520/718).
+            if (Ready || found == null || (Hitch.Playing && gen == 1)) return;
             var list = found;
             var psw = Stopwatch.StartNew();
             // 맵을 불러오는 중에만 한다(한 번에 0.7초쯤, 큰 함수 하나가 90ms): 메뉴·편집 화면에서 끊기지 않게
@@ -291,6 +295,7 @@ namespace StutterFix
             if (patchAt >= list.Count)
             {
                 Ready = patchFail == 0;
+                needReset = Hitch.Playing;   // 곡 중에 걸었으면 이미 움직이던 타일을 모른다: 타일이 처음 상태로 돌아간 뒤에 시작
                 InstallLoop();
                 Lg.I("[화면 밖 타일] 렌더러 켜기/끄기 부르는 함수 " + list.Count + "개 바꿔 끼움, 세대 " + gen + (scanMs >= 0 ? " (훑기 " + scanMs + "ms)" : " (지난 결과)")
                     + ", " + patchFrames + "프레임에 나눠 " + patchMs + "ms, 한 프레임 최대 " + patchWorst + "ms"
@@ -298,7 +303,7 @@ namespace StutterFix
                 found = null;
             }
         }
-        private static bool loopLost;
+        private static bool loopLost, needReset;
 
         // ── PlayerLoop: PostLateUpdate 맨 앞 ──
         private struct TileCullStep { }
@@ -326,15 +331,33 @@ namespace StutterFix
         // 이 프레임의 나눠 칠하기를 Step 이 맡는가 (모드 OnUpdate 가 묻는다). Step 이 멈추거나 안 돌면 OnUpdate 가 예전처럼 칠한다.
         internal static bool PaintsThisFrame { get { return PaintAfter && active && Hitch.Playing && lastStep >= Time.frameCount - 1; } }
 
+        // 게임의 "프레임 속도 바꾸기" 효과(scrCamera.UpdateCustomFrameRateScreen)는 LateUpdate 에서 메인 카메라를 직접 그려 그 그림을 계속 보여 준다.
+        // 이 단계(PostLateUpdate)보다 앞이라, 카메라가 확 멀어진 프레임에는 새로 보일 타일이 꺼진 채 그려졌다(HELLO 172.045초 44개, 2026-12-20 검증). 그리기 바로 전에 한 번 먼저 한다.
+        // 그 그림은 다음 직접 그리기까지 화면에 남으므로, 나눠 칠하던 색도 남기지 않고 먼저 다 칠한다(반쯤 칠한 타일이 여러 프레임 보이지 않게).
+        internal static long EarlySteps, EarlyPaints;
+        private static bool early, earlyPainted;
+        public static void BeforeManualRender()
+        {
+            try
+            {
+                earlyPainted = RecolorSplit.Pending > 0;
+                if (earlyPainted) { EarlyPaints += RecolorSplit.Pending; RecolorSplit.FlushAll(); }
+                if (active) { early = true; EarlySteps++; Step(); }
+                else if (earlyPainted) RecolorDefer.AfterStep(true, true);
+            }
+            catch (Exception ex) { Lg.I("[화면 밖 타일] 직접 그리기 전 처리 실패: " + ex.Message); }
+            finally { early = false; earlyPainted = false; }
+        }
+
         private static void Step()
         {
             lastStep = Time.frameCount;
             try
             {
-                if (!Hitch.Playing) blocked = false;
+                if (!Hitch.Playing) blocked = needReset = false;
                 // 곡이 끝나도(완주·실패) 바로 전부 켜지 않는다: 큰 맵에서 수만 개 렌더러를 한 프레임에 켜면 곡 끝 순간 끊겼다(2.4.4).
                 // 이미 돌던 것은 카메라를 따라 계속 돌리고, 다시 켜기는 멈추는 순간(타일 다시 만들기·장면 초기화·편집으로 나가기·장면 바뀜)에 한다.
-                bool want = !shut && !blocked && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
+                bool want = !shut && !blocked && !needReset && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
                     && ADOBase.lm.listFloors.Count >= MinFloors && ADOBase.controller != null && ADOBase.controller.camy != null
                     && (!active || Hitch.Playing || (ReferenceEquals(ADOBase.lm.listFloors, builtList) && builtList.Count == fl.Length));   // 곡 뒤에 계속 돌 때: 같은 타일 목록일 때만 (장면이 바뀌면 멈춤)
                 if (!want) { if (active) { StopReason("조건", Hitch.Playing + "/" + (ADOBase.lm != null && ADOBase.lm.listFloors != null ? ADOBase.lm.listFloors.Count : -1) + "/" + ReferenceEquals(ADOBase.lm?.listFloors, builtList) + "/" + pauseDepth + "/" + blocked); StopAll(); } return; }
@@ -355,6 +378,8 @@ namespace StutterFix
 #if AUTOTEST
                 long u0 = Unculls, c0 = Culls, f0 = RecolorDefer.FlushedFloors; double m0 = RecolorDefer.FlushMs; int ox0 = rx0, oy0 = ry0, ox1 = rx1, oy1 = ry1, wait0 = RecolorDefer.Count;
 #endif
+                if (Verify) { stepC = c; stepR = r; stepFrame = Time.frameCount; }
+                if (lazy.Count > 0) LazyStep(c, r);
                 Move(x0, y0, x1, y1);
                 double probeMs = (Stopwatch.GetTimestamp() - move0) * 1000.0 / Stopwatch.Frequency;
 #if AUTOTEST
@@ -362,14 +387,14 @@ namespace StutterFix
 #endif
                 // 타일 색 나눠 칠하기: 카메라가 확 멀어져 타일을 많이 켠 프레임에는 그만큼 덜 칠하고, 무거웠으면 다음 프레임으로 넘긴다(두 번까지만).
                 bool busy = false, painted = false;
-                if (PaintAfter && RecolorSplit.Pending > 0 && !RecolorSplit.OnlyNew)
+                if (!early && PaintAfter && RecolorSplit.Pending > 0 && !RecolorSplit.OnlyNew)
                 {
                     busy = probeMs >= RecolorSplit.FrameMs * 0.5 && paintSkips < 2;
                     if (busy) { paintSkips++; PaintSkips++; }
                     else { paintSkips = 0; painted = true; RecolorSplit.Tick(Math.Max(0.5, RecolorSplit.FrameMs - probeMs)); }
                 }
-                RecolorDefer.AfterStep(busy, painted);
-                if (++frames % 30 == 0) Requalify();
+                RecolorDefer.AfterStep(busy || early, painted || earlyPainted);
+                if (!early && ++frames % 30 == 0) Requalify();
             }
             catch (Exception ex) { StopAll(); Lg.I("[화면 밖 타일] 오류로 멈춤: " + ex.Message); loopLost = true; }
         }
@@ -389,7 +414,7 @@ namespace StutterFix
             int n = list.Count;
             builtList = list;
             fl = list.ToArray(); rend = new Renderer[n]; glowR = new Renderer[n]; wantGlow = new bool[n]; bnd = new Bounds[n]; st = new byte[n]; want = new bool[n]; cover = new int[n]; quiet = new int[n];
-            cells.Clear(); culled.Clear(); byGo.Clear(); floorIndex.Clear(); haveRect = false;
+            cells.Clear(); culled.Clear(); byGo.Clear(); floorIndex.Clear(); lazy.Clear(); lazyAdded = 0; haveRect = false;
             for (int i = 0; i < n; i++)
             {
                 var f = fl[i];
@@ -509,11 +534,59 @@ namespace StutterFix
         {
             if (st[i] == 3) return;
             if (st[i] == 2) { quiet[i] = Math.Min(quiet[i], 0); return; }
+            if (st[i] == 4) return;
+            if (st[i] == 1 && LazyPin) {
+                st[i] = 4; lazy.Add(i); if (lazy.Count > LazyMax) LazyMax = lazy.Count;
+                lazyAdded++; EffectBudget.Charge(LazyChargeMs);
+                return;
+            }
+            PinNow(i);
+        }
+        private static void PinNow(int i)
+        {
+            if (st[i] == 4) st[i] = 1;
             if (st[i] == 1) Uncull(i);
             Unregister(i);
             st[i] = 2; quiet[i] = 0; cover[i] = 0;
             fl[i].transform.hasChanged = false;
             Pins++;
+        }
+        // 화면 밖에 꺼 둔 타일이 움직이기 시작하면 예전에는 그 자리에서 켰다. 타일 수천 개를 옮기는 효과가 시작되는 프레임에 켜기만 5~8ms 였다
+        // (DD 199.7·202.8초 표본: 효과 14.5ms 중 5.1ms, 11.9ms 중 7.7ms). 이제 꺼 둔 채 표시만 하고, 그리기 전 이 단계에서
+        //   - 남은 타일 모두의 지금 경계 상자를 읽어 카메라 원(여유 포함)에 걸치면 바로 켜고(그려질 수 있는 타일은 그 프레임에 켜진다)
+        //   - 나머지는 프레임마다 LazyMs 만큼만 켠다. 다 켜고 나면 예전과 같은 상태(관리 밖, 켜짐)다.
+        // 꺼 둔 동안 게임이 읽고 쓰는 enabled 는 다른 꺼 둔 타일과 같이 따로 기억한 값으로 처리한다.
+        internal static bool LazyPin = true; internal static double LazyMs = 0.7;
+        // 미룬 타일은 같은 프레임 뒤쪽(LazyStep)에서 하나 약 0.7us 씩 다시 확인한다. 이 몫을 효과 예산에서 미리 빼지 않으면, 효과가 싸진 만큼
+        // 다음 프레임 몫까지 당겨 하고 그 위에 확인 비용이 얹혀 첫 프레임만 길어졌다(DD 240.0초 14~15 -> 18ms).
+        private const double LazyChargeMs = 0.0007; private const int LazyBurst = 500;
+        private static int lazyAdded;
+        internal static long LazyDrained, LazyNear, LazyMax;
+        private static readonly List<int> lazy = new List<int>();
+        private static void LazyStep(Vector2 c, float r)
+        {
+            float ax = c.x - r, bx = c.x + r, ay = c.y - r, by = c.y + r; int keep = 0;
+            for (int k = 0; k < lazy.Count; k++)
+            {
+                int i = lazy[k]; var rr = rend[i];
+                if (rr != null)
+                {
+                    var b = rr.bounds; Vector3 m = b.center, e = b.extents;
+                    if (m.x - e.x > bx || m.x + e.x < ax || m.y - e.y > by || m.y + e.y < ay) { lazy[keep++] = i; continue; }   // 값이 이상하면(NaN) 근처로 본다
+                }
+                PinNow(i); LazyNear++;
+            }
+            if (keep < lazy.Count) lazy.RemoveRange(keep, lazy.Count - keep);
+            bool burst = lazyAdded > LazyBurst; lazyAdded = 0;
+            if (burst) return;   // 방금 많이 들어온 프레임은 이미 무겁다: 켜기는 다음 프레임부터
+            long end = Stopwatch.GetTimestamp() + (long)(LazyMs / 1000.0 * Stopwatch.Frequency);
+            int n = lazy.Count;
+            while (n > 0)
+            {
+                PinNow(lazy[--n]); LazyDrained++;
+                if ((n & 15) == 0 && Stopwatch.GetTimestamp() >= end) break;
+            }
+            if (n < lazy.Count) lazy.RemoveRange(n, lazy.Count - n);
         }
         private static void PinGo(GameObject go)
         {
@@ -537,7 +610,7 @@ namespace StutterFix
             if (RecolorDefer.InMeshUpdate && !PinOnScript && !ReferenceEquals(__instance, null))
             {
                 int i;
-                if (byGo.TryGetValue(__instance.gameObject, out i) && st[i] == 1) { DeferMeshKept++; return; }
+                if (byGo.TryGetValue(__instance.gameObject, out i) && (st[i] == 1 || st[i] == 4)) { DeferMeshKept++; return; }
             }
             PinGo(__instance.gameObject);
         }
@@ -578,7 +651,7 @@ namespace StutterFix
         internal static void SongBegin() { blocked = false; }
         private static int pauseDepth;
         public static void PauseHook(System.Reflection.MethodBase __originalMethod) { if (active && Hitch.Playing) StopReason("다시 만들기 " + __originalMethod?.Name, ""); pauseDepth++; StopAll(); }
-        public static void ResumeHook() { if (pauseDepth > 0) pauseDepth--; }
+        public static void ResumeHook() { if (pauseDepth > 0) pauseDepth--; if (pauseDepth == 0) needReset = false; }
         public static void StopHook() { if (Hitch.Playing) blocked = true; StopAll(); }
 
         // 전부 원래대로
@@ -588,10 +661,10 @@ namespace StutterFix
             RecolorDefer.FlushAll();
             active = false;
             foreach (var kv in culled) { var r = kv.Key; int v = kv.Value; if (r != null && (v >= 0 ? want[v] : wantGlow[-v - 1])) r.enabled = true; }
-            culled.Clear(); cells.Clear(); byGo.Clear(); floorIndex.Clear(); haveRect = false;
+            culled.Clear(); cells.Clear(); byGo.Clear(); floorIndex.Clear(); lazy.Clear(); lazyAdded = 0; haveRect = false;
             fl = new scrFloor[0]; rend = new Renderer[0]; builtList = null;
             if (Verify || Edition.Dev) Lg.I("[화면 밖 타일] 멈춤: 끔 " + Culls + "번, 켬 " + Unculls + "번, 움직여 뺌 " + Pins + "번, 게임의 enabled 읽기/쓰기 대신 " + ReadHits + "번"
-                + (Verify ? " | 검증: 화면과 겹친 꺼진 타일 " + Violations + "번, 꺼진 채 움직인 타일 " + Moved + "번" : ""));
+                + (Verify ? " | 검증: 화면과 겹친 꺼진 타일 " + Violations + "번, 꺼진 채 움직인 타일 " + Moved + "번, 천천히 켜는 중인 타일 확인 " + VerifyLazy + "번 | " + Counters : ""));
             Culls = Unculls = Pins = ReadHits = Violations = Moved = 0;
         }
 
@@ -618,6 +691,18 @@ namespace StutterFix
         }
 
         // ── (개발자용) 검증: 메인 카메라 그리기 직전 ──
+        private static long ViolationsLazy; private static int violationLogs, stepFrame; private static Vector2 stepC; private static float stepR;
+        private static long VerifyLazy, BoundsBad; private static float boundsWorst;
+        // 꺼 둔 렌더러의 bounds 가 지금 위치와 맞는지 메시 크기와 변환 행렬로 따로 계산해 본다(LazyStep 과 검증이 같은 값만 믿지 않게). 계산한 쪽을 돌려준다.
+        private static Bounds MeshBounds(int i, Bounds engine)
+        {
+            var mf = fl[i].GetComponent<MeshFilter>(); var mesh = mf != null ? mf.sharedMesh : null; if (mesh == null) return engine;
+            var mb = mesh.bounds; var m = rend[i].transform.localToWorldMatrix; Vector3 c = m.MultiplyPoint3x4(mb.center), e = mb.extents;
+            var x = new Vector3(Mathf.Abs(m.m00) * e.x + Mathf.Abs(m.m01) * e.y + Mathf.Abs(m.m02) * e.z, Mathf.Abs(m.m10) * e.x + Mathf.Abs(m.m11) * e.y + Mathf.Abs(m.m12) * e.z, Mathf.Abs(m.m20) * e.x + Mathf.Abs(m.m21) * e.y + Mathf.Abs(m.m22) * e.z);
+            float d = Mathf.Max(Mathf.Max(Mathf.Abs(c.x - engine.center.x), Mathf.Abs(c.y - engine.center.y)), Mathf.Max(Mathf.Abs(x.x - engine.extents.x), Mathf.Abs(x.y - engine.extents.y)));
+            if (d > 0.01f) BoundsBad++; if (d > boundsWorst) boundsWorst = d;
+            return new Bounds(c, x * 2f);
+        }
         internal static void VerifyInstall() { Camera.onPreCull += VerifyPreCull; }
         private static void VerifyPreCull(Camera cam)
         {
@@ -631,9 +716,15 @@ namespace StutterFix
             {
                 int i = kv.Value;
                 if (i < 0) continue;
-                var b = bnd[i];
-                if (b.max.x >= c.x - ex && b.min.x <= c.x + ex && b.max.y >= c.y - ey && b.min.y <= c.y + ey) Violations++;
-                if (fl[i] != null && fl[i].transform.hasChanged) { Moved++; fl[i].transform.hasChanged = false; }
+                var b = st[i] == 4 ? rend[i].bounds : bnd[i];   // 움직이기 시작한 타일은 지금 크기로
+                if (st[i] == 4) { VerifyLazy++; b = MeshBounds(i, b); }
+                if (b.max.x >= c.x - ex && b.min.x <= c.x + ex && b.max.y >= c.y - ey && b.min.y <= c.y + ey)
+                {
+                    Violations++; if (st[i] == 4) ViolationsLazy++;
+                    if (violationLogs++ < 40) Lg.I(string.Format("[화면 밖 타일 검증] 겹침: 타일 {0} 상태 {1} 곡 {2:F3}초 프레임 {3}(단계 {4}) 타일 {5:F2},{6:F2} 크기 {7:F2}x{8:F2} | 그릴 때 카메라 {9:F2},{10:F2} 반폭 {11:F2}x{12:F2} | 단계 때 카메라 {13:F2},{14:F2} 반지름 {15:F2} | 켠 칸 {16},{17}~{18},{19} 덮음 {20}",
+                        i, st[i], scrConductor.instance != null ? scrConductor.instance.songposition_minusi : -1, Time.frameCount, stepFrame, b.center.x, b.center.y, b.extents.x, b.extents.y, c.x, c.y, ex, ey, stepC.x, stepC.y, stepR, rx0, ry0, rx1, ry1, cover[i]));
+                }
+                if (st[i] != 4 && fl[i] != null && fl[i].transform.hasChanged) { Moved++; fl[i].transform.hasChanged = false; }
             }
         }
 

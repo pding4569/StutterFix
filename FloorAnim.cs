@@ -598,13 +598,13 @@ namespace StutterFix
                 r.Pos = 0f; r.Started = false; r.Running = true; r.Stepped = false;
                 r.Shadow = null; r.SDone = false; r.SStepped = false;
             }
-            else r = new Rec { F = f, T = tt, Key = key };
+            else { r = AnimPool.Floor(); r.F = f; r.T = tt; r.Key = key; }
             r.Pos = c.Start;
             r.Dur = c.Dur; r.E = c.Ease; r.Over = c.Over; r.Period = c.Period;
             if (reuseProxy) r.Proxy = old;
             else
             {
-                r.Proxy = NewProxy();
+                r.Proxy = AnimPool.Proxy();
                 if (Prof) pNewObj++;
             }
             r.Proxy.id = r;
