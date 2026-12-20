@@ -15,7 +15,7 @@ namespace StutterFix
     //
     // Remove 호출만 "나중에 지울 것"으로 모으고, 함수가 끝날 때(예외여도) 한 번에 지운다. 지우는 동안 목록을 읽는 코드는 없다.
     // 지운 뒤 남는 효과와 순서는 같다. 같은 효과가 목록에 두 번 있으면 원래도 두 번 다 지운다(두 번 다 모이므로).
-    internal static class ScrubFix
+    internal static partial class ScrubFix
     {
         internal static bool Enabled = true;
         internal static long Runs, Removed;
@@ -38,6 +38,7 @@ namespace StutterFix
             if (m == null) { Lg.I("[중간부터 재생] ScrubToTime 없음 - 원래대로"); return; }
             h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(Transpiler)), finalizer: new HarmonyMethod(typeof(ScrubFix), nameof(Finish)));
             if (replaced != 1) Lg.I("[중간부터 재생] 목록에서 지우는 곳 " + replaced + "곳 (예상 1)");
+            InstallLists(h);
         }
 
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> ins)
@@ -62,7 +63,7 @@ namespace StutterFix
             return true;
         }
 
-        public static void Finish() { if (target != null) Flush(); }
+        public static void Finish() { if (target != null) Flush(); EndLists(); }
 
         private static void Flush()
         {
@@ -94,7 +95,7 @@ namespace StutterFix
         internal static string State()
         {
             return (Enabled ? "켬" : "끔") + " 바꾼 곳 " + replaced + " | 실행 " + Runs + "번, 지운 효과 " + Removed + "개, 마지막 " + LastMs.ToString("F1") + "ms | 원래 방식과 대조 " + Checks + "번 다름 " + Different
-                + " | 남은 효과 " + (scrVfxPlus.instance != null && scrVfxPlus.instance.effects != null ? scrVfxPlus.instance.effects.Count : -1);
+                + " | " + ListState() + " | 남은 효과 " + (scrVfxPlus.instance != null && scrVfxPlus.instance.effects != null ? scrVfxPlus.instance.effects.Count : -1);
         }
 #endif
     }

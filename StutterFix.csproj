@@ -145,6 +145,7 @@
     <Compile Include="FloorAnim.cs" />
     <Compile Include="AnimPool.cs" />
     <Compile Include="ScrubFix.cs" />
+    <Compile Include="ScrubLists.cs" />
     <Compile Include="TileSim.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="JitWarm.cs" />
