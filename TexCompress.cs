@@ -83,14 +83,13 @@ namespace StutterFix
             {
                 if (tex.width != p.W || tex.height != p.H || tex.format != p.Src || !tex.isReadable) { Mismatch++; return false; }
                 if (Edition.Dev && verifiedThisLoad < 3) { verifiedThisLoad++; Verify(tex, p); }
-                tex.Reinitialize(p.W, p.H, p.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, false);
-                tex.LoadRawTextureData(p.Blocks, (int)p.Size);
+                TexPut.Put(tex, p.W, p.H, p.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, p.Blocks, p.Size);
                 ours.Add(tex);
                 Substituted++;
                 return true;
             }
             catch (Exception ex) { Lg.I("[이미지 압축] 넣기 실패, 원래대로: " + ex.Message); return false; }
-            finally { Marshal.FreeHGlobal(p.Blocks); }
+            finally { TexPut.Free(p.Blocks, p.Size); }
         }
 
         // (개발자용) 같은 이미지를 유니티 압축으로도 해 보고, 원본 대비 평균 오차와 형식을 비교

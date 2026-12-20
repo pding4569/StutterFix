@@ -172,7 +172,10 @@ namespace StutterFix
         }
 #endif
 
-        private static bool MatchBytes(IntPtr addr, byte[] expected)
+        // 확인된 엔진 빌드에서만: 그 자리가 want 와 같은지 / 같으면 put 으로 바꾸기
+        internal static bool Same(int rva, byte[] want) { IntPtr m; return Application.unityVersion == ExpectedUnityVersion && (m = GetModuleHandleW("UnityPlayer.dll")) != IntPtr.Zero && MatchBytes((IntPtr)(m.ToInt64() + rva), want); }
+        internal static bool Swap(int rva, byte[] want, byte[] put) { IntPtr a = (IntPtr)(GetModuleHandleW("UnityPlayer.dll").ToInt64() + rva); return MatchBytes(a, want) && WriteBytes(a, put); }
+        private static bool MatchBytes(IntPtr addr, byte[] expected)
         {
             for (int i = 0; i < expected.Length; i++)
                 if (Marshal.ReadByte(addr, i) != expected[i]) return false;

@@ -167,6 +167,7 @@
     <Compile Include="TypeCache.cs" />
     <Compile Include="TilePrep.cs" />
     <Compile Include="FontFeat.cs" />
+    <Compile Include="TexPut.cs" />
     <Compile Include="ShakeFast.cs" />
     <Compile Include="ClearCheck.cs" />
     <Compile Include="FloorIds.cs" />

@@ -1826,21 +1826,18 @@ namespace StutterFix
                 if (it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1)
                 {
                     // VRAM 맞춤 압축: 원본 해상도 BC7 을 바로 넣는다(크기 그대로라 스프라이트 크기 기준도 그대로)
-                    tex.Reinitialize(it.Width, it.Height, it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, false);
-                    tex.LoadRawTextureData(it.Blocks, (int)it.BlockSize);
+                    TexPut.Put(tex, it.Width, it.Height, it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, it.Blocks, it.BlockSize);
                     Bc7Used++;
                 }
                 else if (it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1 && (it.CachedBlocks||TexCompress.DirectAllowed))
                 {
                     // 곧 압축될 것이 확인된 맵: 원본을 넣지 않고 압축 결과를 바로 (TexCompress.DirectAllowed)
-                    tex.Reinitialize(it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, false);
-                    tex.LoadRawTextureData(it.Blocks, (int)it.BlockSize);
+                    TexPut.Put(tex, it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, it.Blocks, it.BlockSize);
                     TexCompress.MarkDirect(tex);
                 }
                 else
                 {
-                    tex.Reinitialize(it.Width, it.Height, (TextureFormat)it.Format, false);
-                    tex.LoadRawTextureData(it.Pixels, (int)it.Size);
+                    TexPut.Put(tex, it.Width, it.Height, (TextureFormat)it.Format, it.Pixels, it.Size);
                     // Only a known final upload qualifies. Game ShrinkImage/Compress
                     // paths and the direct DXT path deliberately have no provenance.
                     if (ImageOffload.RecordingEnabled && !TexCompress.Planned && loadMaxSide == -1 && it.Offload != null)
@@ -1872,8 +1869,8 @@ namespace StutterFix
                     if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
                     else
                     {
-                        Marshal.FreeHGlobal(it.Pixels); it.Pixels = IntPtr.Zero;
-                        if (it.Blocks != IntPtr.Zero) { Marshal.FreeHGlobal(it.Blocks); it.Blocks = IntPtr.Zero; }
+                        TexPut.Free(it.Pixels, it.Size); it.Pixels = IntPtr.Zero;
+                        if (it.Blocks != IntPtr.Zero) { TexPut.Free(it.Blocks, it.BlockSize); it.Blocks = IntPtr.Zero; }
                     }
                 }
             }
