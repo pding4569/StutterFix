@@ -430,6 +430,7 @@
     <Compile Include="PngDecoder.cs" />
     <Compile Include="ImagePrefetch.cs" />
     <Compile Include="ImagePrefetch.Early.cs" />
+    <Compile Include="ImagePrefetch.Backdrop.cs" />
     <Compile Include="ShapeCellsCpu.cs" />
     <Compile Include="TweenFix.cs" />
     <Compile Include="RenderWatch.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

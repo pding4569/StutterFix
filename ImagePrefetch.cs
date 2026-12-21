@@ -46,6 +46,7 @@ namespace StutterFix
             public bool CachedBlocks;
             public float Factor = 1f;   // 큰 이미지 줄이기로 줄인 비율 (1 이면 그대로)
             public bool Extra;          // 추가 형식(흑백, 16비트)으로 푼 것: 개발자용에서 유니티 결과와 비교
+            public bool Plain;          // 배경 미리 풀기: 외부 텍스처·압축 없이 픽셀만 넣는다
             public bool Jpg;            // libjpeg-turbo 로 푼 JPG
             public IntPtr Blocks; public long BlockSize; public bool Dxt5;   // 미리 압축한 DXT (없으면 Zero)
             public bool Bc7;            // VRAM 맞춤 압축: Blocks 가 BC7 (원본 해상도)
@@ -146,6 +147,7 @@ namespace StutterFix
                 harmony.Patch(load, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ExtSwapPostfix)) { priority = Priority.First });
                 LoadNative();
                 try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
+                try { InstallBackdrop(harmony); } catch (Exception e) { Lg.I("[이미지] 배경 미리 풀기 설치 실패: " + e.Message); }
 
                 // 게임 버그: 없는 이미지를 장식 여러 개가 쓰면, 두 번째 실패에서 오류 목록 Dictionary.Add 가
                 // "같은 키" 예외를 내고 장식 불러오기가 통째로 멈춘다(DDONGSSADA3302 의 nev_text_-.png, 322/2770 에서 중단).
@@ -865,6 +867,7 @@ namespace StutterFix
 #if AUTOTEST
             BeginLoadBAudit();
 #endif
+            BackdropDrop();   // 배경 미리 풀기에서 쓰지 않은 것
             if (!Enabled || swapped != 2) return;
             try
             {
@@ -1798,6 +1801,7 @@ namespace StutterFix
         public static byte[] ReadAllBytes(string path, out ADOFAI.LoadResult loadResult)
         {
             WindowGhost.Tick();
+            if (backdrop != null) { var bm = BackdropTake(path); if (bm != null) { loadResult = (ADOFAI.LoadResult)0; return bm; } }
             if (running && path != null && brokenThisLoad.Contains(path)) { brokenSkipped++; loadResult = (ADOFAI.LoadResult)0; return BrokenMarker; }
             Item it = null;
             string why = null;
@@ -1985,7 +1989,7 @@ namespace StutterFix
                     swapFrom = tex; swapTo = key;
                     if (ImageOffload.RecordingEnabled && loadMaxSide == -1 && it.Offload != null) ImageOffload.RecordUpload(key, it.Offload);
                 }
-                else if (ExtInline && ExtAllowed() && !TexCompress.Planned && !ImageOffload.RecordingEnabled && (TextureFormat)it.Format == TextureFormat.RGBA32 && !(it.Blocks != IntPtr.Zero && it.BlocksReady)
+                else if (!it.Plain && ExtInline && ExtAllowed() && !TexCompress.Planned && !ImageOffload.RecordingEnabled && (TextureFormat)it.Format == TextureFormat.RGBA32 && !(it.Blocks != IntPtr.Zero && it.BlocksReady)
                     && (key = ExtTex.Make(it.Width, it.Height, TextureFormat.RGBA32, it.Pixels, it.Size)) != null)
                 {
                     swapFrom = tex; swapTo = key;
