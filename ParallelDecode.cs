@@ -135,12 +135,39 @@ namespace StutterFix
             if (made != null && dict != null && made.Events.TryGetValue(dict, out var ev))
             {
                 made.Events.Remove(dict);
+                if (made.Fixups != null && made.Fixups.TryGetValue(dict, out var copy))
+                {
+                    // 원래 FixDefaultValues 가 이 사전에 했을 덧붙이기를 같은 순서로(사본은 원래 사전 복사 뒤 덧붙이기만 했다)
+                    made.Fixups.Remove(dict);
+#if AUTOTEST
+                    Dictionary<string, object> before = made.CompareEvents ? new Dictionary<string, object>(dict, dict.Comparer) : null;
+#endif
+                    foreach (var kv in copy) if (!dict.ContainsKey(kv.Key)) dict.Add(kv.Key, kv.Value);
+#if AUTOTEST
+                    if (before != null)
+                    {
+                        // 원래 길: 원래 사전에 new LevelEvent 를 하면 사전이 어떻게 바뀌는지와 키 순서·값까지 대조
+                        try { new LevelEvent(before); } catch { }
+                        bool same = before.Count == dict.Count;
+                        if (same) { using (var x = before.GetEnumerator()) using (var y = dict.GetEnumerator()) while (x.MoveNext() && y.MoveNext()) if (x.Current.Key != y.Current.Key || !Equals(x.Current.Value, y.Current.Value)) { same = false; break; } }
+                        made.FixChecked++; if (!same) made.FixDiff++;
+                    }
+#endif
+                }
 #if AUTOTEST
                 if (made.CompareEvents) CompareEvent(made, dict, ev);
 #endif
                 return ev;
             }
             return new LevelEvent(dict);
+        }
+
+        internal static bool CopyFailHitbox = true;
+        private sealed class RefDict : IEqualityComparer<Dictionary<string, object>>
+        {
+            internal static readonly RefDict I = new RefDict();
+            public bool Equals(Dictionary<string, object> a, Dictionary<string, object> b) => ReferenceEquals(a, b);
+            public int GetHashCode(Dictionary<string, object> o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
         }
 
         internal sealed class Context
@@ -206,8 +233,9 @@ namespace StutterFix
         private static List<object> Items(Dictionary<string, object> dom, string key)
             => dom.TryGetValue(key, out var value) ? value as List<object> : null;
 
-        private static bool Eligible(Dictionary<string, object> dict, Context context, bool modernTarget)
+        private static bool Eligible(Dictionary<string, object> dict, Context context, bool modernTarget, out bool copy)
         {
+            copy = false;
             if (dict == null || !dict.TryGetValue("eventType", out var value) || !(value is string name)
                 || !context.Info.TryGetValue(name, out var info) || info?.propertiesInfo == null)
                 return false;
@@ -220,7 +248,11 @@ namespace StutterFix
             switch (info.type)
             {
                 case LevelEventType.AddDecoration:
-                    return dict.ContainsKey("decorationImage") && dict.ContainsKey("parallax") && !dict.ContainsKey("failHitbox");
+                    // failHitbox 가 있고 hitbox 가 없으면 FixDefaultValues 가 hitbox 를 덧붙인다(TryAdd, 맨 끝). 작업 스레드는 사본으로 만들고
+                    // 메인이 받을 때(Take) 같은 키를 같은 순서로 원래 사전에 붙인다. 이전에는 빠져서 Arche 장식 2만 8천 개가 메인에서 만들어졌다.
+                    if (!dict.ContainsKey("decorationImage") || !dict.ContainsKey("parallax")) return false;
+                    copy = CopyFailHitbox && dict.ContainsKey("failHitbox") && !dict.ContainsKey("hitbox");
+                    return CopyFailHitbox || !dict.ContainsKey("failHitbox");
                 case LevelEventType.AddText: return dict.ContainsKey("parallax");
                 case LevelEventType.CustomBackground:
                 case LevelEventType.BackgroundSettings: return dict.ContainsKey("scalingRatio");
@@ -233,11 +265,12 @@ namespace StutterFix
         internal sealed class Batch
         {
             internal readonly Dictionary<Dictionary<string, object>, LevelEvent> Events;
+            internal Dictionary<Dictionary<string, object>, Dictionary<string, object>> Fixups;
             internal readonly string Summary;
             internal readonly bool RequiresCurrentLevel;
 #if AUTOTEST
             internal bool CompareEvents;
-            internal int Compared, Taken, Differences;
+            internal int Compared, Taken, Differences, FixChecked, FixDiff;
             internal string FirstDifference;
 #endif
             internal Batch(Dictionary<Dictionary<string, object>, LevelEvent> events, string summary, bool requiresCurrentLevel)
@@ -259,6 +292,7 @@ namespace StutterFix
 
             long t0 = Stopwatch.GetTimestamp();
             var results = new LevelEvent[total];
+            var copies = new Dictionary<string, object>[total];
             int next = 0, failed = 0;
             int lanes = Math.Max(1, Math.Min(MaxLanes, Environment.ProcessorCount - 1));
             Parallel.For(0, lanes, new ParallelOptions { MaxDegreeOfParallelism = lanes, CancellationToken = cancellation }, _ =>
@@ -277,8 +311,12 @@ namespace StutterFix
                         for (int i = start; i < end; i++)
                         {
                             var dict = (i < actionCount ? actions[i] : decorations[i - actionCount]) as Dictionary<string, object>;
-                            if (!Eligible(dict, context, modernTarget)) continue;
-                            try { results[i] = new LevelEvent(dict); }
+                            if (!Eligible(dict, context, modernTarget, out bool copy)) continue;
+                            try
+                            {
+                                if (copy) { var c = new Dictionary<string, object>(dict, dict.Comparer); results[i] = new LevelEvent(c); copies[i] = c; }
+                                else results[i] = new LevelEvent(dict);
+                            }
                             catch { Interlocked.Increment(ref failed); }
                         }
                     }
@@ -292,16 +330,21 @@ namespace StutterFix
             });
 
             var map = new Dictionary<Dictionary<string, object>, LevelEvent>(total);
+            Dictionary<Dictionary<string, object>, Dictionary<string, object>> fix = null;
             for (int i = 0; i < total; i++)
             {
                 if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
                 if (results[i] != null)
-                    map[(Dictionary<string, object>)(i < actionCount ? actions[i] : decorations[i - actionCount])] = results[i];
+                {
+                    var d = (Dictionary<string, object>)(i < actionCount ? actions[i] : decorations[i - actionCount]);
+                    map[d] = results[i];
+                    if (copies[i] != null) (fix ?? (fix = new Dictionary<Dictionary<string, object>, Dictionary<string, object>>(RefDict.I)))[d] = copies[i];
+                }
             }
             if (map.Count == 0) { BuildWhy = "map 0 of " + total + " failed " + failed; return null; }
             BuildWhy = "ok";
             double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
-            return new Batch(map, $"이벤트 {map.Count}/{total}개 여러 코어({lanes}개)로 {ms:F0}ms, 실패 {failed}개", modernTarget);
+            return new Batch(map, $"이벤트 {map.Count}/{total}개 여러 코어({lanes}개)로 {ms:F0}ms, 실패 {failed}개" + (fix != null ? ", 사본 " + fix.Count + "개" : ""), modernTarget) { Fixups = fix };
         }
 
         public static void DecodePrefix(LevelData __instance, Dictionary<string, object> __0, out Batch __state)
@@ -339,7 +382,7 @@ namespace StutterFix
         {
 #if AUTOTEST
             if (made?.CompareEvents == true)
-                Lg.I($"[맵 파일 읽기 검증] 이벤트 {made.Compared}개 대조, 다름 {made.Differences}개, 처음 {made.FirstDifference ?? "없음"}");
+                Lg.I($"[맵 파일 읽기 검증] 이벤트 {made.Compared}개 대조, 다름 {made.Differences}개, 처음 {made.FirstDifference ?? "없음"}, 사본 사전 덧붙이기 {made.FixChecked}개 대조 다름 {made.FixDiff}개");
 #endif
             if (made != null && made.Events.Count > 0 && __exception == null) Last += ", 쓰이지 않음 " + made.Events.Count + "개";
             made = __state;
