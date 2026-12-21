@@ -103,3 +103,11 @@ EXPORTS
     sf_shape_begin @100
     sf_shape_rows @101
     sf_shape_end @102
+    sf_ext_probe @103
+    sf_ext_create @104
+    sf_ext_release @105
+    sf_ext_refs @106
+    sf_ext_queue @107
+    sf_ext_release_func @108
+    sf_ext_released_count @109
+    sf_ext_zero_count @110

@@ -1177,6 +1177,7 @@ ParticleTextWatch.Install(harmony);
             Try(LoadAAPlay.Uninstall);
 
             Try(DirectDeco.Uninstall);
+            Try(ExtTex.Unload);
 
 #if DEV || AUTOTEST
 
@@ -1549,7 +1550,7 @@ Try(RenderCallbackScan.Shutdown);
         private static void OnUpdateBody(UnityModManager.ModEntry modEntry, float dt)
 
         {
-            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick();
+            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick();
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect();
 
 

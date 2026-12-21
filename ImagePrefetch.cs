@@ -62,6 +62,7 @@ namespace StutterFix
             public bool PixelsOrphan, BlocksOrphan;
             public ulong[] Cells;   // 형태 칸(ShapeCellsCpu): 16x16 칸의 알파>0 표시   // 가져간 쪽이 풀기를 작업 스레드에 맡김 (압축 중인 묶음이 남아 있을 때)
             public ShapeCellsCpu.OpaqueInfo Opaque;
+            public IntPtr Ext; public bool ExtBusy, ExtTried;   // 외부 텍스처: 작업 스레드가 미리 만든 D3D11 텍스처 (ExtLoop)
         }
 
         private static readonly object gate = new object();
@@ -142,6 +143,7 @@ namespace StutterFix
                 if (create != null) harmony.Patch(create, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreatePrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreateFinalizer)));
                 harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
                     transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)));
+                harmony.Patch(load, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ExtSwapPostfix)) { priority = Priority.First });
                 LoadNative();
                 try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
 
@@ -826,6 +828,7 @@ namespace StutterFix
             try
             {
                 Stop();
+                ExtTex.Flush();   // 앞 맵에서 지운 외부 텍스처를 이 맵 이미지보다 먼저 놓는다(렌더 스레드에서)
                 string dir = Path.GetDirectoryName(__instance.levelPath);
                 UploadBudget.Begin();
                 sideNow = MaxSide > 0 ? MaxSide : MaxSide == Auto ? VramGuard.CapFor(__instance.levelPath) : 0;
@@ -969,15 +972,60 @@ namespace StutterFix
                 PngDecoder.ResetStats(); SfNative.ResetStats(); TurboJpeg.ResetStats(); jpgSeen = 0;
                 PngDecoder.DownscaleVerifyAll = Edition.Dev && File.Exists(Path.Combine(Main.Entry.Path, "downscale-verify.txt"));   // 개발자용: 줄인 이미지 전부를 C# 과 비교
                 maxTexture = SystemInfo.maxTextureSize;   // 유니티는 이보다 큰 이미지를 못 올린다(JPG 는 원래 방식으로 넘겨 같은 오류가 나게 한다)
-                workers = new Thread[n];
+                bool extOn = ExtWorker && ExtAllowedAtBegin() && ExtTex.Prepare();
+                workers = new Thread[n + (extOn ? 1 : 0)];
                 for (int i = 0; i < n; i++)
                 {
                     workers[i] = new Thread(Work) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
                     workers[i].Start();
                 }
+                if (extOn) { workers[n] = new Thread(ExtLoop) { IsBackground = true, Name = "StutterFix.ImageExt" }; workers[n].Start(); }
                 Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + (Compat.QuartzPreloadsYielded > 0 ? ", Quartz 미리 불러오기 대신 " + Compat.QuartzPreloadsYielded + "번" : "") + ")");
             }
             catch (Exception ex) { Lg.E("[이미지] 시작 실패: " + ex.Message); Stop(); }
+        }
+
+        // 외부 텍스처 스레드: BC7/BC1 블록이 준비된 그림을 게임이 가져가기 전에 D3D11 텍스처로 만들어 둔다(ExtTex).
+        // 메인 스레드는 Texture2D.CreateExternalTexture 로 감싸기만 한다. 메인에서 만들면 드라이버 복사가 그대로 남아 오히려 느렸다
+        // (HELLO 넣기 0.83 -> 1.03초, DD 1.4 -> 1.8초). D3D11 장치의 생성 함수는 여러 스레드에서 불러도 된다(한 스레드 전용 장치면 Prepare 가 거절).
+        internal static bool ExtWorker = true;
+        static bool ExtAllowedAtBegin()
+        {
+#if AUTOTEST
+            if (uploadAudit != null) return false;
+#endif
+            return ExtTex.Enabled;
+        }
+        private static void ExtLoop()
+        {
+            int cursor = 0;
+            try
+            {
+                while (true)
+                {
+                    Item job = null;
+                    lock (gate)
+                    {
+                        while (running)
+                        {
+                            for (int i = cursor; i < items.Count && i < cursor + 96; i++)
+                            {
+                                var it = items[i];
+                                if (it.State >= 3 || it.ExtTried) { if (i == cursor) cursor++; continue; }
+                                if (it.State == 2 && it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Abandoned) { job = it; break; }
+                            }
+                            if (job != null) break;
+                            Monitor.Wait(gate, 20);
+                        }
+                        if (!running || job == null) return;
+                        job.ExtBusy = true; job.ExtTried = true;
+                    }
+                    IntPtr nat = IntPtr.Zero;
+                    try { nat = ExtTex.CreateNative(job.Width, job.Height, job.Bc1, job.Blocks, job.BlockSize); } catch { nat = IntPtr.Zero; }
+                    lock (gate) { job.Ext = nat; job.ExtBusy = false; Monitor.PulseAll(gate); }
+                }
+            }
+            catch (Exception e) { Lg.I("[이미지] 외부 텍스처 스레드 멈춤: " + e.Message); }
         }
 
         // ── 2) 작업 스레드 ─────────────────────────────────────────────
@@ -1795,6 +1843,25 @@ namespace StutterFix
             return __exception;
         }
 
+        // 외부 텍스처로 만든 것: LoadTexture 가 돌려줄 게임의 2x2 텍스처 대신 이것을 돌려준다(ExtSwapPostfix)
+        static Texture2D swapFrom, swapTo;
+        internal static bool ExtInline;   // 메인 스레드에서 바로 만들기(느렸음, 시험용)
+        static bool ExtAllowed()
+        {
+#if AUTOTEST
+            if (uploadAudit != null) return false;
+#endif
+            return ExtTex.Enabled && loadMaxSide == -1;   // 게임이 ShrinkImage 로 2x2 텍스처를 다시 읽는 호출은 원래 길
+        }
+        public static void ExtSwapPostfix(ref Texture2D __result)
+        {
+            Texture2D from = swapFrom, to = swapTo; swapFrom = swapTo = null;
+            if (to == null) return;
+            if (__result == null || !ReferenceEquals(__result, from)) { UnityEngine.Object.Destroy(to); return; }   // 돌려줄 것이 바뀌었다(다른 모드): 원래대로 두고 만든 것은 버린다(Tick 이 놓음)
+            to.name = from.name; to.wrapMode = from.wrapMode; to.filterMode = from.filterMode; to.anisoLevel = from.anisoLevel;
+            __result = to;
+            UnityEngine.Object.Destroy(from);
+        }
         public static bool LoadImage(Texture2D tex, byte[] data)
 #if AUTOTEST
         {
@@ -1816,6 +1883,8 @@ namespace StutterFix
                 return r;
             }
             markers.Remove(data);
+            Texture2D key = tex;
+            if (it.ExtTried) lock (gate) { while (it.ExtBusy) Monitor.Wait(gate); }   // 외부 텍스처 스레드가 이 블록을 읽는 중
             try
             {
                 if (it.Extra && Edition.Dev && !ExtraMatches(it))
@@ -1836,7 +1905,12 @@ namespace StutterFix
                 if (it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1)
                 {
                     // VRAM 맞춤 압축: 원본 해상도 BC7 을 바로 넣는다(크기 그대로라 스프라이트 크기 기준도 그대로)
-                    TexPut.Put(tex, it.Width, it.Height, it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7, it.Blocks, it.BlockSize);
+                    var fmt7 = it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7;
+                    Texture2D ext = null;
+                    if (it.Ext != IntPtr.Zero && ExtAllowed()) { var nat = it.Ext; it.Ext = IntPtr.Zero; ExtTex.wrapSrc = it.Blocks; ExtTex.wrapSize = it.BlockSize; ext = ExtTex.Wrap(it.Width, it.Height, fmt7, nat); }
+                    else if (ExtInline && ExtAllowed()) ext = ExtTex.Make(it.Width, it.Height, fmt7, it.Blocks, it.BlockSize);
+                    if (ext != null) { swapFrom = tex; swapTo = ext; key = ext; }
+                    else TexPut.Put(tex, it.Width, it.Height, fmt7, it.Blocks, it.BlockSize);
                     Bc7Used++;
                 }
                 else if (it.Blocks != IntPtr.Zero && it.BlocksReady && loadMaxSide == -1 && (it.CachedBlocks||TexCompress.DirectAllowed))
@@ -1845,8 +1919,14 @@ namespace StutterFix
                     TexPut.Put(tex, it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, it.Blocks, it.BlockSize);
                     TexCompress.MarkDirect(tex);
                 }
+                else if (ExtInline && ExtAllowed() && !TexCompress.Planned && !ImageOffload.RecordingEnabled && (TextureFormat)it.Format == TextureFormat.RGBA32 && !(it.Blocks != IntPtr.Zero && it.BlocksReady)
+                    && (key = ExtTex.Make(it.Width, it.Height, TextureFormat.RGBA32, it.Pixels, it.Size)) != null)
+                {
+                    swapFrom = tex; swapTo = key;
+                }
                 else
                 {
+                    key = tex;
                     TexPut.Put(tex, it.Width, it.Height, (TextureFormat)it.Format, it.Pixels, it.Size);
                     // Only a known final upload qualifies. Game ShrinkImage/Compress
                     // paths and the direct DXT path deliberately have no provenance.
@@ -1855,12 +1935,12 @@ namespace StutterFix
                     // 미리 압축한 것은 압축 순간(PACL2 의 Compress, 또는 저사양 옵션의 Apply)에 넣도록 맡긴다
                     if (it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Bc7) { TexCompress.Register(tex, it.Blocks, it.BlockSize, it.Dxt5, it.Width, it.Height, (TextureFormat)it.Format); it.Blocks = IntPtr.Zero; }
                 }
-                if (it.Factor < 1f) shrunk[tex] = it.Factor;
-                texLogical.Remove(tex);
-                if (it.LogicalW > 0) texLogical.Add(tex, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });   // 채운 텍스처
-                else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0) texLogical.Add(tex, new[] { it.OrigW, it.OrigH, tex.width, tex.height });   // 스프라이트를 만들 때 크기 기준을 맞춘다
-                ShapeCellsCpu.Register(tex, it.Cells);
-                ShapeCellsCpu.RegisterOpaque(tex, it.Opaque);
+                if (it.Factor < 1f) shrunk[key] = it.Factor;
+                texLogical.Remove(key);
+                if (it.LogicalW > 0) texLogical.Add(key, new[] { it.LogicalW, it.LogicalH, it.LogicalW, it.LogicalH });   // 채운 텍스처
+                else if (it.Factor < 1f && it.OrigW > 0 && it.OrigH > 0) texLogical.Add(key, new[] { it.OrigW, it.OrigH, key.width, key.height });   // 스프라이트를 만들 때 크기 기준을 맞춘다
+                ShapeCellsCpu.Register(key, it.Cells);
+                ShapeCellsCpu.RegisterOpaque(key, it.Opaque);
                 used++;
                 putMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 return true;
@@ -1874,6 +1954,7 @@ namespace StutterFix
             finally
             {
                 // 작업 스레드가 아직 이 픽셀로 압축 중인 묶음이 있으면 풀기를 그쪽에 맡긴다(마지막 묶음이 끝나면 작업 스레드가 푼다)
+                if (it.Ext != IntPtr.Zero) { ExtTex.ReleaseNative(it.Ext); it.Ext = IntPtr.Zero; }   // 만들어 두었지만 쓰지 않음(원래 길로 감)
                 lock (gate)
                 {
                     if (it.InFlight > 0) { it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; }
@@ -1962,7 +2043,7 @@ namespace StutterFix
                 double total = (Stopwatch.GetTimestamp() - startTicks) * 1000.0 / Stopwatch.Frequency;
                 LastSide = sideNow; LastShrunk = shrunkCount; LastSavedMB = Interlocked.Read(ref savedBytes) / 1048576f; AnyLoad = true;
                 Last = string.Format("미리 푼 것 {0}장(넣기 {5:F0}ms), 원래 방식 {1}장({6:F0}ms, 순서 어긋남 {2}), 기다림 {3:F0}ms, GC {7}번, 전체 {4:F1}초" + (shrunkCount > 0 ? ", 줄인 이미지 " + shrunkCount + "장 (긴 변 " + (sideNow > 0 ? sideNow : FitRejectSide) + ", VRAM 약 " + LastSavedMB.ToString("F0") + "MB 아낌)" : ""),
-                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (Bc7PartTried > 0 ? string.Format(", 2영역 모드로 다시 {0}장(통과 {1}, 미달 {2})", Bc7PartTried, Bc7PartWon, Bc7PartLost) : "") + (ShapeCellsCpu.FusedUsed > 0 ? ", 형태 칸 해독과 함께 " + ShapeCellsCpu.FusedUsed + "장" : "") + (ShapeCellsCpu.FusedChecked > 0 ? string.Format(", 형태 칸 대조 {0}장 다름 {1}", ShapeCellsCpu.FusedChecked, ShapeCellsCpu.FusedDiff) : "") + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (Bc7Planned > 0 ? string.Format(", VRAM 맞춤 압축 BC7 {0}장 넣음 (그중 디스크 캐시 {4}장, 새로 압축 {5}장 평균 {2:F1}dB 최저 {3:F1}dB, 화질 미달로 원본 {1}장, BC7 압축 스레드 합계 {6:F1}초, 메인 스레드가 도운 묶음 {7}개, 미달이 확실해 건너뛴 블록 줄 {8}{9})", Bc7Used, Bc7Rejected, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used > 0 ? Bc7PsnrSum / (Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used) : 0, Bc7PsnrMin, Bc7Cached, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used, Bc7EncodeTicks / (double)Stopwatch.Frequency, Bc7MainChunks, Bc7SkippedRows, Bc1Used + Bc1Fallback > 0 ? string.Format(", 그중 불투명 BC1 {0}장 평균 {1:F1}dB 최저 {2:F1}dB, BC1 화질 미달로 BC7 {3}장", Bc1Used, Bc1Used > 0 ? Bc1PsnrSum / Bc1Used : 0, Bc1PsnrMin, Bc1Fallback) : "") : "") + (PadCount > 0 ? ", 4의 배수로 채움 " + PadCount + "장" : "") + (ProbeRejects + ProbeBc1Skips > 0 ? ", 맛보기로 압축 건너뜀 " + ProbeRejects + "장·BC1 건너뜀 " + ProbeBc1Skips + "장" : "") + (ResHalf + ResQuarter > 0 ? string.Format(", 해상도 고르기: 1/2 {0}장 1/4 {1}장(픽셀 {2:F0}M 줄임, 표본으로 거른 것 {3})", ResHalf, ResQuarter, ResSavedBytes / 1e6, ResProbeSkips) : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
+                    used, fallback, notReady, waitMs, total / 1000.0, putMs, fallbackMs, GC.CollectionCount(0) - gcAtStart) + TexCompress.EndLoad() + (Bc7PartTried > 0 ? string.Format(", 2영역 모드로 다시 {0}장(통과 {1}, 미달 {2})", Bc7PartTried, Bc7PartWon, Bc7PartLost) : "") + (ExtTex.Made + ExtTex.Wrapped > 0 ? ", " + ExtTex.State() : "") + (ShapeCellsCpu.FusedUsed > 0 ? ", 형태 칸 해독과 함께 " + ShapeCellsCpu.FusedUsed + "장" : "") + (ShapeCellsCpu.FusedChecked > 0 ? string.Format(", 형태 칸 대조 {0}장 다름 {1}", ShapeCellsCpu.FusedChecked, ShapeCellsCpu.FusedDiff) : "") + (lateCompress > 0 ? ", 압축이 늦어 원래대로 " + lateCompress + "장" : "") + (Bc7Planned > 0 ? string.Format(", VRAM 맞춤 압축 BC7 {0}장 넣음 (그중 디스크 캐시 {4}장, 새로 압축 {5}장 평균 {2:F1}dB 최저 {3:F1}dB, 화질 미달로 원본 {1}장, BC7 압축 스레드 합계 {6:F1}초, 메인 스레드가 도운 묶음 {7}개, 미달이 확실해 건너뛴 블록 줄 {8}{9})", Bc7Used, Bc7Rejected, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used > 0 ? Bc7PsnrSum / (Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used) : 0, Bc7PsnrMin, Bc7Cached, Bc7Planned - Bc7Cached - Bc7Rejected - Bc1Used, Bc7EncodeTicks / (double)Stopwatch.Frequency, Bc7MainChunks, Bc7SkippedRows, Bc1Used + Bc1Fallback > 0 ? string.Format(", 그중 불투명 BC1 {0}장 평균 {1:F1}dB 최저 {2:F1}dB, BC1 화질 미달로 BC7 {3}장", Bc1Used, Bc1Used > 0 ? Bc1PsnrSum / Bc1Used : 0, Bc1PsnrMin, Bc1Fallback) : "") : "") + (PadCount > 0 ? ", 4의 배수로 채움 " + PadCount + "장" : "") + (ProbeRejects + ProbeBc1Skips > 0 ? ", 맛보기로 압축 건너뜀 " + ProbeRejects + "장·BC1 건너뜀 " + ProbeBc1Skips + "장" : "") + (ResHalf + ResQuarter > 0 ? string.Format(", 해상도 고르기: 1/2 {0}장 1/4 {1}장(픽셀 {2:F0}M 줄임, 표본으로 거른 것 {3})", ResHalf, ResQuarter, ResSavedBytes / 1e6, ResProbeSkips) : "") + (brokenSkipped > 0 ? ", 깨진 이미지 다시 읽지 않음 " + brokenSkipped + "번" : "")
                     + string.Format(" | 장식 만들기 {0}개 {1:F0}ms, 그중 텍스처 불러오기 {2:F0}ms", createCount, createTicks * 1000.0 / Stopwatch.Frequency, loadTicks * 1000.0 / Stopwatch.Frequency) + (compressWaitMs > 0 ? string.Format(", 압축 마저 기다림 {0:F0}ms", compressWaitMs) : "")
                     + string.Format(" | 작업 스레드 쉼 합계 {0:F1}초(그중 풀어 둔 양 한도 {1:F1}초), 메인이 첫 이미지를 가져간 때 {2:F1}초, 작업 스레드 파일 읽기 {3:F1}초·해독 전체 {4:F1}초·형태 칸 {5:F1}초 | 해상도 고르기 {6:F1}초·채우기 {7:F1}초·맛보기 {8:F1}초·BC1(압축+검사) {9:F1}초", workerIdleTicks / (double)Stopwatch.Frequency, workerFullTicks / (double)Stopwatch.Frequency, firstTakeTicks > 0 ? (firstTakeTicks - startTicks) / (double)Stopwatch.Frequency : -1, wReadTicks / (double)Stopwatch.Frequency, wDecodeTicks / (double)Stopwatch.Frequency, wCellsTicks / (double)Stopwatch.Frequency, tkRes / (double)Stopwatch.Frequency, tkPad / (double)Stopwatch.Frequency, tkProbe / (double)Stopwatch.Frequency, tkBc1 / (double)Stopwatch.Frequency);
                 Lg.I("[이미지] " + Last);
@@ -2036,6 +2117,7 @@ namespace StutterFix
             {
                 foreach (var it in items)
                 {
+                    if (it.Ext != IntPtr.Zero) { ExtTex.ReleaseNative(it.Ext); it.Ext = IntPtr.Zero; }
                     if (it.State != 2) continue;
                     it.Abandoned = true;
                     if (it.InFlight > 0) { if (it.Pixels != IntPtr.Zero) it.PixelsOrphan = true; if (it.Blocks != IntPtr.Zero) it.BlocksOrphan = true; continue; }   // (5초 넘게 압축 중인 것) 끝나면 작업 스레드가 푼다
