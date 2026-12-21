@@ -53,10 +53,27 @@ namespace StutterFix
         {
             AnimPool.Fill();
             if (!Enabled) return;
-            try { Run(); } catch (Exception ex) { Lg.I("[타일 메시] 미리 만들기 실패: " + ex.Message); }
+            try { Run(GameDefer && Idle && !ADOBase.isLevelEditor && !Hitch.Playing); } catch (Exception ex) { Lg.I("[타일 메시] 미리 만들기 실패: " + ex.Message); }
         }
 
-        private static void Run()
+        // 게임 화면(목록에서 연 맵): 맵 열기 프레임에서 하지 않고, 열린 뒤 키를 기다리는 프레임에 나눠 한다(GameTick).
+        // 다 못 했으면 곡 시작(Hitch) 때 마저 한다(FinishGame). HELLO 열기 프레임의 미리 만들기 약 160ms.
+        internal static bool GameDefer = true;
+        static bool gamePending;
+        internal static void GameTick()
+        {
+            if (!gamePending || idle == null || Hitch.Playing) return;
+            IdleStep(4.0);
+            if (idle == null) gamePending = false;
+        }
+        internal static void FinishGame()
+        {
+            if (!gamePending) return;
+            gamePending = false;
+            try { if (idle != null) IdleStep(double.MaxValue); else Run(false); } catch (Exception ex) { Lg.I("[타일 메시] 곡 시작 때 마저 만들기 실패: " + ex.Message); }
+        }
+
+        private static void Run(bool defer = false)
         {
             var lm = ADOBase.lm;
             var ctrl = ADOBase.controller;
@@ -64,7 +81,7 @@ namespace StutterFix
             var floors = lm.listFloors;
             if (!Shape(floors)) return;
             // 같은 타일 목록에 같은 효과 구성이면(에디터 재생·나가기를 되풀이) 키는 이미 다 캐시에 있다. 키 문자열을 다시 만들지 않는다.
-            long fp = floors.Count; int rcs = 0;
+            long fp = floors.Count; int rcs = 0; List<ffxRecolorFloorPlus> list = defer ? new List<ffxRecolorFloorPlus>() : null;
             for (int fi = 0; fi < floors.Count; fi++)
             {
                 var fl = floors[fi];
@@ -73,13 +90,18 @@ namespace StutterFix
                 {
                     var rc = fl.plusEffects[k] as ffxRecolorFloorPlus;
                     if ((object)rc == null) continue;
-                    Mix(ref fp, rc); rcs++;
+                    Mix(ref fp, rc); rcs++; list?.Add(rc);
                 }
             }
             // 색 바꾸기 효과가 없는 판(편집 화면으로 나가기의 효과 붙이기 등)은 만들 것도 없고 기록도 건드리지 않는다.
             // 이전에는 나가기마다 기록이 "효과 0개"로 덮여 다음 재생에서 매번 다시 훑었다(Lost 30ms, HELLO 35ms, 새 메시 0개).
             if (rcs == 0) return;
             if (ReferenceEquals(floors, lastFloors) && fp == lastFp && FloorMesh.cache.Count >= lastCache) return;
+            if (defer)
+            {
+                IdleStart(floors, list);
+                if (idle != null) { gamePending = true; idle.Game = true; return; }
+            }
             RunBody(floors, fp);
         }
 
@@ -115,7 +137,7 @@ namespace StutterFix
         // 메시 캐시는 키(각도·폭·길이·곡선점수)로만 정해지는 내용이라 미리 만들어 둔 것이 틀릴 수는 없다(예측이 틀리면 재생 때 마저 만든다).
         // 다 만들면 그 효과 구성의 지문을 남겨, 재생 때 같은 구성이면 다시 훑지 않는다(에디터 재생을 되풀이할 때와 같은 판단).
         internal static bool Idle = true;
-        private sealed class IdleJob { public List<scrFloor> Floors; public List<ffxRecolorFloorPlus> Rc; public int E, Tile = -1, Made, Tiles; public long Fp; public double Ms; }
+        private sealed class IdleJob { public List<scrFloor> Floors; public List<ffxRecolorFloorPlus> Rc; public int E, Tile = -1, Made, Tiles, Steps; public long Fp; public double Ms; public bool Game; }
         private static IdleJob idle;
         private static readonly HashSet<long> idleSeen = new HashSet<long>();
         internal static void IdleStart(List<scrFloor> floors, List<ffxRecolorFloorPlus> rcs)
@@ -132,7 +154,7 @@ namespace StutterFix
         {
             var j = idle; if (j == null) return;
             var ctrl = ADOBase.controller; if (ctrl == null) { idle = null; return; }
-            var sw = Stopwatch.StartNew();
+            var sw = Stopwatch.StartNew(); j.Steps++;
             Vector2 dim = ctrl.baseFloorDimensions;
             var floors = j.Floors;
             while (j.E < j.Rc.Count)
@@ -156,7 +178,8 @@ namespace StutterFix
             j.Ms += sw.Elapsed.TotalMilliseconds;
             Made += j.Made;
             lastFloors = floors; lastFp = j.Fp; lastCache = FloorMesh.cache.Count;
-            Lg.I(string.Format("[타일 메시] 편집 화면에서 미리: 타일·스타일 {0}가지 -> 새 메시 {1}개 {2:F0}ms (캐시 {3}개)", j.Tiles, j.Made, j.Ms, FloorMesh.cache.Count));
+            Lg.I(string.Format("[타일 메시] {4}: 타일·스타일 {0}가지 -> 새 메시 {1}개 {2:F0}ms, {5}번에 나눔 (캐시 {3}개)", j.Tiles, j.Made, j.Ms, FloorMesh.cache.Count,
+                j.Game ? (Hitch.Playing ? "게임 화면, 곡 시작 때 마저" : "게임 화면, 열린 뒤 쉬는 프레임에 미리") : "편집 화면에서 미리", j.Steps));
             idle = null;
         }
 

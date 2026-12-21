@@ -2948,6 +2948,20 @@ namespace StutterFix
                     Log("설정 " + fi.Name + " = " + v + " (묶음 끝에 " + setOrig[fi] + " 로 되돌림)");
                     return true;
                 }
+                case "gfield":   // gfield <형식>.<정적 필드>[.Count] : 모드 또는 게임의 정적 값을 로그에 적는다
+                {
+                    var path = arg.Trim(); bool count = path.EndsWith(".Count"); if (count) path = path.Substring(0, path.Length - 6);
+                    int dot = path.LastIndexOf('.'); if (dot <= 0) throw new Exception("gfield <형식>.<필드>");
+                    string tn = path.Substring(0, dot), fn = path.Substring(dot + 1);
+                    var ty = typeof(AutoTest).Assembly.GetType("StutterFix." + tn) ?? HarmonyLib.AccessTools.TypeByName(tn);
+                    if (ty == null) throw new Exception("형식 없음: " + tn);
+                    var gf = ty.GetField(fn, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                    if (gf == null) throw new Exception("정적 필드 없음: " + path);
+                    object v = gf.GetValue(null);
+                    if (count && v is System.Collections.ICollection col) v = col.Count;
+                    Log("정적 " + arg.Trim() + " = " + v);
+                    return true;
+                }
                 case "sfield":   // sfield <형식>.<정적 필드> <값> : 모드 안 정적 값을 바로 바꾼다(원인 나누기용, 되돌리지 않음)
                 {
                     var sp = arg.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries);
