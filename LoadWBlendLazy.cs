@@ -246,6 +246,7 @@ namespace StutterFix
             return false;
         }
 
+        private static readonly HashSet<long> BlendDefined = new HashSet<long>(Enum.GetValues(typeof(DecorationBlendMode)).Cast<object>().Select(v => Convert.ToInt64(v)));
         private static string CheckEvents(scnGame game)
         {
             Stack<LevelEvent> nested = null;
@@ -276,7 +277,7 @@ namespace StutterFix
                 if (decoration == null || !decoration.active) continue;
                 if (decoration.eventType == LevelEventType.AddDecoration
                     && (!decoration.TryGet<DecorationBlendMode>("blendMode", out var mode)
-                        || !Enum.IsDefined(typeof(DecorationBlendMode), mode))) return "unknown_initial_mode";
+                        || !BlendDefined.Contains(Convert.ToInt64(mode)))) return "unknown_initial_mode";   // Enum.IsDefined 와 같음(정의된 값 목록), 장식마다 리플렉션 없이
                 if (decoration.TryGet<string>("components", out var components) && !string.IsNullOrEmpty(components)
                     && knownComponents.Add(components)
                     && (components.IndexOf('[') >= 0 || !(FastJson.Parse("{" + components.Trim() + "}") is Dictionary<string, object> parsed)

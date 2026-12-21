@@ -604,7 +604,17 @@ namespace StutterFix
                 return h;
             }
         }
+        // 자주 나오는 값 형식은 형변환 검사 없이 바로(같은 GetHashCode). 값 형식(구조체·열거형)은 IEnumerable 이 아니면 GetHashCode 그대로
         private static long ValueHash(object v)
+        {
+            if (v == null) return 7;
+            if (v is float f) return f.GetHashCode();
+            if (v is bool b) return b.GetHashCode();
+            if (v is int i) return i.GetHashCode();
+            if (v is ValueType && !(v is System.Collections.IEnumerable)) return v.GetHashCode();
+            return ValueHashOld(v);
+        }
+        private static long ValueHashOld(object v)
         {
             if (v == null) return 7;
             if (v is string) return v.GetHashCode();
@@ -642,6 +652,9 @@ namespace StutterFix
         private static bool dfpTried;
         internal static bool DecoFpCache = true;
         internal static long DecoFpHits, DecoFpMisses;
+#if AUTOTEST
+        internal static bool DataHashVerify; internal static long DataHashChecked, DataHashDiff;
+#endif
         private static long DataHash(ADOFAI.LevelEvent ev)
         {
             var d = ev.GetData();
@@ -658,11 +671,19 @@ namespace StutterFix
                 foreach (var kv in d)
                 {
                     var v = kv.Value;
-                    if (v != null && !(v is string) && !v.GetType().IsValueType) plain = false;
+                    if (v != null && !(v is string) && !(v is ValueType)) plain = false;   // GetType().IsValueType 와 같음(Mono 에서 리플렉션 IsSubclassOf)
                     h = (h ^ kv.Key.GetHashCode()) * 1099511628211L;
                     h = (h ^ ValueHash(v)) * 1099511628211L;
                 }
             }
+#if AUTOTEST
+            if (DataHashVerify)
+            {
+                long o = 1469598103934665603L; bool op = true;
+                unchecked { foreach (var kv in d) { var v = kv.Value; if (v != null && !(v is string) && !v.GetType().IsValueType) op = false; o = (o ^ kv.Key.GetHashCode()) * 1099511628211L; o = (o ^ ValueHashOld(v)) * 1099511628211L; } }
+                DataHashChecked++; if (o != h || op != plain) DataHashDiff++;
+            }
+#endif
             DecoFpMisses++;
             if (use) { if (plain) dfpCache[ev] = new DfpEntry { D = d, Ver = ver, H = h }; else dfpCache.Remove(ev); }
             return h;
