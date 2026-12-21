@@ -141,7 +141,7 @@ namespace StutterFix
 
         internal static bool CaptureOpen(scrDecorationManager mgr)
         {
-            baseFromOpen = true;
+            baseFromOpen = true; openShownDone = false; openAt = Time.unscaledTime;
             try { Capture(mgr); }
             catch { Forget(); throw; }
             if (!haveBase) Forget();
@@ -261,6 +261,7 @@ namespace StutterFix
             if (b.Mask != MaskingType.None) { if (sr.maskInteraction != Interaction(b.Mask)) return n + "상호작용 " + sr.maskInteraction; }
             return n + "타일·그림";
         }
+        private static int objWhyShown;
         private static string ObjDiff(scrObjectDecoration o, ref ObjBase b)
         {
             var f = o.floor; var r = f.floorRenderer as FloorMeshRenderer; var s = new List<string>();
@@ -269,6 +270,12 @@ namespace StutterFix
             if (!Eq(o.rotAngle, b.Rot) || !Eq(o.startRot, b.StartRot)) s.Add("회전"); if (!Eq(o.opacity, b.Opa)) s.Add("투명도"); if (!Eq(f.opacity, b.FloorOpa)) s.Add("타일 투명도"); if (!Eq(o.parallax.multiplier_x, b.MulX) || !Eq(o.parallax.multiplier_y, b.MulY)) s.Add("시차");
             if (!Eq(o.color, b.Col)) s.Add("색"); if (rendEnRef(o) != b.RendEn) s.Add("보임"); if (!Eq(f.specialAnimDuration, b.AnimDur)) s.Add("색 길이"); if (!Eq(f.speed, b.Speed)) s.Add("속도"); if (!Eq(r.color, b.Shown)) s.Add("보이는 색"); if (!Eq(f.topGlow.color, b.GlowShown)) s.Add("빛 색");
             if (f.topGlow.gameObject.activeSelf != b.GlowOn) s.Add("빛 켜짐"); if (f.floorIcon != b.Icon) s.Add("아이콘"); if (r.sortingOrder != b.Order) s.Add("순서"); if (!Eq(r.floorMesh._angle0, b.Angle0) || !Eq(r.floorMesh._angle1, b.Angle1)) s.Add("각도");
+            if (!Eq(o.scaleMultiplier, b.ScaleMul)) s.Add("크기 배율"); if (o.forceHide != b.ForceHide) s.Add("숨김"); if (o.lockRotation != b.LockRot || o.lockScale != b.LockScale) s.Add("고정"); if (o.placementType != b.Place) s.Add("배치");
+            if (!ReferenceEquals(o.parentFloor, b.Floor) || o.parentFloorNum != b.FloorNum) s.Add("부모 타일"); if (!ReferenceEquals(o.tags, b.Tags) || o.tags.Count != b.TagsCount) s.Add("태그"); if (!ReferenceEquals(o.decorationTag, b.DecoTag)) s.Add("장식 태그");
+            if (!Eq(f.specialColor1, b.Color1) || !Eq(f.specialColor2, b.Color2)) s.Add("특수 색"); if (!Eq(o.floorGlowColor, b.Glow)) s.Add("빛 설정"); if (f.redSwirl != b.RedSwirl || f.graySetSpeedIcon != b.Gray || f.outline != b.Outline) s.Add("표시");
+            if (r.floorMesh._curvaturePoints != b.Curv) s.Add("곡선"); if (!ReferenceEquals(o.sourceLevelEvent, b.Source)) s.Add("출처");
+            if (s.Count == 0) { int fn = Math.Clamp(o.sourceLevelEvent.floor, 0, ADOBase.lm.listFloors.Count - 1); if (fn != o.parentFloorNum || !ReferenceEquals(ADOBase.lm.listFloors[fn], o.parentFloor)) s.Add("타일 번호"); else if (!SoftSame(o, ref b)) s.Add("부드러운 차이 회전 " + b.Rot); }
+            if (s.Contains("보이는 색") && objWhyShown++ < 4) Lg.I("[나가기] (시험) 보이는 색 기준 " + b.Shown + " 지금 " + r.color + " 장식 색 " + o.color + "/" + b.Col + " 타일 투명도 " + f.opacity + "/" + b.FloorOpa + " 장식 투명도 " + o.opacity + "/" + b.Opa);
             return s.Count == 0 ? "그 밖" : string.Join("+", s.ToArray());
         }
         private static void CountFull(scrDecoration d, int i)
@@ -504,7 +511,7 @@ namespace StutterFix
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
                     (!first || ReferenceEquals(bases[i].Source, d.sourceLevelEvent)))
                     done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
-                else if (!first && i < objs.Length && objs[i].Ok && ReferenceEquals(objs[i].D, d) && d != null && !touched.Contains(d))
+                else if ((!first || FirstObjects) && i < objs.Length && objs[i].Ok && ReferenceEquals(objs[i].D, d) && d != null && !touched.Contains(d))
                     done = LightObject(objs[i].D, ref objs[i], floors, tagged, editor);
                 if (done) { light++; invalidate?.Invoke(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0 && d is scrVisualDecoration) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
                 else

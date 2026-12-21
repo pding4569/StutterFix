@@ -383,6 +383,7 @@ namespace StutterFix
         // 개발자용 검증(맵마다 한 번, 맵 열 때): 새로 만든 직후 상태를 찍고, 다시 설정을 한 번 해 다시 찍어 비교한다. 태그·히트박스 목록
         // (장식 순서까지)이 다르면 이번 실행 동안 이 건너뛰기를 끈다.
         private static bool fpFromOpen, openSkipOff;
+        internal static bool DevVerifyOpen = true;   // (개발자용) 다른 검증을 할 때 끌 수 있게
         internal static long OpenSkips;
         private static readonly HashSet<string> verifiedOpen = new HashSet<string>();
         public static void CreatedPostfix(scnGame __instance, bool reloadDecorations, bool __runOriginal)
@@ -394,7 +395,7 @@ namespace StutterFix
                 var mgr = scrDecorationManager.instance;
                 var all = mgr == null ? null : allRef(mgr);
                 if (all == null) return;
-                if (Edition.Dev && all.Count > 0 && verifiedOpen.Add(ADOBase.levelPath ?? "")) VerifyOpen(mgr, all);
+                if (Edition.Dev && DevVerifyOpen && all.Count > 0 && verifiedOpen.Add(ADOBase.levelPath ?? "")) VerifyOpen(mgr, all);
                 if (openSkipOff) return;
                 lastFp = Fingerprint(); haveFp = true; fpFromOpen = true;
                 if (__runOriginal) LoadAAPlay.MarkCreated(__instance);

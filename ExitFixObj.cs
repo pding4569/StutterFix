@@ -109,6 +109,35 @@ namespace StutterFix
                 catch { b.Ok = false; }
             }
         }
+        // 열 때 찍은 기준의 타일 장식 (2026-12-21): 첫 재생(열 때 기준)에서도 타일 모양 오브젝트 장식을 가볍게. 이전에는 첫 재생에서 모두 원래 Setup 이었다
+        // (Lost 1,538개). 열 때 찍는 순간에는 타일 장식의 보이는 색(렌더러 색)이 아직 흰색이고 뒤이어 실제 색이 들어가므로(Lost 896개),
+        // 편집 화면이 조용할 때 한 번, 다른 값이 모두 기준과 같은 장식만 보이는 색 기준을 지금 값으로 다시 찍는다. 가볍게 하는 길은 어차피 applyColor 로
+        // 색을 다시 쓴다(두 번째 재생부터의 길과 같음). 결과는 exit-verify 로 원래 Setup 과 비교한다.
+        internal static bool FirstObjects = true; internal static long OpenShownRefreshed;
+        private static bool openShownDone; private static float openAt;
+        internal static void OpenShownTick()
+        {
+            if (openShownDone || !FirstObjects || !Enabled || !haveBase || !baseFromOpen || !ADOBase.isLevelEditor) return;
+            var ed = scnEditor.instance; if (ed == null || ed.playMode || Time.unscaledTime - openAt < 0.5f || Time.unscaledDeltaTime > 0.1f) return;
+            openShownDone = true;
+            int n = 0;
+            for (int i = 0; i < objs.Length; i++)
+            {
+                ref ObjBase b = ref objs[i];
+                if (!b.Ok || (object)b.D == null || b.D == null) continue;
+                try
+                {
+                    var f = b.D.floor; var r = f != null ? f.floorRenderer as FloorMeshRenderer : null; if (r == null) continue;
+                    var save = b.Shown; b.Shown = r.color;
+                    if (!SameObject(b.D, ref b)) { b.Shown = save; continue; }
+                    if (!Eq(save, b.Shown)) n++;
+                }
+                catch { b.Ok = false; }
+            }
+            OpenShownRefreshed += n;
+            if (Edition.Dev || n > 0) Lg.I("[나가기] 열 때 기준의 타일 장식 보이는 색 다시 찍음 " + n + "개");
+        }
+
         private static bool Animated(FloorIcon i) { return i == FloorIcon.AnimatedRabbit || i == FloorIcon.AnimatedSnail || i == FloorIcon.AnimatedDoubleRabbit || i == FloorIcon.AnimatedDoubleSnail; }
         private static bool Eq(Color a, Color b) { return Eq(a.r, b.r) && Eq(a.g, b.g) && Eq(a.b, b.b) && Eq(a.a, b.a); }
 
