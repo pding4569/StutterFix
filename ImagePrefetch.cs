@@ -871,6 +871,7 @@ namespace StutterFix
             BeginLoadBAudit();
 #endif
             BackdropDrop();   // 배경 미리 풀기에서 쓰지 않은 것
+            FlashSkip.FindEarly();   // 번쩍임 렌더러 찾기는 장식이 생기기 전에 (훑을 것이 적다, 열기 끝 FindNow 가 이 결과를 씀)
             if (!Enabled || swapped != 2) return;
             try
             {

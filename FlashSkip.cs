@@ -42,7 +42,41 @@ namespace StutterFix
         internal static void FindNow()
         {
             if (!Enabled) return;
-            try { Find(); } catch (Exception e) { n = 0; Lg.I("[번쩍임 건너뛰기] 열기 끝 찾기 실패: " + e.Message); }
+            try
+            {
+                // 장식을 만들기 전(같은 프레임)에 이미 찾았으면 그 결과. 장식·타일 프리팹에는 scrFlash 가 없어(hier 확인) 결과가 같고,
+                // 그때는 훑을 MonoBehaviour 가 장식 수만큼 적다(Arche 열기 끝 약 75ms).
+                if (Early && earlyFrame == Time.frameCount && ReferenceEquals(earlyCam, scrCamera.instance))
+                {
+                    earlyFrame = -1; EarlyUsed++;
+#if AUTOTEST
+                    if (EarlyVerify)
+                    {
+                        var keep = new HashSet<Renderer>(rend); int kn = n;
+                        Find();
+                        bool same = kn == n && System.Linq.Enumerable.All(rend, r => keep.Contains(r));
+                        if (!same) EarlyDiff++;
+                        Lg.I("[번쩍임 건너뛰기] (시험) 장식 전 찾기 대조: " + kn + " / " + n + (same ? " 같음" : " 다름"));
+                    }
+#endif
+                    return;
+                }
+                Find();
+            }
+            catch (Exception e) { n = 0; Lg.I("[번쩍임 건너뛰기] 열기 끝 찾기 실패: " + e.Message); }
+        }
+        internal static bool Early = true; internal static int EarlyUsed, EarlyDiff;
+#if AUTOTEST
+        internal static bool EarlyVerify = false;
+#endif
+        private static int earlyFrame = -1; private static object earlyCam;
+        // 게임 화면 장식 만들기 시작(ImagePrefetch.Begin) 때 부른다
+        internal static void FindEarly()
+        {
+            earlyFrame = -1;
+            if (!Enabled || !Early) return;
+            try { Find(); earlyFrame = Time.frameCount; earlyCam = scrCamera.instance; }
+            catch (Exception e) { earlyFrame = -1; Lg.I("[번쩍임 건너뛰기] 장식 전 찾기 실패: " + e.Message); }
         }
 
         // 번쩍임 렌더러 찾기: 카메라가 가진 flashPlus 두 장과 옛 번쩍임(scrFlash). 장면이 바뀌면 다시 찾는다.
