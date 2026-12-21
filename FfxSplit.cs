@@ -231,6 +231,7 @@ namespace StutterFix
 
         internal static void UninstallSplit()
         {
+            PreparkStop();
             DropParked();
             DropPending();
             splitReady = splitPass = profileSplit = measuringSplit = awakeOverridesPatched = dumpSplit = Verify = false;

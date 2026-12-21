@@ -61,6 +61,9 @@ namespace StutterFix
         private static readonly Dictionary<GameObject, Slot> slots = new Dictionary<GameObject, Slot>(RefEq<GameObject>.I);
         private static readonly HashSet<ffxPlusBase> checkpointHeld = new HashSet<ffxPlusBase>(RefEq<ffxPlusBase>.I);
         internal static int Reused, Fresh, Dropped;
+#if AUTOTEST
+        internal static readonly Dictionary<string, int> freshBy = new Dictionary<string, int>();
+#endif
 
         internal sealed class RefEq<T> : IEqualityComparer<T> where T : class
         {
@@ -349,6 +352,9 @@ namespace StutterFix
                     r = AddMeasured<T>(host);
                     if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(go, host, r);
                     Fresh++;
+#if AUTOTEST
+                    { var k = typeof(T).Name + (ReferenceEquals(host, go) ? "" : "/나눔"); freshBy.TryGetValue(k, out int fv); freshBy[k] = fv + 1; }
+#endif
                 }
             }
             logicalIndex[r] = s.logical.Count;
@@ -480,11 +486,15 @@ namespace StutterFix
         public static void PassPrefix(List<scrFloor> floors, List<LevelEvent> events)
         {
             if (verifying) return;
+            passCount++;
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
             try { var allFloors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (allFloors != null && floors != null && (ReferenceEquals(floors, allFloors) || floors.Count == allFloors.Count)) holdAdded = false; } catch { }
             inPass = Enabled && !ForceOff;
             slots.Clear();
             Reused = Fresh = Dropped = 0;
+#if AUTOTEST
+            freshBy.Clear();
+#endif
             passSw.Restart();
             BeginSplitPass(events);
             BeginKeep(floors, events);
@@ -561,6 +571,9 @@ namespace StutterFix
             EndSplitPass();
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
                 Lg.I("[효과 재사용] 다시 씀 " + Reused + "개, 새로 붙임 " + Fresh + "개, 지움 " + Dropped + "개, 남겨 둔 것 " + pending.Count + "개, 순서가 다를 수 있는 오브젝트 " + touched.Count + "개 | " + passSw.ElapsedMilliseconds + "ms" + (Edition.Dev ? " | (개발자용) 빠른 찾기 " + QuickN + "번 중 다름 " + QuickDiff : ""));
+#if AUTOTEST
+            if (was && Fresh > 1000) { var fl = new List<KeyValuePair<string, int>>(freshBy); fl.Sort((a, b) => b.Value.CompareTo(a.Value)); var fs = new System.Text.StringBuilder("[효과 재사용] 새로 붙인 종류:"); for (int i = 0; i < fl.Count && i < 12; i++) fs.Append(' ').Append(fl[i].Key).Append('=').Append(fl[i].Value); Lg.I(fs.ToString()); }
+#endif
             if (was && Edition.Dev && pending.Count > 0)
             {
                 // (개발자용) 남겨 둔 것이 무엇인지: 종류별 수, 꺼진 게임오브젝트에 붙은 수
