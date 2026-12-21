@@ -226,8 +226,8 @@ namespace StutterFix
                     }
                     var c = (ffxPlusBase)p.Host.AddComponent(t);
                     p.HostUsed++;
-                    if (!p.P.ByType.TryGetValue(t, out var q)) p.P.ByType[t] = q = new List<ffxPlusBase>();
-                    q.Add(c);
+                    if (!p.P.ByType.TryGetValue(t, out var q)) p.P.ByType[t] = q = new EffectQueue();
+                    q.Effects.Add(c);
                     PreparkHosted++;
                     PrepDecode(p, c, fl, true);
                 }

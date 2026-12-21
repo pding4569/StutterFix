@@ -44,12 +44,18 @@ namespace StutterFix
         // 이 모드의 붙이기(Add, 효과 붙이기 안)로 붙은 효과. 이것만 남겨 둔다. 게임이 붙이기 밖에서 직접 붙인 것(ffxChangeTrack.PrepFloor 의
         // 등장·사라짐 효과)은 다음에 같은 자리로 다시 요청되지 않아, 남겨 두면 판마다 쌓였다(2026 맵 판당 약 1만 9천 개). 그런 것은 원래대로 지운다.
         private static readonly HashSet<Component> ours = new HashSet<Component>(RefEq<Component>.I);
+        // 목록과 꺼낸 위치를 한 조회로 얻는다. 위치는 붙이기마다 새 큐에서 0으로 시작한다.
+        private sealed class EffectQueue
+        {
+            internal readonly List<ffxPlusBase> Effects = new List<ffxPlusBase>();
+            internal int Used;
+        }
         private sealed class Slot
         {
-            public readonly Dictionary<Type, List<ffxPlusBase>> byType = new Dictionary<Type, List<ffxPlusBase>>();   // 남겨 둔 것, 종류별 (원래 순서)
-            public readonly Dictionary<Type, int> used = new Dictionary<Type, int>();
+            public readonly Dictionary<Type, EffectQueue> byType = new Dictionary<Type, EffectQueue>();   // 남겨 둔 것, 종류별 (원래 순서)
             public readonly List<Component> logical = new List<Component>();   // 이번 붙이기에서 돌려준 순서
-            public bool active;
+            public bool active, touched;
+            public SplitFloor split;
         }
         private static readonly Dictionary<Component, int> age = new Dictionary<Component, int>(RefEq<Component>.I);
         // 붙인 순서 기록: 다시 쓴 효과는 게임오브젝트 안에서 원래 자리에 있으므로, 게임의 효과 찾기가 이 순서로 돌려준다
@@ -59,6 +65,8 @@ namespace StutterFix
         // (순서 기록은 처음 연 맵에서도 모든 타일에 생겨, 곡 중 타일마다 GetComponents 배열을 만들고 해시를 찾았다)
         private static readonly HashSet<GameObject> touched = new HashSet<GameObject>(RefEq<GameObject>.I);
         private static readonly Dictionary<GameObject, Slot> slots = new Dictionary<GameObject, Slot>(RefEq<GameObject>.I);
+        private static GameObject lastSlotGo;
+        private static Slot lastSlot;
         private static readonly HashSet<ffxPlusBase> checkpointHeld = new HashSet<ffxPlusBase>(RefEq<ffxPlusBase>.I);
         internal static int Reused, Fresh, Dropped;
 #if AUTOTEST
@@ -90,6 +98,9 @@ namespace StutterFix
             if (!inf.ok && Edition.Dev) Lg.I("[효과 재사용] " + t.Name + " 는 원래대로 지움: " + inf.why);
             return inf;
         }
+
+        // Info 객체 자체는 그대로 공유한다(SetKeepMove 등으로 ok가 바뀌어도 즉시 반영).
+        private static class TypeInfo<T> { internal static readonly Info Value = GetInfo(typeof(T)); }
 
         private static void Build(Type t, Info inf)
         {
@@ -322,16 +333,18 @@ namespace StutterFix
                 return;
             }
             pending.Add(f);
-            touched.Add(f.gameObject);
+            var go = f.gameObject;
             Unlink(f);
             if (inPass)
             {
-                var s = SlotOf(f.gameObject);
-                List<ffxPlusBase> q;
+                var s = SlotOf(go);
+                Touch(go, s);
+                EffectQueue q;
                 var t = f.GetType();
-                if (!s.byType.TryGetValue(t, out q)) { q = new List<ffxPlusBase>(); s.byType[t] = q; }
-                q.Add(f);
+                if (!s.byType.TryGetValue(t, out q)) { q = new EffectQueue(); s.byType[t] = q; }
+                q.Effects.Add(f);
             }
+            else touched.Add(go);
         }
 
         // 원래라면 지워진 효과를 게임이 필드로 들고 있으면 "== null" 이 참이 된다. 남겨 둔 것은 살아 있어서 그 필드가 옛 효과를 계속 가리킨다.
@@ -350,12 +363,28 @@ namespace StutterFix
 
         private static Slot SlotOf(GameObject go)
         {
+            if (lastSlot != null && ReferenceEquals(lastSlotGo, go)) return lastSlot;
             Slot s;
-            if (slots.TryGetValue(go, out s)) return s;
-            s = new Slot { active = go.activeInHierarchy };
-            slots[go] = s;
-            order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
+            if (!slots.TryGetValue(go, out s))
+            {
+                s = new Slot { active = go.activeInHierarchy };
+                slots[go] = s;
+                order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
+            }
+            lastSlotGo = go; lastSlot = s;
             return s;
+        }
+
+        private static void Touch(GameObject go, Slot s)
+        {
+            if (s.touched) return;
+            touched.Add(go); s.touched = true;
+        }
+
+        private static void ClearSlots()
+        {
+            lastSlotGo = null; lastSlot = null;
+            slots.Clear();
         }
 
         // ── 붙이기: 남겨 둔 것 중 같은 종류가 있으면 되돌려서 쓴다 ──
@@ -369,17 +398,14 @@ namespace StutterFix
             if (!ReferenceEquals(lazy, null)) FinishLazy();
             var s = SlotOf(go);
             T r;
-            List<ffxPlusBase> q;
-            int idx;
-            s.used.TryGetValue(typeof(T), out idx);
-            if (s.active && s.byType.TryGetValue(typeof(T), out q) && idx < q.Count)
+            EffectQueue q;
+            if (s.active && s.byType.TryGetValue(typeof(T), out q) && q.Used < q.Effects.Count)
             {
-                var c = q[idx];
-                s.used[typeof(T)] = idx + 1;
-                pending.Remove(c); age.Remove(c);
-                Revive<T>(c, GetInfo(typeof(T)));
+                var c = q.Effects[q.Used++];
+                pending.Remove(c); if (age.Count != 0) age.Remove(c);
+                Revive<T>(c, TypeInfo<T>.Value);
                 Reused++;
-                touched.Add(go);
+                Touch(go, s);
                 r = (T)(Component)c;
             }
             else
@@ -389,7 +415,7 @@ namespace StutterFix
                 else
                 {
                     r = AddMeasured<T>(host);
-                    if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(go, host, r);
+                    if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(s, host, r);
                     Fresh++;
 #if AUTOTEST
                     { var k = typeof(T).Name + (ReferenceEquals(host, go) ? "" : "/나눔"); freshBy.TryGetValue(k, out int fv); freshBy[k] = fv + 1; }
@@ -529,7 +555,7 @@ namespace StutterFix
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
             try { var allFloors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (allFloors != null && floors != null && (ReferenceEquals(floors, allFloors) || floors.Count == allFloors.Count)) holdAdded = false; } catch { }
             inPass = Enabled && !ForceOff;
-            slots.Clear();
+            ClearSlots();
             Reused = Fresh = Dropped = 0;
 #if AUTOTEST
             freshBy.Clear();
@@ -589,13 +615,11 @@ namespace StutterFix
             // 쓰지 않은 것은 지우지 않고 남겨 둔다(게임에는 없는 것으로 보인다). 편집 화면의 효과 붙이기는 재생 때 쓰는 효과의 일부만 붙이므로
             // 여기서 지우면 다음 재생 때 다시 붙여야 한다. 다만 붙이기 MaxAge 번 연속 쓰이지 않으면 지운다.
             foreach (var s in slots.Values)
-                foreach (var kv in s.byType)
+                foreach (var q in s.byType.Values)
                 {
-                    int used;
-                    s.used.TryGetValue(kv.Key, out used);
-                    for (int j = used; j < kv.Value.Count; j++)
+                    for (int j = q.Used; j < q.Effects.Count; j++)
                     {
-                        var c = kv.Value[j];
+                        var c = q.Effects[j];
                         if (!pending.Contains(c)) continue;
                         int a;
                         age.TryGetValue(c, out a);
@@ -603,7 +627,7 @@ namespace StutterFix
                         else age[c] = a;
                     }
                 }
-            slots.Clear();
+            ClearSlots();
             EndKeep();
             EndParked();
             passSw.Stop();

@@ -24,6 +24,11 @@ namespace StutterFix
         private static readonly HashSet<ffxPlusBase> pending = new HashSet<ffxPlusBase>(new ByRef());
         private static readonly List<ffxPlusBase> order = new List<ffxPlusBase>();
         private static List<ffxPlusBase> target;
+        private struct Range { internal int Start, End; }
+        private static readonly List<Range> ranges = new List<Range>();
+        private static List<ffxPlusBase>.Enumerator versionGuard;
+        private static int nextSearch;
+        private static bool ordered;
 
         private sealed class ByRef : IEqualityComparer<ffxPlusBase>
         {
@@ -62,10 +67,26 @@ namespace StutterFix
         {
             if (!Enabled) return list.Remove(e);
             if (target != null && !ReferenceEquals(target, list)) Flush();
-            target = list; pending.Add(e);
-#if AUTOTEST
-            if (Verify) order.Add(e);
-#endif
+            if (target == null)
+            {
+                target = list; versionGuard = list.GetEnumerator(); nextSearch = 0; ordered = true;
+            }
+            order.Add(e);
+            // 게임은 effects를 앞에서부터 훑어 모은 제거 목록을 그대로 전달한다.
+            // 이 탐색은 호출마다 이어 가므로 전부 합쳐 O(n), 해시 조회 없이 지울 구간을 기록한다.
+            if (ordered)
+            {
+                int i = nextSearch;
+                while (i < list.Count && !ReferenceEquals(list[i], e)) i++;
+                if (i == list.Count) ordered = false;
+                else
+                {
+                    int last = ranges.Count - 1;
+                    if (last >= 0 && ranges[last].End == i) { var r = ranges[last]; r.End = i + 1; ranges[last] = r; }
+                    else ranges.Add(new Range { Start = i, End = i + 1 });
+                    nextSearch = i + 1;
+                }
+            }
             return true;
         }
 
@@ -81,7 +102,15 @@ namespace StutterFix
                 if (Verify) { want = new List<ffxPlusBase>(list); foreach (var e in order) want.Remove(e); }
 #endif
                 long t0 = Stopwatch.GetTimestamp();
-                int n = list.RemoveAll(e => pending.Contains(e));
+                // 같은 개수로 항목을 바꾼 경우도 Enumerator의 버전 검사로 잡는다.
+                if (ordered) try { versionGuard.MoveNext(); } catch (InvalidOperationException) { ordered = false; }
+                int n;
+                if (ordered) n = Compact(list);
+                else
+                {
+                    foreach (var e in order) pending.Add(e);
+                    n = list.RemoveAll(e => pending.Contains(e));   // 순서 밖 요청/목록 변경은 기존 방식
+                }
                 LastMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency; Runs++; Removed += n;
 #if AUTOTEST
                 if (want != null)
@@ -92,7 +121,21 @@ namespace StutterFix
                 }
 #endif
             }
-            finally { pending.Clear(); order.Clear(); }
+            finally { pending.Clear(); order.Clear(); ranges.Clear(); versionGuard.Dispose(); versionGuard = default(List<ffxPlusBase>.Enumerator); }
+        }
+
+        private static int Compact(List<ffxPlusBase> list)
+        {
+            if (ranges.Count == 0) return 0;
+            int count = list.Count, write = ranges[0].Start;
+            // 지울 구간은 읽지도 않고 건너뛰고, 남는 구간만 앞으로 복사한다. 뒤는 한 번만 비운다.
+            for (int r = 0; r < ranges.Count; r++)
+            {
+                int end = r + 1 < ranges.Count ? ranges[r + 1].Start : count;
+                for (int read = ranges[r].End; read < end; read++) list[write++] = list[read];
+            }
+            list.RemoveRange(write, count - write);
+            return count - write;
         }
 
 #if AUTOTEST

@@ -137,7 +137,7 @@ namespace StutterFix
             if (!keepOn || stale != null)
             {
                 foreach (var c in pending) Unkeep(c as ffxPlusBase);
-                foreach (var p in parked.Values) foreach (var l in p.ByType.Values) foreach (var c in l) Unkeep(c);
+                foreach (var p in parked.Values) foreach (var q in p.ByType.Values) foreach (var c in q.Effects) Unkeep(c);
             }
             keepOn = false; stale = null;
         }

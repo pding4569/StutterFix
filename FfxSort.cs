@@ -16,6 +16,26 @@ namespace StutterFix
         internal static int Sorted, Fallback, Checked, Different;
         internal static double LastMs, LastOrigMs;
 
+        // 반환 목록은 게임/다른 모드가 들고 있을 수 있어 매번 새로 만든다. 효과 참조가 없는 작업 공간만 재사용.
+        // 빌린 동안 슬롯을 비워 두므로 재진입해도 같은 배열을 덮어쓰지 않는다.
+        [ThreadStatic] private static Workspace spare;
+        private sealed class Workspace
+        {
+            internal double[] Key = Array.Empty<double>();
+            internal int[] Seq = Array.Empty<int>(), A = Array.Empty<int>(), B = Array.Empty<int>();
+            internal readonly List<int> Runs = new List<int>(), Next = new List<int>();
+            internal void Keys(int n)
+            {
+                if (Key.Length >= n) return;
+                Key = new double[n]; Seq = new int[n];
+            }
+            internal void Indices(int n)
+            {
+                if (A.Length >= n) return;
+                A = new int[n]; B = new int[n];
+            }
+        }
+
         internal static void Install(Harmony h)
         {
             try
@@ -66,23 +86,31 @@ namespace StutterFix
 
         private static List<ffxPlusBase> Sort(List<ffxPlusBase> src)
         {
-            int n = src.Count; var key = new double[n]; var seq = new int[n];
+            var w = spare ?? new Workspace(); spare = null;
+            try { return Sort(src, w); }
+            finally { spare = w; }
+        }
+
+        private static List<ffxPlusBase> Sort(List<ffxPlusBase> src, Workspace w)
+        {
+            int n = src.Count;
+            w.Keys(n); var key = w.Key; var seq = w.Seq;
+            var runs = w.Runs; var next = w.Next; runs.Clear(); next.Clear();
             for (int i = 0; i < n; i++)
             {
                 var f = src[i]; double k = f.startTime - f.startEffectOffset;
                 if (double.IsNaN(k)) return null;
                 key[i] = k; seq[i] = f.floor.seqID;
-            }
-            var a = new int[n]; var b = new int[n]; var runs = new List<int>();
-            for (int i = 0; i < n; i++)
-            {
-                a[i] = i;
                 if (i == 0 || key[i] < key[i - 1] || (key[i] == key[i - 1] && seq[i] < seq[i - 1])) runs.Add(i);
             }
+            // 0/1개 또는 처음부터 순서가 맞음. 첨자 배열 초기화와 요소별 복사도 생략.
+            if (runs.Count <= 1) return new List<ffxPlusBase>(src);
+            w.Indices(n); var a = w.A; var b = w.B;
+            for (int i = 0; i < n; i++) a[i] = i;
             runs.Add(n);
             while (runs.Count > 2)
             {
-                var next = new List<int>(runs.Count / 2 + 2);
+                next.Clear();
                 for (int r = 0; r + 1 < runs.Count; r += 2)
                 {
                     int lo = runs[r], mid = runs[r + 1], hi = r + 2 < runs.Count ? runs[r + 2] : mid;
@@ -96,7 +124,7 @@ namespace StutterFix
                     while (x < mid) b[o++] = a[x++];
                     while (y < hi) b[o++] = a[y++];
                 }
-                next.Add(n); runs = next; var t = a; a = b; b = t;
+                next.Add(n); var rt = runs; runs = next; next = rt; var t = a; a = b; b = t;
             }
             var res = new List<ffxPlusBase>(n);
             for (int i = 0; i < n; i++) res.Add(src[a[i]]);

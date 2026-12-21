@@ -45,8 +45,7 @@ namespace StutterFix
         private sealed class Parked
         {
             internal List<GameObject> Hosts;
-            internal readonly Dictionary<Type, List<ffxPlusBase>> ByType = new Dictionary<Type, List<ffxPlusBase>>();
-            internal readonly Dictionary<Type, int> Next = new Dictionary<Type, int>();
+            internal readonly Dictionary<Type, EffectQueue> ByType = new Dictionary<Type, EffectQueue>();
             internal int Age;
         }
         private static readonly Dictionary<GameObject, Parked> parked = new Dictionary<GameObject, Parked>(RefEq<GameObject>.I);
@@ -60,11 +59,20 @@ namespace StutterFix
         internal static bool SplitWide = true;
         private static bool CanSplit(Type t)
         {
+            return CanSplit(t, SplitWide);
+        }
+        private static bool CanSplit(Type t, bool wide)
+        {
             if (t == typeof(ffxMoveFloorPlus) || t == typeof(ffxMoveDecorationsPlus) || t == typeof(ffxRecolorFloorPlus)) return true;
-            return SplitWide && (t == typeof(ffxSetFilterPlus) || t == typeof(ffxSetFilterAdvancedPlus) || t == typeof(ffxBloomPlus)
+            return wide && (t == typeof(ffxSetFilterPlus) || t == typeof(ffxSetFilterAdvancedPlus) || t == typeof(ffxBloomPlus)
                 || t == typeof(ffxFlashPlus) || t == typeof(ffxCameraPlus) || t == typeof(ffxShakeScreenPlus) || t == typeof(ffxHallOfMirrorsPlus)
                 || t == typeof(ffxScreenTilePlus) || t == typeof(ffxScreenScrollPlus) || t == typeof(ffxCustomBackgroundPlus));
         }
+        private static class SplitType<T>
+        {
+            internal static readonly bool Narrow = CanSplit(typeof(T), false), Wide = CanSplit(typeof(T), true);
+        }
+        private static bool CanSplit<T>() { return SplitType<T>.Narrow || (SplitWide && SplitType<T>.Wide); }
 
         private static void InstallSplit(Harmony h, HarmonyMethod queryPatch)
         {
@@ -146,6 +154,7 @@ namespace StutterFix
         private static void RemoveSplitFloor(GameObject go)
         {
             if (!splitFloors.TryGetValue(go, out var floor)) return;
+            if (slots.TryGetValue(go, out var slot)) slot.split = null;
             bool keep = KeepSplit && Enabled && !ForceOff && !verifying && go != null && floor.Kept.Count > 0;
             if (keep && checkpointHeld.Count > 0)
                 foreach (var e in floor.Kept) if (checkpointHeld.Contains(e)) { keep = false; break; }   // 체크포인트 목록은 게임이 비우지 않는다: 원래대로 지운다
@@ -157,12 +166,12 @@ namespace StutterFix
             splitFloors.Remove(go);
             if (!keep) return;
             var p = new Parked { Hosts = floor.KeepHosts };
-            Type last = null; List<ffxPlusBase> q = null;
+            Type last = null; EffectQueue q = null;
             foreach (var e in floor.Kept)
             {
                 var t = e.GetType();
-                if (t != last) { last = t; if (!p.ByType.TryGetValue(t, out q)) p.ByType[t] = q = new List<ffxPlusBase>(); }
-                q.Add(e);
+                if (t != last) { last = t; if (!p.ByType.TryGetValue(t, out q)) p.ByType[t] = q = new EffectQueue(); }
+                q.Effects.Add(e);
             }
             foreach (var host in p.Hosts) if (host != null) host.SetActive(false);
             parked[go] = p;
@@ -183,10 +192,9 @@ namespace StutterFix
             {
                 var p = f.Queue; f.Queue = null;
                 if (p == null) continue;
-                foreach (var kv in p.ByType)
+                foreach (var q in p.ByType.Values)
                 {
-                    p.Next.TryGetValue(kv.Key, out int used);
-                    for (int i = used; i < kv.Value.Count; i++) if (kv.Value[i] != null) { UnityEngine.Object.DestroyImmediate(kv.Value[i]); SplitLeft++; }
+                    for (int i = q.Used; i < q.Effects.Count; i++) if (q.Effects[i] != null) { UnityEngine.Object.DestroyImmediate(q.Effects[i]); SplitLeft++; }
                 }
             }
             revived.Clear();
@@ -242,8 +250,9 @@ namespace StutterFix
         private static GameObject SplitHost<T>(GameObject go, Slot slot, out T reused) where T : Component
         {
             reused = null;
-            if (!splitPass || !slot.active || slot.logical.Count < SplitThreshold || !CanSplit(typeof(T))) return go;
-            if (!splitFloors.TryGetValue(go, out var floor))
+            if (!splitPass || !slot.active || slot.logical.Count < SplitThreshold || !CanSplit<T>()) return go;
+            var floor = slot.split;
+            if (floor == null && !splitFloors.TryGetValue(go, out floor))
             {
                 if (!go.activeInHierarchy) return go;
                 var owner = go.GetComponent<scrFloor>();
@@ -262,24 +271,25 @@ namespace StutterFix
                     floor.Queue = p; revived.Add(floor);
                 }
             }
-            var info = GetInfo(typeof(T));
+            slot.split = floor;
+            var info = TypeInfo<T>.Value;
             bool keep = KeepSplit && info.ok;
             splitAdded++;
             if (floor.Queue != null && floor.Queue.ByType.TryGetValue(typeof(T), out var q))
             {
-                floor.Queue.Next.TryGetValue(typeof(T), out int i);
-                while (i < q.Count && q[i] == null) i++;
-                if (i < q.Count)
+                int i = q.Used;
+                while (i < q.Effects.Count && q.Effects[i] == null) i++;
+                if (i < q.Effects.Count)
                 {
-                    var c = q[i];
-                    floor.Queue.Next[typeof(T)] = i + 1;
+                    var c = q.Effects[i];
+                    q.Used = i + 1;
                     Revive<T>(c, info);
                     floor.Kept.Add(c);
                     SplitRevived++;
                     reused = (T)(Component)c;
-                    return c.gameObject;
+                    return go;   // 다시 썼으면 호출자는 host를 쓰지 않는다. 네이티브 gameObject 읽기 생략.
                 }
-                floor.Queue.Next[typeof(T)] = i;
+                q.Used = i;
             }
             var cur = keep ? floor.KeepHost : floor.DropHost;
             if (cur == null || (keep ? floor.KeepUsed : floor.DropUsed) == SplitCapacity)
@@ -295,16 +305,17 @@ namespace StutterFix
             if (keep) floor.KeepUsed++; else floor.DropUsed++;
             return cur;
         }
-        private static void NoteKept(GameObject go, GameObject host, Component added)
+        private static void NoteKept(Slot slot, GameObject host, Component added)
         {
-            if (splitFloors.TryGetValue(go, out var f) && ReferenceEquals(host, f.KeepHost) && added is ffxPlusBase e) f.Kept.Add(e);
+            var f = slot.split;
+            if (f != null && ReferenceEquals(host, f.KeepHost) && added is ffxPlusBase e) f.Kept.Add(e);
         }
 
         internal static long sgCalls, sgTicks, sgMax;
         private static bool TrySplitGet<T>(GameObject go, out T[] result) where T : Component
         {
             result = null;
-            if (splitFloors.Count == 0 || (typeof(T) != typeof(ffxPlusBase) && !CanSplit(typeof(T))) ||
+            if (splitFloors.Count == 0 || (typeof(T) != typeof(ffxPlusBase) && !CanSplit<T>()) ||
                 !splitFloors.TryGetValue(go, out var floor)) return false;
             long t0 = Stopwatch.GetTimestamp();
             try { return TrySplitGetBody(go, floor, out result); }
