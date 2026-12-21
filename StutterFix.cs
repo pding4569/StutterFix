@@ -1034,8 +1034,28 @@ ParticleTextWatch.Install(harmony);
                 }
             }
             catch { }
+            try
+            {
+                // 편집기: 새 편집기 장면(단일 장면 전환으로 새로 만들어진 scnEditor)의 첫 맵 열기. 장면 전환이 바로 앞에서 같은 정리를 했고
+                // (Arche 게임 화면 -> 편집기 731ms, 107개), 이전 맵은 그 전환으로 이미 없어졌다. 이 정리는 객체 137만 개를 훑어 1018ms, 정리한 것 16개.
+                // 같은 편집기에서 두 번째 맵부터는 이전 맵 머티리얼이 이 정리로만 풀리므로 원래대로 한다. (인스턴스 번호만 기억, 옛 편집기를 붙잡지 않음)
+                if (EditorFirstOpenSkip && ADOBase.isLevelEditor && scnEditor.instance != null)
+                {
+                    int id = scnEditor.instance.GetInstanceID();
+                    if (id != lastEditorUnloadId)
+                    {
+                        lastEditorUnloadId = id;
+                        skippedLoadUnloads++;
+                        Lg.I("[에셋 정리] 새 편집기의 첫 맵 열기: 장면 전환 정리 뒤라 맵 열기 정리 건너뜀 (" + skippedLoadUnloads + "번째)");
+                        return null;   // 호출부(scnGame.LoadLevel)가 바로 버리는 값
+                    }
+                }
+            }
+            catch { }
             return Resources.UnloadUnusedAssets();
         }
+        internal static bool EditorFirstOpenSkip = true;
+        private static int lastEditorUnloadId;
 
 
 
