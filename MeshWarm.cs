@@ -64,7 +64,7 @@ namespace StutterFix
             var floors = lm.listFloors;
             if (!Shape(floors)) return;
             // 같은 타일 목록에 같은 효과 구성이면(에디터 재생·나가기를 되풀이) 키는 이미 다 캐시에 있다. 키 문자열을 다시 만들지 않는다.
-            long fp = floors.Count;
+            long fp = floors.Count; int rcs = 0;
             for (int fi = 0; fi < floors.Count; fi++)
             {
                 var fl = floors[fi];
@@ -73,16 +73,25 @@ namespace StutterFix
                 {
                     var rc = fl.plusEffects[k] as ffxRecolorFloorPlus;
                     if ((object)rc == null) continue;
-                    Mix(ref fp, rc);
+                    Mix(ref fp, rc); rcs++;
                 }
             }
+            // 색 바꾸기 효과가 없는 판(편집 화면으로 나가기의 효과 붙이기 등)은 만들 것도 없고 기록도 건드리지 않는다.
+            // 이전에는 나가기마다 기록이 "효과 0개"로 덮여 다음 재생에서 매번 다시 훑었다(Lost 30ms, HELLO 35ms, 새 메시 0개).
+            if (rcs == 0) return;
             if (ReferenceEquals(floors, lastFloors) && fp == lastFp && FloorMesh.cache.Count >= lastCache) return;
             RunBody(floors, fp);
         }
 
         private static void Mix(ref long fp, ffxRecolorFloorPlus rc)
         {
-            unchecked { fp = fp * 31 + rc.start; fp = fp * 31 + rc.end; fp = fp * 31 + rc.gapLength; fp = fp * 31 + (int)rc.style; fp = fp * 31 + (rc.usedStyle ? 1 : 0) + (rc.usedTrackTexture ? 2 : 0) + (rc.usedTrackTextureScale ? 4 : 0); }
+            // 순서와 무관하게 더한다(되돌려 쓴 효과는 재생마다 타일 효과 목록 순서가 달라질 수 있어 두 번째 재생부터 매번 다시 훑었다, Lost 30ms)
+            unchecked
+            {
+                long h = rc.start; h = h * 31 + rc.end; h = h * 31 + rc.gapLength; h = h * 31 + (int)rc.style; h = h * 31 + (rc.usedStyle ? 1 : 0) + (rc.usedTrackTexture ? 2 : 0) + (rc.usedTrackTextureScale ? 4 : 0);
+                h ^= (long)((ulong)h >> 29); h *= -4658895280553007687L; h ^= (long)((ulong)h >> 32);
+                fp += h;
+            }
         }
 
         // 키에 없는 값(육각형, 인셋)이 타일마다 다르면 같은 키를 어느 타일이 먼저 만드느냐에 따라 내용이 달라진다.
