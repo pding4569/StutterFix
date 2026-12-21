@@ -62,18 +62,7 @@ namespace StutterFix
             var ctrl = ADOBase.controller;
             if (lm == null || ctrl == null || lm.listFloors == null) { if (Edition.Dev) Lg.I("[타일 메시] 레벨 없음"); return; }
             var floors = lm.listFloors;
-            // 키에 없는 값(육각형, 인셋)이 타일마다 다르면 같은 키를 어느 타일이 먼저 만드느냐에 따라 내용이 달라진다.
-            // 육각형 타일이 있으면 하지 않고, 인셋은 모든 타일이 같은 값일 때 그 값으로 만든다.
-            int finT = 0, finF = 0;
-            for (int i = 0; i < floors.Count; i++)
-            {
-                var fmr = floors[i] == null ? null : floors[i].floorRenderer as FloorMeshRenderer;
-                if (fmr == null || fmr.floorMesh == null) continue;
-                if (hexRef(fmr.floorMesh)) { if (Edition.Dev) Lg.I("[타일 메시] 육각형 타일이 있어 미리 만들기 안 함 (타일 " + i + ")"); return; }
-                if (finRef(fmr.floorMesh)) finT++; else finF++;
-            }
-            if (finT > 0 && finF > 0) { if (Edition.Dev) Lg.I("[타일 메시] 인셋 값이 타일마다 달라 미리 만들기 안 함 (켬 " + finT + ", 끔 " + finF + ")"); return; }
-            fin = finT > 0;
+            if (!Shape(floors)) return;
             // 같은 타일 목록에 같은 효과 구성이면(에디터 재생·나가기를 되풀이) 키는 이미 다 캐시에 있다. 키 문자열을 다시 만들지 않는다.
             long fp = floors.Count;
             for (int fi = 0; fi < floors.Count; fi++)
@@ -84,10 +73,87 @@ namespace StutterFix
                 {
                     var rc = fl.plusEffects[k] as ffxRecolorFloorPlus;
                     if ((object)rc == null) continue;
-                    unchecked { fp = fp * 31 + rc.start; fp = fp * 31 + rc.end; fp = fp * 31 + rc.gapLength; fp = fp * 31 + (int)rc.style; fp = fp * 31 + (rc.usedStyle ? 1 : 0) + (rc.usedTrackTexture ? 2 : 0) + (rc.usedTrackTextureScale ? 4 : 0); }
+                    Mix(ref fp, rc);
                 }
             }
             if (ReferenceEquals(floors, lastFloors) && fp == lastFp && FloorMesh.cache.Count >= lastCache) return;
+            RunBody(floors, fp);
+        }
+
+        private static void Mix(ref long fp, ffxRecolorFloorPlus rc)
+        {
+            unchecked { fp = fp * 31 + rc.start; fp = fp * 31 + rc.end; fp = fp * 31 + rc.gapLength; fp = fp * 31 + (int)rc.style; fp = fp * 31 + (rc.usedStyle ? 1 : 0) + (rc.usedTrackTexture ? 2 : 0) + (rc.usedTrackTextureScale ? 4 : 0); }
+        }
+
+        // 키에 없는 값(육각형, 인셋)이 타일마다 다르면 같은 키를 어느 타일이 먼저 만드느냐에 따라 내용이 달라진다.
+        // 육각형 타일이 있으면 하지 않고, 인셋은 모든 타일이 같은 값일 때 그 값으로 만든다.
+        private static bool Shape(List<scrFloor> floors)
+        {
+            int finT = 0, finF = 0;
+            for (int i = 0; i < floors.Count; i++)
+            {
+                var fmr = floors[i] == null ? null : floors[i].floorRenderer as FloorMeshRenderer;
+                if (fmr == null || fmr.floorMesh == null) continue;
+                if (hexRef(fmr.floorMesh)) { if (Edition.Dev) Lg.I("[타일 메시] 육각형 타일이 있어 미리 만들기 안 함 (타일 " + i + ")"); return false; }
+                if (finRef(fmr.floorMesh)) finT++; else finF++;
+            }
+            if (finT > 0 && finF > 0) { if (Edition.Dev) Lg.I("[타일 메시] 인셋 값이 타일마다 달라 미리 만들기 안 함 (켬 " + finT + ", 끔 " + finF + ")"); return false; }
+            fin = finT > 0;
+            return true;
+        }
+
+        // 편집 화면의 쉬는 프레임에 미리 (2026-12-21, FfxPrepark 가 미리 붙여 값을 푼 타일 색 효과로). 첫 재생의 미리 만들기가 Lost 107ms 였다.
+        // 메시 캐시는 키(각도·폭·길이·곡선점수)로만 정해지는 내용이라 미리 만들어 둔 것이 틀릴 수는 없다(예측이 틀리면 재생 때 마저 만든다).
+        // 다 만들면 그 효과 구성의 지문을 남겨, 재생 때 같은 구성이면 다시 훑지 않는다(에디터 재생을 되풀이할 때와 같은 판단).
+        internal static bool Idle = true;
+        private sealed class IdleJob { public List<scrFloor> Floors; public List<ffxRecolorFloorPlus> Rc; public int E, Tile = -1, Made, Tiles; public long Fp; public double Ms; }
+        private static IdleJob idle;
+        private static readonly HashSet<long> idleSeen = new HashSet<long>();
+        internal static void IdleStart(List<scrFloor> floors, List<ffxRecolorFloorPlus> rcs)
+        {
+            idle = null;
+            if (!Enabled || !Idle || getPositions == null || floors == null || rcs == null || ADOBase.controller == null || !Shape(floors)) return;
+            long fp = floors.Count;
+            foreach (var rc in rcs) Mix(ref fp, rc);
+            idleSeen.Clear();
+            idle = new IdleJob { Floors = floors, Rc = rcs, Fp = fp };
+        }
+        internal static void IdleCancel() { idle = null; }
+        internal static void IdleStep(double budgetMs)
+        {
+            var j = idle; if (j == null) return;
+            var ctrl = ADOBase.controller; if (ctrl == null) { idle = null; return; }
+            var sw = Stopwatch.StartNew();
+            Vector2 dim = ctrl.baseFloorDimensions;
+            var floors = j.Floors;
+            while (j.E < j.Rc.Count)
+            {
+                var rc = j.Rc[j.E];
+                bool calls = (object)rc != null && rc != null && (rc.usedStyle || (rc.usedTrackTexture && !string.IsNullOrEmpty(rc.trackTexture)) || rc.usedTrackTextureScale);
+                if (!calls || rc.style == TrackStyle.Gems) { j.E++; j.Tile = -1; continue; }
+                int s = Math.Min(rc.start, rc.end), e = Math.Max(rc.start, rc.end);
+                if (s < 0) s = 0;
+                int i = j.Tile < 0 ? s : j.Tile;
+                for (; i <= e && i < floors.Count; i += 1 + Math.Max(0, rc.gapLength))
+                {
+                    if (!idleSeen.Add(((long)i << 8) | (uint)(int)rc.style)) continue;
+                    var fl = floors[i]; if (ReferenceEquals(fl, null) || fl == null) continue;
+                    j.Tiles++;
+                    if (Warm(fl, rc.style, dim)) j.Made++;
+                    if (sw.Elapsed.TotalMilliseconds > budgetMs) { j.Tile = i + 1 + Math.Max(0, rc.gapLength); j.Ms += sw.Elapsed.TotalMilliseconds; return; }
+                }
+                j.E++; j.Tile = -1;
+            }
+            j.Ms += sw.Elapsed.TotalMilliseconds;
+            Made += j.Made;
+            lastFloors = floors; lastFp = j.Fp; lastCache = FloorMesh.cache.Count;
+            Lg.I(string.Format("[타일 메시] 편집 화면에서 미리: 타일·스타일 {0}가지 -> 새 메시 {1}개 {2:F0}ms (캐시 {3}개)", j.Tiles, j.Made, j.Ms, FloorMesh.cache.Count));
+            idle = null;
+        }
+
+        private static void RunBody(List<scrFloor> floors, long fp)
+        {
+            var ctrl = ADOBase.controller;
             long t0 = Stopwatch.GetTimestamp();
             Vector2 dim = ctrl.baseFloorDimensions;
             int effects = 0, tiles = 0, made = 0;

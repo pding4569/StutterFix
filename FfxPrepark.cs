@@ -25,6 +25,7 @@ namespace StutterFix
             public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded;
             public int Floor, Pos; public GameObject Host; public int HostUsed; public Parked P;
             public float Since; public int Frames; public double Ms; public bool Done, Logged;
+            public readonly List<ffxRecolorFloorPlus> Recolors = new List<ffxRecolorFloorPlus>();
         }
         private static PrepState prep;
         private static Dictionary<LevelEventType, Type> prepMap;
@@ -71,7 +72,12 @@ namespace StutterFix
                 var lf = ADOBase.lm != null ? ADOBase.lm.listFloors : null;
                 if (lf != null && (!ReferenceEquals(p.Floors, lf) || p.FloorCount != lf.Count || p.Path != (ADOBase.levelPath ?? ""))) { if (!p.Logged) PrepLog(p); prep = p = null; }
             }
-            if (p != null && p.Done) { if (!p.Logged) PrepLog(p); return; }
+            if (p != null && p.Done)
+            {
+                if (!p.Logged) PrepLog(p);
+                if (editing) MeshWarm.IdleStep(2.0); else MeshWarm.IdleCancel();   // 재생이 시작되면 재생의 미리 만들기가 한다
+                return;
+            }
             if (p != null && p.Pass != passCount)
             {
                 // 편집 화면의 붙이기(맵을 연 뒤·편집할 때)는 남겨 둔 것을 그대로 두므로 이어서 한다. 재생의 붙이기가 지나갔으면 끝.
@@ -197,7 +203,7 @@ namespace StutterFix
                 if ((++k & 7) == 0 && prepSw.ElapsedTicks > budget) break;
             }
             p.Frames++; p.Ms += prepSw.Elapsed.TotalMilliseconds;
-            if (p.Floor >= p.FloorCount) { p.Done = true; PrepLog(p); }
+            if (p.Floor >= p.FloorCount) { p.Done = true; PrepLog(p); MeshWarm.IdleStart(p.Floors, p.Recolors); }
         }
 
         // 값 풀기도 미리 (FfxKeep 이 남겨 두는 세 종류만): 재생의 ApplyEvent 와 같은 순서(Awake -> floorID·floors·crotchet -> Decode).
@@ -223,6 +229,7 @@ namespace StutterFix
             NoteDecoded(c);
             c.sourceLevelEvent = e;
             p.Decoded++;
+            if (c is ffxRecolorFloorPlus rc) p.Recolors.Add(rc);
         }
 
         private static void PrepEndFloor(PrepState p)
@@ -238,6 +245,6 @@ namespace StutterFix
             PreparkDirect = PreparkHosted = 0;
         }
 
-        private static void PreparkStop() { prep = null; PreparkDirect = PreparkHosted = 0; }
+        private static void PreparkStop() { prep = null; PreparkDirect = PreparkHosted = 0; MeshWarm.IdleCancel(); }
     }
 }
