@@ -332,7 +332,7 @@ namespace StutterFix
         static UnityEngine.Object[] ruDecos; static scrDecorationManager ruMgr; static int ruMgrCount;
         static bool reuseUse, reuseDecos;
 #if AUTOTEST
-        internal static int PlanReuseVerified, PlanReuseDiff; internal static bool PlanReuseVerify = true;
+        internal static int PlanReuseVerified, PlanReuseDiff; internal static bool PlanReuseVerify = false;   // 시험 빌드 대조(다름 0 확인됨). 켜 두면 시험 빌드의 열기 시간을 부풀려(DD 약 0.4초) 기본 끔, sfield 로 켬
 #endif
         static bool ReuseValid(List<scrFloor> floors)
         {

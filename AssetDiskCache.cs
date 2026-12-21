@@ -68,6 +68,9 @@ namespace StutterFix
 #endif
                     return v;
                 }
+#if AUTOTEST
+                if (++LenMemoMisses <= 6) Lg.I("[이미지] (시험) 캐시 길이 기억 빗나감: 쪽 " + side + ", " + path);
+#endif
                 v = Bc7LengthAt(path, side); memo[k] = v; return v;
             }
             return Bc7LengthAt(path, side);
@@ -85,7 +88,7 @@ namespace StutterFix
         internal static System.Collections.Concurrent.ConcurrentDictionary<string, long> LenMemo; private static int memoThread;
         internal static long LenMemoHits;
 #if AUTOTEST
-        internal static bool LenMemoVerify = true; internal static long LenMemoDiff;
+        internal static bool LenMemoVerify = false; internal static long LenMemoDiff; internal static long LenMemoMisses;   // 시험 빌드 대조(다름 0 확인됨). 켜 두면 시험 빌드의 열기 시간을 부풀려(DD 약 0.4초) 기본 끔, sfield 로 켬
 #endif
         internal static void MemoBegin() { memoThread = System.Threading.Thread.CurrentThread.ManagedThreadId; LenMemo = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(); }
         internal static void MemoEnd() { LenMemo = null; }

@@ -15,7 +15,7 @@ namespace StutterFix
         internal static bool Enabled = true;
         internal static int Sites, Fast, Slow;
 #if AUTOTEST
-        internal static bool Verify = true; internal static int VerifyDiff;
+        internal static bool Verify = false; internal static int VerifyDiff;   // 시험 빌드 대조(다름 0 확인됨). 켜 두면 시험 빌드의 열기 시간을 부풀려(DD 약 0.4초) 기본 끔, sfield 로 켬
 #endif
         private static readonly MethodInfo startsWith = AccessTools.Method(typeof(string), nameof(string.StartsWith), new[] { typeof(string), typeof(StringComparison) });
 

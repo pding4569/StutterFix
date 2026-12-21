@@ -553,9 +553,9 @@ namespace StutterFix
         // 결과는 같은 함수(ReadDims, AssetDiskCache.Bc7LengthAt)를 부른 값이고 순서·판단은 원래 반복문이 그대로 한다.
         internal static bool PredictParallel = true; internal static int PrewarmPaths; internal static double PrewarmMs;
 #if AUTOTEST
-        internal static bool PrewarmVerify = true; internal static int PrewarmChecked, PrewarmDiff;
+        internal static bool PrewarmVerify = false; internal static int PrewarmChecked, PrewarmDiff;   // 시험 빌드 대조(다름 0 확인됨). 켜 두면 시험 빌드의 열기 시간을 부풀려(DD 약 0.4초) 기본 끔, sfield 로 켬
 #endif
-        private static System.Collections.Concurrent.ConcurrentDictionary<string, long> PredictPrewarm(scnGame g, string dir)
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, long> PredictPrewarm(scnGame g, string dir, bool dims = true)
         {
             long t0 = Stopwatch.GetTimestamp();
             var paths = new List<string>(); var seenRaw = new HashSet<string>(StringComparer.Ordinal); var seenP = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -563,12 +563,15 @@ namespace StutterFix
             var memo = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
             if (paths.Count < 64) return null;
             bool bc7 = AssetDiskCache.LenMemo != null && AssetDiskCache.Store != null;
+            if (!dims && !bc7) return null;
+            // 찾을 때와 같은 쪽(메인 스레드의 ThreadSide/KeySide)으로 채운다. 예전에는 0 으로 채워 KeySide 가 0 이 아니면 모두 빗나갔다.
+            int side = AssetDiskCache.ThreadSide > 0 ? AssetDiskCache.ThreadSide - 1 : AssetDiskCache.KeySide;
             int threads = Math.Max(1, Math.Min(Environment.ProcessorCount - 1, 6));
             System.Threading.Tasks.Parallel.For(0, paths.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = threads }, () => new byte[24], (i, st, buf) =>
             {
                 string p = paths[i];
-                memo[p] = ReadDims(p, out int w, out int h, buf) ? ((long)w << 32) | (uint)h : -1;
-                if (bc7) AssetDiskCache.MemoFill(p, 0);
+                if (dims) memo[p] = ReadDims(p, out int w, out int h, buf) ? ((long)w << 32) | (uint)h : -1;
+                if (bc7) AssetDiskCache.MemoFill(p, side);
                 return buf;
             }, _ => { });
             PrewarmPaths = paths.Count; PrewarmMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;

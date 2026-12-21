@@ -85,7 +85,7 @@ namespace StutterFix
         }
 
 #if AUTOTEST
-        internal static bool BackdropVerify = true; internal static int BackdropSame, BackdropDiff, BackdropOtherFormat;
+        internal static bool BackdropVerify = false; internal static int BackdropSame, BackdropDiff, BackdropOtherFormat;   // 시험 빌드 대조(다름 0 확인됨). 켜 두면 시험 빌드의 열기 시간을 부풀려(DD 약 0.4초) 기본 끔, sfield 로 켬
         // 유니티 LoadImage 결과와 픽셀 바이트 대조
         private static unsafe void BackdropCheck(Item it)
         {
