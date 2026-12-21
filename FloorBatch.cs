@@ -13,7 +13,7 @@ namespace StutterFix
         internal static bool Enabled = true;
         internal static int Made, Batches, Missed;
         private const int MinRun = 16;
-        internal static int Chunk = 1024, Ahead = 7;   // 미리 요청해 두는 묶음 수
+        internal static int Chunk = 256, Ahead = 7;   // 미리 요청해 두는 묶음 수. 1024 보다 256·128 이 열기 프레임 약 90ms 짧음(넣을 때 Awake 대기열 정렬이 묶음 크기에 n log n)
         private static readonly Queue<AsyncInstantiateOperation<GameObject>> next = new Queue<AsyncInstantiateOperation<GameObject>>(); private static int asked;
         private static scrLevelMaker maker; private static float[] angles; private static Transform parent; private static bool ready;
         private static Vector3[] at; private static GameObject[] pool; private static int poolFrom; private static string cloneName;
