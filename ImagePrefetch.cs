@@ -547,7 +547,39 @@ namespace StutterFix
         }
         private static int namesFrame = -1;
 
+        // 계획 전에 이미지 크기(머리 24바이트)와 BC7 캐시 길이를 작업 스레드 여러 개로 미리 구한다(DD: 메인 스레드에서 차례로 0.5초).
+        // 결과는 같은 함수(ReadDims, AssetDiskCache.Bc7LengthAt)를 부른 값이고 순서·판단은 원래 반복문이 그대로 한다.
+        internal static bool PredictParallel = true; internal static int PrewarmPaths; internal static double PrewarmMs;
+#if AUTOTEST
+        internal static bool PrewarmVerify = true; internal static int PrewarmChecked, PrewarmDiff;
+#endif
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, long> PredictPrewarm(scnGame g, string dir)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            var paths = new List<string>(); var seenRaw = new HashSet<string>(StringComparer.Ordinal); var seenP = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var img in ImageNames(g)) { if (!seenRaw.Add(img)) continue; string p = Path.Combine(dir, img); if (seenP.Add(p)) paths.Add(p); }
+            var memo = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+            if (paths.Count < 64) return null;
+            bool bc7 = AssetDiskCache.LenMemo != null && AssetDiskCache.Store != null;
+            int threads = Math.Max(1, Math.Min(Environment.ProcessorCount - 1, 6));
+            System.Threading.Tasks.Parallel.For(0, paths.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = threads }, () => new byte[24], (i, st, buf) =>
+            {
+                string p = paths[i];
+                memo[p] = ReadDims(p, out int w, out int h, buf) ? ((long)w << 32) | (uint)h : -1;
+                if (bc7) AssetDiskCache.MemoFill(p, 0);
+                return buf;
+            }, _ => { });
+            PrewarmPaths = paths.Count; PrewarmMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+            return memo;
+        }
+
         private static int Predict(scnGame g, string dir, out string why)
+        {
+            AssetDiskCache.MemoBegin();
+            try { return PredictBody(g, dir, out why); }
+            finally { AssetDiskCache.MemoEnd(); }
+        }
+        private static int PredictBody(scnGame g, string dir, out string why)
         {
             why = "";
 #if AUTOTEST
@@ -577,6 +609,7 @@ namespace StutterFix
                 var header = Main.Config?.LoadRPredict == true ? new byte[24] : null;
                 var earlyHeaders = Main.Config?.LoadREarlyDims == true && early != null && ReferenceEquals(early.Game, g)
                     && string.Equals(early.Path, FullPath(g.levelPath), StringComparison.OrdinalIgnoreCase) ? early : null;
+                var dimMemo = PredictParallel && earlyHeaders == null ? PredictPrewarm(g, dir) : null;
                 Action<string> look = img =>
                 {
                     if (!rawSeenP.Add(img)) return;
@@ -584,7 +617,15 @@ namespace StutterFix
                     if (!seenPaths.Add(p)) return;
                     int w = 0, h = 0;
                     bool reused = earlyHeaders != null && earlyHeaders.TryHeader(p, out w, out h);
-                    bool read = reused || ReadDims(p, out w, out h, header);
+                    bool read;
+                    if (!reused && dimMemo != null && dimMemo.TryGetValue(p, out long dm))
+                    {
+                        read = dm >= 0; if (read) { w = (int)(dm >> 32); h = (int)(dm & 0xffffffff); }
+#if AUTOTEST
+                        if (PrewarmVerify) { bool r2 = ReadDims(p, out int w2, out int h2, null); if (r2 != read || read && (w2 != w || h2 != h)) PrewarmDiff++; PrewarmChecked++; }
+#endif
+                    }
+                    else read = reused || ReadDims(p, out w, out h, header);
 #if AUTOTEST
                     if (LoadRAudit.Check)
                     {

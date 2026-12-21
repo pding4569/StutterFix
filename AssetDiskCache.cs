@@ -56,11 +56,40 @@ namespace StutterFix
         internal static long UsableBc7Length(long n)=>n>0&&n<256&&n!=104+RejectBlob&&n!=104+LowRejectBlob?-1:n;
         internal static long Bc7Length(string path)
         {
+            var memo = LenMemo; int side = ThreadSide > 0 ? ThreadSide - 1 : KeySide;
+            if (memo != null && System.Threading.Thread.CurrentThread.ManagedThreadId == memoThread)
+            {
+                string k = side + "\n" + path;
+                if (memo.TryGetValue(k, out long v))
+                {
+                    LenMemoHits++;
+#if AUTOTEST
+                    if (LenMemoVerify && Bc7LengthAt(path, side) != v) LenMemoDiff++;
+#endif
+                    return v;
+                }
+                v = Bc7LengthAt(path, side); memo[k] = v; return v;
+            }
+            return Bc7LengthAt(path, side);
+        }
+        internal static long Bc7LengthAt(string path, int side)
+        {
             var store = Store;
             if (store == null) return -1;
-            try { return UsableBc7Length(store.Length(Bc7Key(path))); }
+            try { return UsableBc7Length(store.Length(Bc7Key(path, side))); }
             catch { return -1; }
         }
+        // 맵 열기 계획(ImagePrefetch.Predict) 동안만: 이미지마다 같은 캐시 길이를 여러 번(미달 확인·쓸 수 있는지·계획) 묻는다.
+        // 한 번에 파일 속성 조회 + SHA-256 키 + 캐시 파일 조회라 DD 이미지 수천 장에서 메인 스레드 0.2초 넘게 걸렸다.
+        // 계획하는 메인 스레드만 쓰고, 끝나면 버린다. 작업 스레드가 미리 채워 둘 수 있다(MemoFill).
+        internal static System.Collections.Concurrent.ConcurrentDictionary<string, long> LenMemo; private static int memoThread;
+        internal static long LenMemoHits;
+#if AUTOTEST
+        internal static bool LenMemoVerify = true; internal static long LenMemoDiff;
+#endif
+        internal static void MemoBegin() { memoThread = System.Threading.Thread.CurrentThread.ManagedThreadId; LenMemo = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(); }
+        internal static void MemoEnd() { LenMemo = null; }
+        internal static void MemoFill(string path, int side) { var memo = LenMemo; if (memo != null) memo[side + "\n" + path] = Bc7LengthAt(path, side); }
         internal static byte[] PackBc7Reject(int w,int h,int format,bool low)
         {
             using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
