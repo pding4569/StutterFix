@@ -603,6 +603,27 @@ namespace StutterFix
                         Log("버려진 타일 머티리얼 " + total + "개 중 " + orphan.Count + "개를 찾음: " + HeapPath.Find(o => orphan.Contains(o), "버려진 머티리얼", 20000000, 12) + " (" + hsw.ElapsedMilliseconds + "ms)");
                         return true;
                     }
+                case "orphanmat":
+                    {
+                        // 지금 어떤 렌더러도 쓰지 않는 머티리얼 사본((Instance))을 이름별로 센다
+                        var used = new HashSet<Material>();
+                        try { foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>()) { var sm = r.sharedMaterials; if (sm != null) foreach (var x in sm) if (x != null) used.Add(x); } } catch (Exception ex) { Log("[orphanmat] 렌더러 " + ex.Message); }
+                        try { foreach (var g in Resources.FindObjectsOfTypeAll<UnityEngine.UI.Graphic>()) { var x = g.material; if (x != null) used.Add(x); } } catch (Exception ex) { Log("[orphanmat] UI " + ex.Message); }
+                        var byName = new Dictionary<string, List<Material>>();
+                        foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                        {
+                            string mn = m == null ? null : m.name;
+                            if (mn == null || used.Contains(m) || !mn.EndsWith("(Instance)")) continue;
+                            if (!byName.TryGetValue(mn, out var l)) byName[mn] = l = new List<Material>();
+                            l.Add(m);
+                        }
+                        var top = new List<KeyValuePair<string, List<Material>>>(byName); top.Sort((x, y) => y.Value.Count.CompareTo(x.Value.Count));
+                        var sbm = new System.Text.StringBuilder("[orphanmat] 렌더러가 안 쓰는 머티리얼 사본:");
+                        for (int i = 0; i < top.Count && i < 6; i++) sbm.Append(" ").Append(top[i].Key).Append("=").Append(top[i].Value.Count);
+                        Log(sbm.ToString());
+                        // (HeapPath 로 붙잡는 경로를 찾으면 지워진 장식 2만 8천 개를 훑다가 게임이 죽었다: 세기만 한다)
+                        return true;
+                    }
                 case "dotclear":
                     DG.Tweening.DOTween.ClearCachedTweens(); Log("DOTween 재활용 풀 비움"); return true;
                 case "killorphans":
