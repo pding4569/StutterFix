@@ -270,12 +270,13 @@ namespace StutterFix
             if (current == null) return;
             if (!current.Inspector) { Forget(); return; }
             if (current.Queue.Count == 0 || !current.Complete || draining) return;
+            if (!IdleBuild) return;   // 처음 보일 때만 만든다. 호환 검사(GetPatchInfo 6번, 할당)를 매 프레임 하지 않는다: 만들 때·Init 때 검사한다
             try
             {
                 if (!Enabled || !CheckCompatibility()) { FlushAll(); return; }
                 var editor = scnEditor.instance;
                 if (!editor || !ReferenceEquals(editor.levelEventsPanel, current.Inspector)) { Forget(); return; }
-                if (!IdleBuild || Hitch.Playing || editor.isLoading || editor.playMode) return;
+                if (Hitch.Playing || editor.isLoading || editor.playMode) return;
                 long start = Stopwatch.GetTimestamp();
                 // A panel is indivisible. Always attempt one, then stop at approximately 2 ms.
                 do
