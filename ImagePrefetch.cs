@@ -62,7 +62,7 @@ namespace StutterFix
             public bool PixelsOrphan, BlocksOrphan;
             public ulong[] Cells;   // 형태 칸(ShapeCellsCpu): 16x16 칸의 알파>0 표시   // 가져간 쪽이 풀기를 작업 스레드에 맡김 (압축 중인 묶음이 남아 있을 때)
             public ShapeCellsCpu.OpaqueInfo Opaque;
-            public IntPtr Ext; public bool ExtBusy, ExtTried;   // 외부 텍스처: 작업 스레드가 미리 만든 D3D11 텍스처 (ExtLoop)
+            public IntPtr Ext; public bool ExtBusy, ExtTried, ExtRgba;   // 외부 텍스처: 작업 스레드가 미리 만든 D3D11 텍스처 (ExtLoop)
         }
 
         private static readonly object gate = new object();
@@ -998,7 +998,7 @@ namespace StutterFix
         }
         private static void ExtLoop()
         {
-            int cursor = 0;
+            int cursor = 0; bool rgbaOn = ExtTex.RgbaReady && !TexCompress.Planned;
             try
             {
                 while (true)
@@ -1012,7 +1012,11 @@ namespace StutterFix
                             {
                                 var it = items[i];
                                 if (it.State >= 3 || it.ExtTried) { if (i == cursor) cursor++; continue; }
-                                if (it.State == 2 && it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Abandoned) { job = it; break; }
+                                if (it.State != 2) continue;
+                                if (it.Bc7 && it.Blocks != IntPtr.Zero && it.BlocksReady && !it.Abandoned) { job = it; break; }
+                                // 원본을 넣을 그림: 압축 안 함(또는 화질 미달로 그만둠), 압축 중인 묶음 없음 (LoadImageCore 의 RGBA 길과 같은 조건)
+                                if (rgbaOn && it.Pixels != IntPtr.Zero && it.Format == (int)TextureFormat.RGBA32 && it.InFlight == 0 && !it.CachedBlocks
+                                    && (!it.Bc7 || it.Abandoned) && !(it.Blocks != IntPtr.Zero && (it.BlocksReady || !it.Abandoned))) { job = it; break; }
                             }
                             if (job != null) break;
                             Monitor.Wait(gate, 20);
@@ -1020,9 +1024,9 @@ namespace StutterFix
                         if (!running || job == null) return;
                         job.ExtBusy = true; job.ExtTried = true;
                     }
-                    IntPtr nat = IntPtr.Zero;
-                    try { nat = ExtTex.CreateNative(job.Width, job.Height, job.Bc1, job.Blocks, job.BlockSize); } catch { nat = IntPtr.Zero; }
-                    lock (gate) { job.Ext = nat; job.ExtBusy = false; Monitor.PulseAll(gate); }
+                    IntPtr nat = IntPtr.Zero; bool rgba = !(job.Bc7 && job.Blocks != IntPtr.Zero && job.BlocksReady && !job.Abandoned);
+                    try { nat = rgba ? ExtTex.CreateNativeRgba(job.Width, job.Height, job.Pixels, job.Size) : ExtTex.CreateNative(job.Width, job.Height, job.Bc1, job.Blocks, job.BlockSize); } catch { nat = IntPtr.Zero; }
+                    lock (gate) { job.Ext = nat; job.ExtRgba = rgba; job.ExtBusy = false; Monitor.PulseAll(gate); }
                 }
             }
             catch (Exception e) { Lg.I("[이미지] 외부 텍스처 스레드 멈춤: " + e.Message); }
@@ -1853,6 +1857,11 @@ namespace StutterFix
 #endif
             return ExtTex.Enabled && loadMaxSide == -1;   // 게임이 ShrinkImage 로 2x2 텍스처를 다시 읽는 호출은 원래 길
         }
+        static Texture2D WrapRgba(Item it)
+        {
+            var nat = it.Ext; it.Ext = IntPtr.Zero; ExtTex.wrapSrc = it.Pixels; ExtTex.wrapSize = it.Size;
+            return ExtTex.Wrap(it.Width, it.Height, TextureFormat.RGBA32, nat);
+        }
         public static void ExtSwapPostfix(ref Texture2D __result)
         {
             Texture2D from = swapFrom, to = swapTo; swapFrom = swapTo = null;
@@ -1907,7 +1916,7 @@ namespace StutterFix
                     // VRAM 맞춤 압축: 원본 해상도 BC7 을 바로 넣는다(크기 그대로라 스프라이트 크기 기준도 그대로)
                     var fmt7 = it.Bc1 ? TextureFormat.DXT1 : TextureFormat.BC7;
                     Texture2D ext = null;
-                    if (it.Ext != IntPtr.Zero && ExtAllowed()) { var nat = it.Ext; it.Ext = IntPtr.Zero; ExtTex.wrapSrc = it.Blocks; ExtTex.wrapSize = it.BlockSize; ext = ExtTex.Wrap(it.Width, it.Height, fmt7, nat); }
+                    if (it.Ext != IntPtr.Zero && !it.ExtRgba && ExtAllowed()) { var nat = it.Ext; it.Ext = IntPtr.Zero; ExtTex.wrapSrc = it.Blocks; ExtTex.wrapSize = it.BlockSize; ext = ExtTex.Wrap(it.Width, it.Height, fmt7, nat); }
                     else if (ExtInline && ExtAllowed()) ext = ExtTex.Make(it.Width, it.Height, fmt7, it.Blocks, it.BlockSize);
                     if (ext != null) { swapFrom = tex; swapTo = ext; key = ext; }
                     else TexPut.Put(tex, it.Width, it.Height, fmt7, it.Blocks, it.BlockSize);
@@ -1918,6 +1927,12 @@ namespace StutterFix
                     // 곧 압축될 것이 확인된 맵: 원본을 넣지 않고 압축 결과를 바로 (TexCompress.DirectAllowed)
                     TexPut.Put(tex, it.Width, it.Height, it.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, it.Blocks, it.BlockSize);
                     TexCompress.MarkDirect(tex);
+                }
+                else if (it.Ext != IntPtr.Zero && it.ExtRgba && ExtAllowed() && !TexCompress.Planned && (TextureFormat)it.Format == TextureFormat.RGBA32
+                    && (key = WrapRgba(it)) != null)
+                {
+                    swapFrom = tex; swapTo = key;
+                    if (ImageOffload.RecordingEnabled && loadMaxSide == -1 && it.Offload != null) ImageOffload.RecordUpload(key, it.Offload);
                 }
                 else if (ExtInline && ExtAllowed() && !TexCompress.Planned && !ImageOffload.RecordingEnabled && (TextureFormat)it.Format == TextureFormat.RGBA32 && !(it.Blocks != IntPtr.Zero && it.BlocksReady)
                     && (key = ExtTex.Make(it.Width, it.Height, TextureFormat.RGBA32, it.Pixels, it.Size)) != null)

@@ -66,13 +66,27 @@ namespace StutterFix
         }
 
         // 작업 스레드용: 메인 스레드에서 Prepare 로 형식을 읽어 둔 BC7/BC1 만
-        static Desc bc7Desc, bc1Desc; internal static long WorkerMade, WorkerFailed, Wrapped; internal static double WorkerMs, WrapMs;
+        static Desc bc7Desc, bc1Desc, rgbaDesc; internal static long WorkerMade, WorkerFailed, Wrapped; internal static double WorkerMs, WrapMs;
         internal static bool Prepare()
         {
             if (!Ready()) return false;
-            bc7Desc = DescFor(TextureFormat.BC7); bc1Desc = DescFor(TextureFormat.DXT1);
+            bc7Desc = DescFor(TextureFormat.BC7); bc1Desc = DescFor(TextureFormat.DXT1); rgbaDesc = Rgba ? DescFor(TextureFormat.RGBA32) : null;
             return bc7Desc != null && bc1Desc != null;
         }
+        internal static bool Rgba = true;   // 화질 미달로 원본(RGBA32)을 넣는 그림도
+        internal static bool RgbaReady => rgbaDesc != null;
+        internal static IntPtr CreateNativeRgba(int w, int h, IntPtr src, long size)
+        {
+            var d = rgbaDesc;
+            if (d == null || src == IntPtr.Zero || w <= 0 || h <= 0 || (long)w * 4 * h != size) return IntPtr.Zero;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            IntPtr n = sf_ext_create(w, h, d.Format, d.Bind, d.Misc, (byte*)src, w * 4);
+            System.Threading.Interlocked.Increment(ref n != IntPtr.Zero ? ref WorkerMade : ref WorkerFailed);
+            if (n != IntPtr.Zero) System.Threading.Interlocked.Increment(ref WorkerRgba);
+            lock (descs) WorkerMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            return n;
+        }
+        internal static long WorkerRgba;
         internal static IntPtr CreateNative(int w, int h, bool bc1, IntPtr src, long size)
         {
             var d = bc1 ? bc1Desc : bc7Desc;
@@ -223,7 +237,7 @@ namespace StutterFix
 #if AUTOTEST
             (Checked > 0 ? "(대조 " + Checked + "장 다름 " + Different + ", 픽셀 " + DiffPixels + ")" : "") +
 #endif
-            (Wrapped > 0 ? " 작업 스레드 " + WorkerMade + "장(" + WorkerMs.ToString("F0") + "ms, 실패 " + WorkerFailed + ") 감싸기 " + Wrapped + "장(" + WrapMs.ToString("F0") + "ms)" : "") +
+            (Wrapped > 0 ? " 작업 스레드 " + WorkerMade + "장(원본 " + WorkerRgba + "장, " + WorkerMs.ToString("F0") + "ms, 실패 " + WorkerFailed + ") 감싸기 " + Wrapped + "장(" + WrapMs.ToString("F0") + "ms)" : "") +
             (Made > 0 ? " 메인 " + Made + "장(" + MakeMs.ToString("F0") + "ms)" : "") + ", 실패 " + Failed + ", 놓음 " + Released + "(렌더 스레드에서 " + sf_ext_released_count() + ", 유니티에 넘김 " + handed + ", 놓을 때 0 " + sf_ext_zero_count() + ")" + ", 살아 있음 " + live.Count; }
     }
 }
