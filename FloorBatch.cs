@@ -48,7 +48,7 @@ namespace StutterFix
                     // 앞으로 쓸 묶음을 미리 요청한다. 복제는 작업 스레드가, 넣기(순서)는 여기서 차례로
                     while (next.Count <= Ahead && asked < at.Length)
                     {
-                        int c = Math.Min(Chunk, at.Length - asked); var r = UnityEngine.Object.InstantiateAsync(original, c, parent, new ReadOnlySpan<Vector3>(at, asked, c), new ReadOnlySpan<Quaternion>(new[] { Quaternion.identity }));
+                        int c = Math.Min(Chunk, at.Length - asked); var r = UnityEngine.Object.InstantiateAsync(TrimTemplate(original), c, parent, new ReadOnlySpan<Vector3>(at, asked, c), new ReadOnlySpan<Quaternion>(new[] { Quaternion.identity }));
                         r.allowSceneActivation = false; next.Enqueue(r); asked += c;
                     }
                     var op = next.Dequeue(); op.allowSceneActivation = true; op.WaitForCompletion(); pool = op.Result; poolFrom = k; Batches++;
@@ -58,6 +58,62 @@ namespace StutterFix
             }
             catch (Exception e) { Lg.I("[타일 한 번에 복제] 원래대로: " + e.Message); try { End(); } catch { ready = false; pool = null; } return null; }
         }
+        // 게임 화면(편집기 아님)에서는 타일의 편집기 번호 표시(꺼진 Canvas + 글자 + 그림자 + 외곽선, 타일 컴포넌트의 절반)를 뺀 견본에서 복제한다.
+        // 번호 표시는 scnEditor 와 scrFloor 의 편집기 조건·null 확인 안에서만 쓰인다. 복제한 것을 넣을 때 유니티가 Awake 대기열을
+        // 실행 순서로 정렬하는데(SortBehaviourItemByExecutionOrderAndReverseInstanceID), 그 정렬과 넣기가 HELLO 타일 넣기 엔진 시간의 대부분이었다.
+        // 견본은 꺼진 보관 물체 밑에 두어 Awake 가 불리지 않는다(프리팹처럼). 다른 컴포넌트가 번호 표시 안을 가리키면 쓰지 않는다.
+        internal static bool TrimNum = true; internal static int Trimmed; internal static string TrimWhy;
+        private static GameObject trimHolder, trimTemplate, trimSource;
+        private static GameObject TrimTemplate(GameObject prefab)
+        {
+            if (!TrimNum || ADOBase.isLevelEditor || prefab == null) return prefab;
+            if (ReferenceEquals(trimSource, prefab)) return trimTemplate != null ? trimTemplate : prefab;
+            DropTrim(); trimSource = prefab;
+            try
+            {
+                var pf = prefab.GetComponent<scrFloor>();
+                if (pf == null || pf.editorNumText == null) { TrimWhy = "번호 표시 없음"; return prefab; }
+                trimHolder = new GameObject("StutterFix.FloorTrim") { hideFlags = HideFlags.HideAndDontSave }; trimHolder.SetActive(false); UnityEngine.Object.DontDestroyOnLoad(trimHolder);
+                var t = UnityEngine.Object.Instantiate(prefab, trimHolder.transform); t.name = prefab.name;
+                var tf = t.GetComponent<scrFloor>(); var num = tf.editorNumText != null ? tf.editorNumText.transform : null;
+                if (num == null || num == t.transform || !num.IsChildOf(t.transform)) { TrimWhy = "번호 표시가 타일 아래가 아님"; DropTrim(); trimSource = prefab; return prefab; }
+                string why = RefInto(t, num, tf);
+                if (why != null) { TrimWhy = why; Lg.I("[타일 한 번에 복제] 번호 표시 빼기 안 함: " + why); DropTrim(); trimSource = prefab; return prefab; }
+                UnityEngine.Object.DestroyImmediate(num.gameObject); tf.editorNumText = null; Trimmed++; TrimWhy = null;
+                return trimTemplate = t;
+            }
+            catch (Exception e) { TrimWhy = e.Message; Lg.I("[타일 한 번에 복제] 번호 표시 빼기 실패: " + e.Message); DropTrim(); trimSource = prefab; return prefab; }
+        }
+        internal static void DropTrim()
+        {
+            if (trimHolder != null) UnityEngine.Object.DestroyImmediate(trimHolder);
+            trimHolder = trimTemplate = null; trimSource = null;
+        }
+        // 번호 표시 밖의 스크립트가 그 안의 물체·컴포넌트를 가리키는 필드가 있는지 (scrFloor.editorNumText 하나만 허용)
+        private static string RefInto(GameObject root, Transform num, scrFloor owner)
+        {
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+            foreach (var mb in root.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null || mb.transform.IsChildOf(num)) continue;
+                for (var ty = mb.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
+                    foreach (var f in ty.GetFields(F))
+                    {
+                        if (ReferenceEquals(mb, owner) && f.Name == "editorNumText") continue;
+                        object v; try { v = f.GetValue(mb); } catch { continue; }
+                        if (Into(v, num)) return mb.GetType().Name + "." + f.Name;
+                        if (v is System.Collections.IEnumerable e && !(v is string)) foreach (var x in e) if (Into(x, num)) return mb.GetType().Name + "." + f.Name + "[]";
+                    }
+            }
+            return null;
+        }
+        private static bool Into(object v, Transform num)
+        {
+            if (v is Component c) return c != null && c.transform.IsChildOf(num);
+            if (v is GameObject g) return g != null && g.transform.IsChildOf(num);
+            return false;
+        }
+
         private static bool Same(Vector3 a, Vector3 b) { return a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z); }
 
         // 게임의 반복문과 같은 순서·같은 형변환으로 위치를 더해 간다

@@ -1151,6 +1151,7 @@ ParticleTextWatch.Install(harmony);
             Try(BeatFix.Shutdown);
             Try(DecoBatch.Stop);
             Try(DecoTrim.FillAll);
+            Try(FloorBatch.DropTrim);
 
             EndDisplayTransition();
 
