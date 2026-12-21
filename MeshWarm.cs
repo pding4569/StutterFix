@@ -65,7 +65,7 @@ namespace StutterFix
         internal static bool GameDefer = true;
         static bool gamePending, musicStarted;
         internal static bool GamePending => gamePending && idle != null && idle.Game;
-        public static void MusicStartPrefix() { musicStarted = true; FinishGame(); }
+        public static void MusicStartPrefix() { musicStarted = true; LoadFix.FpWarmStop(); FinishGame(); }
         internal static void GameTick()
         {
             if (!gamePending || idle == null || musicStarted) return;

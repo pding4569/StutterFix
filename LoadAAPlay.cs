@@ -241,6 +241,7 @@ namespace StutterFix
 
         private static void AfterFinishUpdate(scrDecorationManager __instance, Exception __exception)
         {
+            if (__exception == null && !ADOBase.isLevelEditor) LoadFix.FpWarmStart();   // 열린 뒤 키 기다리는 동안 장식 지문 기억 채우기
             var pending = gamePending; gamePending = null;
             if (ReferenceEquals(pending, null) || !pending || pending.decManager != __instance) return;
             CaptureGame(pending, __exception);

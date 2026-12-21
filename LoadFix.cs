@@ -532,6 +532,40 @@ namespace StutterFix
             d.Remove("b"); if (verRef(d) == v) return false; v = verRef(d);
             d.Clear(); return verRef(d) != v;
         }
+        // 게임 화면: 맵이 열린 뒤 키를 기다리는 프레임에 위 지문 기억(fpDict/fpVer/fpHash)을 같은 EventHash 로 미리 채운다 (2026-12-22).
+        // 맵 열기는 다른 해시(DecorationFingerprint)를 써서 첫 다시 하기가 늘 전부 새로 쟀다(Arche 2만 8,835개 약 100ms, 두 번째는 2.8ms).
+        // 쓸 때는 원래 검사(같은 사전 객체·같은 변경 횟수)를 그대로 하므로 그 사이 바뀐 것은 다시 잰다. 음악이 시작되면 멈춘다.
+        internal static bool FpWarm = true; internal static double FpWarmBudgetMs = 3.0; internal static int FpWarmed, FpWarmFrames;
+        private static bool fpWarmOn; private static int fpWarmAt;
+        internal static void FpWarmStart() { fpWarmOn = FpWarm && !ADOBase.isLevelEditor; fpWarmAt = 0; }
+        internal static void FpWarmStop() { fpWarmOn = false; }
+        internal static void FpWarmTick()
+        {
+            if (!fpWarmOn) return;
+            if (ADOBase.isLevelEditor) { fpWarmOn = false; return; }
+            if (MeshWarm.GamePending) return;   // 타일 메시 미리 만들기가 먼저
+            try
+            {
+                var mgr = scrDecorationManager.instance; var all = mgr == null ? null : allRef(mgr);
+                if (all == null || !FpReady(all.Count)) { fpWarmOn = false; return; }
+                long end = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(System.Diagnostics.Stopwatch.Frequency * FpWarmBudgetMs / 1000.0);
+                FpWarmFrames++;
+                for (; fpWarmAt < all.Count; fpWarmAt++)
+                {
+                    if ((fpWarmAt & 63) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > end) return;
+                    var d = all[fpWarmAt]; if ((object)d == null) continue;
+                    var ev = d.sourceLevelEvent; if (ev == null) continue;
+                    var dict = dataRef(ev); if (dict == null) continue;
+                    int ver = verRef(dict);
+                    if (ReferenceEquals(fpDict[fpWarmAt], dict) && fpVer[fpWarmAt] == ver) continue;
+                    long eh = EventHash(dict, out bool stable);
+                    fpDict[fpWarmAt] = stable ? dict : null; fpVer[fpWarmAt] = ver; fpHash[fpWarmAt] = eh; FpWarmed++;
+                }
+                fpWarmOn = false;
+            }
+            catch (Exception e) { fpWarmOn = false; Lg.I("[로딩] 장식 지문 미리 채우기 멈춤: " + e.Message); }
+        }
+
         private static long EventHash(Dictionary<string, object> typed, out bool stable)
         {
             stable = true;
