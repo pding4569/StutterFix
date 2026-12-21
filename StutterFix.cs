@@ -1176,7 +1176,7 @@ ParticleTextWatch.Install(harmony);
             Try(PresentPath.Stop);
 
 #endif
-            FfxReuse.UninstallSplit();
+            FfxReuse.UninstallSplit(); try { FfxSort.ForgetLevel(); } catch { }
             MoveDecoPreDecode.Forget();
             Try(LoadAAPlay.Uninstall);
 

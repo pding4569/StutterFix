@@ -91,20 +91,37 @@ namespace StutterFix
             finally { spare = w; }
         }
 
+        // 지난 정렬: 안정 정렬이라 결과 순열(몇 번째 것이 어디로 가는지)은 자리별 (키, 타일 번호) 열만으로 정해진다(효과 객체가 누구인지와 무관).
+        // 그 열이 지난번과 모두 같으면 지난 순열을 지금 목록에 그대로 쓴다. 에디터 재생을 다시 할 때 대부분 같다.
+        private static double[] prevKey = Array.Empty<double>();
+        private static int[] prevSeq = Array.Empty<int>(), prevPerm = Array.Empty<int>();
+        private static int prevN = -1;
+        internal static int CacheHits;
+        internal static void ForgetLevel() { prevKey = Array.Empty<double>(); prevSeq = prevPerm = Array.Empty<int>(); prevN = -1; }
+
         private static List<ffxPlusBase> Sort(List<ffxPlusBase> src, Workspace w)
         {
             int n = src.Count;
             w.Keys(n); var key = w.Key; var seq = w.Seq;
             var runs = w.Runs; var next = w.Next; runs.Clear(); next.Clear();
+            bool same = n == prevN && n > 1;
             for (int i = 0; i < n; i++)
             {
                 var f = src[i]; double k = f.startTime - f.startEffectOffset;
                 if (double.IsNaN(k)) return null;
                 key[i] = k; seq[i] = f.floor.seqID;
                 if (i == 0 || key[i] < key[i - 1] || (key[i] == key[i - 1] && seq[i] < seq[i - 1])) runs.Add(i);
+                if (same && (prevKey[i] != k || prevSeq[i] != seq[i])) same = false;
             }
             // 0/1개 또는 처음부터 순서가 맞음. 첨자 배열 초기화와 요소별 복사도 생략.
             if (runs.Count <= 1) return new List<ffxPlusBase>(src);
+            if (same)
+            {
+                CacheHits++;
+                var hit = new List<ffxPlusBase>(n);
+                for (int i = 0; i < n; i++) hit.Add(src[prevPerm[i]]);
+                return hit;
+            }
             w.Indices(n); var a = w.A; var b = w.B;
             for (int i = 0; i < n; i++) a[i] = i;
             runs.Add(n);
@@ -128,6 +145,8 @@ namespace StutterFix
             }
             var res = new List<ffxPlusBase>(n);
             for (int i = 0; i < n; i++) res.Add(src[a[i]]);
+            if (prevKey.Length < n) { prevKey = new double[n]; prevSeq = new int[n]; prevPerm = new int[n]; }
+            Array.Copy(key, prevKey, n); Array.Copy(seq, prevSeq, n); Array.Copy(a, prevPerm, n); prevN = n;
             return res;
         }
     }
