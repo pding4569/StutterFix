@@ -1549,7 +1549,7 @@ Try(RenderCallbackScan.Shutdown);
         private static void OnUpdateBody(UnityModManager.ModEntry modEntry, float dt)
 
         {
-            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick();
+            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick();
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect();
 
 

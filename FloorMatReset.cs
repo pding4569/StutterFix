@@ -54,7 +54,41 @@ namespace StutterFix
 
         // 타일 전체를 다시 만들기 시작할 때: 다음 복사에서 원본 값을 새로 읽는다
         public static void Pass() { ready = false; source = null; }
-        internal static void Forget() { seeded.Clear(); order.Clear(); ready = false; source = null; tVal = null; }
+        internal static void Forget() { seeded.Clear(); order.Clear(); ready = false; source = null; tVal = null; seedFloors = null; }
+
+        // 편집 화면의 쉬는 프레임에 미리 (2026-12-21): 첫 재생은 모든 타일 재질을 원래대로 복사했다(Lost 140ms, 두 번째 재생 31ms).
+        // 타일 재질의 목록 밖 속성이 지금 원본과 같으면(Outside, 표본 검사와 같은 비교) 이미 복사한 것과 같으므로 표시만 해 둔다.
+        // 재질은 읽기만 한다. 재생 때는 지금처럼 시작마다 표본 검사를 하고, 하나라도 다르면 이 실행에서는 원래 복사만 쓴다.
+        internal static bool IdleSeed = true; internal static long IdleSeeded, IdleRejected;
+        private static List<scrFloor> seedFloors; private static int seedCount, seedIdx; private static float seedSince;
+        private static readonly System.Diagnostics.Stopwatch seedSw = new System.Diagnostics.Stopwatch();
+        internal static void IdleTick()
+        {
+            if (!IdleSeed || !installed || !Enabled || Off != "" || !ADOBase.isLevelEditor) return;
+            var ed = scnEditor.instance; if (ed == null || ed.playMode || ADOBase.controller == null) return;
+            var floors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (floors == null) return;
+            if (!ReferenceEquals(floors, seedFloors) || floors.Count != seedCount) { seedFloors = floors; seedCount = floors.Count; seedIdx = 0; seedSince = Time.unscaledTime; return; }
+            if (seedIdx >= floors.Count || Time.unscaledTime - seedSince < 1.5f || Time.unscaledDeltaTime > 0.1f) return;
+            var data = RDConstants.data; if (data == null) return;
+            seedSw.Restart();
+            try
+            {
+                while (seedIdx < floors.Count)
+                {
+                    var fl = floors[seedIdx++];
+                    if (ReferenceEquals(fl, null) || fl == null) continue;
+                    var fr = fl.floorRenderer; var m = fr != null ? fr.material : null;
+                    if (m == null || seeded.Contains(m)) continue;
+                    var src = fr is FloorMeshRenderer ? data.floorMeshDefault : data.floorSpriteDefault;
+                    if (src == null) continue;
+                    if (!ReferenceEquals(src.shader, shader) || fId == null) { if (!Read(src)) { seedIdx = floors.Count; return; } }
+                    if (Outside(m, src) == null) { if (seeded.Add(m)) order.Add(m); IdleSeeded++; } else IdleRejected++;
+                    if ((seedIdx & 15) == 0 && seedSw.Elapsed.TotalMilliseconds > 2.0) break;
+                }
+            }
+            finally { source = null; }   // 다음 복사에서 원본 값을 새로 읽게
+            if (seedIdx >= floors.Count && Edition.Dev) Lg.I("[타일 재질] 미리 표시 " + IdleSeeded + "개, 다름 " + IdleRejected + "개");
+        }
 
         public static void Copy(Material m, Material src)
         {
