@@ -53,7 +53,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows2_c(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_bc7_decode(byte* src, int w, int h, byte* dst);
         internal static long Bc7EncodeRowsRef(byte* src, int w, int h, int layout, byte* dst, int by0, int by1) { return sf_bc7_encode_rows2_c(src, w, h, layout, dst, by0, by1); }   // 시험용 C 판
-        internal static void Bc7Decode(byte* src, int w, int h, byte* dst) { sf_bc7_decode(src, w, h, dst); }   // 시험용 해독(모드 4·5·6)
+        internal static void Bc7Decode(byte* src, int w, int h, byte* dst) { sf_bc7_decode(src, w, h, dst); }   // 시험용 해독(모드 1·3·4·5·6·7)
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_alpha_count(byte* px, int w, int h, int ao);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_alpha_min(byte* px, int w, int h, int ao);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_dxt1_psnr100(byte* src, int w, int h, int layout, byte* blocks);
@@ -73,6 +73,10 @@ namespace StutterFix
         internal static bool Bc7 { get { return Use && Bc7Ready; } }
         // 돌려주는 값: 보이는 오차 제곱합(알파를 곱한 RGB + 알파, 255^2 배 단위)
         internal static long Bc7EncodeRows(byte* src, int w, int h, int layout, byte* dst, int by0, int by1) { return sf_bc7_encode_rows3(src, w, h, layout, dst, by0, by1); }
+        // 2영역 모드(1·3·7)까지 해 보는 압축(2026-12-21). 첫 압축이 기준 바로 아래(1dB 안)로 떨어진 그림만 다시 한다
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows_ex(byte* src, int w, int h, int layout, byte* dst, int by0, int by1, int candidates);
+        internal static bool Bc7PartReady;
+        internal static long Bc7EncodeRowsPart(byte* src, int w, int h, int layout, byte* dst, int by0, int by1) { return sf_bc7_encode_rows_ex(src, w, h, layout, dst, by0, by1, 4); }
         internal static double Bc7Psnr(byte* src, int w, int h, int layout, byte* blocks) { return sf_bc7_psnr100(src, w, h, layout, blocks) / 100.0; }
 
         // 긴 멈춤 동안 화면 다시 내보내기(WindowGhost.KeepPresenting): 그래픽 스레드에서 부를 함수 주소와 스왑체인, 결과 개수
@@ -107,7 +111,7 @@ namespace StutterFix
                 ShakeReady = GetProcAddress(mod, "sf_shake") != IntPtr.Zero;
                 AlphaCountReady = GetProcAddress(mod, "sf_alpha_count") != IntPtr.Zero;
                 Bc1Ready = GetProcAddress(mod, "sf_alpha_min") != IntPtr.Zero && GetProcAddress(mod, "sf_dxt1_psnr100") != IntPtr.Zero;
-                Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero;
+                Bc7Ready = GetProcAddress(mod, "sf_bc7_encode_rows3") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_psnr100") != IntPtr.Zero; Bc7PartReady = Bc7Ready && GetProcAddress(mod, "sf_bc7_encode_rows_ex") != IntPtr.Zero && GetProcAddress(mod, "sf_bc7_set_partition_gate") != IntPtr.Zero;
                 int v = sf_version();
                 if (v != 1) { Status = "버전이 다름 (" + v + ")"; return; }
                 sf_dxt_init();

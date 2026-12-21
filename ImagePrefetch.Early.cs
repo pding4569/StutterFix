@@ -344,7 +344,7 @@ namespace StutterFix
                     {
                         string key = AssetDiskCache.Bc7Key(path, 0);
                         var stamp = cache.Stamp(key);
-                        long length = stamp.Length;
+                        long length = AssetDiskCache.UsableBc7Length(stamp.Length);
                         if (length > 0 && length <= 16L << 20 && Reserve(length))
                         {
                             held = length;

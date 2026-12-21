@@ -1,4 +1,4 @@
-// BC7 압축기 (모드 6: 블록 하나에 RGBA 끝점 2개, 7비트+p비트, 4비트 인덱스 16단계). StutterFix 자체 구현.
+// BC7 압축기: 기존 모드 4·5·6 + 두 영역 모드 1·3·7. StutterFix 자체 구현.
 // 장식 이미지를 줄이지 않고 원본 해상도로 그래픽 메모리 1/4 에 올리기 위한 것(2026-12-10).
 // 입력: RGBA8 (R,G,B,A) 픽셀, 위에서 아래가 아니라 저장 순서 그대로. 출력: 4x4 블록마다 16바이트.
 #include <stdint.h>
@@ -193,131 +193,30 @@ static int encode_sep(const int px[16][4], int mode, int idxMode, uint8_t out[16
 }
 
 
-// ---- 모드 7: 두 영역(64가지 나눔), 영역마다 RGBA 끝점 5비트 + 끝점마다 p비트, 2비트 인덱스. 경계(글자·테두리)가 있는 블록용 ----
-static const uint16_t P2[64] = {
-    0xCCCC, 0x8888, 0xEEEE, 0xECC8, 0xC880, 0xFEEC, 0xFEC8, 0xEC80, 0xC800, 0xFFEC, 0xFE80, 0xE800, 0xFFE8, 0xFF00, 0xFFF0, 0xF000,
-    0xF710, 0x008E, 0x7100, 0x08CE, 0x008C, 0x7310, 0x3100, 0x8CCE, 0x088C, 0x3110, 0x6666, 0x366C, 0x17E8, 0x0FF0, 0x718E, 0x399C,
-    0xAAAA, 0xF0F0, 0x5A5A, 0x33CC, 0x3C3C, 0x55AA, 0x9696, 0xA55A, 0x73CE, 0x13C8, 0x324C, 0x3BDC, 0x6996, 0xC33C, 0x9966, 0x0660,
-    0x0272, 0x04E4, 0x4E40, 0x2720, 0xC936, 0x936C, 0x39C6, 0x639C, 0x9336, 0x9CC6, 0x817E, 0xE718, 0xCCF0, 0x0FCC, 0x7744, 0xEE22 };
-static const uint8_t A2[64] = {
-    15,15,15,15,15,15,15,15, 15,15,15,15,15,15,15,15, 15, 2, 8, 2, 2, 8, 8,15, 2, 8, 2, 2, 8, 8, 2, 2,
-    15,15, 6, 8, 2, 8,15,15, 2, 8, 2, 2, 2,15,15, 6, 6, 2, 6, 8,15,15, 2, 2, 15,15,15,15,15, 2, 2,15 };
-static int ex6(int v) { return (v << 2) | (v >> 4); }
-// 영역 하나(mask 의 픽셀)의 끝점: 주성분 + 5비트·p비트 + 2비트 인덱스 + 최소제곱 두 번. 돌려주는 값은 그 픽셀들의 오차
-static int m7_subset(const int px[16][4], int sel[16], int ns, int q[2][4], int pb[2], int idx[16])
+// Modes 1/3/7 share the exact fitter source with ISPC.
+#define SFU
+#define SF_SQRT sqrtf
+#define SF_FLOOR floorf
+#define SF_ABS fabsf
+#define SF_I64 long long
+#include "sfbc7_partition.h"
+
+static void pack_partition(int mode, int part, const int q[2][2][4], const int pb[2][2], const int idx[16], uint8_t out[16])
 {
-    float mean[4] = { 0, 0, 0, 0 };
-    for (int k = 0; k < ns; k++) for (int c = 0; c < 4; c++) mean[c] += px[sel[k]][c];
-    for (int c = 0; c < 4; c++) mean[c] /= (float)ns;
-    float cov[4][4] = { { 0 } };
-    for (int k = 0; k < ns; k++) { float d[4]; for (int c = 0; c < 4; c++) d[c] = px[sel[k]][c] - mean[c]; for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) cov[a][b] += d[a] * d[b]; }
-    int mc = 0; for (int c = 1; c < 4; c++) if (cov[c][c] > cov[mc][mc]) mc = c;
-    float ax[4]; for (int c = 0; c < 4; c++) ax[c] = cov[mc][c];
-    for (int it = 0; it < 8; it++)
-    {
-        float n[4]; for (int a = 0; a < 4; a++) { n[a] = 0; for (int b = 0; b < 4; b++) n[a] += cov[a][b] * ax[b]; }
-        float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] + n[3] * n[3]); if (l < 1e-6f) break;
-        for (int a = 0; a < 4; a++) ax[a] = n[a] / l;
-    }
-    float l = sqrtf(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2] + ax[3] * ax[3]);
-    if (l < 1e-6f) { ax[0] = ax[1] = ax[2] = ax[3] = 0.5f; } else for (int a = 0; a < 4; a++) ax[a] /= l;
-    float tmin = 1e30f, tmax = -1e30f;
-    for (int k = 0; k < ns; k++) { float t = 0; for (int c = 0; c < 4; c++) t += (px[sel[k]][c] - mean[c]) * ax[c]; if (t < tmin) tmin = t; if (t > tmax) tmax = t; }
-    float fe[2][4];
-    for (int c = 0; c < 4; c++) { fe[0][c] = mean[c] + tmin * ax[c]; fe[1][c] = mean[c] + tmax * ax[c]; for (int e = 0; e < 2; e++) fe[e][c] = fe[e][c] < 0 ? 0 : fe[e][c] > 255 ? 255 : fe[e][c]; }
-    int bestErr = -1;
-    for (int it = 0; it < 3; it++)
-    {
-        // 끝점마다 p비트 두 가지 중 가까운 것(알파 8배)
-        int tq[2][4], tp[2], ti[16];
-        for (int e = 0; e < 2; e++)
-        {
-            float be = 1e30f;
-            for (int p = 0; p < 2; p++)
-            {
-                int qq[4]; float er = 0;
-                for (int c = 0; c < 4; c++) { int v = (int)floorf((fe[e][c] / 255.0f * 63.0f - p) * 0.5f + 0.5f); v = v < 0 ? 0 : v > 31 ? 31 : v; qq[c] = v; float d = ex6((v << 1) | p) - fe[e][c]; er += (c == 3 ? 8.0f : 1.0f) * d * d; }
-                if (er < be) { be = er; tp[e] = p; for (int c = 0; c < 4; c++) tq[e][c] = qq[c]; }
-            }
-        }
-        int pal[4][4]; for (int k = 0; k < 4; k++) for (int c = 0; c < 4; c++) pal[k][c] = ((64 - W2[k]) * ex6((tq[0][c] << 1) | tp[0]) + W2[k] * ex6((tq[1][c] << 1) | tp[1]) + 32) >> 6;
-        int err = 0;
-        for (int k = 0; k < ns; k++)
-        {
-            int i = sel[k], best = -1, bi = 0;
-            for (int j = 0; j < 4; j++) { int e = 0; for (int c = 0; c < 4; c++) { int d = px[i][c] - pal[j][c]; e += d * d; } if (best < 0 || e < best) { best = e; bi = j; } }
-            ti[i] = bi; err += best;
-        }
-        if (bestErr < 0 || err < bestErr) { bestErr = err; memcpy(q, tq, sizeof tq); pb[0] = tp[0]; pb[1] = tp[1]; for (int k = 0; k < ns; k++) idx[sel[k]] = ti[sel[k]]; } else break;
-        if (err == 0 || it == 2) break;
-        float aa = 0, ab = 0, bb = 0, sa[4] = { 0 }, sb[4] = { 0 };
-        for (int k = 0; k < ns; k++) { int i = sel[k]; float w = W2[ti[i]] / 64.0f, a = 1 - w; aa += a * a; ab += a * w; bb += w * w; for (int c = 0; c < 4; c++) { sa[c] += a * px[i][c]; sb[c] += w * px[i][c]; } }
-        float det = aa * bb - ab * ab; if (fabsf(det) < 1e-6f) break;
-        for (int c = 0; c < 4; c++) { float e0 = (sa[c] * bb - sb[c] * ab) / det, e1 = (sb[c] * aa - sa[c] * ab) / det; fe[0][c] = e0 < 0 ? 0 : e0 > 255 ? 255 : e0; fe[1][c] = e1 < 0 ? 0 : e1 > 255 ? 255 : e1; }
-    }
-    return bestErr;
-}
-// 나눔 하나로 모드 7 블록을 만든다
-static int encode_m7_part(const int px[16][4], int part, uint8_t out[16], int dec[16][4])
-{
-    int sel[2][16], ns[2] = { 0, 0 }, q[2][2][4], pb[2][2], idx[16], err = 0;
-    for (int i = 0; i < 16; i++) { int s = (P2[part] >> i) & 1; sel[s][ns[s]++] = i; }
-    for (int s = 0; s < 2; s++) err += m7_subset(px, sel[s], ns[s], q[s], pb[s], idx);
-    int anc[2] = { 0, A2[part] };
-    for (int s = 0; s < 2; s++)
-        if (idx[anc[s]] >= 2)
-        {
-            for (int c = 0; c < 4; c++) { int t = q[s][0][c]; q[s][0][c] = q[s][1][c]; q[s][1][c] = t; }
-            int t = pb[s][0]; pb[s][0] = pb[s][1]; pb[s][1] = t;
-            for (int k = 0; k < ns[s]; k++) idx[sel[s][k]] = 3 - idx[sel[s][k]];
-        }
-    bits128 b = { 0, 0, 0 };
-    put(&b, 1u << 7, 8); put(&b, (uint32_t)part, 6);
-    for (int c = 0; c < 4; c++) for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) put(&b, (uint32_t)q[s][e][c], 5);
-    for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) put(&b, (uint32_t)pb[s][e], 1);
-    for (int i = 0; i < 16; i++) put(&b, (uint32_t)idx[i], (i == 0 || i == anc[1]) ? 1 : 2);
-    memcpy(out, &b.lo, 8); memcpy(out + 8, &b.hi, 8);
-    err = 0;
-    for (int i = 0; i < 16; i++)
-    {
-        int s = (P2[part] >> i) & 1;
-        for (int c = 0; c < 4; c++) { dec[i][c] = ((64 - W2[idx[i]]) * ex6((q[s][0][c] << 1) | pb[s][0]) + W2[idx[i]] * ex6((q[s][1][c] << 1) | pb[s][1]) + 32) >> 6; int d = px[i][c] - dec[i][c]; err += d * d; }
-    }
-    return err;
-}
-// 나눔 고르기: 64가지 각각 영역마다 주축에서 벗어난 정도(분산 합 - 가장 큰 고윳값)로 어림해 가장 작은 4가지를 실제로 만든다
-static int encode_m7(const int px[16][4], uint8_t out[16], int dec[16][4])
-{
-    float est[64];
-    for (int p = 0; p < 64; p++)
-    {
-        float tot = 0;
-        for (int s = 0; s < 2; s++)
-        {
-            float mean[4] = { 0 }, cov[4][4] = { { 0 } }; int n = 0;
-            for (int i = 0; i < 16; i++) if (((P2[p] >> i) & 1) == s) { n++; for (int c = 0; c < 4; c++) mean[c] += px[i][c]; }
-            if (n == 0) continue;
-            for (int c = 0; c < 4; c++) mean[c] /= n;
-            for (int i = 0; i < 16; i++) if (((P2[p] >> i) & 1) == s) { float d[4]; for (int c = 0; c < 4; c++) d[c] = px[i][c] - mean[c]; for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) cov[a][b] += d[a] * d[b]; }
-            float ax[4] = { 1, 1, 1, 1 }, lam = 0;
-            for (int it = 0; it < 4; it++) { float v[4]; for (int a = 0; a < 4; a++) { v[a] = 0; for (int b = 0; b < 4; b++) v[a] += cov[a][b] * ax[b]; } float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]); if (l < 1e-6f) { lam = 0; break; } lam = l; for (int a = 0; a < 4; a++) ax[a] = v[a] / l; }
-            tot += cov[0][0] + cov[1][1] + cov[2][2] + cov[3][3] - lam;
-        }
-        est[p] = tot;
-    }
-    int bestErr = -1;
-    for (int r = 0; r < 4; r++)
-    {
-        int bp = 0; for (int p = 1; p < 64; p++) if (est[p] < est[bp]) bp = p;
-        est[bp] = 1e30f;
-        uint8_t o[16]; int d[16][4]; int e = encode_m7_part(px, bp, o, d);
-        if (bestErr < 0 || e < bestErr) { bestErr = e; memcpy(out, o, 16); memcpy(dec, d, sizeof d); }
-    }
-    return bestErr;
+    int nc=mode==7?4:3, eb=mode==1?6:mode==3?7:5, ib=mode==1?3:2;
+    bits128 b={0,0,0}; put(&b,1u<<mode,mode+1); put(&b,(uint32_t)part,6);
+    for(int c=0;c<nc;c++) for(int s=0;s<2;s++) for(int e=0;e<2;e++) put(&b,(uint32_t)q[s][e][c],eb);
+    for(int s=0;s<2;s++) {put(&b,(uint32_t)pb[s][0],1); if(mode!=1)put(&b,(uint32_t)pb[s][1],1);}
+    for(int i=0;i<16;i++) put(&b,(uint32_t)idx[i],ib-((i==0||i==A2[part])?1:0));
+    memcpy(out,&b.lo,8);memcpy(out+8,&b.hi,8);
 }
 
 // 돌려주는 값: 보이는 오차 제곱합(알파를 곱한 RGB 차이^2 + 알파 차이^2*255^2, 255^2 배 단위)
-static long long encode_block_q(const int px[16][4], uint8_t out[16], int hq)
+// 2영역 모드는 모드 6/5/4 결과의 블록 오차(원래 RGBA 차이 제곱합)가 이 값보다 큰 블록에서만 해 본다(2026-12-21).
+// 45dB 는 블록당 약 132 에 해당한다. 그보다 훨씬 작은 블록을 더 좋게 해도 그림 PSNR 은 거의 그대로이고 압축 시간만 든다.
+int sf_bc7_partition_gate = SF_BC7_PARTITION_GATE;
+void sf_bc7_set_partition_gate(int g) { sf_bc7_partition_gate = g < 0 ? 0 : g; }
+static long long encode_block_q(const int px[16][4], uint8_t out[16], int candidates)
 {
     // 단색 블록
     int same = 1; for (int i = 1; i < 16 && same; i++) for (int c = 0; c < 4; c++) if (px[i][c] != px[0][c]) { same = 0; break; }
@@ -402,14 +301,19 @@ static long long encode_block_q(const int px[16][4], uint8_t out[16], int hq)
         }
     }
 #endif
-    // 높은 화질(hq): 남은 오차가 있으면 모드 7(두 영역)도 해 본다. 화질 미달 이미지를 다시 압축할 때만
-    if (hq && !same)
-    {
-        int cur = 0; for (int i = 0; i < 16; i++) for (int c = 0; c < 4; c++) { int d = px[i][c] - dec[i][c]; cur += d * d; }
-        if (cur > 0)
-        {
-            uint8_t o7[16]; int d7[16][4]; int e7 = encode_m7(px, o7, d7);
-            if (e7 < cur) { memcpy(out, o7, 16); memcpy(dec, d7, sizeof dec); }
+    // Preserve the original 6/5/4 winner on ties; also guard visible error for alpha blocks.
+    int cur=0, opaque=1;
+    for(int i=0;i<16;i++) {if(px[i][3]!=255)opaque=0;for(int c=0;c<4;c++){int d=px[i][c]-dec[i][c];cur+=d*d;}}
+    if(candidates>0 && cur>sf_bc7_partition_gate) {
+        int ranked[8]; part_rank(px,opaque?3:4,ranked,candidates);
+        long long visible=part_visible_error(px,dec);
+        for(int r=0;r<candidates && cur>0;r++) for(int m=0;m<(opaque?2:1);m++) {
+            int mode=opaque?(m==0?1:3):7, q[2][2][4],pb[2][2],ix[16],d[16][4];
+            int e=part_fit(px,mode,ranked[r],q,pb,ix,d);
+            if(e<cur) {
+                long long ve=part_visible_error(px,d);
+                if(ve<=visible) {cur=e;pack_partition(mode,ranked[r],q,pb,ix,out);memcpy(dec,d,sizeof dec);}
+            }
         }
     }
     long long se = 0;
@@ -422,7 +326,7 @@ static long long encode_block_q(const int px[16][4], uint8_t out[16], int hq)
     return se;
 }
 
-static long long encode_block(const int px[16][4], uint8_t out[16]) { return encode_block_q(px, out, 0); }
+static long long encode_block(const int px[16][4], uint8_t out[16]) { return encode_block_q(px, out, 0); }   // 제품 첫 압축 = 예전 압축기
 
 // 블록 줄 [y0, y1) 를 압축. 너비·높이는 4의 배수가 아니어도 된다(가장자리는 마지막 픽셀을 반복).
 // src: RGBA8 w*h, dst: ((w+3)/4)*((h+3)/4)*16 바이트 중 해당 줄들
@@ -507,30 +411,21 @@ long long sf_bc7_encode_rows2_c(const uint8_t* src, int w, int h, int layout, ui
 }
 
 // 압축 결과의 화질(PSNR dB*100, 보이는 오차 = 알파를 곱한 RGB + 알파). 차이가 없으면 9900.
+static void decode_block(const uint8_t* blk, int px[16][4]);
 int sf_bc7_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t* blocks)
 {
-    int bw = (w + 3) / 4, bh = (h + 3) / 4; double se = 0;
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++)
-        {
-            const uint8_t* blk = blocks + ((size_t)by * bw + bx) * 16; uint64_t lo, hi; memcpy(&lo, blk, 8); memcpy(&hi, blk + 8, 8);
-            int pos = 7, q[2][4], pb[2], e[2][4], idx[16];
-            for (int c = 0; c < 4; c++) { q[0][c] = (int)getbits(lo, hi, &pos, 7); q[1][c] = (int)getbits(lo, hi, &pos, 7); }
-            pb[0] = (int)getbits(lo, hi, &pos, 1); pb[1] = (int)getbits(lo, hi, &pos, 1);
-            idx[0] = (int)getbits(lo, hi, &pos, 3); for (int i = 1; i < 16; i++) idx[i] = (int)getbits(lo, hi, &pos, 4);
-            for (int k = 0; k < 2; k++) for (int c = 0; c < 4; c++) e[k][c] = (q[k][c] << 1) | pb[k];
-            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
-            {
-                int sx = bx * 4 + x, sy = by * 4 + y; if (sx >= w || sy >= h) continue;
-                int k = idx[y * 4 + x], o[4], d[4];
-                load_px(src, w, layout, sx, sy, o);
-                for (int c = 0; c < 4; c++) d[c] = ((64 - W4[k]) * e[0][c] + W4[k] * e[1][c] + 32) >> 6;
-                for (int c = 0; c < 3; c++) { double a = o[c] * o[3] / 255.0, b = d[c] * d[3] / 255.0; se += (a - b) * (a - b); }
-                se += (double)(o[3] - d[3]) * (o[3] - d[3]);
-            }
+    int bw=(w+3)/4,bh=(h+3)/4; double se=0;
+    for(int by=0;by<bh;by++) for(int bx=0;bx<bw;bx++) {
+        int d[16][4]; decode_block(blocks+((size_t)by*bw+bx)*16,d);
+        for(int y=0;y<4;y++)for(int x=0;x<4;x++) {
+            int sx=bx*4+x,sy=by*4+y;if(sx>=w||sy>=h)continue;
+            int o[4],i=y*4+x;load_px(src,w,layout,sx,sy,o);
+            for(int c=0;c<3;c++){double v=(double)(o[c]*o[3]-d[i][c]*d[i][3]);se+=v*v;}
+            double v=o[3]-d[i][3];se+=v*v*65025.0;
         }
-    double mse = se / ((double)w * h * 4); if (mse <= 0) return 9900;
-    double p = 10.0 * log10(255.0 * 255.0 / mse); return (int)(p * 100.0);
+    }
+    double mse=se/65025.0/((double)w*h*4);if(mse<=0)return 9900;
+    return (int)(1000.0*log10(65025.0/mse));
 }
 
 // BC1(DXT1) 결과의 화질(PSNR dB*100, sf_bc7_psnr100 과 같은 보이는 오차). D3D 해독 규칙(c0>c1 이면 4색, 아니면 3색+투명). 차이가 없으면 9900.
@@ -563,61 +458,66 @@ int sf_dxt1_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t*
     double p = 10.0 * log10(255.0 * 255.0 / mse); return (int)(p * 100.0);
 }
 
-// 시험용 해독: BC7 모드 4·5·6 (다른 모드 블록은 분홍). 결과 RGBA8
+// Exact decoding for every mode emitted by this encoder. Unsupported modes are diagnostic magenta.
+static void decode_block(const uint8_t* blk, int px[16][4])
+{
+    uint64_t lo,hi;memcpy(&lo,blk,8);memcpy(&hi,blk+8,8);
+    int mode=0;while(mode<8 && !((lo>>mode)&1))mode++;
+    if (mode == 6)
+    {
+        int pos = 7, q[2][4], pb[2], e[2][4], idx[16];
+        for (int c = 0; c < 4; c++) { q[0][c] = (int)getbits(lo, hi, &pos, 7); q[1][c] = (int)getbits(lo, hi, &pos, 7); }
+        pb[0] = (int)getbits(lo, hi, &pos, 1); pb[1] = (int)getbits(lo, hi, &pos, 1);
+        idx[0] = (int)getbits(lo, hi, &pos, 3); for (int i = 1; i < 16; i++) idx[i] = (int)getbits(lo, hi, &pos, 4);
+        for (int k = 0; k < 2; k++) for (int c = 0; c < 4; c++) e[k][c] = (q[k][c] << 1) | pb[k];
+        for (int i = 0; i < 16; i++) for (int c = 0; c < 4; c++) px[i][c] = ((64 - W4[idx[i]]) * e[0][c] + W4[idx[i]] * e[1][c] + 32) >> 6;
+    }
+    else if (mode == 4 || mode == 5)
+    {
+        int m5 = mode == 5, pos = m5 ? 6 : 5, rot = (int)getbits(lo, hi, &pos, 2), im = m5 ? 0 : (int)getbits(lo, hi, &pos, 1);
+        int ceb = m5 ? 7 : 5, aeb = m5 ? 8 : 6, q[2][3], a[2], i2[16], i3[16];
+        for (int c = 0; c < 3; c++) { q[0][c] = (int)getbits(lo, hi, &pos, ceb); q[1][c] = (int)getbits(lo, hi, &pos, ceb); }
+        a[0] = (int)getbits(lo, hi, &pos, aeb); a[1] = (int)getbits(lo, hi, &pos, aeb);
+        int b3 = m5 ? 2 : 3;
+        i2[0] = (int)getbits(lo, hi, &pos, 1); for (int i = 1; i < 16; i++) i2[i] = (int)getbits(lo, hi, &pos, 2);
+        i3[0] = (int)getbits(lo, hi, &pos, b3 - 1); for (int i = 1; i < 16; i++) i3[i] = (int)getbits(lo, hi, &pos, b3);
+        const int* ci = im ? i3 : i2; const int* ai = im ? i2 : i3; int cib = im ? 3 : 2, aib = m5 ? 2 : (im ? 2 : 3);
+        const int* CW = wtab(cib); const int* AW = wtab(aib);
+        for (int i = 0; i < 16; i++)
+        {
+            for (int c = 0; c < 3; c++) px[i][c] = ((64 - CW[ci[i]]) * exb(q[0][c], ceb) + CW[ci[i]] * exb(q[1][c], ceb) + 32) >> 6;
+            px[i][3] = ((64 - AW[ai[i]]) * exb(a[0], aeb) + AW[ai[i]] * exb(a[1], aeb) + 32) >> 6;
+            if (rot) { int t = px[i][3]; px[i][3] = px[i][rot - 1]; px[i][rot - 1] = t; }
+        }
+    }
+    else if(mode==1||mode==3||mode==7) {
+        int pos=mode+1,part=(int)getbits(lo,hi,&pos,6),q[2][2][4],pb[2][2],idx[16];
+        int nc=mode==7?4:3,eb=mode==1?6:mode==3?7:5,ib=mode==1?3:2;
+        for(int c=0;c<nc;c++)for(int s=0;s<2;s++)for(int e=0;e<2;e++)q[s][e][c]=(int)getbits(lo,hi,&pos,eb);
+        for(int s=0;s<2;s++){pb[s][0]=(int)getbits(lo,hi,&pos,1);pb[s][1]=mode==1?pb[s][0]:(int)getbits(lo,hi,&pos,1);}
+        for(int i=0;i<16;i++)idx[i]=(int)getbits(lo,hi,&pos,ib-((i==0||i==A2[part])?1:0));
+        for(int i=0;i<16;i++) {
+            int s=(P2[part]>>i)&1,w=part_weight(ib,idx[i]);
+            for(int c=0;c<nc;c++)px[i][c]=((64-w)*part_expand(q[s][0][c],pb[s][0],eb)+w*part_expand(q[s][1][c],pb[s][1],eb)+32)>>6;
+            if(nc==3)px[i][3]=255;
+        }
+    }
+    else for (int i = 0; i < 16; i++) { px[i][0] = 255; px[i][1] = 0; px[i][2] = 255; px[i][3] = 255; }
+}
 void sf_bc7_decode(const uint8_t* src, int w, int h, uint8_t* dst)
 {
-    int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    for (int by = 0; by < bh; by++)
-        for (int bx = 0; bx < bw; bx++)
-        {
-            const uint8_t* blk = src + ((size_t)by * bw + bx) * 16; uint64_t lo, hi; memcpy(&lo, blk, 8); memcpy(&hi, blk + 8, 8);
-            int px[16][4];
-            if (lo & 64)
-            {
-                int pos = 7, q[2][4], pb[2], e[2][4], idx[16];
-                for (int c = 0; c < 4; c++) { q[0][c] = (int)getbits(lo, hi, &pos, 7); q[1][c] = (int)getbits(lo, hi, &pos, 7); }
-                pb[0] = (int)getbits(lo, hi, &pos, 1); pb[1] = (int)getbits(lo, hi, &pos, 1);
-                idx[0] = (int)getbits(lo, hi, &pos, 3); for (int i = 1; i < 16; i++) idx[i] = (int)getbits(lo, hi, &pos, 4);
-                for (int k = 0; k < 2; k++) for (int c = 0; c < 4; c++) e[k][c] = (q[k][c] << 1) | pb[k];
-                for (int i = 0; i < 16; i++) for (int c = 0; c < 4; c++) px[i][c] = ((64 - W4[idx[i]]) * e[0][c] + W4[idx[i]] * e[1][c] + 32) >> 6;
-            }
-            else if (lo & 48)
-            {
-                int m5 = (lo & 32) != 0, pos = m5 ? 6 : 5, rot = (int)getbits(lo, hi, &pos, 2), im = m5 ? 0 : (int)getbits(lo, hi, &pos, 1);
-                int ceb = m5 ? 7 : 5, aeb = m5 ? 8 : 6, q[2][3], a[2], i2[16], i3[16];
-                for (int c = 0; c < 3; c++) { q[0][c] = (int)getbits(lo, hi, &pos, ceb); q[1][c] = (int)getbits(lo, hi, &pos, ceb); }
-                a[0] = (int)getbits(lo, hi, &pos, aeb); a[1] = (int)getbits(lo, hi, &pos, aeb);
-                int b3 = m5 ? 2 : 3;
-                i2[0] = (int)getbits(lo, hi, &pos, 1); for (int i = 1; i < 16; i++) i2[i] = (int)getbits(lo, hi, &pos, 2);
-                i3[0] = (int)getbits(lo, hi, &pos, b3 - 1); for (int i = 1; i < 16; i++) i3[i] = (int)getbits(lo, hi, &pos, b3);
-                const int* ci = im ? i3 : i2; const int* ai = im ? i2 : i3; int cib = im ? 3 : 2, aib = m5 ? 2 : (im ? 2 : 3);
-                const int* CW = wtab(cib); const int* AW = wtab(aib);
-                for (int i = 0; i < 16; i++)
-                {
-                    for (int c = 0; c < 3; c++) px[i][c] = ((64 - CW[ci[i]]) * exb(q[0][c], ceb) + CW[ci[i]] * exb(q[1][c], ceb) + 32) >> 6;
-                    px[i][3] = ((64 - AW[ai[i]]) * exb(a[0], aeb) + AW[ai[i]] * exb(a[1], aeb) + 32) >> 6;
-                    if (rot) { int t = px[i][3]; px[i][3] = px[i][rot - 1]; px[i][rot - 1] = t; }
-                }
-            }
-            else if (lo & 128)
-            {
-                int pos = 8, part = (int)getbits(lo, hi, &pos, 6), q[2][2][4], pb[2][2], idx[16];
-                for (int c = 0; c < 4; c++) for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) q[s][e][c] = (int)getbits(lo, hi, &pos, 5);
-                for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) pb[s][e] = (int)getbits(lo, hi, &pos, 1);
-                for (int i = 0; i < 16; i++) idx[i] = (int)getbits(lo, hi, &pos, (i == 0 || i == A2[part]) ? 1 : 2);
-                for (int i = 0; i < 16; i++) { int s = (P2[part] >> i) & 1; for (int c = 0; c < 4; c++) px[i][c] = ((64 - W2[idx[i]]) * ex6((q[s][0][c] << 1) | pb[s][0]) + W2[idx[i]] * ex6((q[s][1][c] << 1) | pb[s][1]) + 32) >> 6; }
-            }
-            else for (int i = 0; i < 16; i++) { px[i][0] = 255; px[i][1] = 0; px[i][2] = 255; px[i][3] = 255; }
-            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
-            {
-                int sx = bx * 4 + x, sy = by * 4 + y; if (sx >= w || sy >= h) continue;
-                uint8_t* o = dst + ((size_t)sy * w + sx) * 4; for (int c = 0; c < 4; c++) o[c] = (uint8_t)px[y * 4 + x][c];
-            }
+    int bw=(w+3)/4,bh=(h+3)/4;
+    for(int by=0;by<bh;by++)for(int bx=0;bx<bw;bx++) {
+        int px[16][4];decode_block(src+((size_t)by*bw+bx)*16,px);
+        for(int y=0;y<4;y++)for(int x=0;x<4;x++) {
+            int sx=bx*4+x,sy=by*4+y;if(sx>=w||sy>=h)continue;
+            for(int c=0;c<4;c++)dst[((size_t)sy*w+sx)*4+c]=(uint8_t)px[y*4+x][c];
         }
+    }
 }
 
-// 높은 화질 다시 압축(화질 미달 이미지용): 모드 4·5·6 에 모드 7(두 영역)까지. 느리다(C). 돌려주는 값은 보이는 오차 제곱합
-long long sf_bc7_encode_rows_hq(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1)
+// 오프라인 대조용 C 판. candidates=0 은 기존 압축기, 1..8 은 정밀 평가할 나눔 개수.
+long long sf_bc7_encode_rows_ex_c(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1, int candidates)
 {
     int bw = (w + 3) / 4; long long se = 0;
     for (int by = by0; by < by1; by++)
@@ -625,7 +525,13 @@ long long sf_bc7_encode_rows_hq(const uint8_t* src, int w, int h, int layout, ui
         {
             int px[16][4];
             for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { int sx = bx * 4 + x, sy = by * 4 + y; if (sx >= w) sx = w - 1; if (sy >= h) sy = h - 1; load_px(src, w, layout, sx, sy, px[y * 4 + x]); }
-            se += encode_block_q(px, dst + ((size_t)by * bw + bx) * 16, 1);
+            se += encode_block_q(px, dst + ((size_t)by * bw + bx) * 16, candidates < 0 ? 0 : candidates > 8 ? 8 : candidates);
         }
     return se;
 }
+
+long long sf_bc7_encode_rows_hq(const uint8_t* src,int w,int h,int layout,uint8_t* dst,int by0,int by1)
+{ return sf_bc7_encode_rows_ex_c(src,w,h,layout,dst,by0,by1,SF_BC7_PARTITION_CANDIDATES); }
+long long sf_bc7_encode_rows_ispc_ex(const uint8_t*,int,int,int,uint8_t*,int,int,int);
+long long sf_bc7_encode_rows_ex(const uint8_t* src,int w,int h,int layout,uint8_t* dst,int by0,int by1,int candidates)
+{ return sf_bc7_encode_rows_ispc_ex(src,w,h,layout,dst,by0,by1,candidates<0?0:candidates>8?8:candidates); }

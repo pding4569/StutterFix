@@ -38,31 +38,36 @@ namespace StutterFix
             catch(Exception ex){try{Lg.I("[캐시] 사용할 수 없어 기존 방식: "+ex.Message);}catch{}}
         }
         internal static string ImageKey(string path,int side)=>PersistentBlobCache.Key(path,"dxt-v1/"+side+"/"+Codec);
-        // VRAM 맞춤 압축(BC7, 원본 해상도). 압축기가 바뀌면(sfnative 해시) 키가 바뀐다. count 0 = 화질 미달이라 원본을 쓴다는 표시.
+        // BC7 형식은 그대로 유효하므로 DLL 전체 해시와 분리한다. 전환 직전의 키를 유지해 통과 캐시도 그대로 읽는다.
+        // DXT 키의 Codec 은 기존처럼 DLL 해시. BC7 미달만 아래 판 번호로 다시 시도한다.
+        internal const string Bc7Codec="696E3608209708D2864DF974D4D26B505A0DC1D7F6879F75DDD261C30C6D7106";
+        internal const int Bc7EncoderRevision=1;
         internal static long Bc7Hits,Bc7Writes,Bc7RejectHits;
         // 줄인 크기에서 압축한 결과(초대형 맵, ImagePrefetch.FitSide)는 크기를 키에 넣어 원본 크기 결과와 섞지 않는다.
         // 뒤에서 만드는 스레드는 대기열 항목의 크기를 ThreadSide(크기+1)로 쓴다.
         internal static int KeySide; [ThreadStatic] internal static int ThreadSide;
         internal static string Bc7Key(string path) => Bc7Key(path, ThreadSide > 0 ? ThreadSide - 1 : KeySide);
-        internal static string Bc7Key(string path, int side) => PersistentBlobCache.Key(path, "bc7-v3/" + Codec + (side > 0 ? "/s" + side : ""));
-        // 지난 열기에서 BC7 화질 미달로 표시된 그림인지(파일 크기만 본다: 표시는 머리 104 + 36바이트)
-        internal static bool HasBc7(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))>0;}catch{return false;}}
-        internal static bool IsBc7Reject(string path){var s=Store;if(s==null)return false;try{long n=s.Length(Bc7Key(path));return n>0&&n<256;}catch{return false;}}
-        // 넘친 맵(압축 1단계 이상)의 낮춘 기준(40dB)으로도 미달인 표시. 머리 104 + 28바이트(예전 0x38 형식, 해상도 고르기 칸 없음)라 파일 크기로 가린다.
-        // 예전 표시(45dB, 104+36)는 1단계 맵에서 다시 압축해 본다.
-        internal const int LowRejectBlob=28;
-        internal static bool IsBc7RejectLow(string path){var s=Store;if(s==null)return false;try{return s.Length(Bc7Key(path))==104+LowRejectBlob;}catch{return false;}}
+        internal static string Bc7Key(string path, int side) => PersistentBlobCache.Key(path, "bc7-v3/" + Bc7Codec + (side > 0 ? "/s" + side : ""));
+        // 판 번호를 길이에도 담아 계획 단계에서 본문을 읽지 않고 예전 미달 표시를 제외한다.
+        internal const int RejectBlob=36+8*Bc7EncoderRevision, LowRejectBlob=RejectBlob+4;
+        internal static bool HasBc7(string path)=>Bc7Length(path)>0;
+        internal static bool IsBc7Reject(string path){long n=Bc7Length(path);return n==104+RejectBlob||n==104+LowRejectBlob;}
+        internal static bool IsBc7RejectLow(string path)=>Bc7Length(path)==104+LowRejectBlob;
+        internal static long UsableBc7Length(long n)=>n>0&&n<256&&n!=104+RejectBlob&&n!=104+LowRejectBlob?-1:n;
         internal static long Bc7Length(string path)
         {
             var store = Store;
             if (store == null) return -1;
-            try { return store.Length(Bc7Key(path)); }
+            try { return UsableBc7Length(store.Length(Bc7Key(path))); }
             catch { return -1; }
         }
         internal static byte[] PackBc7Reject(int w,int h,int format,bool low)
         {
-            if(!low)return PackBc7(w,h,format,1f,false,0,0,null);
-            using(var m=new MemoryStream())using(var b=new BinaryWriter(m)){b.Write(0x38434253);b.Write(w);b.Write(h);b.Write(format);b.Write(1f);b.Write(0);b.Write(0);return m.ToArray();}
+            using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
+            {
+                b.Write(0x3B434253);b.Write(w);b.Write(h);b.Write(format);b.Write(1f);b.Write(0);b.Write(0);b.Write(0);b.Write(0);
+                b.Write(Bc7EncoderRevision);while(m.Length<RejectBlob)b.Write(0);if(low)b.Write(1);return m.ToArray();
+            }
         }
         // factor: 해상도를 고른 결과(1 = 원본, 0.5, 0.25), resChecked: 해상도 고르기를 해 본 결과인지(설정을 켰는데 안 해 본 결과면 다시 한다)
         // logicalW/H: 4의 배수로 채웠으면 원래 크기(0 이면 채우지 않음)
@@ -120,7 +125,7 @@ namespace StutterFix
                 using(var m=new MemoryStream(data,false))using(var b=new BinaryReader(m))
                 {
                     int magic=b.ReadInt32();
-                    if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253&&magic!=0x3A434253)return false;
+                    if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253&&magic!=0x3A434253&&magic!=0x3B434253)return false;
                     w=b.ReadInt32();h=b.ReadInt32();format=b.ReadInt32();
                     if(magic!=0x37434253){factor=b.ReadSingle();resChecked=b.ReadInt32()!=0;if(!(factor>0f&&factor<=1f))return false;}
                     if(magic>=0x39434253){logicalW=b.ReadInt32();logicalH=b.ReadInt32();if(logicalW<0||logicalH<0||logicalW>w||logicalH>h||(logicalW>0)!=(logicalH>0))return false;}
@@ -128,6 +133,12 @@ namespace StutterFix
                     if(w<=0||h<=0||w>32768||h>32768||w%4!=0||h%4!=0)return false;
                     if(format!=PngDecoder.FormatRGBA32&&format!=PngDecoder.FormatARGB32&&format!=PngDecoder.FormatRGB24)return false;
                     if(count!=0&&count!=(long)(w/4)*(h/4)*16&&count!=(long)(w/4)*(h/4)*8)return false;   // BC7(16바이트/블록) 또는 BC1(8)
+                    if(count==0)
+                    {
+                        if(magic!=0x3B434253||b.ReadInt32()!=Bc7EncoderRevision||(data.Length!=RejectBlob&&data.Length!=LowRejectBlob))return false;
+                        offset=data.Length;return data.Length!=LowRejectBlob||BitConverter.ToInt32(data,data.Length-4)==1;
+                    }
+                    if(magic==0x3B434253)return false;
                     if(magic==0x3A434253){packed=b.ReadInt32();offset=(int)m.Position;return packed>0&&data.Length-offset==packed;}   // 줄여 쓴 블록(UnRle 로 푼다)
                     offset=(int)m.Position;return data.Length-offset==count;
                 }

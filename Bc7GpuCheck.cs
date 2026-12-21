@@ -6,7 +6,7 @@ using UnityEngine;
 namespace StutterFix
 {
     // 시험 bc7gpu <png>: 우리 BC7 압축 결과를 실제 GPU 가 해독한 것과 우리 해독기(sf_bc7_decode)가 같은지 픽셀마다 비교한다.
-    // 새 모드(4·5)의 비트 배치가 맞는지 확인하는 용도. 대조: 압축 안 한 RGBA32 를 같은 길로 그려 읽은 것이 원본과 같아야 한다.
+    // 모드 1·3·4·5·6·7 의 비트 배치 확인. 대조: 압축 안 한 RGBA32 를 같은 길로 그려 읽은 것이 원본과 같아야 한다.
     internal static unsafe class Bc7GpuCheck
     {
         internal static string Run(string path)
@@ -15,9 +15,12 @@ namespace StutterFix
             if (!ImageConversion.LoadImage(src, File.ReadAllBytes(path.Trim()), false)) return "읽기 실패";
             int w = src.width, h = src.height; if (w < 4 || h < 4) return "작음";
             var raw = src.GetRawTextureData();
+            // LoadImage 는 PNG 를 ARGB32 로 돌려줄 수 있다: 압축기 입력 순서(layout 1)와 대조의 채널 위치를 맞춘다
+            int lay = src.format == TextureFormat.ARGB32 ? 1 : 0; var fmt = src.format;
             int bw = (w + 3) / 4, bh = (h + 3) / 4;
             var blocks = new byte[bw * bh * 16]; var dec = new byte[w * h * 4];
-            fixed (byte* s = raw) fixed (byte* b = blocks) fixed (byte* d = dec) { SfNative.Bc7EncodeRowsRef(s, w, h, 0, b, 0, bh); SfNative.Bc7Decode(b, w, h, d); }
+            // 2영역 모드(1·3·7)까지 쓰는 다시 압축 길로 (모든 모드의 비트 배치 확인)
+            fixed (byte* s = raw) fixed (byte* b = blocks) fixed (byte* d = dec) { if (SfNative.Bc7PartReady) SfNative.Bc7EncodeRowsPart(s, w, h, lay, b, 0, bh); else SfNative.Bc7EncodeRowsRef(s, w, h, lay, b, 0, bh); SfNative.Bc7Decode(b, w, h, d); }
             int[] modes = new int[9]; for (int i = 0; i < blocks.Length; i += 16) { int m = 8; for (int k = 0; k < 8; k++) if ((blocks[i] >> k & 1) != 0) { m = k; break; } modes[m]++; }
             Texture2D bc;
             try { bc = new Texture2D(w, h, TextureFormat.BC7, false, true) { filterMode = FilterMode.Point }; bc.LoadRawTextureData(blocks); bc.Apply(false); }
@@ -28,12 +31,14 @@ namespace StutterFix
             int bad = 0, maxd = 0, ctlBad = 0; int[] badMode = new int[9];
             for (int i = 0; i < w * h; i++)
             {
-                bool pb = false; for (int c = 0; c < 4; c++) { int dd = Math.Abs(gpu[i * 4 + c] - dec[i * 4 + c]); if (dd > 0) pb = true; if (dd > maxd) maxd = dd; if (ctl[i * 4 + c] != raw[i * 4 + c]) ctlBad++; }
+                bool pb = false; for (int c = 0; c < 4; c++) { int dd = Math.Abs(gpu[i * 4 + c] - dec[i * 4 + c]); if (dd > 0) pb = true; if (dd > maxd) maxd = dd; if (ctl[i * 4 + c] != raw[i * 4 + (lay == 1 ? (c + 1) & 3 : c)]) ctlBad++; }
                 if (pb) { bad++; int x = i % w, y = i / w; int bi = ((y / 4) * bw + x / 4) * 16; int m = 8; for (int k = 0; k < 8; k++) if ((blocks[bi] >> k & 1) != 0) { m = k; break; } badMode[m]++; }
             }
             UnityEngine.Object.Destroy(src); UnityEngine.Object.Destroy(bc);
-            return string.Format("{0}x{1} 블록 모드4 {2} 모드5 {3} 모드6 {4} | GPU 와 우리 해독이 다른 픽셀 {5} (최대 차 {6}, 모드별 4:{7} 5:{8} 6:{9}) | 대조(압축 안 한 그림) 다른 값 {10}",
-                w, h, modes[4], modes[5], modes[6], bad, maxd, badMode[4], badMode[5], badMode[6], ctlBad);
+            string used = "", diffs = "";
+            foreach (int m in new[] { 1, 3, 4, 5, 6, 7 }) { if (used.Length > 0) { used += " "; diffs += " "; } used += m + ":" + modes[m]; diffs += m + ":" + badMode[m]; }
+            return string.Format("{0}x{1} " + fmt + " 블록 모드별 {2} | GPU 와 우리 해독이 다른 픽셀 {3} (최대 차 {4}, 모드별 {5}) | 대조(압축 안 한 그림) 다른 값 {6}",
+                w, h, used, bad, maxd, diffs, ctlBad);
         }
         static byte[] Read(Texture tex, int w, int h)
         {

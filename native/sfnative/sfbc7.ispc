@@ -1,4 +1,4 @@
-// sfbc7.ispc - sfbc7.c 의 BC7 모드 6 압축기를 SIMD 레인마다 블록 하나씩. 같은 연산을 같은 순서로 해서 결과가 C 판과 바이트까지 같게 한다
+// sfbc7.ispc - sfbc7.c 의 BC7 모드 1·3·4·5·6·7 압축기를 SIMD 레인마다 블록 하나씩. 같은 연산을 같은 순서로 해서 결과가 C 판과 바이트까지 같게 한다
 // (--opt=disable-fma). 알파가 변하는 블록은 모드 4·5 도 해 본다(12-11, GPU 해독과 같음 확인). StutterFix 자체 구현. Build: native/build-sfnative.bat
 // 돌려주는 값: 보이는 오차 제곱합(알파를 곱한 RGB 차이^2 + 알파 차이^2*255^2, 255^2 배 단위). 화질 검사를 따로 하지 않도록.
 
@@ -192,7 +192,35 @@ static int encode_sep(const int px[16][4], uniform int mode, uniform int idxMode
     return err;
 }
 
-static int64 encode_block(const int px[16][4], u8 * uniform dst, int off)
+#define SFU uniform
+#define SF_SQRT sqrt
+#define SF_FLOOR floor
+#define SF_ABS abs
+#define SF_I64 int64
+#include "sfbc7_partition.h"
+extern uniform int sf_bc7_partition_gate;
+
+// Partition anchor positions differ between SIMD lanes, so the index bit cursor varies too.
+static void put_part(unsigned int64 &lo, unsigned int64 &hi, int &bit, int v, uniform int n)
+{
+    for(uniform int i=0;i<n;i++,bit++) {
+        unsigned int64 x=(unsigned int64)((v>>i)&1);
+        if(bit<64)lo|=x<<bit;else hi|=x<<(bit-64);
+    }
+}
+static void pack_partition(uniform int mode,int part,const int q[2][2][4],const int pb[2][2],const int idx[16],unsigned int64 &lo,unsigned int64 &hi)
+{
+    uniform int nc=mode==7?4:3,eb=mode==1?6:mode==3?7:5,ib=mode==1?3:2;
+    int bit=0;lo=0;hi=0;put_part(lo,hi,bit,1<<mode,mode+1);put_part(lo,hi,bit,part,6);
+    for(uniform int c=0;c<nc;c++)for(uniform int s=0;s<2;s++)for(uniform int e=0;e<2;e++)put_part(lo,hi,bit,q[s][e][c],eb);
+    for(uniform int s=0;s<2;s++){put_part(lo,hi,bit,pb[s][0],1);if(mode!=1)put_part(lo,hi,bit,pb[s][1],1);}
+    for(uniform int i=0;i<16;i++) {
+        put_part(lo,hi,bit,idx[i],ib-1);
+        if(i!=0 && i!=A2[part])put_part(lo,hi,bit,idx[i]>>(ib-1),1);
+    }
+}
+
+static int64 encode_block(const int px[16][4], u8 * uniform dst, int off, uniform int candidates)
 {
     bool same = true;
     for (uniform int i = 1; i < 16; i++) for (uniform int c = 0; c < 4; c++) if (px[i][c] != px[0][c]) same = false;
@@ -283,6 +311,24 @@ static int64 encode_block(const int px[16][4], u8 * uniform dst, int off)
             if (e < bestErr) { bestErr = e; lo = l5; hi = h5; for (uniform int i = 0; i < 16; i++) for (uniform int c = 0; c < 4; c++) dec[i][c] = d5[i][c]; }
         }
     }
+    int cur=0,opaque=1;
+    for(uniform int i=0;i<16;i++){if(px[i][3]!=255)opaque=0;for(uniform int c=0;c<4;c++){int d=px[i][c]-dec[i][c];cur+=d*d;}}
+    if(candidates>0 && cur>sf_bc7_partition_gate) {
+        // Uniform mode parameters keep the channel/index loops compact in each SIMD branch.
+        for(uniform int kind=0;kind<2;kind++) if((opaque!=0)==(kind==0)) {
+            int ranked[8];part_rank(px,kind==0?3:4,ranked,candidates);
+            int64 visible=part_visible_error(px,dec);
+            for(uniform int r=0;r<candidates;r++) if(cur>0)for(uniform int m=0;m<(kind==0?2:1);m++) {
+                uniform int mode=kind==0?(m==0?1:3):7;
+                int q[2][2][4],pb[2][2],ix[16],d[16][4];
+                int e=part_fit(px,mode,ranked[r],q,pb,ix,d);
+                if(e<cur) {
+                    int64 ve=part_visible_error(px,d);
+                    if(ve<=visible){cur=e;pack_partition(mode,ranked[r],q,pb,ix,lo,hi);for(uniform int i=0;i<16;i++)for(uniform int c=0;c<4;c++)dec[i][c]=d[i][c];}
+                }
+            }
+        }
+    }
     ((uniform unsigned int64 * uniform)dst)[off >> 3] = lo; ((uniform unsigned int64 * uniform)dst)[(off >> 3) + 1] = hi;
     int64 se = 0;
     for (uniform int i = 0; i < 16; i++)
@@ -311,7 +357,7 @@ static inline void load_block(uniform const u8 src[], uniform int w, uniform int
 // 한 줄을 512 블록씩: 단색 블록(이미지 대부분이 투명 바탕)과 나머지를 나눠 따로 SIMD 로 돌린다(섞이면 단색 레인도 비싼 계산을 같이 탄다).
 // 바로 앞 단색 블록과 같은 색이면 압축하지 않고 결과를 복사한다(같은 입력 -> 같은 출력이라 결과는 그대로).
 #define BATCH 512
-export uniform int64 sf_bc7_encode_rows_ispc(uniform const u8 src[], uniform int w, uniform int h, uniform int layout, uniform u8 dst[], uniform int by0, uniform int by1)
+export uniform int64 sf_bc7_encode_rows_ispc_ex(uniform const u8 src[], uniform int w, uniform int h, uniform int layout, uniform u8 dst[], uniform int by0, uniform int by1, uniform int candidates)
 {
     uniform int bw = (w + 3) / 4;
     uniform int bpp = layout == 2 ? 3 : 4;
@@ -341,12 +387,12 @@ export uniform int64 sf_bc7_encode_rows_ispc(uniform const u8 src[], uniform int
             foreach (k = 0 ... nA)
             {
                 int j = listA[k]; int px[16][4]; load_block(src, w, h, layout, bpp, b0 + j, by, px);
-                acc += encode_block(px, dst, (by * bw + b0 + j) * 16);
+                acc += encode_block(px, dst, (by * bw + b0 + j) * 16, candidates);
             }
             foreach (k = 0 ... nR)
             {
                 int j = listR[k]; int px[16][4]; load_block(src, w, h, layout, bpp, b0 + j, by, px);
-                seR[k] = encode_block(px, dst, (by * bw + b0 + j) * 16);
+                seR[k] = encode_block(px, dst, (by * bw + b0 + j) * 16, candidates);
             }
             total += reduce_add(acc);
             for (uniform int j = 0; j < n; j++)
@@ -364,4 +410,8 @@ export uniform int64 sf_bc7_encode_rows_ispc(uniform const u8 src[], uniform int
         }
     }
     return total;
+}
+export uniform int64 sf_bc7_encode_rows_ispc(uniform const u8 src[],uniform int w,uniform int h,uniform int layout,uniform u8 dst[],uniform int by0,uniform int by1)
+{
+    return sf_bc7_encode_rows_ispc_ex(src,w,h,layout,dst,by0,by1,0);   // 첫 압축은 예전 압축기 그대로(캐시와 바이트까지 같음). 2영역 모드는 _ex 로 다시 할 때만
 }
