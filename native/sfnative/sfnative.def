@@ -100,3 +100,6 @@ EXPORTS
     sf_bc7_encode_rows_ex_sse4=sf_bc7_encode_rows_ispc_ex_sse4 @97
     sf_bc7_encode_rows_ex_avx2=sf_bc7_encode_rows_ispc_ex_avx2 @98
     sf_bc7_set_partition_gate @99
+    sf_shape_begin @100
+    sf_shape_rows @101
+    sf_shape_end @102

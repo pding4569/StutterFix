@@ -88,6 +88,14 @@ namespace StutterFix
     internal static unsafe class PngDecoder
     {
         internal static bool GrayVerified = Edition.Dev;   // 알파 없는 8비트 흑백: 유니티와 같음이 확인되면 모두에게 (원본 2.2.0)
+        // 해독하면서 만든 형태 칸(촘촘한 칸). 작업 스레드마다 마지막 그림 하나. TakeFusedShape 로 그림 주소·크기가 같을 때만 꺼낸다.
+        internal static bool FuseShape = true;
+        [ThreadStatic] static IntPtr fusedPx; [ThreadStatic] static int fusedW, fusedH; [ThreadStatic] static ulong[] fusedOut;
+        internal static ulong[] TakeFusedShape(IntPtr px, int w, int h, int format)
+        {
+            ulong[] r = fusedOut; bool ok = r != null && px == fusedPx && w == fusedW && h == fusedH && format == FormatRGBA32;
+            fusedOut = null; fusedPx = IntPtr.Zero; return ok ? r : null;
+        }
         internal const int FormatRGB24 = 3, FormatRGBA32 = 4, FormatARGB32 = 5;   // UnityEngine.TextureFormat 값 (추가 형식은 유니티처럼 ARGB32, 개발자용 비교로 확인)
 
         // 작업 스레드마다 버퍼를 재사용한다. 이미지마다 새로 만들면 로딩 중 GC가 13번 돌아 메인 스레드를 세웠다.
@@ -260,7 +268,25 @@ namespace StutterFix
                     long n0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     byte* raw = NativeInflate.Inflate(idat, (int)idatLen, rawLen);
                     long n1 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    if (raw != null && FromRaw(raw, width, height, channels, bitDepth, bpp, interlace, colorType, rgbKey, outBpp, outRow, cv, (byte*)pixels, prev, cur))
+                    // 형태 칸(ShapeCellsCpu)을 필터 되돌리기와 함께: RGBA 그대로 쓰는 빠른 길에서만(결과는 ImagePrefetch 가 그림이 그대로일 때만 쓴다)
+                    IntPtr shape = IntPtr.Zero; ulong[] fusedFine = null; int fusedFg = 0; fusedOut = null; fusedPx = IntPtr.Zero;
+                    if (FuseShape && raw != null && interlace != 1 && colorType == 6 && bitDepth == 8 && (width >= 64 || height >= 64))
+                    {
+                        fusedFg = ShapeCellsCpu.GridFor(width, height) * ShapeCellsCpu.FineFactor(width, height);
+                        shape = SfNative.ShapeBegin(width, height, 3, fusedFg, ShapeCellsCpu.Margin);
+                    }
+                    bool rawOk;
+                    try { rawOk = raw != null && FromRaw(raw, width, height, channels, bitDepth, bpp, interlace, colorType, rgbKey, outBpp, outRow, cv, (byte*)pixels, prev, cur, shape); }
+                    finally
+                    {
+                        if (shape != IntPtr.Zero)
+                        {
+                            fusedFine = new ulong[(fusedFg * fusedFg + 63) / 64];
+                            fixed (ulong* fp = fusedFine) SfNative.ShapeEnd(shape, fp);
+                        }
+                    }
+                    if (rawOk && fusedFine != null) { fusedPx = pixels; fusedW = width; fusedH = height; fusedOut = fusedFine; }
+                    if (rawOk)
                     {
                         System.Threading.Interlocked.Add(ref InflateTicks, n1 - n0);
                         System.Threading.Interlocked.Add(ref FilterTicks, System.Diagnostics.Stopwatch.GetTimestamp() - n1);
@@ -375,7 +401,7 @@ namespace StutterFix
 
         // libdeflate 로 한 번에 푼 "원본 줄" 묶음(줄마다 필터 바이트 1 + 데이터)에서 결과를 만든다. 원래 길과 같은 규칙.
         private static bool FromRaw(byte* raw, int width, int height, int channels, int bitDepth, int bpp, int interlace, int colorType, bool rgbKey,
-                                    int outBpp, long outRow, Conv cv, byte* dst0, byte[] zeroBuf, byte[] rowBuf)
+                                    int outBpp, long outRow, Conv cv, byte* dst0, byte[] zeroBuf, byte[] rowBuf, IntPtr shape = default(IntPtr))
         {
             byte* src = raw;
             int passes = interlace == 1 ? 7 : 1;
@@ -400,6 +426,8 @@ namespace StutterFix
                             byte* row = dst0 + (height - 1 - y) * outRow;
                             if (!UnfilterTo(row, src + 1, up, pRow, bpp, filter)) return false;
                             up = row;
+                            // 형태 칸: 방금 되돌린 8줄(메모리에서는 이어진 줄)을 캐시에 있을 때 훑는다
+                            if (shape != IntPtr.Zero && ((py & 7) == 7 || py == ph - 1)) { int m0 = height - 1 - y; SfNative.ShapeRows(shape, dst0, m0, m0 + (py & 7) + 1); }
                         }
                         else
                         {

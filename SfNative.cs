@@ -40,6 +40,14 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_last_hr();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_present_rebind_count();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern long sf_bc7_encode_rows3(byte* src, int w, int h, int layout, byte* dst, int by0, int by1);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr sf_shape_begin(int w, int h, int ao, int fg, int margin);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_shape_rows(IntPtr ctx, byte* px, int y0, int y1);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_shape_end(IntPtr ctx, ulong* fine);
+        // 형태 칸을 줄 단위로(그림을 푸는 동안 줄이 캐시에 있을 때). 2026-12-21
+        internal static bool ShapeRowsReady;
+        internal static IntPtr ShapeBegin(int w, int h, int ao, int fg, int margin) { return Use && ShapeRowsReady ? sf_shape_begin(w, h, ao, fg, margin) : IntPtr.Zero; }
+        internal static void ShapeRows(IntPtr ctx, byte* px, int y0, int y1) { sf_shape_rows(ctx, px, y0, y1); }
+        internal static void ShapeEnd(IntPtr ctx, ulong* fine) { sf_shape_end(ctx, fine); }
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_shape_scan(byte* px, int w, int h, int ao, int fg, int margin, ulong* fine);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_res_probe100(byte* px, int w, int h, int bpp, int k, int step);
         // 화면 흔들기 준비(ShakeFast.cs). 같은 DLL 부터 이미지를 있던 텍스처에 바로 올리는 작업(offer.cpp op 4)도 있다.
@@ -106,6 +114,7 @@ namespace StutterFix
                 FuseReady = GetProcAddress(mod, "sf_unfilter_downscale") != IntPtr.Zero;
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
+                ShapeRowsReady = GetProcAddress(mod, "sf_shape_begin") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_rows") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_end") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
                 ResProbeReady = GetProcAddress(mod, "sf_res_probe100") != IntPtr.Zero;
                 ShakeReady = GetProcAddress(mod, "sf_shake") != IntPtr.Zero;

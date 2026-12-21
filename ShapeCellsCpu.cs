@@ -49,6 +49,17 @@ namespace StutterFix
             int ao = format == 4 ? 3 : format == 5 ? 0 : -1;
             if (ao < 0) return null;
             int Grid = GridFor(w, h);
+            int kf = FineFactor(w, h);
+            // 그림을 풀면서 이미 계산한 촘촘한 칸(PngDecoder, 같은 계산)이 있으면 그것으로
+            var fused = PngDecoder.TakeFusedShape(px, w, h, format);
+            if (fused != null && fused.Length == Grid * kf * Grid * kf / 64)
+            {
+#if AUTOTEST
+                if (VerifyFused) { var refFine = ManagedFine(px, w, h, ao, Grid * kf); bool same = true; for (int i = 0; i < refFine.Length; i++) if (refFine[i] != fused[i]) { same = false; break; } System.Threading.Interlocked.Increment(ref FusedChecked); if (!same) System.Threading.Interlocked.Increment(ref FusedDiff); }
+#endif
+                System.Threading.Interlocked.Increment(ref FusedUsed);
+                return FromFine(fused, Grid, kf);
+            }
             // 촘촘한 칸(직통 렌더러의 빈 칸 뺀 도형용): 한 번 훑으면서 촘촘한 격자에 표시하고, 기존 격자는 그것을 묶어서 만든다
             // (칸 번호가 정수 내림이라 floor(floor(x*kG/w)/k) == floor(x*G/w), 결과가 기존과 같다).
             int k = FineFactor(w, h), FG = Grid * k;
@@ -76,6 +87,39 @@ namespace StutterFix
                 int r0 = Math.Max(0, y - Margin) * FG / h, r1 = Math.Min(h - 1, y + Margin) * FG / h;
                 for (int r = r0; r <= r1; r++) for (int c = 0; c < FG; c++) if (rowCells[c]) { int b = r * FG + c; fine[b >> 6] |= 1UL << (b & 63); }
             }
+#if AUTOTEST
+            if (native && VerifyFused) { var refFine = ManagedFine(px, w, h, ao, FG); bool same = true; for (int i = 0; i < refFine.Length; i++) if (refFine[i] != fine[i]) { same = false; break; } System.Threading.Interlocked.Increment(ref FusedChecked); if (!same) System.Threading.Interlocked.Increment(ref FusedDiff); }
+#endif
+            return FromFine(fine, Grid, k);
+        }
+        internal static long FusedUsed, FusedChecked, FusedDiff;
+#if AUTOTEST
+        // 자동 시험: 해독과 함께 계산한 칸·네이티브 칸을 예전 C# 계산과 비교 (sfield ShapeCellsCpu.VerifyFused true)
+        internal static bool VerifyFused;
+        static unsafe ulong[] ManagedFine(IntPtr px, int w, int h, int ao, int FG)
+        {
+            var fine = new ulong[FG * FG / 64]; byte* p = (byte*)px; var rowCells = new bool[FG];
+            for (int y = 0; y < h; y++)
+            {
+                Array.Clear(rowCells, 0, FG); bool any = false;
+                byte* row = p + (long)y * w * 4 + ao;
+                for (int x = 0; x < w; x++)
+                {
+                    if (row[x * 4] == 0) continue;
+                    int c0 = Math.Max(0, x - Margin) * FG / w, c1 = Math.Min(w - 1, x + Margin) * FG / w;
+                    for (int c = c0; c <= c1; c++) rowCells[c] = true;
+                    any = true;
+                }
+                if (!any) continue;
+                int r0 = Math.Max(0, y - Margin) * FG / h, r1 = Math.Min(h - 1, y + Margin) * FG / h;
+                for (int r = r0; r <= r1; r++) for (int c = 0; c < FG; c++) if (rowCells[c]) { int b = r * FG + c; fine[b >> 6] |= 1UL << (b & 63); }
+            }
+            return fine;
+        }
+#endif
+        static ulong[] FromFine(ulong[] fine, int Grid, int k)
+        {
+            int FG = Grid * k;
             var bits = new ulong[Grid * Grid / 64];
             if (k == 1) Array.Copy(fine, bits, bits.Length);
             else for (int fy = 0; fy < FG; fy++) for (int fx = 0; fx < FG; fx++)
