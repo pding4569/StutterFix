@@ -151,7 +151,46 @@ namespace StutterFix
                 if (m.Name == "StartCoroutine" || m.Name == "Invoke" || m.Name == "InvokeRepeating") l.Add(m);
             return l.ToArray();
         }
+        // 효과 종류마다 부모 클래스(ffxPlusBase 등)의 메서드까지 다시 훑으므로 메서드별로 기억한다.
+        // 훑기는 Harmony 명령 해석(맵 열기 프레임 약 75ms) 대신 IL 바이트에서 호출 토큰(call/callvirt/jmp/ldftn/ldvirtftn)만 찾는다.
+        // 어긋난 자리의 바이트가 우연히 토큰처럼 보여도 '쓴다' 쪽으로만 틀린다(재사용을 덜 할 뿐). 자동 시험 빌드는 Harmony 결과와 대조한다.
+        private static readonly Dictionary<MethodBase, bool> coroutineSeen = new Dictionary<MethodBase, bool>();
+        internal static int CoroutineChecked, CoroutineDiff; internal static bool CoroutineVerify;   // 자동 시험: Harmony 결과와 대조(sfield FfxReuse.CoroutineVerify true)
         private static bool UsesCoroutine(MethodBase m)
+        {
+            if (coroutineSeen.TryGetValue(m, out bool r)) return r;
+            r = UsesCoroutineFast(m);
+#if AUTOTEST
+            if (CoroutineVerify) {
+            bool slow = UsesCoroutineHarmony(m); CoroutineChecked++;
+            if (slow != r) { CoroutineDiff++; Lg.I("[효과 재사용] 코루틴 판정 다름 " + m.DeclaringType?.Name + "." + m.Name + " 빠른 " + r + " Harmony " + slow); r = slow; }
+            }
+#endif
+            coroutineSeen[m] = r;
+            return r;
+        }
+        private static bool UsesCoroutineFast(MethodBase m)
+        {
+            if (m.IsAbstract) return false;
+            var body = m.GetMethodBody(); if (body == null) return false;
+            var il = body.GetILAsByteArray(); if (il == null) return false;
+            Type[] targs = m.DeclaringType != null && m.DeclaringType.IsGenericType ? m.DeclaringType.GetGenericArguments() : null;
+            Type[] margs = m.IsGenericMethod ? m.GetGenericArguments() : null;
+            for (int i = 0; i + 4 < il.Length; i++)
+            {
+                byte op = il[i]; int at;
+                if (op == 0x28 || op == 0x6F || op == 0x27) at = i + 1;
+                else if (op == 0xFE && (il[i + 1] == 0x06 || il[i + 1] == 0x07) && i + 5 < il.Length) at = i + 2;
+                else continue;
+                int token = BitConverter.ToInt32(il, at); int table = (int)((uint)token >> 24);
+                if (table != 0x06 && table != 0x0A && table != 0x2B) continue;
+                MethodBase target;
+                try { target = m.Module.ResolveMethod(token, targs, margs); } catch { continue; }
+                if (target is MethodInfo mi && Array.IndexOf(CoroutineCalls, mi) >= 0) return true;
+            }
+            return false;
+        }
+        private static bool UsesCoroutineHarmony(MethodBase m)
         {
             if (m.IsAbstract || m.GetMethodBody() == null) return false;
             foreach (var ins in PatchProcessor.ReadMethodBody(m))
@@ -570,6 +609,7 @@ namespace StutterFix
             passSw.Stop();
             EndSplitPass();
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
+                if (CoroutineChecked > 0) Lg.I("[효과 재사용] 코루틴 판정 대조 " + CoroutineChecked + "개 다름 " + CoroutineDiff);
                 Lg.I("[효과 재사용] 다시 씀 " + Reused + "개, 새로 붙임 " + Fresh + "개, 지움 " + Dropped + "개, 남겨 둔 것 " + pending.Count + "개, 순서가 다를 수 있는 오브젝트 " + touched.Count + "개 | " + passSw.ElapsedMilliseconds + "ms" + (Edition.Dev ? " | (개발자용) 빠른 찾기 " + QuickN + "번 중 다름 " + QuickDiff : ""));
 #if AUTOTEST
             if (was && Fresh > 1000) { var fl = new List<KeyValuePair<string, int>>(freshBy); fl.Sort((a, b) => b.Value.CompareTo(a.Value)); var fs = new System.Text.StringBuilder("[효과 재사용] 새로 붙인 종류:"); for (int i = 0; i < fl.Count && i < 12; i++) fs.Append(' ').Append(fl[i].Key).Append('=').Append(fl[i].Value); Lg.I(fs.ToString()); }
