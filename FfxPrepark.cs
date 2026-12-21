@@ -22,7 +22,7 @@ namespace StutterFix
         private sealed class PrepState
         {
             public List<scrFloor> Floors; public int FloorCount; public string Path; public int Pass;
-            public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded;
+            public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded, Track;
             public int Floor, Pos; public GameObject Host; public int HostUsed; public Parked P;
             public float Since; public int Frames; public double Ms; public bool Done, Logged;
             public readonly List<ffxRecolorFloorPlus> Recolors = new List<ffxRecolorFloorPlus>();
@@ -166,7 +166,9 @@ namespace StutterFix
                 var fl = p.Floors[p.Floor];
                 if (plan == null || p.Pos >= plan.Length || ReferenceEquals(fl, null) || fl == null || !fl.gameObject.activeInHierarchy)
                 {
+                    if (!ReferenceEquals(fl, null) && fl != null && fl.gameObject.activeInHierarchy) PrepTrack(p, fl);
                     PrepEndFloor(p);
+                    if ((++k & 7) == 0 && prepSw.ElapsedTicks > budget) break;
                     continue;
                 }
                 var go = fl.gameObject;
@@ -200,6 +202,7 @@ namespace StutterFix
                     PrepDecode(p, c, fl, true);
                 }
                 p.Pos++;
+                if (p.Pos >= plan.Length) PrepTrack(p, fl);   // 이 타일의 효과 다음(원래도 맨 뒤)
                 if ((++k & 7) == 0 && prepSw.ElapsedTicks > budget) break;
             }
             p.Frames++; p.Ms += prepSw.Elapsed.TotalMilliseconds;
@@ -232,6 +235,21 @@ namespace StutterFix
             if (c is ffxRecolorFloorPlus rc) p.Recolors.Add(rc);
         }
 
+        // 타일 등장·사라짐 효과(ffxChangeTrack.PrepFloor 가 재생 준비 때 타일마다 붙임, FfxTrack 이 남겨 두는 것)도 같은 순서(등장, 사라짐)로.
+        // 어느 것을 붙일지는 편집 화면의 붙이기가 타일에 넣어 둔 changeTrack 의 종류로 본다(재생 때 같은 계산).
+        internal static bool PreparkTrack = true;
+        private static void PrepTrack(PrepState p, scrFloor fl)
+        {
+            if (!PreparkTrack || !KeepTrack) return;
+            var ct = fl.changeTrack; if (ct == null) return;
+            var go = fl.gameObject;
+            if (trackParked.ContainsKey(go)) return;
+            TrackPair pair = default(TrackPair);
+            if (ct.animationType != TrackAnimationType.None) { var a = go.AddComponent<ffxFloorAppearPlus>(); trackOurs.Add(a); pending.Add(a); pair.Appear = a; p.Track++; }
+            if (ct.animationType2 != TrackAnimationType2.None) { var d = go.AddComponent<ffxFloorDisappearPlus>(); trackOurs.Add(d); pending.Add(d); pair.Disappear = d; p.Track++; }
+            if (!(pair.Appear is null) || !(pair.Disappear is null)) { trackParked[go] = pair; touched.Add(go); }
+        }
+
         private static void PrepEndFloor(PrepState p)
         {
             p.Floor++; p.Pos = 0; p.Host = null; p.HostUsed = 0; p.P = null;
@@ -241,7 +259,7 @@ namespace StutterFix
         {
             p.Logged = true;
             if (p.Plan == null) return;
-            Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개, 값 풀기 " + p.Decoded + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
+            Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개,  값 풀기 " + p.Decoded + "개, 등장·사라짐 " + p.Track + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
             PreparkDirect = PreparkHosted = 0;
         }
 
