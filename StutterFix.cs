@@ -650,6 +650,7 @@ UiProf.Install(harmony);
                 Try(() => MoveImageOnce.Install(harmony));   // 장식 이동 이미지 같은 이름 다시 묻지 않기 (MoveImageOnce.cs)   // 장식 이미지 "prefab:" 문화권 비교 앞에 빠른 판정 (PrefabCheck.cs)
                 Try(() => TilePrep.Install(harmony));   // 타일·필터 준비의 되풀이 (TilePrep.cs)
                 Try(() => FontFeat.Install(harmony));   // 새 글자의 합자·자간 표 (FontFeat.cs)
+                Try(EditorPanelLazy.Install);   // 편집기 이벤트 속성 패널을 처음 보일 때 만들기 (EditorPanelLazy.cs)
                 Try(() => EditPhysRest.Install(harmony));   // 편집 상태에서 2D 물리 시뮬레이션 쉬기 (EditPhysRest.cs)
                 Try(() => DecoTrim.Install(harmony));   // 타일 모양 장식은 행성 부분 없이 복제 (DecoTrim.cs)
                 FloorIds.Enabled = Config == null || Config.FloorIds;
@@ -1439,6 +1440,10 @@ Try(RenderCallbackScan.Shutdown);
             Try(WindowGhost.StopWatch);
             Try(LoadWSetupFast.Uninstall);
             Try(LoadWBlendLazy.Uninstall);
+            Try(EditorPanelLazy.Uninstall);
+#if AUTOTEST
+            EditorPanelLazyDump.Reset();
+#endif
 
 #if AUTOTEST
             Try(SetupBench.Stop);
@@ -1553,6 +1558,7 @@ Try(RenderCallbackScan.Shutdown);
         private static void OnUpdateBody(UnityModManager.ModEntry modEntry, float dt)
 
         {
+            EditorPanelLazy.Tick();
             DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect();
 

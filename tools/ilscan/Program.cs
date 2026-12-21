@@ -25,6 +25,7 @@ static class Program
         pe = new PEReader(fs);
         if (!pe.HasMetadata) { Console.WriteLine("SKIP native PE (no managed metadata)"); return 0; }
         md = pe.GetMetadataReader();
+        if (Environment.GetEnvironmentVariable("PANEL_READERS") == "1") { PanelReaders(); return 0; }
         if (Environment.GetEnvironmentVariable("DECO_HIERARCHY") == "1") { DecoHierarchy(); return 0; }
         if (Environment.GetEnvironmentVariable("DECO_GUARDS") == "1") { DecoGuards(); return 0; }
         if (Environment.GetEnvironmentVariable("DECO_READERS") == "1") { DecoReaders(); return 0; }
@@ -191,6 +192,27 @@ static class Program
     }
 
     static bool IsCall(ILOpCode op) => op == ILOpCode.Call || op == ILOpCode.Callvirt || op == ILOpCode.Newobj || op == ILOpCode.Ldftn || op == ILOpCode.Ldvirtftn;
+
+    // Reference names only; includes closures, field addresses, writes and method tokens.
+    static void PanelReaders()
+    {
+        foreach (var mh in md.MethodDefinitions)
+        {
+            var seen = new HashSet<string>();
+            foreach (var (op, tok) in Tokens(md.GetMethodDefinition(mh)))
+            {
+                if ((tok >> 24) == 0x70) continue;
+                var handle = Handle(tok);
+                if (handle.Kind != HandleKind.MethodDefinition && handle.Kind != HandleKind.MemberReference
+                    && handle.Kind != HandleKind.MethodSpecification && handle.Kind != HandleKind.FieldDefinition) continue;
+                string member = MemberName(handle);
+                if (!member.StartsWith("ADOFAI.PropertiesPanel::", StringComparison.Ordinal)
+                    && !member.StartsWith("ADOFAI.PropertiesPanel+", StringComparison.Ordinal) && member != "ADOFAI.InspectorPanel::panelsList") continue;
+                string row = MethodTitle(mh) + "\t" + op + "\t" + member;
+                if (seen.Add(row)) Console.WriteLine(row);
+            }
+        }
+    }
 
     static EntityHandle Handle(int token) => MetadataTokens.EntityHandle(token);
 

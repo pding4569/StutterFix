@@ -327,6 +327,7 @@ namespace StutterFix
             switch (cmd)
             {
 #if AUTOTEST
+                case "paneldump": return EditorPanelLazyDump.Step(arg);
                 case "decoload": DecoLoadAudit.Command(arg); return true;
                 case "floorload": FloorLoadAudit.Command(arg); return true;
                 case "loadprof": LoadYProfile.Command(arg); return true;

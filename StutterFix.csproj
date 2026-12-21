@@ -75,6 +75,9 @@
     <Compile Include="PresentPath.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="TileRender.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="ColdOpenProbe.cs" />
+    <Compile Include="EditorPanelLazy.cs" />
+    <Compile Include="EditorPanelLazyQueue.cs" />
+    <Compile Include="EditorPanelLazyDump.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
     <Compile Include="ObjFloorBatch.cs" />
