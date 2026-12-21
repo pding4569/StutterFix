@@ -251,7 +251,6 @@ UiProf.ResetSong();
             EffectBudget.Suspend(3f, StoppedByPause);
             StoppedByPause = false;
             ShaderWarm.MaybeRun();
-            MeshWarm.FinishGame();   // 게임 화면에서 열린 뒤 다 못 만든 타일 메시
             if (Edition.Dev) {
 #if DEV || AUTOTEST
 BlendProbe.Report();

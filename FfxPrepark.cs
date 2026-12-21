@@ -75,7 +75,7 @@ namespace StutterFix
             if (p != null && p.Done)
             {
                 if (!p.Logged) PrepLog(p);
-                if (editing) MeshWarm.IdleStep(2.0); else MeshWarm.IdleCancel();   // 재생이 시작되면 재생의 미리 만들기가 한다
+                if (editing) MeshWarm.IdleStep(2.0); else if (!MeshWarm.GamePending) MeshWarm.IdleCancel();   // 재생이 시작되면 재생의 미리 만들기가 한다(게임 화면의 열린 뒤 미리 만들기는 그대로)
                 return;
             }
             if (p != null && p.Pass != passCount)

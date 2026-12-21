@@ -47,6 +47,9 @@ namespace StutterFix
             if (gp == null || aetf == null) { Lg.I("[타일 메시] 게임 코드 모양이 달라 미리 만들기 안 함"); return; }
             getPositions = AccessTools.MethodDelegate<GetPos>(gp);
             h.Patch(aetf, postfix: new HarmonyMethod(typeof(MeshWarm), nameof(Postfix)) { priority = Priority.Last });
+            var sm = AccessTools.Method(typeof(scrConductor), "StartMusic");
+            if (sm != null) h.Patch(sm, prefix: new HarmonyMethod(typeof(MeshWarm), nameof(MusicStartPrefix)));
+            else GameDefer = false;   // 마저 할 곳이 없으면 미루지 않는다
         }
 
         public static void Postfix()
@@ -57,12 +60,15 @@ namespace StutterFix
         }
 
         // 게임 화면(목록에서 연 맵): 맵 열기 프레임에서 하지 않고, 열린 뒤 키를 기다리는 프레임에 나눠 한다(GameTick).
-        // 다 못 했으면 곡 시작(Hitch) 때 마저 한다(FinishGame). HELLO 열기 프레임의 미리 만들기 약 160ms.
+        // 다 못 했으면 음악 시작(scrConductor.StartMusic) 때 마저 한다(FinishGame). HELLO 열기 프레임의 미리 만들기 약 160ms.
+        // 게임 화면은 키를 누르기 전, 맵이 열리자마자 Hitch 의 "곡 시작" 이 된다(그때 마저 하면 바로 다음 프레임으로 옮겨질 뿐이었다).
         internal static bool GameDefer = true;
-        static bool gamePending;
+        static bool gamePending, musicStarted;
+        internal static bool GamePending => gamePending && idle != null && idle.Game;
+        public static void MusicStartPrefix() { musicStarted = true; FinishGame(); }
         internal static void GameTick()
         {
-            if (!gamePending || idle == null || Hitch.Playing) return;
+            if (!gamePending || idle == null || musicStarted) return;
             IdleStep(4.0);
             if (idle == null) gamePending = false;
         }
@@ -100,7 +106,7 @@ namespace StutterFix
             if (defer)
             {
                 IdleStart(floors, list);
-                if (idle != null) { gamePending = true; idle.Game = true; return; }
+                if (idle != null) { gamePending = true; musicStarted = false; idle.Game = true; return; }
             }
             RunBody(floors, fp);
         }
@@ -179,7 +185,7 @@ namespace StutterFix
             Made += j.Made;
             lastFloors = floors; lastFp = j.Fp; lastCache = FloorMesh.cache.Count;
             Lg.I(string.Format("[타일 메시] {4}: 타일·스타일 {0}가지 -> 새 메시 {1}개 {2:F0}ms, {5}번에 나눔 (캐시 {3}개)", j.Tiles, j.Made, j.Ms, FloorMesh.cache.Count,
-                j.Game ? (Hitch.Playing ? "게임 화면, 곡 시작 때 마저" : "게임 화면, 열린 뒤 쉬는 프레임에 미리") : "편집 화면에서 미리", j.Steps));
+                j.Game ? (musicStarted ? "게임 화면, 음악 시작 때 마저" : "게임 화면, 열린 뒤 쉬는 프레임에 미리") : "편집 화면에서 미리", j.Steps));
             idle = null;
         }
 
