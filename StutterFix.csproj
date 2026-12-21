@@ -175,6 +175,7 @@
     <Compile Include="EditPhysRest.cs" />
     <Compile Include="DecoTrim.cs" />
     <Compile Include="FloorBatch.cs" />
+    <Compile Include="PrefabCheck.cs" />
     <Compile Include="DecoTree.cs" />
     <Compile Include="ShakeFast.cs" />
     <Compile Include="ClearCheck.cs" />
