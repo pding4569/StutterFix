@@ -15,11 +15,20 @@ namespace StutterFix
     {
         // Use the raw chart as a hint. The authoritative plan, load order and
         // texture upload still belong to UpdateDecorationObjects.
-        // 미리 풀어 둘 총량: 메모리 16GB 이상 768MB, 12GB 이상 384MB, 그 아래 128MB
+        // 미리 풀어 둘 총량: 메모리 16GB 이상 3072MB, 12GB 이상 384MB, 그 아래 128MB. 다만 맵을 열 때 남은 실제 메모리·커밋의 1/4 을 넘지 않는다.
+        // (2026-12-21, 외부 텍스처 뒤 메인 스레드가 해독을 기다림) 768MB / 긴 변 3072 -> 3072MB / 8192: DD 기다림 0.70~0.75 -> 0.26~0.30초(총량),
+        // HELLO 0.20~0.33 -> 0.02~0.04초(총량+긴 변). 긴 변만 키우면 큰 그림이 총량을 먼저 차지해 HELLO 가 오히려 늦었다(0.38~0.42초)
         static readonly int earlyRam = SystemInfo.systemMemorySize;
-        internal static int EarlyMB = earlyRam >= 15000 ? 768 : earlyRam >= 11000 ? 384 : 128, EarlyThreads = 3, EarlySide = 3072;
+        internal static int EarlyMB = earlyRam >= 15000 ? 3072 : earlyRam >= 11000 ? 384 : 128, EarlyThreads = 3, EarlySide = 8192;
+        static long earlyBudget = 128L << 20;
+        static long BudgetNow()
+        {
+            long cap = (long)EarlyMB << 20;
+            if (MemoryBudget.Available(out var phys, out var commit)) cap = Math.Min(cap, (long)(Math.Min(phys, commit) / 4 * 1048576.0));
+            return Math.Max(cap, Math.Min(128L << 20, (long)EarlyMB << 20));
+        }
         internal static bool EarlyRejected = true;   // 캐시에 '화질 미달(원본 사용)' 로 적힌 그림은 원본을 미리 푼다
-        static long EarlyBytes => (long)EarlyMB << 20;
+        static long EarlyBytes => earlyBudget;
         const int EarlyPaths = 4096;
         static EarlyBatch early, earlyForWorkers;
         static readonly List<EarlyBatch> retiringEarly = new List<EarlyBatch>();
@@ -93,6 +102,7 @@ namespace StutterFix
                 var cache = MaxSide == Auto && Bc7CacheRead && SfNative.Bc7 && (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All)
                     ? AssetDiskCache.Store : null;
                 int decodeSide = MaxSide > 0 ? MaxSide : 0;
+                earlyBudget = BudgetNow();
                 early = new EarlyBatch(game, Path.GetFullPath(earlyPath), paths, cache, decodeSide);
                 early.Start();
             }
