@@ -22,7 +22,7 @@ namespace StutterFix
         private sealed class PrepState
         {
             public List<scrFloor> Floors; public int FloorCount; public string Path; public int Pass;
-            public Type[][] Plan; public bool Split;
+            public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded;
             public int Floor, Pos; public GameObject Host; public int HostUsed; public Parked P;
             public float Since; public int Frames; public double Ms; public bool Done, Logged;
         }
@@ -103,6 +103,7 @@ namespace StutterFix
             if (events == null) return false;
             var map = PrepMap();
             var lists = new List<Type>[p.FloorCount];
+            var evs = new List<LevelEvent>[p.FloorCount];
             bool split = splitReady && Main.Config.SplitFloorEffects && KeepSplit && StayOff;
             int n = 0;
             // 되풀이(RepeatEvents): ApplyEventsToFloors 와 같이 타일마다 태그 -> (횟수, 간격, 지금 타일에서, 건너뜀)
@@ -132,13 +133,17 @@ namespace StutterFix
                     if (at >= p.FloorCount) break;
                     int target = cur ? at : e.floor;
                     (lists[target] ?? (lists[target] = new List<Type>())).Add(t);
+                    (evs[target] ?? (evs[target] = new List<LevelEvent>())).Add(e);
                     n++;
                     if (solo) break;
                 }
             }
             if (n == 0) return false;
-            p.Plan = new Type[p.FloorCount][];
-            for (int i = 0; i < lists.Length; i++) if (lists[i] != null) p.Plan[i] = lists[i].ToArray();
+            p.Plan = new Type[p.FloorCount][]; p.Ev = new LevelEvent[p.FloorCount][];
+            for (int i = 0; i < lists.Length; i++) if (lists[i] != null) { p.Plan[i] = lists[i].ToArray(); p.Ev[i] = evs[i].ToArray(); }
+            p.Bpm = game.levelData.bpm;
+            p.Pitch = scrConductor.instance != null && scrConductor.instance.song != null ? scrConductor.instance.song.pitch : 1f;
+            if (GCS.speedTrialMode && GCS.editorQuickPitchedPlaying) p.Pitch *= GCS.currentSpeedTrial;
             p.Split = split;
             return true;
         }
@@ -165,6 +170,7 @@ namespace StutterFix
                     var c = (ffxPlusBase)go.AddComponent(t);
                     pending.Add(c); ours.Add(c); touched.Add(go);
                     PreparkDirect++;
+                    PrepDecode(p, c, fl, false);
                 }
                 else
                 {
@@ -185,12 +191,38 @@ namespace StutterFix
                     if (!p.P.ByType.TryGetValue(t, out var q)) p.P.ByType[t] = q = new List<ffxPlusBase>();
                     q.Add(c);
                     PreparkHosted++;
+                    PrepDecode(p, c, fl, true);
                 }
                 p.Pos++;
                 if ((++k & 7) == 0 && prepSw.ElapsedTicks > budget) break;
             }
             p.Frames++; p.Ms += prepSw.Elapsed.TotalMilliseconds;
             if (p.Floor >= p.FloorCount) { p.Done = true; PrepLog(p); }
+        }
+
+        // 값 풀기도 미리 (FfxKeep 이 남겨 두는 세 종류만): 재생의 ApplyEvent 와 같은 순서(Awake -> floorID·floors·crotchet -> Decode).
+        // 재생 때 TryKeep 이 같은 이벤트·타일·박자 길이이고 그 뒤 이벤트가 바뀌지 않았으면 다시 풀지 않는다. 아니면 처음 상태로 되돌려 다시 푼다.
+        internal static bool PreparkDecode = true;
+        private static void PrepDecode(PrepState p, ffxPlusBase c, scrFloor fl, bool inactive)
+        {
+            if (!PreparkDecode || !KeepDecode || !(c is ffxMoveDecorationsPlus || c is ffxRecolorFloorPlus || c is ffxMoveFloorPlus)) return;
+            var e = p.Ev[p.Floor][p.Pos];
+            float speed = fl.speed;
+            if (!(speed > 0f) || !(p.Bpm > 0f) || !(p.Pitch > 0f)) return;
+            // 나눠 붙인 물체의 효과는 Awake·Decode 의 타일 찾기가 splitHosts 로 주인 타일을 찾는다(재생 때는 SplitHost 가 넣어 둔다). 그동안만 넣는다.
+            var host = inactive ? c.gameObject : null;
+            bool reg = host != null && !splitHosts.ContainsKey(host);
+            if (reg) splitHosts.Add(host, fl);
+            try
+            {
+                if (inactive) c.Awake();   // 꺼진 물체에 붙인 것은 유니티가 Awake 를 부르지 않았다
+                c.floorID = p.Floor; c.floors = p.Floors; c.crotchet = 60f / (p.Bpm * p.Pitch * speed);
+                c.Decode(e);
+            }
+            finally { if (reg) splitHosts.Remove(host); }
+            NoteDecoded(c);
+            c.sourceLevelEvent = e;
+            p.Decoded++;
         }
 
         private static void PrepEndFloor(PrepState p)
@@ -202,7 +234,7 @@ namespace StutterFix
         {
             p.Logged = true;
             if (p.Plan == null) return;
-            Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
+            Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개, 값 풀기 " + p.Decoded + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
             PreparkDirect = PreparkHosted = 0;
         }
 
