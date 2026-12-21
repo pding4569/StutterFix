@@ -157,6 +157,7 @@
     <Compile Include="GlowReuse.cs" />
     <Compile Include="FloorEvents.cs" />
     <Compile Include="FfxSort.cs" />
+    <Compile Include="ControllerLookup.cs" />
     <Compile Include="GcWho.cs" />
     <Compile Include="AllocWho.cs" />
     <Compile Include="RecolorLean.cs" />
