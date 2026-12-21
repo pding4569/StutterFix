@@ -257,7 +257,7 @@ namespace StutterFix
             string n = b.Blend + "/" + b.Mask + " ";
             if (sm == null) return n + "재질 없음";
             if (b.Blend == DecorationBlendMode.None) { if (sm.shader != scrDecorationManager.tileShader) return n + "셰이더 " + sm.shader.name; if (v.blendModeEffect.enabled || v.meshBlendModeEffect.enabled) return n + "블렌드 켜짐"; if (meshMatRef(v) == null || v.meshRenderer.sharedMaterial != meshMatRef(v)) return n + "메시 재질"; }
-            else { bool sw = FastBlend.Settled(v.blendModeEffect, sr); if (!sw && !v.blendModeEffect.enabled) return n + "블렌드 꺼짐 " + sm.name; if (!v.meshBlendModeEffect.enabled) return n + "메시 블렌드 꺼짐"; BlendKind(b.Blend, out want); if (v.blendModeEffect.BlendMode != want || v.meshBlendModeEffect.BlendMode != want) return n + "종류 다름"; if (v.blendModeEffect.UsePointSampling != !v.smoothing) return n + "샘플링"; }
+            else { bool sw = FastBlend.Settled(v.blendModeEffect, sr, sm); if (!sw && !v.blendModeEffect.enabled) return n + "블렌드 꺼짐 " + sm.name; if (!v.meshBlendModeEffect.enabled) return n + "메시 블렌드 꺼짐"; BlendKind(b.Blend, out want); if (v.blendModeEffect.BlendMode != want || v.meshBlendModeEffect.BlendMode != want) return n + "종류 다름"; if (v.blendModeEffect.UsePointSampling != !v.smoothing) return n + "샘플링"; }
             if (b.Mask != MaskingType.None) { if (sr.maskInteraction != Interaction(b.Mask)) return n + "상호작용 " + sr.maskInteraction; }
             return n + "타일·그림";
         }
@@ -447,24 +447,6 @@ namespace StutterFix
             return null;
         }
 
-        private static readonly Dictionary<Type, bool> cfpType = new Dictionary<Type, bool>();
-        private static readonly List<MonoBehaviour> cfpTmp = new List<MonoBehaviour>();
-
-        // scrDecoration.Setup 끝의 cfpCache = GetComponents<MonoBehaviour>().Where(이름이 "CameraFilterPack_" 로 시작).ToArray() 와 같다
-        // (형식 이름 비교 결과만 형식마다 기억한다. 비교 방식은 원래와 같은 string.StartsWith(string))
-        private static MonoBehaviour[] CfpCache(scrDecoration d)
-        {
-            cfpTmp.Clear();
-            foreach (var c in d.GetComponents<MonoBehaviour>())
-            {
-                var t = c.GetType();
-                bool yes;
-                if (!cfpType.TryGetValue(t, out yes)) { yes = t.Name.StartsWith("CameraFilterPack_"); cfpType[t] = yes; }
-                if (yes) cfpTmp.Add(c);
-            }
-            return cfpTmp.ToArray();
-        }
-
         // 나가기의 ResetDecorations 대신. 원래: 태그·히트박스 목록 비우고, 장식 목록 순서대로 Setup(ev) + hitOnce = false.
         // false 면 아무것도 안 했으니 원래대로 하면 된다.
         private static bool Light(scrDecorationManager mgr, bool first)
@@ -595,8 +577,19 @@ namespace StutterFix
         internal static bool ImageOnce = true;
         private sealed class ImgPass { public TextureManager.CustomSprite Cs; public bool Told; public Sprite Clamped; }
         private static readonly Dictionary<string, ImgPass> imgPass = new Dictionary<string, ImgPass>();
+        private static string lastImage; private static ImgPass lastImagePass;
         private static string lastTag; private static List<scrDecoration> lastTagList;
-        private static void ForgetPass() { imgPass.Clear(); lastTag = null; lastTagList = null; }
+        private static void ForgetPass() { imgPass.Clear(); lastImage = null; lastImagePass = null; lastTag = null; lastTagList = null; }
+
+        private static ImgPass FindImagePass(string img)
+        {
+            if (!ImageOnce) return null;
+            // 사전의 문자열 비교와 같은 Ordinal. 바로 앞과 같은 이미지는 해시 계산·버킷 조회가 필요 없다.
+            if (lastImagePass != null && string.Equals(img, lastImage, StringComparison.Ordinal)) return lastImagePass;
+            if (!imgPass.TryGetValue(img, out var ip)) return null;
+            lastImage = img; lastImagePass = ip;
+            return ip;
+        }
 
         private static bool LightOne(scrDecorationManager mgr, scrVisualDecoration v, ref Base b, List<scrFloor> floors, string dir,
             Dictionary<string, TextureManager.CustomSprite> sprites, Dictionary<string, List<scrDecoration>> tagged, bool editor)
@@ -609,8 +602,9 @@ namespace StutterFix
             int fn = Math.Clamp(ev.floor, 0, floors.Count - 1);
             if (fn != v.parentFloorNum || fn < 0 || fn >= floors.Count || !ReferenceEquals(floors[fn], v.parentFloor)) return false;
             string img = ev["decorationImage"] as string;
-            ImgPass ip = null;
-            if (string.IsNullOrEmpty(img) || !(ImageOnce && imgPass.TryGetValue(img, out ip)) && img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(img)) return false;
+            ImgPass ip = FindImagePass(img);
+            if (ip == null && img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) return false;
             // SetBlendMode(None) 가 두는 상태 그대로인가(블렌드 효과 꺼짐, 그림 재질 셰이더, 메시 재질). 누가 바꿨으면 원래 Setup
             var sr = v.spriteRenderer;
             var sm = sr.sharedMaterial;
@@ -624,7 +618,7 @@ namespace StutterFix
             {
                 // 블렌드: SetBlendMode(같은 값) 은 켜짐·종류가 그대로면 "재질 다시 확인" 표시(UsePointSampling 대입)만 남긴다
                 BlendModes.BlendMode want;
-                swapped = Wide && FastBlend.Settled(v.blendModeEffect, sr);
+                swapped = Wide && FastBlend.Settled(v.blendModeEffect, sr, sm);
                 if (!Wide || sm == null || !BlendKind(b.Blend, out want) || !swapped && !v.blendModeEffect.enabled || !v.meshBlendModeEffect.enabled
                     || v.blendModeEffect.BlendMode != want || v.meshBlendModeEffect.BlendMode != want || v.blendModeEffect.UsePointSampling != !v.smoothing) return false;
             }
@@ -637,7 +631,7 @@ namespace StutterFix
             {
                 ADOBase.customLevel.imgHolder.GetOrAddSprite(img, System.IO.Path.Combine(dir, img), out _);
                 if (!sprites.TryGetValue(img, out cs) || cs == null) return false;
-                if (ImageOnce) imgPass[img] = ip = new ImgPass { Cs = cs };
+                if (ImageOnce) { imgPass[img] = ip = new ImgPass { Cs = cs }; lastImage = img; lastImagePass = ip; }
             }
             if (!ReferenceEquals(cs, b.Sprite)) return false;
 

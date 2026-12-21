@@ -126,10 +126,11 @@ namespace StutterFix
         private static bool IsOurs(Material m) { return m != null && (m == add || m == screen || m == multiply); }
 
         // 이미 바꿔 끼운 상태 그대로인가 (장식 다시 설정 건너뛰기용)
-        internal static bool Settled(BlendModeEffect b, SpriteRenderer r)
+        // ExitFix 는 같은 판단에서 이미 읽은 sharedMaterial 을 넘겨 엔진 조회를 두 번 하지 않는다.
+        internal static bool Settled(BlendModeEffect b, SpriteRenderer r, Material sharedMaterial)
         {
             if (!active || suspended || b == null || b.enabled || !swapped.Contains(b)) return false;
-            var m = For(b.BlendMode); return m != null && r.sharedMaterial == m && r.maskInteraction == SpriteMaskInteraction.None;
+            var m = For(b.BlendMode); return m != null && sharedMaterial == m && r.maskInteraction == SpriteMaskInteraction.None;
         }
 
         private static bool TrySwap(BlendModeEffect b)
