@@ -646,7 +646,8 @@ UiProf.Install(harmony);
                 Try(() => GlowReuse.Install(harmony));   // 타일 초기화 때 위 발광을 지우고 새로 만들지 않고 되돌려 쓰기 (GlowReuse.cs)
                 Try(() => ScrubFix.Install(harmony));   // 곡 중간부터 재생: 지나간 효과를 한 번에 지우기 (ScrubFix.cs)
                 Try(() => TypeCache.Install(harmony));
-                Try(() => PrefabCheck.Install(harmony));   // 장식 이미지 "prefab:" 문화권 비교 앞에 빠른 판정 (PrefabCheck.cs)
+                Try(() => PrefabCheck.Install(harmony));
+                Try(() => MoveImageOnce.Install(harmony));   // 장식 이동 이미지 같은 이름 다시 묻지 않기 (MoveImageOnce.cs)   // 장식 이미지 "prefab:" 문화권 비교 앞에 빠른 판정 (PrefabCheck.cs)
                 Try(() => TilePrep.Install(harmony));   // 타일·필터 준비의 되풀이 (TilePrep.cs)
                 Try(() => FontFeat.Install(harmony));   // 새 글자의 합자·자간 표 (FontFeat.cs)
                 Try(() => EditPhysRest.Install(harmony));   // 편집 상태에서 2D 물리 시뮬레이션 쉬기 (EditPhysRest.cs)
