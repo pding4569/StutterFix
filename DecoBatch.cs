@@ -26,6 +26,7 @@ namespace StutterFix
         private const int PipelineBatchSize = 2048;
 
         private static bool active;
+        internal static bool Active => active;
         private static scrDecorationManager mgr;
         private static GameObject imagePrefab;
         private static Dictionary<LevelEvent, int> indexOf;
@@ -158,7 +159,7 @@ namespace StutterFix
 #if AUTOTEST
                         long waitStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                        op.WaitForCompletion();
+                        WaitWork(op, prepared);
 #if AUTOTEST
                         WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - waitStart;
 #endif
@@ -192,7 +193,7 @@ namespace StutterFix
             if (n < 2) { var one = InstantiateSync(from, parent); if (trim) DecoTrim.Mark(one); return one; }
             var clone = LoadWBlendLazy.BeginClone(original, parent, batch: true);
             AsyncInstantiateOperation<GameObject> op = null;
-            try { op = UnityEngine.Object.InstantiateAsync(from, n, parent); op.WaitForCompletion(); }
+            try { op = UnityEngine.Object.InstantiateAsync(from, n, parent); WaitWork(op, false); }
             catch { if (op != null) Discard(op); throw; }
             finally { LoadWBlendLazy.EndClone(clone); }
             pool = op.Result; poolPos = 0; poolKind = k; Batches++; Batched += n;
@@ -229,6 +230,20 @@ namespace StutterFix
                 if (kind[i] == 1 || i == start) count++;
             next = FirstImage(i);
             return count;
+        }
+
+        // 복제가 작업 스레드에서 도는 동안 메인은 다른 일(게임 화면의 효과 미리 붙이기)을 한다. 다 되면(장면에 넣기 기다림) 넣는다.
+        private static void WaitWork(AsyncInstantiateOperation<GameObject> op, bool prepared)
+        {
+            if (!prepared && FfxReuse.GameWaitStep(0.5))
+            {
+                op.allowSceneActivation = false;
+                while (!op.IsWaitingForSceneActivation())
+                    if (!FfxReuse.GameWaitStep(0.5)) break;
+                if (op.IsWaitingForSceneActivation()) FfxReuse.GameWaitReady++;
+                op.allowSceneActivation = true;
+            }
+            op.WaitForCompletion();
         }
 
         private static void PrepareAhead(int start, Transform parent)

@@ -22,7 +22,7 @@ namespace StutterFix
         private sealed class PrepState
         {
             public List<scrFloor> Floors; public int FloorCount; public string Path; public int Pass;
-            public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded, Track;
+            public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded, Track, Planned, SkipInactive, SkipNull;
             public int Floor, Pos; public GameObject Host; public int HostUsed; public Parked P;
             public float Since; public int Frames; public double Ms; public bool Done, Logged;
             public readonly List<ffxRecolorFloorPlus> Recolors = new List<ffxRecolorFloorPlus>();
@@ -145,6 +145,7 @@ namespace StutterFix
                 }
             }
             if (n == 0) return false;
+            p.Planned = n;
             p.Plan = new Type[p.FloorCount][]; p.Ev = new LevelEvent[p.FloorCount][];
             for (int i = 0; i < lists.Length; i++) if (lists[i] != null) { p.Plan[i] = lists[i].ToArray(); p.Ev[i] = evs[i].ToArray(); }
             p.Bpm = game.levelData.bpm;
@@ -155,6 +156,34 @@ namespace StutterFix
         }
 
         private static readonly Stopwatch prepSw = new Stopwatch();
+        // 게임 화면(목록에서 연 맵): 맵 열기 프레임 안, 장식 복제를 기다리는 동안(DecoBatch) 미리 붙인다.
+        // 타일은 RemakePath 에서 이미 만들어졌고 이벤트도 풀려 있다. 붙인 것은 ApplyEventsToFloors 가 편집기 첫 재생과 같은 길(Revive)로 쓴다.
+        internal static bool GameWait = true;
+        internal static int GameWaitSteps, GameWaitReady; internal static double GameWaitMs;
+        internal static bool GameWaitStep(double budgetMs)
+        {
+            if (!GameWait || !DecoBatch.Active || !Prepark || !installed || !Enabled || ForceOff || verifying || inPass || ADOBase.isLevelEditor) return false;
+            var p = prep;
+            var lm = ADOBase.lm; var game = scnGame.instance;
+            var floors = lm != null ? lm.listFloors : null;
+            if (floors == null || floors.Count == 0 || game == null || game.levelData == null) return false;
+            string path = ADOBase.levelPath ?? "";
+            if (p == null || !ReferenceEquals(p.Floors, floors) || p.FloorCount != floors.Count || p.Path != path || p.Pass != passCount)
+            {
+                if (p != null && !p.Logged && p.Plan != null) PrepLog(p);
+                prep = p = new PrepState { Floors = floors, FloorCount = floors.Count, Path = path, Pass = passCount, Since = Time.unscaledTime };
+                Prune();
+                if (pending.Count > 0 || parked.Count > 0) { p.Done = p.Logged = true; return false; }
+                if (!PrepPlan(p, game)) { p.Done = p.Logged = true; return false; }
+            }
+            if (p.Done) return false;
+            var sw = Stopwatch.StartNew();
+            float keep = PreparkBudgetMs; PreparkBudgetMs = (float)budgetMs;
+            try { PrepRun(p); } finally { PreparkBudgetMs = keep; }
+            GameWaitSteps++; GameWaitMs += sw.Elapsed.TotalMilliseconds;
+            return !p.Done;
+        }
+
         private static void PrepRun(PrepState p)
         {
             prepSw.Restart();
@@ -166,6 +195,7 @@ namespace StutterFix
                 var fl = p.Floors[p.Floor];
                 if (plan == null || p.Pos >= plan.Length || ReferenceEquals(fl, null) || fl == null || !fl.gameObject.activeInHierarchy)
                 {
+                    if (plan != null && p.Pos < plan.Length) { if (ReferenceEquals(fl, null) || fl == null) p.SkipNull += plan.Length - p.Pos; else p.SkipInactive += plan.Length - p.Pos; }
                     if (!ReferenceEquals(fl, null) && fl != null && fl.gameObject.activeInHierarchy) PrepTrack(p, fl);
                     PrepEndFloor(p);
                     if ((++k & 7) == 0 && prepSw.ElapsedTicks > budget) break;
@@ -259,6 +289,7 @@ namespace StutterFix
         {
             p.Logged = true;
             if (p.Plan == null) return;
+            if (GameWaitSteps > 0) { Lg.I(string.Format("[효과 미리 붙이기] 게임 화면 장식 복제 기다리는 동안 {0}번 {1:F0}ms, 기다릴 것 없이 복제 끝남 {2}번, 그중 이미지 기다림 {6}번 (계획 {3}개, 꺼진 타일이라 건너뜀 {4}개, 없는 타일 {5}개)", GameWaitSteps, GameWaitMs, GameWaitReady, p.Planned, p.SkipInactive, p.SkipNull, ImagePrefetch.WaitWorkSteps)); ImagePrefetch.WaitWorkSteps = 0; GameWaitSteps = GameWaitReady = 0; GameWaitMs = 0; }
             Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개,  값 풀기 " + p.Decoded + "개, 등장·사라짐 " + p.Track + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
             PreparkDirect = PreparkHosted = 0;
         }

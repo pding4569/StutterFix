@@ -1744,6 +1744,16 @@ namespace StutterFix
 
         // ── 3) LoadTexture 안에서 바꿔 부르는 두 함수 ─────────────────────
         // 원래 RDFile.ReadAllBytes(path, out 상태)와 같은 모양이어야 한다. 성공이면 상태 0(게임이 캐시에 넣는 조건).
+        // 메인 스레드가 작업 스레드를 기다리는 동안(gate 를 잡은 채로 부름) 게임 화면의 효과 미리 붙이기를 조금 한다. 그동안은 잠금을 놓는다.
+        internal static int WaitWorkSteps;
+        private static bool WorkWhileWaiting()
+        {
+            if (!FfxReuse.GameWait || !DecoBatch.Active) return false;
+            Monitor.Exit(gate);
+            try { if (!FfxReuse.GameWaitStep(0.5)) return false; WaitWorkSteps++; return true; }
+            finally { Monitor.Enter(gate); }
+        }
+
         public static byte[] ReadAllBytes(string path, out ADOFAI.LoadResult loadResult)
         {
             WindowGhost.Tick();
@@ -1762,7 +1772,7 @@ namespace StutterFix
                         if (it.State == 0) { it.State = 3; notReady++; it = null; why = "순서 어긋남"; }
                         else
                         {
-                            while (it.State == 1 && running) { Monitor.Wait(gate, 100); WindowGhost.Tick(); }
+                            while (it.State == 1 && running) { if (!WorkWhileWaiting()) Monitor.Wait(gate, 100); WindowGhost.Tick(); }
                             // 압축이 절반 넘게 됐으면 모든 작업 스레드가 이것부터 마저 하도록 하고 기다린다. 절반도 안 됐으면 그만두고 원래대로(유니티 압축).
                             if (it.State == 2 && it.Blocks != IntPtr.Zero && !it.BlocksReady && !it.Abandoned)
                             {
@@ -1893,7 +1903,7 @@ namespace StutterFix
             }
             markers.Remove(data);
             Texture2D key = tex;
-            if (it.ExtTried) lock (gate) { while (it.ExtBusy) Monitor.Wait(gate); }   // 외부 텍스처 스레드가 이 블록을 읽는 중
+            if (it.ExtTried) lock (gate) { while (it.ExtBusy) { if (!WorkWhileWaiting()) Monitor.Wait(gate); } }   // 외부 텍스처 스레드가 이 블록을 읽는 중
             try
             {
                 if (it.Extra && Edition.Dev && !ExtraMatches(it))
