@@ -424,6 +424,7 @@ namespace StutterFix
         // 아니면 GC 만 다시 켠다(다음 곡에서 또 멈추므로 쌓인 것은 몇 판 뒤 한 번에 치운다). 새 맵 불러오기·화면 전환은 어차피 멈추는
         // 순간이라 전처럼 치운다. 다른 모드(Quartz 의 부드러운 GC 등)가 이미 치웠으면 쌓인 양이 적어 자연히 건너뛴다.
         internal static int DebtMinMB = 192;
+        internal static bool SceneQuick = true;   // 장면 바뀜도 쌓인 것이 적으면 치우기 생략
         internal static bool QuickClean = true;   // 설정 GcQuickClean
         private static long lastCleanMB = -1;
         // GPU 장식 준비가 관리 힙에 쓰레기를 1GB 넘게 남기면(맵 연 뒤 첫 준비), 첫 죽음·다시 하기의 정리가 0.8초 멈춘다(힙 2.5GB -> 1.3GB, 766~778ms).
@@ -585,6 +586,9 @@ namespace StutterFix
             switch (reason)
             {
                 case "ResetCustomLevel": case "Restart": case "Play": case "SwitchToEditMode": case "OnLandOnPortal": case "10초간 조용함": return true;
+                // 장면 바뀜(게임 화면 -> 편집기 등): 맵 열기 끝에 어차피 정리한다. Arche 게임 화면 -> 편집기 1092MB -> 1092MB 279ms, DD 282ms, HELLO 95ms 로 치운 것이 없었다.
+                // 쌓인 것이 기준보다 많으면(곡 중 멈춘 채 오래 쌓임) 원래대로 치운다.
+                case "씬 바뀜": return SceneQuick;
             }
             return reason.StartsWith("곡 종료", StringComparison.Ordinal) || reason.StartsWith("Fail", StringComparison.Ordinal);
         }
