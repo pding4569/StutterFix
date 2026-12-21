@@ -624,13 +624,46 @@ namespace StutterFix
                     h = (h ^ ev.floor) * 1099511628211L;
                     h = (h ^ (int)ev.eventType) * 1099511628211L;
                     h = (h ^ (ev.active ? 1 : 0) ^ (ev.visible ? 2 : 0) ^ (ev.isFake ? 4 : 0)) * 1099511628211L;
-                    foreach (var kv in ev.GetData())
-                    {
-                        h = (h ^ kv.Key.GetHashCode()) * 1099511628211L;
-                        h = (h ^ ValueHash(kv.Value)) * 1099511628211L;
-                    }
+                    h = (h ^ DataHash(ev)) * 1099511628211L;
                 }
             }
+            if (dfpList != null && dfpCache.Count > decorations.Count * 2) { dfpCache.Clear(); }
+            return h;
+        }
+
+        // 장식 값 해시를 장식마다 기억 (2026-12-21): 첫 재생의 확인이 Arche 2만 8천 개 값을 다 훑어 93ms 였다.
+        // 값 사전이 같은 객체이고 바뀐 횟수(_version)가 같으며 값이 모두 바꿀 수 없는 것(문자열·값 형식)이면 지난 해시를 쓴다.
+        // 배열·목록 같은 참조 값이 있으면 그 자리에서 바뀔 수 있어 기억하지 않는다.
+        private struct DfpEntry { public Dictionary<string, object> D; public int Ver; public long H; }
+        private static readonly Dictionary<ADOFAI.LevelEvent, DfpEntry> dfpCache = new Dictionary<ADOFAI.LevelEvent, DfpEntry>(FfxReuse.RefEq<ADOFAI.LevelEvent>.I);
+        private static List<ADOFAI.LevelEvent> dfpList;
+        private static AccessTools.FieldRef<Dictionary<string, object>, int> dfpVersion;
+        private static bool dfpTried;
+        internal static bool DecoFpCache = true;
+        internal static long DecoFpHits, DecoFpMisses;
+        private static long DataHash(ADOFAI.LevelEvent ev)
+        {
+            var d = ev.GetData();
+            if (d == null) return 3;
+            if (!dfpTried) { dfpTried = true; try { dfpVersion = AccessTools.FieldRefAccess<Dictionary<string, object>, int>("_version"); } catch { dfpVersion = null; } }
+            var list = ADOBase.customLevel != null ? ADOBase.customLevel.decorations : null;
+            if (!ReferenceEquals(list, dfpList)) { dfpCache.Clear(); dfpList = list; }
+            bool use = DecoFpCache && dfpVersion != null;
+            int ver = use ? dfpVersion(d) : 0;
+            if (use && dfpCache.TryGetValue(ev, out var c) && ReferenceEquals(c.D, d) && c.Ver == ver) { DecoFpHits++; return c.H; }
+            long h = 1469598103934665603L; bool plain = true;
+            unchecked
+            {
+                foreach (var kv in d)
+                {
+                    var v = kv.Value;
+                    if (v != null && !(v is string) && !v.GetType().IsValueType) plain = false;
+                    h = (h ^ kv.Key.GetHashCode()) * 1099511628211L;
+                    h = (h ^ ValueHash(v)) * 1099511628211L;
+                }
+            }
+            DecoFpMisses++;
+            if (use) { if (plain) dfpCache[ev] = new DfpEntry { D = d, Ver = ver, H = h }; else dfpCache.Remove(ev); }
             return h;
         }
 

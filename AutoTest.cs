@@ -2403,6 +2403,27 @@ namespace StutterFix
                         Log("[patchinfo] " + arg + " -> " + sb);
                         return true;
                     }
+                case "decofp":   // 장식 지문: 기억 켬/끔 두 값(같아야 함)
+                    {
+                        long h0 = LoadFix.DecoFpHits, m0 = LoadFix.DecoFpMisses;
+                        long a1 = LoadFix.DecorationFingerprint();
+                        long hits = LoadFix.DecoFpHits - h0, miss = LoadFix.DecoFpMisses - m0;
+                        bool was = LoadFix.DecoFpCache; LoadFix.DecoFpCache = false;
+                        long a2; try { a2 = LoadFix.DecorationFingerprint(); } finally { LoadFix.DecoFpCache = was; }
+                        Log("[decofp] cached=" + a1.ToString("X") + " plain=" + a2.ToString("X") + " same=" + (a1 == a2) + " hits=" + hits + " miss=" + miss);
+                        return true;
+                    }
+                case "decoedit":   // decoedit <장식 번호> <키> <값> : 편집기에서 장식 값 하나를 바꾼다(바뀐 것을 알아채는지 시험)
+                    {
+                        var pa = arg.Trim().Split(' ');
+                        var dl = ADOBase.customLevel != null ? ADOBase.customLevel.decorations : null;
+                        int di = int.Parse(pa[0]); float fv = float.Parse(pa[2], System.Globalization.CultureInfo.InvariantCulture);
+                        var ev = dl[di]; var old = ev.GetData().TryGetValue(pa[1], out var ov) ? ov : null;
+                        object nv = old is int ? (object)(int)fv : old is Vector2 ? (object)new Vector2(fv, fv) : (object)fv;
+                        ev[pa[1]] = nv;
+                        Log("[decoedit] " + di + " " + pa[1] + ": " + (old ?? "null") + " -> " + nv);
+                        return true;
+                    }
                 case "decoever": Log("[decoever] " + (arg.StartsWith("begin") ? DecoEver.Begin(arg.Substring(5)) : DecoEver.End())); return true;
                 case "decocensus": Log("[decocensus] " + (arg.StartsWith("begin") ? DecoCensus.Begin(arg.Substring(5)) : arg.StartsWith("props") ? DecoCensus.ShaderProps() : arg.StartsWith("hide") ? DecoCensus.Hide(arg.Substring(4)) : DecoCensus.End())); return true;
                 case "offscreenstat": Log("[offscreenstat] " + (arg == "begin" ? OffscreenProbe.Begin() : arg == "end" ? OffscreenProbe.End() : "offscreenstat begin|end")); return true;
