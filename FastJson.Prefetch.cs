@@ -44,6 +44,7 @@ namespace StutterFix
             internal readonly TaskCompletionSource<ParallelDecode.Batch> Events =
                 new TaskCompletionSource<ParallelDecode.Batch>(TaskCreationOptions.RunContinuationsAsynchronously);
             internal volatile string Text;
+            internal volatile Task<string> Title;   // 일시정지 메뉴의 곡 이름(TitleFromText)을 같은 글자로 미리
             internal LevelFileStamp Stamp;
             internal long Length, Written;
             internal Task Work;
@@ -94,6 +95,7 @@ namespace StutterFix
                     ReadMs = Elapsed(readStart);
                     long parseStart = Stopwatch.GetTimestamp();
 #endif
+                    if (TitleEarly) Title = Task.Run(() => TitleFromText(text, out string nm) ? nm : null);
                     Text = text;
                     var dom = FastJsonParser.ParseParallel(text, ParseWorkers, Pool, Numbers, cancellation, out int chunks)
                         as Dictionary<string, object>;

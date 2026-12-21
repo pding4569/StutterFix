@@ -286,13 +286,26 @@ namespace StutterFix
         // 12-16 LoadBTitleScan: 일시정지 메뉴(PauseMenu.GenerateButtons)가 곡 이름 하나 때문에 맵 파일 전체를 해석하던 것(Arche 약 0.8초,
         // 미리 해석이 있으면 그 해석이 끝날 때까지 기다림)을, 맨 위 "settings" 값만 같은 해석기로 읽어 같은 계산을 한다.
         // 맨 위 구조는 글자열·괄호만 건너뛰며 훑는다. 키에 \ 가 있거나 모양이 다르면 원래 길로.
-        internal static bool TitleScan = true; internal static long TitleScanHits;
+        internal static bool TitleScan = true, TitleEarly = true, TitleVerify; internal static long TitleScanHits, TitleEarlyHits;
         internal static bool TryTitleScan(string path, ref string result)
         {
             try
             {
                 string text = ReadLevelText(path, null);
                 if (text == null) return false;
+                // 미리 읽기가 같은 글자(같은 파일 확인 뒤 돌려준 바로 그 문자열)로 미리 계산해 두었으면 그것을 쓴다(장면 불러오기 프레임 Arche 약 0.1초)
+                var req = pending;
+                if (TitleEarly && req != null && ReferenceEquals(req.Text, text) && req.Title is System.Threading.Tasks.Task<string> early)
+                {
+                    string got = early.Result;
+                    if (got != null)
+                    {
+#if AUTOTEST
+                        if (TitleVerify) { bool okm = TitleFromText(text, out string main); Lg.I("[맵 미리 읽기] 곡 이름 미리 계산 대조: " + (okm && main == got ? "같음" : "다름 (" + main + " / " + got + ")")); }
+#endif
+                        result = got; TitleScanHits++; TitleEarlyHits++; return true;
+                    }
+                }
                 if (!TitleFromText(text, out string name)) return false;
                 result = name; TitleScanHits++;
                 return true;
