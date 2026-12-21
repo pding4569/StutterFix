@@ -2948,6 +2948,31 @@ namespace StutterFix
                     Log("설정 " + fi.Name + " = " + v + " (묶음 끝에 " + setOrig[fi] + " 로 되돌림)");
                     return true;
                 }
+                case "hier":   // hier visual|text|object|particle|floor : 프리팹의 자식·컴포넌트 목록 (모양 확인용)
+                {
+                    GameObject root = null; var mg = scrDecorationManager.instance;
+                    switch (arg.Trim())
+                    {
+                        case "visual": root = mg?.prefab_visualDecoration; break;
+                        case "text": root = mg?.prefab_textDecoration; break;
+                        case "object": root = mg?.prefab_objectDecoration; break;
+                        case "particle": root = mg?.prefab_particleDecoration; break;
+                        case "floor": root = scrLevelMaker.instance?.meshFloor; break;
+                    }
+                    if (root == null) { Log("[hier] 없음: " + arg); return true; }
+                    int comps = 0, objs = 0;
+                    void walk(Transform t, string pad)
+                    {
+                        objs++; var cs = t.GetComponents<Component>(); comps += cs.Length;
+                        var names = new System.Text.StringBuilder();
+                        foreach (var c in cs) names.Append(c == null ? "null" : c.GetType().Name).Append(c is Behaviour b && !b.enabled ? "(off)" : "").Append(' ');
+                        Log("[hier] " + pad + t.name + (t.gameObject.activeSelf ? "" : " [꺼짐]") + " : " + names);
+                        for (int i = 0; i < t.childCount; i++) walk(t.GetChild(i), pad + "  ");
+                    }
+                    walk(root.transform, "");
+                    Log("[hier] " + arg + " 물체 " + objs + "개, 컴포넌트 " + comps + "개");
+                    return true;
+                }
                 case "gfield":   // gfield <형식>.<정적 필드>[.Count] : 모드 또는 게임의 정적 값을 로그에 적는다
                 {
                     var path = arg.Trim(); bool count = path.EndsWith(".Count"); if (count) path = path.Substring(0, path.Length - 6);

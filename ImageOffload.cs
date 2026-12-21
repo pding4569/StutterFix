@@ -321,7 +321,88 @@ namespace StutterFix
             return holder.customSprites.TryGetValue(key, out var sprite) && sprite.texture && entries.TryGetValue(sprite.texture, out entry);
         }
 
+        // ── 다시 하기 재사용 (2026-12-22) ──
+        // 게임 화면 다시 하기는 맵을 다시 읽지 않아 타일 효과·이벤트·장식 객체가 그대로다. 그런데 계획을 매번 처음부터 만들었다
+        // (DD 다시 하기 242ms: 효과 20만 개 훑기 115ms, 장면 전체 장식 찾기 96ms). 계획에 실제로 쓰이는 것은 이미지 이름이 있는 효과와
+        // 태그가 붙은 이미지 이벤트뿐이라, 지난 계획 때 그 목록(순서 그대로)을 기억해 두고, 다음에는 효과 객체 순서가 모두 같은지(참조 비교)만
+        // 확인한 뒤 그 목록에만 원래 판정을 다시 한다(판정은 효과의 지금 값으로). 맵을 다시 읽거나(LevelGen) 편집기면 처음부터.
+        internal static bool PlanReuse = true; internal static int LevelGen, PlanReused, PlanReuseMiss;
+        static int ruGen = -1; static List<scrFloor> ruFloors; static ffxPlusBase[] ruAll; static ffxPlusBase[] ruKeyed;
+        static List<LevelEvent> ruEvents; static int ruEventsCount; static string[] ruTagged;
+        static UnityEngine.Object[] ruDecos; static scrDecorationManager ruMgr; static int ruMgrCount;
+        static bool reuseUse, reuseDecos;
+#if AUTOTEST
+        internal static int PlanReuseVerified, PlanReuseDiff; internal static bool PlanReuseVerify = true;
+#endif
+        static bool ReuseValid(List<scrFloor> floors)
+        {
+            if (!PlanReuse || ruGen != LevelGen || scnEditor.instance != null || !ReferenceEquals(ruFloors, floors) || ruAll == null) return false;
+            var evs = scnGame.instance?.events;
+            if (!ReferenceEquals(evs, ruEvents) || evs == null || evs.Count != ruEventsCount) return false;
+            int i = 0, n = ruAll.Length;
+            foreach (var floor in floors)
+            {
+                var list = floor.plusEffects; if (list == null) return false;
+                int c = list.Count; if (i + c > n) return false;
+                for (int k = 0; k < c; k++) if (!ReferenceEquals(list[k], ruAll[i + k])) return false;
+                i += c;
+            }
+            return i == n;
+        }
+        static void UseOne(ffxPlusBase fx, string key, Dictionary<string, Entry> byKey, bool fast, HashSet<ffxPlusBase> scheduled,
+            HashSet<LevelEvent> sourceEvents, Dictionary<string, bool> particleTags, Dictionary<List<string>, bool> particleLists)
+        {
+            if (!TryImageEntry(key, byKey, out var e)) return;
+            // Negative offsets can delay dispatch. Keep the later of the
+            // nominal start and the actual queue threshold conservatively.
+            e.Last = Math.Max(e.Last, Math.Max(fx.startTime, fx.startTime - fx.startEffectOffset));
+            e.First = Math.Min(e.First, Math.Min(fx.startTime, fx.startTime - fx.startEffectOffset));
+            if (double.IsNaN(e.Last) || double.IsInfinity(e.Last)) Exclude(e, "invalid-time");
+            var source = fx.sourceLevelEvent;
+            if (source == null) Exclude(e, "no-source-event");
+            else if (!sourceEvents.Add(source)) Exclude(e, "repeat");
+            if (!fast)
+            {
+                string tag = null; source?.TryGet<string>("eventTag", out tag);
+                if (!ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
+                    fx.conditionalInfo == null || fx.conditionalInfo.Any(x => x), tag)) Exclude(e, "unordered-tag-conditional-manual");
+            }
+            else if (e.Excluded == null)
+            {
+                bool ordered = ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
+                    fx.conditionalInfo == null || Array.IndexOf(fx.conditionalInfo, true) >= 0, null);
+                if (!ordered || source.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag))
+                    Exclude(e, "unordered-tag-conditional-manual");
+            }
+            if (fx is ffxCustomBackgroundPlus) Exclude(e, "background");
+            // Populate the signature cache even for excluded entries: the first
+            // move for a signature supplies its value for all subsequent moves.
+            if (fx is ffxMoveDecorationsPlus move && TargetsParticle(move, particleTags, particleLists)) Exclude(e, "particle");
+        }
         static void ApplyUsePlan(List<scrFloor> floors, Dictionary<string, Entry> byKey)
+        {
+            reuseUse = ReuseValid(floors);
+#if AUTOTEST
+            if (reuseUse && PlanReuseVerify)
+            {
+                var before = entries.Values.Select(x => (x, x.Excluded, x.First, x.Last)).ToArray();
+                ApplyUsePlanCore(floors, byKey, true);
+                var reused = entries.Values.ToDictionary(x => x, x => (x.Excluded, x.First, x.Last));
+                foreach (var b in before) { b.x.Excluded = b.Excluded; b.x.First = b.First; b.x.Last = b.Last; }
+                ApplyUsePlanCore(floors, byKey, false);
+                int diff = 0;
+                foreach (var x in entries.Values)
+                    if (!reused.TryGetValue(x, out var r) || r.Excluded != x.Excluded || !r.First.Equals(x.First) || !r.Last.Equals(x.Last)) diff++;
+                PlanReuseVerified++; PlanReuseDiff += diff;
+                Lg.I("[offload] (시험) 다시 하기 계획 재사용 대조: 이미지 " + entries.Count + "개, 다름 " + diff);
+                PlanReused++;
+                return;
+            }
+#endif
+            ApplyUsePlanCore(floors, byKey, reuseUse);
+            if (reuseUse) PlanReused++; else PlanReuseMiss++;
+        }
+        static void ApplyUsePlanCore(List<scrFloor> floors, Dictionary<string, Entry> byKey, bool reuse)
         {
             bool fast = byKey != null;
             var effects = scrVfxPlus.instance.effects;
@@ -332,45 +413,44 @@ namespace StutterFix
             var particleTags = new Dictionary<string, bool>();
             var particleLists = fast ? new Dictionary<List<string>, bool>() : null;
             var sourceEvents = new HashSet<LevelEvent>();
-            foreach (var floor in floors)
-            foreach (var fx in floor.plusEffects)
+            if (reuse)
+                foreach (var fx in ruKeyed) UseOne(fx, ImageKey(fx), byKey, fast, scheduled, sourceEvents, particleTags, particleLists);
+            else
             {
-                string key = ImageKey(fx);
-                if (string.IsNullOrEmpty(key) || !TryImageEntry(key, byKey, out var e)) continue;
-                // Negative offsets can delay dispatch. Keep the later of the
-                // nominal start and the actual queue threshold conservatively.
-                e.Last = Math.Max(e.Last, Math.Max(fx.startTime, fx.startTime - fx.startEffectOffset));
-                e.First = Math.Min(e.First, Math.Min(fx.startTime, fx.startTime - fx.startEffectOffset));
-                if (double.IsNaN(e.Last) || double.IsInfinity(e.Last)) Exclude(e, "invalid-time");
-                var source = fx.sourceLevelEvent;
-                if (source == null) Exclude(e, "no-source-event");
-                else if (!sourceEvents.Add(source)) Exclude(e, "repeat");
-                if (!fast)
+                var all = new List<ffxPlusBase>(ruAll?.Length ?? 1024); var keyed = new List<ffxPlusBase>();
+                foreach (var floor in floors)
+                foreach (var fx in floor.plusEffects)
                 {
-                    string tag = null; source?.TryGet<string>("eventTag", out tag);
-                    if (!ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
-                        fx.conditionalInfo == null || fx.conditionalInfo.Any(x => x), tag)) Exclude(e, "unordered-tag-conditional-manual");
+                    all.Add(fx);
+                    string key = ImageKey(fx);
+                    if (string.IsNullOrEmpty(key)) continue;
+                    keyed.Add(fx);
+                    UseOne(fx, key, byKey, fast, scheduled, sourceEvents, particleTags, particleLists);
                 }
-                else if (e.Excluded == null)
-                {
-                    bool ordered = ImageOffloadPolicy.Ordered(scheduled.Contains(fx), fx.runManually, fx.runOnHit,
-                        fx.conditionalInfo == null || Array.IndexOf(fx.conditionalInfo, true) >= 0, null);
-                    if (!ordered || source.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag))
-                        Exclude(e, "unordered-tag-conditional-manual");
-                }
-                if (fx is ffxCustomBackgroundPlus) Exclude(e, "background");
-                // Populate the signature cache even for excluded entries: the first
-                // move for a signature supplies its value for all subsequent moves.
-                if (fx is ffxMoveDecorationsPlus move && TargetsParticle(move, particleTags, particleLists)) Exclude(e, "particle");
+                ruAll = all.ToArray(); ruKeyed = keyed.ToArray(); ruFloors = floors;
             }
             PrepMark("effects done");
             // Source events also exclude tagged keys even if a repeat/input/conditional
             // removed their component from the chronological queue during preparation.
-            foreach (var ev in scnGame.instance.events)
+            if (reuse)
+                foreach (var key in ruTagged)
+                {
+                    if (!TryImageEntry(key, byKey, out var e) || fast && e.Excluded != null) continue;
+                    Exclude(e, "unordered-tag-conditional-manual");
+                }
+            else
             {
-                if (!ev.TryGet<string>("decorationImage", out var key) || string.IsNullOrEmpty(key)) continue;
-                if (!TryImageEntry(key, byKey, out var e) || fast && e.Excluded != null) continue;
-                if (ev.TryGet<string>("eventTag", out var tag) && !string.IsNullOrWhiteSpace(tag)) Exclude(e, "unordered-tag-conditional-manual");
+                var tagged = new List<string>();
+                var evs = scnGame.instance.events;
+                foreach (var ev in evs)
+                {
+                    if (!ev.TryGet<string>("decorationImage", out var key) || string.IsNullOrEmpty(key)) continue;
+                    if (!ev.TryGet<string>("eventTag", out var tag) || string.IsNullOrWhiteSpace(tag)) continue;
+                    tagged.Add(key);
+                    if (!TryImageEntry(key, byKey, out var e) || fast && e.Excluded != null) continue;
+                    Exclude(e, "unordered-tag-conditional-manual");
+                }
+                ruTagged = tagged.ToArray(); ruEvents = evs; ruEventsCount = evs.Count; ruGen = LevelGen;
             }
             PrepMark("events done");
         }
@@ -395,8 +475,20 @@ namespace StutterFix
         {
             ApplyUsePlan(floors, byKey);
             bool fast = byKey != null && combined;
-            UnityEngine.Object[] decorations = fast ? Resources.FindObjectsOfTypeAll(typeof(scrDecoration))
+            var mgrNow = scrDecorationManager.instance; int mgrCount = mgrNow == null ? -1 : mgrNow.allDecorations.Count;
+            reuseDecos = fast && reuseUse && ruDecos != null && ReferenceEquals(mgrNow, ruMgr) && mgrCount == ruMgrCount;
+            UnityEngine.Object[] decorations = reuseDecos ? ruDecos : fast ? Resources.FindObjectsOfTypeAll(typeof(scrDecoration))
                 : Resources.FindObjectsOfTypeAll<scrDecoration>();
+#if AUTOTEST
+            if (reuseDecos && PlanReuseVerify)
+            {
+                var fresh = new HashSet<UnityEngine.Object>(Resources.FindObjectsOfTypeAll(typeof(scrDecoration)));
+                int dd = fresh.Count == ruDecos.Length ? ruDecos.Count(o => !fresh.Contains(o)) : Math.Abs(fresh.Count - ruDecos.Length) + 1000000;
+                PlanReuseDiff += dd;
+                Lg.I("[offload] (시험) 다시 하기 장식 목록 재사용 대조: " + ruDecos.Length + "개, 다름 " + dd);
+            }
+#endif
+            if (fast) { ruDecos = decorations; ruMgr = mgrNow; ruMgrCount = mgrCount; }
             PrepMark("decorations search done");
 #if AUTOTEST
             if (checkLoadR && LoadRAudit.Check && !AuditDecorationPlan(decorations)) combined = false;
@@ -1117,6 +1209,9 @@ namespace StutterFix
             }
         }
         // Entries that still hold an offer or discarded content stay: the guards need them.
+        // 맵을 새로 읽으면 지난 맵의 효과·장식을 붙잡지 않게 바로 놓는다(LeakGuard 와 같은 이유).
+        internal static void LevelLoaded() { LevelGen++; DropReuse(); }
+        static void DropReuse() { ruGen = -1; ruFloors = null; ruAll = ruKeyed = null; ruEvents = null; ruTagged = null; ruDecos = null; ruMgr = null; }
         static void ClearPlan()
         {
             if (entries != null)
@@ -1138,7 +1233,7 @@ namespace StutterFix
             if (!enabled && hooks == null) return;
             RestoreAll(true);
             try { FinishUploads(true); } catch (Exception e) { Lg.I("[offload] upload: " + e.Message); }
-            ClearPlan(); entries?.Clear();
+            ClearPlan(); DropReuse(); entries?.Clear();
             bindings = default;
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
