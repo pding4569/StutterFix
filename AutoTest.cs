@@ -1829,6 +1829,8 @@ namespace StutterFix
 #if DEV || AUTOTEST
                 case "fxinput":
                     {var input=arg.Split(new[]{' '},2);if(input.Length!=2)throw new Exception("fxinput <slider key> <text>");SettingsWindow.InputFxForTest(input[0],input[1]);return true;}
+                case "tileghost": if (arg == "verify") TileGhost.Verify = true; if (arg == "noverify") TileGhost.Verify = false; Log("[안 보이는 타일] " + (arg == "audit" ? TileGhost.Audit() : TileGhost.State())); return true;
+                case "savecheck": Log("[설정 저장] " + SettingsStore.Check()); return true;
                 case "fxpersist":
                     {
                         var stored=UnityModManagerNet.UnityModManager.ModSettings.Load<Settings>(Main.Entry);int fields=0,bad=0;
@@ -2706,6 +2708,7 @@ namespace StutterFix
                 case "layers": Log("[layers] " + LayerCensus.Write(arg)); return true;
                 case "stack": Log("[stack] " + StackProbe.Command(arg)); return true;
                 case "two": Log("[two] " + TwoResProbe.Command(arg)); return true;
+                case "bracket": return BracketProbe.Step(arg);
                 case "twoscale": Log("[두 배율 그리기] " + TwoScale.Command(arg)); return true;
 #endif
                 case "shot":

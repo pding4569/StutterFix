@@ -244,6 +244,7 @@ static bool Make(Slot& s)
 #include "stackblend.inl"
 #include "twores.inl"
 #include "callstat.inl"
+#include "bracket.inl"
 
 static void OpenSlot()
 {
@@ -303,6 +304,8 @@ static void __stdcall Event(int id, void* data)
     else if (id == 410) CallStat(true);
     else if (id == 411) CallStat(false);
     else if (id == 403) TwoCount();
+    else if (id == 430) BkBegin();
+    else if (id == 431) BkEnd();
 }
 
 extern "C" __declspec(dllexport) void* __stdcall vrs_event_func()

@@ -974,6 +974,15 @@ namespace StutterFix
 
         // ---------- 매 프레임 ----------
         static bool alphaHooked;
+        // 안 보이는 타일 빼기(TileGhost)가 같이 쓴다
+        internal static bool AlphaHooked { get { return alphaHooked; } }
+        internal static bool Owns(scrFloor f) { return groups.Count > 0 && byId.ContainsKey(f.GetInstanceID()); }
+        internal static bool WouldBeVisible(Renderer r)
+        {
+            PreparePlanes(); int bit = 1 << r.gameObject.layer; var b = r.bounds;
+            for (int i = 0; i < camPlanes.Count; i++) if ((camMasks[i] & bit) != 0 && GeometryUtility.TestPlanesAABB(camPlanes[i], b)) return true;
+            return false;
+        }
         internal static void DebugAlphaPoll() { alphaHooked = false; }
         internal static long AlphaSets;
         public static IEnumerable<HarmonyLib.CodeInstruction> AlphaTranspiler(IEnumerable<HarmonyLib.CodeInstruction> instructions)
@@ -997,6 +1006,7 @@ namespace StutterFix
         }
         public static void AlphaSet(scrFloor f)
         {
+            TileGhost.AlphaSet(f);
             if (groups.Count == 0 || (object)f == null) return;
             AlphaSets++;
             Member m; if (byId.TryGetValue(f.GetInstanceID(), out m)) m.AlphaDirty = true;
@@ -1080,7 +1090,7 @@ namespace StutterFix
                     if (!r || r.sortingOrder != g.SortOrder || r.sortingLayerID != g.SortLayer) continue;
                     if (ConstKeyFast(m.M) != g.Key || !ReferenceEquals(r.sharedMaterial, m.M)) { Dissolve(index, "returned"); return; }
                     if (!Same(r.localToWorldMatrix.m23, g.ZT)) { Dissolve(index, "returned-z"); return; }
-                    m.Out = false; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true; BindNative(m); if (g.SortLayerRaw == int.MinValue) m.NOk = false;
+                    TileGhost.Forget(m.Fl); m.Out = false; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true; BindNative(m); if (g.SortLayerRaw == int.MinValue) m.NOk = false;
                     m.Vis = r.enabled && m.Go.activeInHierarchy; m.L2W = r.localToWorldMatrix; m.T.hasChanged = false; ReadProps(m); Write(g, m);
                     continue;
                 }
@@ -1174,7 +1184,7 @@ namespace StutterFix
         static readonly Dictionary<int, Member> byId = new Dictionary<int, Member>();
         static void Register(Member m)
         {
-            byId[m.R.GetInstanceID()] = m; byId[m.Go.GetInstanceID()] = m;
+            TileGhost.Forget(m.Fl); byId[m.R.GetInstanceID()] = m; byId[m.Go.GetInstanceID()] = m;
             if (m.Fl) byId[m.Fl.GetInstanceID()] = m;
             if (m.FR) byId[m.FR.GetInstanceID()] = m;
             if (m.D) byId[m.D.GetInstanceID()] = m;

@@ -70,6 +70,7 @@
     <Compile Include="LayerCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="StackProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="TwoResProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="BracketProbe.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="GpuExactCensus.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="EngineKnob.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="PresentPath.cs" Condition="'$(AutoTestBuild)' == '1'" />
@@ -497,6 +498,8 @@
     <Compile Include="RenderProfileValues.cs" />
     <Compile Include="MapProfileStore.cs" />
     <Compile Include="MapProfiles.cs" />
+    <Compile Include="SettingsStore.cs" />
+    <Compile Include="TileGhost.cs" />
     <Compile Include="UpdateFixture.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BootConfig.cs" />
     <Compile Include="SceneReset.cs" />

@@ -97,7 +97,7 @@ namespace StutterFix
 
             Lg.I("This game is modded (StutterFix " + modEntry.Info.Version + ")");
 
-            Config = UnityModManager.ModSettings.Load<Settings>(modEntry);
+            Config = UnityModManager.ModSettings.Load<Settings>(modEntry); SettingsStore.Install();
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
             int genAtLoad = Config.DefaultsGen;   // 2.8.x 줄은 세대 번호를 1~3 으로 따로 썼다(아래 12세대)
 
@@ -1140,7 +1140,7 @@ ParticleTextWatch.Install(harmony);
         {
             if (!FfxReuse.CanUninstallSplit()) return false;
 
-            Lg.I("내리는 중 (다시 불러오기)");
+            Lg.I("내리는 중 (다시 불러오기)"); SettingsStore.Uninstall();
 
             UninstallAll();
             Lg.Stop();
@@ -1235,6 +1235,7 @@ ParticleTextWatch.Install(harmony);
             Try(DecoDetach.FinishReattach);
             Try(FlashSkip.Shutdown);
             Try(TrackFloorBatch.Shutdown);
+            Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
             Try(GameMemo.UninstallGuiGate);
             Try(BgCamSkip.Shutdown);
@@ -1632,7 +1633,7 @@ AutoTest.Tick();
 
 #endif
 
-} FrameGen.Tick(); TwoScale.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2305,6 +2306,7 @@ BlendProbe.Tick();
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
+            TileGhost.SetEnabled(E("TileGhost", Config.TileGhost));
             BgCamSkip.SetEnabled(E("BgCamSkip", Config.BgCamSkip));
             MouseSkip.Enabled = E("MouseEventsSkip", Config.MouseEventsSkip);
 
@@ -2788,6 +2790,7 @@ BlendProbe.Tick();
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
         public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
         public bool ObjFloorBatch = true;     // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
+        public bool TileGhost = true;        // 안 보이는 타일(투명도 0)과 꺼진 발광(알파 0)의 그리기 빼기(2026-12-22). 화면은 그대로
         public bool TrackFloorBatch = false;  // 트랙 타일과 topGlow를 원래 순서로 묶기. 게임 안 threshold 0 검증 전 기본 끔.
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔
@@ -3098,7 +3101,7 @@ BlendProbe.Tick();
 
 
 
-        public override void Save(UnityModManager.ModEntry modEntry) { MapProfiles.Save(this,()=>Save(this, modEntry)); }
+        public override void Save(UnityModManager.ModEntry modEntry) { MapProfiles.Save(this,()=>SettingsStore.Write(this, modEntry)); }
 
     }
 

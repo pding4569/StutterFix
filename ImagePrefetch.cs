@@ -1567,7 +1567,7 @@ namespace StutterFix
         {
             if (string.IsNullOrEmpty(level) || Main.Config == null) return; var d = GpuMaps(); int old; if (d.TryGetValue(level, out old) && old == v) return;
             d[level] = v; var sb = new System.Text.StringBuilder(); foreach (var kv in d) sb.Append(kv.Key).Append('\t').Append(kv.Value).Append('\n');
-            Main.Config.GpuDecoMaps = sb.ToString(); try { Main.Config.Save(Main.Entry); } catch { }
+            Main.Config.GpuDecoMaps = sb.ToString(); SettingsStore.Later();
             if (Main.Config.ImageFitBc7 || Main.Config.ImageBc7All) Lg.I("[이미지] " + why);
         }
         internal static bool IsGpuDecoMap(string level) { int v; return !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out v) && v >= 0; }

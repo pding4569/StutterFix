@@ -52,7 +52,7 @@ namespace StutterFix
             var sb = new StringBuilder();
             foreach (var kv in d) sb.Append(kv.Key).Append('\t').Append(kv.Value).Append('\n');
             Main.Config.VramCaps = sb.ToString();
-            try { Main.Config.Save(Main.Entry); } catch { }
+            SettingsStore.Later();
         }
 
         internal static int CapFor(string level)
