@@ -1129,7 +1129,7 @@ ParticleTextWatch.Install(harmony);
             "StutterFix", "StutterFix.GcControl", "StutterFix.AllocScan", "StutterFix.SlowScan", "StutterFix.Profiler",
 
             "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak",
-            "StutterFix.ImageOffload", Compat.QuartzPreloadId, HiddenHit.Id, BlurLean.Id, FilterLean.Id,
+            "StutterFix.ImageOffload", Compat.QuartzPreloadId, HiddenHit.Id, BlurLean.Id, FilterLean.Id, BarCut.Id,
 
         };
 
@@ -1336,6 +1336,7 @@ ParticleTextWatch.Install(harmony);
             Try(CutDraw.Shutdown);
             Try(BlurLean.Shutdown);
             Try(FilterLean.Shutdown);
+            Try(BarCut.Shutdown);
             Try(FilterRest.Shutdown);
 
             Try(ParticleFix.Shutdown);
@@ -1637,7 +1638,7 @@ AutoTest.Tick();
 
 #endif
 
-} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterRest.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2795,6 +2796,7 @@ BlendProbe.Tick();
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
         public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
         public bool ObjFloorBatch = true;     // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
+        public bool BarCut = true;           // 검은 띠가 덮을 자리는 처음부터 그리지 않음. 화면은 그대로
         public bool FilterRest = true;       // 켜져 있지만 화면을 바꾸지 않는 필터(세기 0 등)를 그리는 동안 쉬게 함. 화면은 그대로
         public bool FilterLean = true;       // 무거운 화면 필터의 픽셀 셰이더를 같은 결과의 가벼운 것으로 바꿈(SuperComputer). 화면은 그대로
         public bool BlurLean = true;         // 움직임 흐림 필터에서 결과에 영향 없는 깊이 읽기를 뺌(깊이 그림이 비어 있음을 확인한 프레임만). 화면은 그대로. BlurLean.cs

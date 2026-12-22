@@ -85,6 +85,18 @@ namespace StutterFix
         }
 
         internal static long Ptr(UnityEngine.Object o) { return (object)o == null ? 0 : cached(o).ToInt64(); }
+        // Behaviour.enabled: 가상 [vt+0xC8] = Behaviour::GetEnabled(0x2DA830) -> [B+0x28] != 0. 관리 래퍼와 icall 을 거치지 않고 읽는다
+        static bool behaviourTried, behaviourOk; static readonly byte[] BehaviourGetEnabled = { 0x80,0x79,0x28,0x00,0x0F,0x95,0xC0,0xC3 };
+        internal static bool BehaviourOk(UnityEngine.Behaviour o)
+        {
+            if (!behaviourTried) { behaviourTried = true; behaviourOk = Ok && Match(0x2DA830, BehaviourGetEnabled); }
+            if (!behaviourOk) return false; long p = Ptr(o); if (p == 0) return false; long vt = *(long*)p; return *(long*)(vt + 0xC8) == mod + 0x2DA830 && *(byte*)(p + 0x28) != 0 == o.enabled;
+        }
+        // GameObject 의 컴포넌트 목록: [GO+0x20] = 16바이트 칸(뒤 8바이트가 컴포넌트), [GO+0x30] = 개수. GetComponentCount 와 GetComponentIndex 의 기계어로 확인
+        static bool listTried, listOk; static readonly byte[] ComponentCount = { 0x8B,0x41,0x30,0xC3 }, ComponentIndex = { 0x48,0x63,0x41,0x30,0x45,0x33,0xC9,0x85,0xC0,0x7E,0x29,0x4C,0x8B,0xD0,0x45,0x8B,0xC1,0x48,0x8B,0x41,0x20,0x48,0x83,0xC0,0x08 };
+        internal static bool ListOk { get { if (!listTried) { listTried = true; listOk = Ok && Match(0x75D10, ComponentCount) && Match(0xBE560, ComponentIndex); } return listOk; } }
+        internal static long Component(long go, int i) { return *(long*)(*(long*)(go + 0x20) + 16L * i + 8); }
+        internal static bool BehaviourEnabled(UnityEngine.Behaviour o) { long p = cached(o).ToInt64(); if (p == 0) throw new UnityEngine.MissingReferenceException(); return *(byte*)(p + 0x28) != 0; }
         // 렌더러의 가상 표 GetEnabled 자리가 Renderer::GetEnabled 인지(MeshRenderer 가 바꾸지 않았는지)
         internal static bool RendererOk(long r) { if (r == 0) return false; long vt = *(long*)r; return *(long*)(vt + 0xC8) == rendererGetEnabled; }
         // 1 = 바뀜, 0 = 안 바뀜, -1 = 원래 API 로(변환 작업 진행 중이거나 계층 없음)

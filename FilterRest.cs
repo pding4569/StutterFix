@@ -13,12 +13,14 @@ namespace StutterFix
     // 유니티는 필터를 컴포넌트 차례로 부르고 켜고 끄는 차례와 상관없다(filterorder 시험). 그래서 끈 필터만 정확히 빠진다.
     // 게임 코드는 enabled 를 읽고 쓰므로(필터 이벤트) 카메라가 그리기 시작할 때 끄고 그리기가 끝나면 바로 되돌린다: 게임이 보는 상태는 늘 원래 그대로다.
     // 알파: 필터 대부분은 알파에 1 을 쓴다. 쉬게 해서 뒤 필터나 마지막 그림의 알파가 달라지면 그런 필터 하나는 깨워 둔다(Plan).
-    internal static class FilterRest
+    internal static unsafe class FilterRest
     {
-        private delegate bool Test(float[] v);
-        private sealed class Rule { internal string Type; internal bool One, Heavy; internal string[] Fields; internal Test Neutral; }
-        private sealed class Info { internal bool Filter, One; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
-        private sealed class Cam { internal Camera Camera; internal GameObject Go; internal int Count; internal MonoBehaviour[] Mb = new MonoBehaviour[0]; internal Info[] Info = new Info[0]; internal ulong E0, E1, N0, N1; internal int[] Plan; }
+        internal delegate bool Test(float[] v);
+        internal sealed class Rule { internal string Type; internal bool One, Heavy; internal string[] Fields; internal Test Neutral; }
+        internal sealed class Info { internal bool Filter, One, Asked; internal BarCut.Reach Reach; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
+        internal sealed class Cam { internal int Turn; internal bool Raw, Fast, Same, Kept, Slow;   // Slow: 대조용(늘 원래 길로 처음부터)
+            internal long GoAt; internal long[] List, Managed; internal byte[] Pick; internal int[] Word, First, Last; internal ulong On0, On1, Diff0, Diff1, Stale0, Stale1, R0, R1; internal readonly float[] InX = new float[128], InY = new float[128], OutX = new float[128], OutY = new float[128];   // Diff: 이번에 바뀐 필터, Stale: BarCut 이 마지막으로 계산한 뒤 바뀐 필터, R: 규칙이 있는 필터
+            internal bool KeptEnabled; internal float Pw, Ph; internal int Iw, Ih; internal ulong A0, A1, B0, B1; internal Camera Camera; internal GameObject Go; internal int Count; internal MonoBehaviour[] Mb = new MonoBehaviour[0]; internal Info[] Info = new Info[0]; internal ulong E0, E1, N0, N1; internal int[] Plan; }
 
         // 검은 띠: 어두워지는 정도 = 1 - smoothstep((Size - 가운데에서의 거리) / Smooth). 화면에서 가장 먼 픽셀까지 1 이면 원본 그대로
         private static bool Bars(float size, float smooth, float far) => smooth >= 0 && size < 1e6f && size - far >= smooth * 1.0001f + 2e-5f;
@@ -54,7 +56,7 @@ namespace StutterFix
 
         internal static bool Enabled; private static bool installed, failed, window; private static string why = "";
         private static readonly Dictionary<Type, Info> infos = new Dictionary<Type, Info>(); private static readonly Dictionary<string, Rule> rules = new Dictionary<string, Rule>(); private static readonly HashSet<string> ones = new HashSet<string>();
-        private static readonly Cam[] cams = { new Cam(), new Cam() }; private static readonly List<MonoBehaviour> scan = new List<MonoBehaviour>(); private static readonly float[] v = new float[8];
+        internal static Cam[] cams = { new Cam(), new Cam(), new Cam() }; private static readonly List<MonoBehaviour> scan = new List<MonoBehaviour>(); private static readonly float[] v = new float[8];
         private static MonoBehaviour[] resting = new MonoBehaviour[16]; private static int count;
         internal static bool Force;   // 시험: 멈춘 장면에서도 돌게
         internal static long Frames, Rested, KeptForAlpha, Plans, Ticks; internal static bool Timing;
@@ -62,11 +64,12 @@ namespace StutterFix
 
         internal static void Tick()
         {
-            var c = Main.Config; bool on = c != null && c.FilterRest && !Resilience.SafeMode && !Resilience.Off("FilterRest") && !failed;
+            var c = Main.Config; if (!installed && !failed && c != null && c.BarCut && !Resilience.SafeMode) Install(); bool on = c != null && c.FilterRest && !Resilience.SafeMode && !Resilience.Off("FilterRest") && !failed;
             if (on == Enabled) return; if (on && !installed) Install(); Enabled = on && installed; if (!Enabled) Wake();
         }
-        private static void Install()
+        internal static void Install()
         {
+            if (installed) return;
             try
             {
                 foreach (var r in Rules) rules[r.Type] = r; foreach (var n in OneNew.Split(' ')) ones.Add("CameraFilterPack_" + n); foreach (var n in OneOld.Split(' ')) ones.Add("CameraFilterPackLegacy_" + n);
@@ -92,8 +95,8 @@ namespace StutterFix
             var root = PlayerLoop.GetCurrentPlayerLoop(); var subs = root.subSystemList; for (int i = 0; i < subs.Length; i++) if (subs[i].subSystemList != null) subs[i].subSystemList = Array.FindAll(subs[i].subSystemList, s => s.type != typeof(FilterRestBegin) && s.type != typeof(FilterRestEnd));
             root.subSystemList = subs; PlayerLoop.SetPlayerLoop(root);
         }
-        private static void Begin() { if (count > 0) Wake(); if (!Enabled || !(Hitch.Playing || Force)) return; window = true; Frames++; }
-        private static void End() { window = false; if (count > 0) Wake(); }
+        private static int turn; private static void Begin() { turn++; if (count > 0) Wake(); if (!(Hitch.Playing || Force)) return; if (BarCut.Enabled) BarCut.Begin(); if (!Enabled) return; window = true; Frames++; }
+        private static void End() { window = false; if (count > 0) Wake(); if (BarCut.Window) BarCut.End(); }
         private static void Wake()
         {
             for (int i = 0; i < count; i++) { var m = resting[i]; resting[i] = null; try { if (m) m.enabled = true; } catch (Exception e) { why = e.Message; } } count = 0;
@@ -101,21 +104,38 @@ namespace StutterFix
 
         private static void PreCull(Camera camera)
         {
-            if (!window) return; var game = scrCamera.instance; if (!game) return; Cam c; if (ReferenceEquals(camera, game.camobj)) c = cams[0]; else if (ReferenceEquals(camera, game.BGcam)) c = cams[1]; else return;
-            long t0 = Timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; try { Rest(c, camera); } catch (MissingReferenceException) { c.Count = -1; } catch (Exception e) { Fail(e); } if (Timing) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            if (BarCut.Window) BarCut.PreCull(camera); if (!window) return; var game = scrCamera.instance; if (!game) return; Cam c; if (ReferenceEquals(camera, game.camobj)) c = cams[0]; else if (ReferenceEquals(camera, game.BGcam)) c = cams[1]; else return;
+            long t0 = Timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; try { Rest(c, camera); } catch (MissingReferenceException) { c.Count = -1; c.Kept = false; } catch (Exception e) { Fail(e); } if (Timing) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
         private static void Rest(Cam c, Camera camera)
         {
-            if (!ReferenceEquals(c.Camera, camera)) { c.Camera = camera; c.Go = camera.gameObject; c.Count = -1; } int n = c.Go.GetComponentCount(); if (n != c.Count) Scan(c, n);
-            ulong e0 = 0, e1 = 0, n0 = 0, n1 = 0; var mb = c.Mb; var info = c.Info; if (mb.Length > 128) return;
-            for (int i = 0; i < mb.Length; i++)
+            if (c.Turn != turn && !Look(c, camera) || (c.N0 | c.N1) == 0) return; var plan = c.Plan; for (int k = 0; k < plan.Length; k++) Sleep(c.Mb[plan[k]], c.Info[plan[k]]); Rested += plan.Length;
+        }
+        // 지금 켜진 필터와 그중 쉬게 할 것을 고른다. A0/A1: 실제로 그릴 필터
+        private static int Low(ulong bit) { int n = 0; if ((bit & 0xffffffff) == 0) { n = 32; bit >>= 32; } if ((bit & 0xffff) == 0) { n += 16; bit >>= 16; } if ((bit & 0xff) == 0) { n += 8; bit >>= 8; } if ((bit & 0xf) == 0) { n += 4; bit >>= 4; } if ((bit & 3) == 0) { n += 2; bit >>= 2; } return (bit & 1) == 0 ? n + 1 : n; }
+        internal static bool Look(Cam c, Camera camera)
+        {
+            c.Turn = turn; if (!ReferenceEquals(c.Camera, camera)) { c.Camera = camera; c.Go = camera.gameObject; c.Count = -1; } ulong e0 = 0, e1 = 0, n0 = 0, n1 = 0; int got = c.Fast && c.Count >= 0 ? Poll(c, ref e0, ref e1) : 0; bool polled = got != 0; c.Same = got == 2 && c.Kept && c.KeptEnabled == Enabled; if (c.Same) return true;   // 켜진 필터도 읽는 값도 지난 프레임과 같다
+            bool part = polled && c.Kept && c.KeptEnabled == Enabled; ulong was0 = c.N0, was1 = c.N1; c.Kept = polled; c.KeptEnabled = Enabled; if (!polled) { c.Stale0 = c.Stale1 = ~0UL; }
+            if (!polled) { int n = c.Go.GetComponentCount(); if (n != c.Count || c.Fast) Scan(c, n); } var mb = c.Mb; var info = c.Info; bool raw = c.Raw; if (mb.Length > 128) { c.Kept = false; c.N0 = c.N1 = c.A0 = c.A1 = 0; return false; }
+            if (part)   // 바뀐 필터만 다시 묻는다
             {
-                if (!mb[i].enabled) continue; ulong bit = 1UL << (i & 63); if (i < 64) e0 |= bit; else e1 |= bit;
-                if (info[i].Rule != null && Neutral(mb[i], info[i])) { if (i < 64) n0 |= bit; else n1 |= bit; }
+                n0 = was0 & e0 & ~c.Diff0; n1 = was1 & e1 & ~c.Diff1; if (Enabled) for (int h = 0; h < 2; h++) for (ulong left = h == 0 ? e0 & c.Diff0 & c.R0 : e1 & c.Diff1 & c.R1; left != 0; left &= left - 1) { ulong bit = left & (0 - left); int i = h * 64 + Low(bit); if (Neutral(mb[i], info[i])) if (h == 0) n0 |= bit; else n1 |= bit; }
             }
-            if ((n0 | n1) == 0) return;
-            if (c.Plan == null || e0 != c.E0 || e1 != c.E1 || n0 != c.N0 || n1 != c.N1) { c.E0 = e0; c.E1 = e1; c.N0 = n0; c.N1 = n1; c.Plan = Plan(c); Plans++; }
-            var plan = c.Plan; for (int k = 0; k < plan.Length; k++) Sleep(mb[plan[k]], info[plan[k]]); Rested += plan.Length;
+            else for (int i = 0; i < mb.Length; i++)
+            {
+                ulong bit = 1UL << (i & 63); if (polled) { if (((i < 64 ? e0 : e1) & bit) == 0) continue; } else { if (!(raw ? EngineRead.BehaviourEnabled(mb[i]) : mb[i].enabled)) continue; if (i < 64) e0 |= bit; else e1 |= bit; }
+                if (Enabled && info[i].Rule != null && Neutral(mb[i], info[i])) { if (i < 64) n0 |= bit; else n1 |= bit; }
+            }
+            if ((n0 | n1) == 0) { c.N0 = c.N1 = 0; c.Plan = null; c.A0 = e0; c.A1 = e1; return true; }
+            if (c.Plan == null || e0 != c.E0 || e1 != c.E1 || n0 != c.N0 || n1 != c.N1) { c.E0 = e0; c.E1 = e1; c.N0 = n0; c.N1 = n1; c.Plan = Plan(c); Plans++; c.A0 = e0; c.A1 = e1; foreach (int k in c.Plan) if (k < 64) c.A0 &= ~(1UL << k); else c.A1 &= ~(1UL << (k & 63)); }
+            return true;
+        }
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern int sf_filter_poll(long go, long* list, byte* pick, int n, long* managed, int* word, int* first, int* last, ulong* bits);
+        // 목록이 그대로면 켜진 필터를 한꺼번에. 카메라가 지워졌으면(주소 0) 원래 길로
+        private static int Poll(Cam c, ref ulong e0, ref ulong e1)
+        {
+            if (EngineRead.Ptr(c.Go) != c.GoAt || c.GoAt == 0) return 0; int got; ulong* bits = stackalloc ulong[4]; bits[0] = c.On0; bits[1] = c.On1; fixed (long* list = c.List, managed = c.Managed) fixed (byte* pick = c.Pick) fixed (int* word = c.Word, first = c.First, last = c.Last) got = sf_filter_poll(c.GoAt, list, pick, c.List.Length, managed, c.Word.Length == 0 ? first : word, first, last, bits); if (got != 0) { e0 = c.On0 = bits[0]; e1 = c.On1 = bits[1]; c.Diff0 = bits[2]; c.Diff1 = bits[3]; c.Stale0 |= bits[2]; c.Stale1 |= bits[3]; } return got;
         }
         private static bool Neutral(MonoBehaviour m, Info i)
         {
@@ -131,13 +151,34 @@ namespace StutterFix
         }
         private static void Scan(Cam c, int n)
         {
-            c.Count = n; c.Plan = null; scan.Clear(); c.Go.GetComponents(scan); var mb = new List<MonoBehaviour>(); var info = new List<Info>(); foreach (var m in scan) { if (!m) continue; var i = Of(m.GetType()); if (i.Filter) { mb.Add(m); info.Add(i); } } scan.Clear(); c.Mb = mb.ToArray(); c.Info = info.ToArray();
+            c.Count = n; c.Plan = null; scan.Clear(); c.Go.GetComponents(scan); var mb = new List<MonoBehaviour>(); var info = new List<Info>(); foreach (var m in scan) { if (!m) continue; var i = Of(m.GetType()); if (i.Filter) { mb.Add(m); info.Add(i); } } scan.Clear(); c.Mb = mb.ToArray(); c.Info = info.ToArray(); c.Raw = !c.Slow; foreach (var m in c.Mb) c.Raw &= EngineRead.BehaviourOk(m);
+            c.R0 = c.R1 = 0; for (int k = 0; k < c.Info.Length && k < 128; k++) if (c.Info[k].Rule != null) if (k < 64) c.R0 |= 1UL << k; else c.R1 |= 1UL << (k & 63);
+            c.B0 = c.B1 = 0; for (int k = 0; k < c.Info.Length && k < 128; k++) if (c.Info[k].Reach != null && c.Info[k].Reach.Bar) if (k < 64) c.B0 |= 1UL << k; else c.B1 |= 1UL << (k & 63);   // 검은 띠 필터 자리
+            c.Fast = c.Raw && SfNative.PollReady && EngineRead.ListOk && c.Mb.Length <= 128; if (!c.Fast) return; c.GoAt = EngineRead.Ptr(c.Go); c.List = new long[n]; c.Pick = new byte[n]; c.Managed = new long[c.Mb.Length]; int found = 0;
+            for (int i = 0; i < n; i++) { long at = c.List[i] = EngineRead.Component(c.GoAt, i); c.Pick[i] = 0xff; for (int k = 0; k < c.Mb.Length; k++) if (EngineRead.Ptr(c.Mb[k]) == at) { c.Pick[i] = (byte)k; found++; } }
+            for (int k = 0; k < c.Mb.Length; k++) c.Managed[k] = TileRest.Address(c.Mb[k]); c.On0 = c.On1 = 0; c.Kept = false; c.Fast = found == c.Mb.Length && Words(c);
+        }
+        // 규칙들이 읽는 값의 자리. 자리마다 리플렉션으로 읽은 값과 같은지 확인하고, 하나라도 다르면 원래 길로
+        private static bool Words(Cam c)
+        {
+            var word = new List<int>(); c.First = new int[c.Mb.Length + 1]; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            for (int k = 0; k < c.Mb.Length; k++)
+            {
+                c.First[k] = word.Count; var i = c.Info[k]; var t = c.Mb[k].GetType(); var names = new HashSet<string>(); if (i.Rule != null) foreach (var n in i.Rule.Fields) names.Add(n); if (i.Reach != null) foreach (var n in i.Reach.Fields) names.Add(n.Split('.')[0]); if (names.Count > 0) names.Add("SCShader");
+                foreach (var n in names)
+                {
+                    var f = t.GetField(n, all); if (f == null) { if (n == "SCShader") continue; return false; } int o = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(f); byte* at = (byte*)c.Managed[k] + o; var v = f.GetValue(c.Mb[k]); var ft = f.FieldType;
+                    if (ft == typeof(float)) { float x = (float)v; if (*(int*)at != *(int*)&x) return false; word.Add(o); } else if (ft == typeof(int) || ft.IsEnum) { if (*(int*)at != Convert.ToInt32(v)) return false; word.Add(o); } else if (ft == typeof(bool)) { if (*at != 0 != (bool)v) return false; word.Add(o | 1 << 30); }
+                    else if (ft == typeof(Vector2)) { var x = (Vector2)v; if (*(float*)at != x.x || *(float*)(at + 4) != x.y) return false; word.Add(o); word.Add(o + 4); } else if (!ft.IsValueType) { if (*(long*)at != (v is null ? 0 : TileRest.Address(v))) return false; word.Add(o); word.Add(o + 4); } else return false;
+                }
+            }
+            c.First[c.Mb.Length] = word.Count; c.Word = word.ToArray(); c.Last = new int[Math.Max(1, word.Count)]; return true;
         }
         private static Info Of(Type t)
         {
             if (infos.TryGetValue(t, out var i)) return i; i = new Info(); infos[t] = i; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             for (var b = t; b != null && b != typeof(MonoBehaviour); b = b.BaseType) if (b.GetMethod("OnRenderImage", all | BindingFlags.DeclaredOnly, null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null) != null) { i.Filter = true; break; }
-            if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
+            if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.Reach = BarCut.For(t); i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
             var f = new AccessTools.FieldRef<object, float>[r.Fields.Length]; var n = new AccessTools.FieldRef<object, int>[r.Fields.Length];
             for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = AccessTools.FieldRefAccess<object, float>(x); else if (x.FieldType == typeof(int)) n[k] = AccessTools.FieldRefAccess<object, int>(x); else return i; }
             if (t.Name != "VideoBloom")
@@ -165,13 +206,13 @@ namespace StutterFix
             }
             var list = new List<int>(); for (int i = 0; i < n; i++) if (rest[i]) list.Add(i); return list.ToArray();
         }
-        private static bool Bit(ulong a, ulong b, int i) => (((i < 64 ? a : b) >> (i & 63)) & 1) != 0;
+        internal static bool Bit(ulong a, ulong b, int i) => (((i < 64 ? a : b) >> (i & 63)) & 1) != 0;
 
         internal static string State()
         {
             var sb = new System.Text.StringBuilder("켬 " + Enabled + (failed ? " 실패 " + why : "") + " | 프레임 " + Frames + ", 쉬게 함 " + Rested + " (프레임당 " + (Frames > 0 ? (Rested / (double)Frames).ToString("0.00") : "-") + "), 묶음 다시 정함 " + Plans + ", 알파 때문에 깨움 " + KeptForAlpha);
             if (Timing && Frames > 0) sb.Append(", 고르고 끄는 데 프레임당 ").Append((Ticks * 1e6 / System.Diagnostics.Stopwatch.Frequency / Frames).ToString("0.0")).Append("us");
-            foreach (var c in cams) if (c.Camera && c.Plan != null) { sb.Append(" | ").Append(c.Camera.name).Append(':'); foreach (int k in c.Plan) sb.Append(' ').Append(c.Mb[k].GetType().Name.Replace("CameraFilterPack", "")); }
+            foreach (var c in cams) if (c.Camera && c.Plan != null) { sb.Append(" | ").Append(c.Camera.name).Append(' ').Append(c.Mb.Length).Append(c.Fast ? "개:" : "개(느린 읽기):"); foreach (int k in c.Plan) sb.Append(' ').Append(c.Mb[k].GetType().Name.Replace("CameraFilterPack", "")); }
             return sb.ToString();
         }
 #if DEV || AUTOTEST

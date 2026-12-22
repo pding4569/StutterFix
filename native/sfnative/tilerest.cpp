@@ -94,3 +94,28 @@ extern "C" int __stdcall sf_cache_probe(int lines, unsigned int* slow)
     QueryPerformanceCounter(&b); if (slow) *slow = many; static volatile char* keep; keep = p;
     return static_cast<int>((b.QuadPart - a.QuadPart) * 100000000000ll / f.QuadPart / lines);
 }
+
+// Camera filters: which of the components on one GameObject are enabled, read in one pass (99 filters on the camera are 200 cache misses one by one).
+// list: the engine's component pointers as they were when we scanned (n of them); any difference returns 0 so the caller scans again before a pointer is used.
+// pick: index of our filter for each list entry, 0xff for components that are not filters. managed: the C# objects.
+// word/first: the settings our rules read, as offsets in the C# object (first[k]..first[k+1] belong to filter k, bit 30 marks a one byte value). last keeps their previous values.
+// bits: enabled (in: previous, out: now), then which filters changed (switched on or off, or a setting differs).
+// Returns 2 when nothing at all changed since the previous call (the caller keeps its previous answer), otherwise 1.
+extern "C" int __stdcall sf_filter_poll(const char* go, const char* const* list, const unsigned char* pick, int n, const char* const* managed, const int* word, const int* first, int* last, unsigned long long* bits)
+{
+    if (*reinterpret_cast<const int*>(go + 0x30) != n) return 0; const char* const* e = *reinterpret_cast<const char* const* const*>(go + 0x20);
+    for (int i = 0; i < n; i++) { if (e[2 * i + 1] != list[i]) return 0; } for (int i = 0; i < n; i++) if (pick[i] != 0xff) _mm_prefetch(list[i] + 0x28, _MM_HINT_T0);
+    unsigned long long now[2] = {}; int on[128], count = 0;
+    for (int i = 0; i < n; i++)
+    {
+        const int k = pick[i]; if (k == 0xff || !list[i][0x28]) continue; now[k >> 6] |= 1ull << (k & 63); on[count++] = k; const char* m = managed[k]; for (int j = 0; j < 4; j++) _mm_prefetch(m + 64 * j, _MM_HINT_T0);
+    }
+    unsigned long long diff[2] = { now[0] ^ bits[0], now[1] ^ bits[1] }; bits[0] = now[0]; bits[1] = now[1];
+    for (int i = 0; i < count; i++)
+    {
+        const char* m = managed[on[i]]; int changed = 0;
+        for (int j = first[on[i]]; j < first[on[i] + 1]; j++) { const int o = word[j] & 0x3fffffff; const int v = word[j] >> 30 ? static_cast<unsigned char>(m[o]) : *reinterpret_cast<const int*>(m + o); changed |= v ^ last[j]; last[j] = v; }
+        if (changed) diff[on[i] >> 6] |= 1ull << (on[i] & 63);
+    }
+    bits[2] = diff[0]; bits[3] = diff[1]; return diff[0] | diff[1] ? 1 : 2;
+}

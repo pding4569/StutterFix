@@ -2219,6 +2219,7 @@ namespace StutterFix
                 case "cachewriter": if (arg == "on" || arg == "off") CacheWriter.On = arg == "on"; Log("[cachewriter] 켬 " + CacheWriter.On + ", " + CacheWriter.State()); return true;
                 case "pixelpool": if (arg == "on" || arg == "off") PixelPool.On = arg == "on"; Log("[pixelpool] 켬 " + PixelPool.On + ", " + PixelPool.State()); return true;
                 case "pngrows": if (arg == "on" || arg == "off") PngDecoder.Rows = arg == "on"; else if (arg.StartsWith("verify")) PngDecoder.RowsVerify = arg.EndsWith("on"); Log("[pngrows] 켬 " + PngDecoder.Rows + " 대조 " + PngDecoder.RowsVerify + " " + PngDecoder.RowsChecked + "장 다름 " + PngDecoder.RowsDiffer); return true;
+                case "barcut": Log("[띠 아래] " + BarCut.Command(arg.Trim())); return true;
                 case "filterrest": Log("[쉬는 필터] " + FilterRest.Command(arg.Trim())); return true;
                 case "filterlean": Log("[필터 줄이기] " + FilterLean.Command(arg.Trim())); return true;
                 case "blurlean": Log("[움직임 흐림] " + BlurLean.Command(arg.Trim())); return true;

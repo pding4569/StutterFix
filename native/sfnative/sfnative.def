@@ -144,3 +144,8 @@ EXPORTS
     sf_unrle @141
     sf_deco_copy_warm @142
     sf_filter_status @143
+    sf_bar_event @144
+    sf_bar_set @145
+    sf_bar_size @146
+    sf_bar_status @147
+    sf_filter_poll @148

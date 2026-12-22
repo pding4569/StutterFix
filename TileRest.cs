@@ -93,7 +93,7 @@ namespace StutterFix
             finally { ptr.SetValue(a, IntPtr.Zero); ptr.SetValue(b, IntPtr.Zero); a.nextfloor = null; }
             if (bad != null) throw new InvalidOperationException("필드 자리 " + bad);
         }
-        private static long Address(object o) { return UnsafeUtility.As<object, IntPtr>(ref o).ToInt64(); }   // Mono 의 GC 는 객체를 옮기지 않는다
+        internal static long Address(object o) { return UnsafeUtility.As<object, IntPtr>(ref o).ToInt64(); }   // Mono 의 GC 는 객체를 옮기지 않는다
         private static int Probe(scrFloor f, int which) { long at = Address(f); int got; fixed (int* o = off) return sf_tile_poll(&at, 1, o, which, &got) == 0 ? -1000 : got; }
 
         private static int swapped;
