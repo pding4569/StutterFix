@@ -117,6 +117,8 @@
     <Compile Include="GpuDecoPreparation.cs" />
     <Compile Include="GpuDecoWorkload.cs" />
     <Compile Include="GpuDecoSpare.cs" />
+    <Compile Include="UiCensus.cs" />
+    <Compile Include="UiMaskRest.cs" />
     <Compile Include="GpuDecoSpanCost.cs" />
     <Compile Include="GpuDecoPlayerPolicy.cs" />
     <Compile Include="GpuDecoRecordStore.cs" />

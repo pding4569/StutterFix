@@ -653,6 +653,7 @@ UiProf.Install(harmony);
                 Try(() => TilePrep.Install(harmony));   // 타일·필터 준비의 되풀이 (TilePrep.cs)
                 Try(() => FontFeat.Install(harmony));   // 새 글자의 합자·자간 표 (FontFeat.cs)
                 Try(EditorPanelLazy.Install);   // 편집기 이벤트 속성 패널을 처음 보일 때 만들기 (EditorPanelLazy.cs)
+                Try(() => UiMaskRest.Install(harmony));     // 재생 중 꺼진 캔버스의 자르기 계산 쉬기 (UiMaskRest.cs)
                 Try(() => EditPhysRest.Install(harmony));   // 편집 상태에서 2D 물리 시뮬레이션 쉬기 (EditPhysRest.cs)
                 Try(() => DecoTrim.Install(harmony));   // 타일 모양 장식은 행성 부분 없이 복제 (DecoTrim.cs)
                 FloorIds.Enabled = Config == null || Config.FloorIds;

@@ -1150,6 +1150,7 @@ namespace StutterFix
 #if AUTOTEST
                 case "arrcheck": Log("[arrcheck] " + DecoBake.ArrayCheck() + " | 독립 렌더러 " + DecoBake.SpareStatus()); return true;
 #endif
+                case "uicensus": UiCensus.Log(arg); return true;
                 case "particlescale": Log("[particlescale] " + ParticleFix.ScaleStatus()); return true;
                 case "beatprobe": Log("[beatprobe] " + BeatProbe.Run()); return true;
                 case "beatskip": BeatFix.DiagSkipFloors = arg == "on"; Log("[beatskip] " + BeatFix.DiagSkipFloors); return true;
