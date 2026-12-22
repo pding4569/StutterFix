@@ -66,6 +66,14 @@ namespace StutterFix
         private static int sourceVersion = -1, sourceCount = -1;
         private static bool prepared, lastDisable, broken;
         private static bool sleepPending;
+        // 이번 프레임에 잠든 장식의 awake 자리(오름차순). 이 자리만 빼면 되므로 목록 전체를 다시 쓰지 않는다
+        // (12-23 DD 280초: 거의 매 프레임 몇 개가 잠들어 0.23ms, 대부분 바뀌지 않은 자리에 같은 것을 다시 넣는 형식 검사 비용).
+        private static readonly List<int> slept = new List<int>();
+        internal static int Cursor = -1;       // TightLate.List 가 지금 보는 자리
+        private const int SleptMax = 24;       // 한꺼번에 많이 잠들면 한 번에 훑는 쪽이 싸다
+#if DEV || AUTOTEST
+        internal static bool CompactVerify; internal static long CompactChecks, CompactWrong, CompactFast, CompactFull;
+#endif
 #if DEV || AUTOTEST
         internal static bool FilterEveryFrame;   // 비교 시험용: 예전처럼 매 프레임 거른다
 #endif
@@ -89,7 +97,7 @@ namespace StutterFix
             {
                 var d = awake[i];
                 if ((object)d != null && DecoBake.SkipGpuLate(d)) { inAwake.Remove(d); dormant.Add(d); continue; }
-                awake[w++] = d;
+                if (w != i) awake[w] = d; w++;
             }
             if (w < awake.Count) awake.RemoveRange(w, awake.Count - w);
             for (int i = woken.Count - 1; i >= 0; i--)
@@ -220,7 +228,7 @@ namespace StutterFix
                 awake.Clear(); awake.AddRange(all);
                 inAwake.Clear(); foreach (var d in all) if ((object)d != null) inAwake.Add(d);
                 dormant.Clear(); woken.Clear();
-                sleepPending = false;
+                sleepPending = false; slept.Clear();
                 Rebuilds++;
 #if DEV || AUTOTEST
                 LiveDecoRenderer.DormancyRebuilt();
@@ -232,6 +240,25 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (FilterEveryFrame && dormant.Count > 0) sleepPending = true;
 #endif
+#if DEV || AUTOTEST
+            List<scrDecoration> expected = null;
+            if (CompactVerify && (sleepPending || slept.Count > 0))
+            {
+                expected = new List<scrDecoration>(awake.Count);
+                foreach (var d in awake) if ((object)d == null || !dormant.Contains(d)) expected.Add(d);
+            }
+            if (sleepPending) CompactFull++; else if (slept.Count > 0) CompactFast++;
+#endif
+            if (!sleepPending && slept.Count > 0)
+            {
+                // 뒤에서부터 빼므로 앞쪽 자리 번호는 그대로다. 그 사이 다시 깨운 장식은 dormant 에 없으니 남는다
+                for (int k = slept.Count - 1; k >= 0; k--)
+                {
+                    var d = awake[slept[k]];
+                    if ((object)d != null && dormant.Contains(d)) { inAwake.Remove(d); awake.RemoveAt(slept[k]); }
+                }
+            }
+            slept.Clear();
             if (sleepPending)
             {
                 int w = 0;
@@ -239,11 +266,19 @@ namespace StutterFix
                 {
                     var d = awake[i];
                     if ((object)d != null && dormant.Contains(d)) { inAwake.Remove(d); continue; }
-                    awake[w++] = d;
+                    if (w != i) awake[w] = d; w++;
                 }
                 if (w < awake.Count) awake.RemoveRange(w, awake.Count - w);
             }
             sleepPending = false;
+#if DEV || AUTOTEST
+            if (expected != null)
+            {
+                CompactChecks++; bool same = expected.Count == awake.Count;
+                for (int i = 0; same && i < expected.Count; i++) same = ReferenceEquals(expected[i], awake[i]);
+                if (!same && CompactWrong++ < 5) Lg.I("[잠든 장식] 목록 다름: 예상 " + expected.Count + " 실제 " + awake.Count);
+            }
+#endif
             if (woken.Count > 0) { foreach (var d in woken) if (inAwake.Add(d)) awake.Add(d); woken.Clear(); }
 
             // 안전망: 잠든 장식을 다시 검사한다
@@ -334,7 +369,9 @@ namespace StutterFix
             if (dormant.Add(d))
             {
                 Slept++;
-                sleepPending = true;
+                int at = Cursor;
+                if (!sleepPending && at >= 0 && at < awake.Count && ReferenceEquals(awake[at], d) && slept.Count < SleptMax && (slept.Count == 0 || slept[slept.Count - 1] < at)) slept.Add(at);
+                else sleepPending = true;
 #if DEV || AUTOTEST
                 LiveDecoRenderer.DormancyChanged(d);
 #endif
@@ -386,7 +423,7 @@ namespace StutterFix
 
         private static void ResetState()
         {
-            sleepPending = false;
+            sleepPending = false; slept.Clear();
 #if DEV || AUTOTEST || GPUDECO
             TightLate.ClearGpuList();
 #if DEV || AUTOTEST

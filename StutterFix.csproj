@@ -511,6 +511,9 @@
     <Compile Include="TileGhost.cs" />
     <Compile Include="CutDraw.cs" />
     <Compile Include="BlurLean.cs" />
+    <Compile Include="FilterLean.cs" />
+    <Compile Include="FilterRest.cs" />
+    <Compile Include="FilterOrderProbe.cs" />
     <Compile Include="LateLean.cs" />
     <Compile Include="LateCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="UpdateFixture.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

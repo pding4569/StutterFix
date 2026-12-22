@@ -143,3 +143,4 @@ EXPORTS
     sf_cache_free @140
     sf_unrle @141
     sf_deco_copy_warm @142
+    sf_filter_status @143

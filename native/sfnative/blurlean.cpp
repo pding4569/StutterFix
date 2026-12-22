@@ -9,17 +9,24 @@
 #include <cstring>
 #include <algorithm>
 #include "blurlean_shader_bytes.h"
+#include "superlean_shader_bytes.h"
 
 namespace {
 template<class T> void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
 ID3D11Device* device; ID3D11DeviceContext* context; ID3D11PixelShader *known, *lean;
-void** orig; void* mine[512]; int mode;   // mode: 0 손대지 않음, 1 깊이 그림을 그리는 동안, 2 흐림이 도는 동안
+void** orig; void* mine[512]; int mode;   // mode: 0 손대지 않음, 1 깊이 그림을 그리는 동안, 2 흐림이 도는 동안, 3 다른 필터(filters)가 도는 동안
 ID3D11Resource *cleared, *empty; unsigned touched;   // empty: 이번 프레임에 지우기만 한 깊이 그림(주소만 견준다. 프레임 끝에 버린다)
 }
 struct SfBlurStatus { uint64_t depthPasses, emptyPasses, seen, swapped, notEmpty, twinChecked, twinBad, twinPixels; uint32_t twinMax, learned, bytes, format; };
 static_assert(sizeof(SfBlurStatus)==80,"관리 코드와 네이티브 상태 ABI");
+struct SfFilterStatus { uint64_t seen, swapped, twinChecked, twinBad, twinPixels; uint32_t twinMax, learned, begun, hooked, draws, other; };
+static_assert(sizeof(SfFilterStatus)==64,"관리 코드와 네이티브 상태 ABI");
 namespace {
 SfBlurStatus st; volatile LONG twin;
+// 같은 결과를 더 적은 계산으로 내는 필터 셰이더. 게임 필터가 도는 동안에만 끼어들어 그 필터의 픽셀 셰이더 하나를 바꾼다.
+// 0 SuperComputer: 화면 전체가 난수 610개만 쓰는데 원본은 픽셀마다 90개를 다시 구한다 -> 표를 GPU 로 한 번 만들고 읽는다(superlean.hlsl)
+constexpr int FILTERS=1; struct Filter { ID3D11PixelShader *known, *lean; SfFilterStatus st; }; Filter filters[FILTERS]; int current;
+ID3D11DeviceContext1* context1; ID3D11ComputeShader* tableShader; ID3D11Buffer *table, *tableConst; ID3D11UnorderedAccessView* tableOut;
 template<class F> F Orig(int slot) { return reinterpret_cast<F>(orig[slot]); }
 typedef void(STDMETHODCALLTYPE* FIndexed)(ID3D11DeviceContext*,UINT,UINT,INT);
 typedef void(STDMETHODCALLTYPE* FDraw)(ID3D11DeviceContext*,UINT,UINT);
@@ -34,7 +41,7 @@ bool Lean()
 // 시험: 같은 자리에 줄인 셰이더로도 그려 바이트로 견준다. NVIDIA 드라이버는 자주 쓰는 셰이더를 실행 중에 다시 번역하며 원본 스스로 수십 픽셀이 1 씩 바뀌므로,
 // 두 셰이더의 번역 시점이 어긋난 동안에는 최대 1 의 차이가 나온다(docs/blur-lean-20261223.md). 2 이상이거나 수가 많으면 진짜 문제다.
 // 화면에는 원본이 남는다. 화면을 읽어 오느라 느리다
-template<class D> void Twin(D draw)
+template<class D,class S> void Twin(D draw,S swap,S back,uint64_t& checked,uint64_t& badFrames,uint64_t& pixels,uint32_t& worst)
 {
     ID3D11RenderTargetView* rt=nullptr; ID3D11DepthStencilView* ds=nullptr; context->OMGetRenderTargets(1,&rt,&ds); if(!rt) { Drop(ds); draw(); return; }
     ID3D11Resource* res=nullptr; rt->GetResource(&res); auto t=static_cast<ID3D11Texture2D*>(res); D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); D3D11_RENDER_TARGET_VIEW_DESC rd; rt->GetDesc(&rd); ID3D11Texture2D *other=nullptr, *read[2]={}; ID3D11RenderTargetView* ot=nullptr; st.format=rd.Format;
@@ -43,8 +50,8 @@ template<class D> void Twin(D draw)
     if(ok)
     {
         context->OMSetRenderTargets(1,&ot,ds); 
-        context->PSSetShader(lean,nullptr,0);
-        draw(); context->PSSetShader(known,nullptr,0); context->OMSetRenderTargets(1,&rt,ds); context->CopyResource(read[0],res); context->CopyResource(read[1],other);
+        swap();
+        draw(); back(); context->OMSetRenderTargets(1,&rt,ds); context->CopyResource(read[0],res); context->CopyResource(read[1],other);
         const UINT size=rd.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?8u:4u; D3D11_MAPPED_SUBRESOURCE a,b; st.bytes=size;
         if(SUCCEEDED(context->Map(read[0],0,D3D11_MAP_READ,0,&a)))
         {
@@ -56,19 +63,43 @@ template<class D> void Twin(D draw)
                     auto p=static_cast<const uint8_t*>(a.pData)+static_cast<size_t>(y)*a.RowPitch, q=static_cast<const uint8_t*>(b.pData)+static_cast<size_t>(y)*b.RowPitch; if(!memcmp(p,q,static_cast<size_t>(d.Width)*size)) continue;
                     for(UINT x=0;x<d.Width;x++) if(memcmp(p+static_cast<size_t>(x)*size,q+static_cast<size_t>(x)*size,size)) { bad++; if(size==4) for(UINT k=0;k<4;k++) { const int e=static_cast<int>(p[x*4+k])-static_cast<int>(q[x*4+k]); most=std::max(most,static_cast<uint32_t>(e<0?-e:e)); } }
                 }
-                st.twinChecked++; if(bad) st.twinBad++;
-                st.twinPixels+=bad; st.twinMax=std::max(st.twinMax,most); context->Unmap(read[1],0);
+                checked++; if(bad) badFrames++;
+                pixels+=bad; worst=std::max(worst,most); context->Unmap(read[1],0);
             }
             context->Unmap(read[0],0);
         }
     }
     for(auto& r:read) Drop(r); Drop(ot); Drop(other); Drop(res); Drop(rt); Drop(ds);
 }
+void MakeTable()
+{
+    ID3D11ComputeShader* s=nullptr; ID3D11Buffer *b=nullptr, *p=nullptr; ID3D11UnorderedAccessView *u=nullptr, *none=nullptr; UINT f=0,n=0,pf=0,pn=0; ID3D11ClassInstance* ci[1]; UINT cn=0;
+    context1->PSGetConstantBuffers1(0,1,&p,&pf,&pn); context->CSGetShader(&s,ci,&cn); context1->CSGetConstantBuffers1(0,1,&b,&f,&n); context->CSGetUnorderedAccessViews(0,1,&u);
+    context->CSSetShader(tableShader,nullptr,0); context1->CSSetConstantBuffers1(0,1,&p,&pf,&pn); context->CSSetUnorderedAccessViews(0,1,&tableOut,nullptr); context->Dispatch(10,1,1);
+    context->CSSetUnorderedAccessViews(0,1,&none,nullptr); if(u) { const UINT keep=~0u; context->CSSetUnorderedAccessViews(0,1,&u,&keep); } if(b && n) context1->CSSetConstantBuffers1(0,1,&b,&f,&n); else context->CSSetConstantBuffers(0,1,&b); context->CSSetShader(s,nullptr,0);
+    context->CopyResource(tableConst,table); Drop(p); Drop(s); Drop(b); Drop(u);
+}
+// 지금 그리기가 그 필터이고 8비트 그림에 그리는가(실수 그림은 가운데 건너뛰기의 반올림이 보일 수 있어 원본대로)
+bool Mine(Filter& f)
+{
+    ID3D11PixelShader* p=nullptr; context->PSGetShader(&p,nullptr,nullptr); if(p) p->Release(); f.st.draws++; if(!p || p!=f.known) { f.st.other++; return false; } f.st.seen++;
+    ID3D11RenderTargetView* rt=nullptr; context->OMGetRenderTargets(1,&rt,nullptr); if(!rt) return false; D3D11_RENDER_TARGET_VIEW_DESC d; rt->GetDesc(&d); Drop(rt);
+    return d.Format==DXGI_FORMAT_R8G8B8A8_UNORM || d.Format==DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+template<class D> void Swapped(D draw)
+{
+    Filter& f=filters[current]; if(!Mine(f)) { draw(); return; } f.st.swapped++; MakeTable(); ID3D11Buffer* b=nullptr; UINT first=0,count=0; context1->PSGetConstantBuffers1(1,1,&b,&first,&count);
+    const auto swap=[&](bool on) { if(on) { context->PSSetConstantBuffers(1,1,&tableConst); context->PSSetShader(f.lean,nullptr,0); } else { context->PSSetShader(f.known,nullptr,0); if(b && count) context1->PSSetConstantBuffers1(1,1,&b,&first,&count); else context->PSSetConstantBuffers(1,1,&b); } };
+    struct Call { const decltype(swap)& s; bool on; void operator()() const { s(on); } };
+    if(twin && f.st.swapped%8==0) Twin(draw,Call{swap,true},Call{swap,false},f.st.twinChecked,f.st.twinBad,f.st.twinPixels,f.st.twinMax); else { swap(true); draw(); swap(false); } Drop(b);
+}
 template<class D> void Do(D draw)
 {
+    if(mode==3) { Swapped(draw); return; }
     if(mode==1) { touched++; draw(); return; }
     if(mode!=2 || !Lean()) { draw(); return; }
-    st.swapped++; if(twin && st.swapped%8==0) { Twin(draw); return; }
+    st.swapped++; struct Set { ID3D11PixelShader* p; void operator()() const { context->PSSetShader(p,nullptr,0); } };
+    if(twin && st.swapped%8==0) { Twin(draw,Set{lean},Set{known},st.twinChecked,st.twinBad,st.twinPixels,st.twinMax); return; }
     context->PSSetShader(lean,nullptr,0); draw(); context->PSSetShader(known,nullptr,0);
 }
 void STDMETHODCALLTYPE HDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT s,INT b) { Do([&] { Orig<FIndexed>(12)(c,n,s,b); }); }
@@ -87,7 +118,7 @@ bool buried;
 void Unhook() { if(!context) return; void*** o=reinterpret_cast<void***>(context); if(orig && *o==mine) { *o=orig; buried=false; } else if(mode) buried=true; mode=0; }
 void Hook(int m)
 {
-    Unhook(); if(!context || !known || !lean) return; void*** o=reinterpret_cast<void***>(context); if(buried) { if(*o!=orig) return; buried=false; } static void** copied;
+    Unhook(); if(!context || (m==3?!filters[current].lean:!known || !lean)) return; void*** o=reinterpret_cast<void***>(context); if(buried) { if(*o!=orig) return; buried=false; } static void** copied;
     if(copied!=*o)
     {
         SIZE_T done=0; while(done<sizeof(mine)) { MEMORY_BASIC_INFORMATION i={}; auto p=reinterpret_cast<unsigned char*>(*o)+done; if(!VirtualQuery(p,&i,sizeof(i)) || i.State!=MEM_COMMIT || (i.Protect&(PAGE_GUARD|PAGE_NOACCESS))) break;
@@ -99,13 +130,32 @@ void Hook(int m)
     }
     orig=*o; mode=m; *o=mine;
 }
+void DropFilters() { for(auto& f:filters) { Drop(f.known); Drop(f.lean); f.st.learned=0; } Drop(tableOut); Drop(table); Drop(tableConst); Drop(tableShader); Drop(context1); }
+// 그림의 장치가 지금 것과 다르면 갈아탄다
+bool Device(void* data)
+{
+    auto res=static_cast<ID3D11Resource*>(data); if(!res) return false; Unhook(); ID3D11Device* d=nullptr; res->GetDevice(&d); if(!d) return false; if(d==device && context) { d->Release(); return true; }
+    DropFilters(); Drop(known); Drop(lean); Drop(context); Drop(device); device=d; device->GetImmediateContext(&context); return context!=nullptr;
+}
+void LearnFilter(int k,void* data)
+{
+    if(!Device(data) || k<0 || k>=FILTERS || device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0) return; Filter& f=filters[k]; Drop(f.known); Drop(f.lean); f.st.learned=0;
+    if(!context1 && FAILED(context->QueryInterface(__uuidof(ID3D11DeviceContext1),reinterpret_cast<void**>(&context1)))) return;
+    if(!tableOut)
+    {
+        D3D11_BUFFER_DESC d={610*16,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS,0,0,0}, c={610*16,D3D11_USAGE_DEFAULT,D3D11_BIND_CONSTANT_BUFFER,0,0,0}; D3D11_UNORDERED_ACCESS_VIEW_DESC u={}; u.Format=DXGI_FORMAT_R32G32B32A32_FLOAT; u.ViewDimension=D3D11_UAV_DIMENSION_BUFFER; u.Buffer.NumElements=610;
+        if(FAILED(device->CreateBuffer(&d,nullptr,&table)) || FAILED(device->CreateBuffer(&c,nullptr,&tableConst)) || FAILED(device->CreateComputeShader(super_table,sizeof(super_table),nullptr,&tableShader)) || FAILED(device->CreateUnorderedAccessView(table,&u,&tableOut))) { DropFilters(); return; }
+    }
+    context->PSGetShader(&f.known,nullptr,nullptr); if(!f.known || FAILED(device->CreatePixelShader(super_lean,sizeof(super_lean),nullptr,&f.lean))) { Drop(f.known); return; }
+    ID3D11Buffer* b=nullptr; context->PSGetConstantBuffers(1,1,&b); MakeTable(); context->PSSetConstantBuffers(1,1,&tableConst); context->PSSetShader(f.lean,nullptr,0); context->Draw(3,0); context->PSSetShader(f.known,nullptr,0); context->PSSetConstantBuffers(1,1,&b); Drop(b); f.st.learned=1;
+}
 void Learn(void* data)
 {
-    auto res=static_cast<ID3D11Resource*>(data); if(!res) return; Unhook(); Drop(known); Drop(lean); Drop(context); Drop(device); res->GetDevice(&device); if(!device) return; device->GetImmediateContext(&context);
+    if(!Device(data)) return; Drop(known); Drop(lean); st.learned=0;
     context->PSGetShader(&known,nullptr,nullptr); if(!known || FAILED(device->CreatePixelShader(blur_lean,sizeof(blur_lean),nullptr,&lean))) { Drop(known); return; }
     context->PSSetShader(lean,nullptr,0); context->Draw(3,0); context->PSSetShader(known,nullptr,0); st.learned=1;   // 드라이버가 곡 중에 처음 준비하지 않도록 작은 그림에 한 번 그려 둔다
 }
-// 0 셰이더 기억, 1 깊이 그림 시작, 2 깊이 그림 끝, 3 본 장면 시작, 4 흐림 시작, 5 흐림 끝, 6 정리
+// 0 셰이더 기억, 1 깊이 그림 시작, 2 깊이 그림 끝, 3 본 장면 시작, 4 흐림 시작, 5 흐림 끝, 6 정리, 7 필터 끝, 8 필터 정리, 100+k 필터 셰이더 기억, 200+k 필터 시작
 void __stdcall Event(int id,void* data)
 {
     if(id==0) Learn(data);
@@ -114,11 +164,15 @@ void __stdcall Event(int id,void* data)
     else if(id==3) { if(mode==1) { Unhook(); empty=nullptr; } if(context && empty) { ID3D11DepthStencilView* d=nullptr; context->OMGetRenderTargets(0,nullptr,&d); if(ResourceOf(d)==empty) empty=nullptr; Drop(d); } }   // 본 장면이 같은 깊이 그림에 쓰면 비어 있다고 볼 수 없다
     else if(id==4) Hook(2);
     else if(id==5) { Unhook(); empty=nullptr; }
-    else if(id==6) { Unhook(); Drop(known); Drop(lean); Drop(context); Drop(device); st.learned=0; }
+    else if(id==6 || id==8) { Unhook(); if(id==6) { Drop(known); Drop(lean); st.learned=0; } else DropFilters(); if(!known && !context1) { Drop(context); Drop(device); } }
+    else if(id==7) { if(mode==3) Unhook(); }
+    else if(id>=200 && id<200+FILTERS) { if(mode==1) return; current=id-200; Hook(3); filters[current].st.begun++; if(mode==3) filters[current].st.hooked++; }   // 깊이 그림을 세는 중이면(겹칠 일은 없지만) 건드리지 않는다
+    else if(id>=100 && id<100+FILTERS) LearnFilter(id-100,data);
 }
 }
 extern "C" {
 void* __stdcall sf_blur_event() { return reinterpret_cast<void*>(&Event); }
 void __stdcall sf_blur_status(SfBlurStatus* out) { if(out) *out=st; }   // 진단용: 렌더 스레드와 겹쳐 읽어 값이 조금 어긋나도 된다
-void __stdcall sf_blur_twin(int on) { twin=on; if(on) { st.twinChecked=st.twinBad=st.twinPixels=0; st.twinMax=0; } }
+void __stdcall sf_blur_twin(int on) { twin=on; if(on) { st.twinChecked=st.twinBad=st.twinPixels=0; st.twinMax=0; for(auto& f:filters) { f.st.twinChecked=f.st.twinBad=f.st.twinPixels=0; f.st.twinMax=0; } } }
+void __stdcall sf_filter_status(int k,SfFilterStatus* out) { if(out && k>=0 && k<FILTERS) *out=filters[k].st; }
 }

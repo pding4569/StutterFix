@@ -12,7 +12,7 @@ namespace StutterFix
     // (2)는 엔진 메모리에서 바로 읽는다(EngineRead). 다른 코드가 중간에 자리를 바꿨으면 여기서 걸려 다시 쓴다.
     internal static unsafe class LateLean
     {
-        internal static bool Enabled = true;
+        internal static bool Enabled = true, Masks = true;
         internal static long Done, Wrote, KeptAll, Checks, Wrong; internal static bool Verify; private static string first = "";
         private static bool bad;                       // 엔진 메모리 자리가 예상과 다르면 이번 실행에서 쓰지 않는다
         internal static int ColliderEpoch = 1;         // 타일 충돌체 점을 쓰는 게임 코드(두 곳)가 불릴 때마다 올라간다
@@ -66,14 +66,14 @@ namespace StutterFix
 
         // 맡았으면 true (LogicUpdate 전체를 대신함). 조금이라도 다른 모양이면 false 이고 원래 코드가 돈다.
         // visual: TightLate 가 마스크·메시·숨김·히트박스가 아님을 이미 확인한 이미지 장식(화면 크기·회전 고정, 화면 자리 고정 때문에 그쪽 식을 못 쓰는 것)
-        internal static bool Try(TightLate.Entry e, scrDecoration d, Transform parent, bool parentOK, Transform camera, Vector3 cam, bool visual)
+        internal static bool Try(TightLate.Entry e, scrDecoration d, Transform parent, bool parentOK, Transform camera, Vector3 cam, bool visual, bool look = false)
         {
             if (!Enabled || !compatible || bad || e == null || !parentOK || !EngineRead.LocalOk) return false;
             var type = d.GetType(); int kind = type == typeof(scrParticleDecoration) ? 3 : type == typeof(scrObjectDecoration) ? 2 : type == typeof(scrTextDecoration) ? 1 : 0;
             if ((kind == 0) != visual || d.stickToFloor || EngineRead.Ptr(d) == 0) { e.Lean.Has = false; return false; }
             var p = d.parallax; var pivot = d.pivotTrans;
             if ((object)p == null || (object)pivot == null || !inited(p) || !isDeco(p) || !ReferenceEquals(p.decoration, d) || !ReferenceEquals(cached(p), pivot) || !ReferenceEquals(p.cameraTransform, camera)
-                || !TightLate.ParentFine(e, pivot, parent) || (!visual && !d.GetVisible())) { e.Lean.Has = false; return false; }
+                || !TightLate.ParentFine(e, pivot, parent) || ((!visual || look) && !d.GetVisible())) { e.Lean.Has = false; return false; }
             Apply(ref e.Lean, d, p, pivot, cam, kind); Done++;
             if (d.hitbox != 0) d.UpdateHitboxState();   // LogicUpdate 의 마지막 단계
 #if DEV || AUTOTEST
@@ -153,7 +153,7 @@ namespace StutterFix
         }
         internal static string Command(string a)
         {
-            if (a == "verify") { Verify = true; Checks = Wrong = zeroSign = 0; first = zeroFirst = ""; } else if (a == "verify off") Verify = false; else if (a == "on") Enabled = true; else if (a == "off") Enabled = false; else if (a == "reset") Done = Wrote = KeptAll = 0;
+            if (a == "verify") { Verify = true; Checks = Wrong = zeroSign = 0; first = zeroFirst = ""; } else if (a == "verify off") Verify = false; else if (a == "on") Enabled = true; else if (a == "off") Enabled = false; else if (a == "masks on") Masks = true; else if (a == "masks off") Masks = false; else if (a == "reset") Done = Wrote = KeptAll = 0;
             return "켬 " + Enabled + " 호환 " + compatible + " 자리 다름 " + bad + " | 맡음 " + Done + " 씀 " + Wrote + " 그대로 " + KeptAll + " | 대조 " + Checks + " 다름 " + Wrong + " " + first + " | 0 의 부호만 다름 " + zeroSign + " " + zeroFirst;
         }
 #endif

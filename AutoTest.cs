@@ -1410,6 +1410,7 @@ namespace StutterFix
                 case "freefps":
                     FreeFpsProbe.Command(arg); return true;
 #endif
+                case "filterorder": Log("[필터 순서] " + FilterOrderProbe.Run()); return true;
                 case "filterstate":
                 {
                     // filterstate: 지금 켜진 카메라 필터(CameraFilterPack)와 공개 숫자·참거짓 값 (세기 0 인데 켜진 필터 찾기)
@@ -1420,9 +1421,9 @@ namespace StutterFix
                         {
                             if (mb == null || !mb.enabled) continue;
                             var t = mb.GetType();
-                            if (!t.Name.StartsWith("CameraFilterPack_")) continue;
+                            if (AccessTools.DeclaredMethod(t, "OnRenderImage") == null) continue;
                             on++;
-                            sbf.Append(" | ").Append(cam0.name).Append(':').Append(t.Name.Substring(17)).Append('(');
+                            sbf.Append(" | ").Append(cam0.name).Append(':').Append(t.Name.Replace("CameraFilterPack_", "")).Append('(');
                             foreach (var f in t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
                             {
                                 object v = f.GetValue(mb);
@@ -2218,6 +2219,8 @@ namespace StutterFix
                 case "cachewriter": if (arg == "on" || arg == "off") CacheWriter.On = arg == "on"; Log("[cachewriter] 켬 " + CacheWriter.On + ", " + CacheWriter.State()); return true;
                 case "pixelpool": if (arg == "on" || arg == "off") PixelPool.On = arg == "on"; Log("[pixelpool] 켬 " + PixelPool.On + ", " + PixelPool.State()); return true;
                 case "pngrows": if (arg == "on" || arg == "off") PngDecoder.Rows = arg == "on"; else if (arg.StartsWith("verify")) PngDecoder.RowsVerify = arg.EndsWith("on"); Log("[pngrows] 켬 " + PngDecoder.Rows + " 대조 " + PngDecoder.RowsVerify + " " + PngDecoder.RowsChecked + "장 다름 " + PngDecoder.RowsDiffer); return true;
+                case "filterrest": Log("[쉬는 필터] " + FilterRest.Command(arg.Trim())); return true;
+                case "filterlean": Log("[필터 줄이기] " + FilterLean.Command(arg.Trim())); return true;
                 case "blurlean": Log("[움직임 흐림] " + BlurLean.Command(arg.Trim())); return true;
                 case "matcensus": Log("[matcensus] " + EngineCensus.VisibleMaterials()); return true;
                 case "behcensus": Log("[behcensus] " + EngineCensus.BehaviourCensus()); return true;
@@ -2533,6 +2536,9 @@ namespace StutterFix
                 case "decogpu": Log(DecoGpu.Command(arg)); return true;
                 case "decorender": return DecoRender.Step(arg, modDir);
                 case "sortprobe": return SortProbe.Step(arg, modDir);
+                case "dormcompact":
+                    if (arg == "verify") Dormancy.CompactVerify = true; else if (arg == "verify off") Dormancy.CompactVerify = false;
+                    Log("[dormcompact] 대조 " + Dormancy.CompactChecks + " 다름 " + Dormancy.CompactWrong + " | 자리만 " + Dormancy.CompactFast + " 전체 " + Dormancy.CompactFull); return true;
                 case "dormstat": Log("[잠든 장식 검사] " + Dormancy.CheckStat()); return true;
                 case "animstat": Log("[장식 애니메이션 상태] "+DecoAnim.Stat()+" | "+Dormancy.Stat()+" | 위치 X·Y 합침 "+DecoAnim.PairSteps+" | 회전·크기 LateUpdate 에 맡김 "+MoveApply.RotScaleDeferred+" 위치 맡김 "+MoveApply.LateSkips+" 대조 "+MoveApply.LateChecked+" 다름 "+MoveApply.LateMismatch+" 목록에 없음 "+MoveApply.LateNotInList); return true;
                 case "deferstate": Log("[색 바꾸기 미루기] "+RecolorDefer.State+" | "+LazySprite.State+" | 화면 밖 타일: "+TileCull.Counters+" | 타일 이동 효과 시작 합계 "+global::StutterFix.FloorAnim.StartMs.ToString("F1")+"ms"); return true;

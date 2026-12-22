@@ -223,10 +223,11 @@ namespace StutterFix
                         }
                         slots[i] = e;
                     }
+                    Dormancy.Cursor = i;
                     if (Process(e, d, parent, parentOK, camera, cam)) { lastProcessed++; processed++; }
                 }
             }
-            finally { loopTicks += Stopwatch.GetTimestamp() - t; frames++; }
+            finally { Dormancy.Cursor = -1; loopTicks += Stopwatch.GetTimestamp() - t; frames++; }
             completedOwner = mgr; completedFrame = Time.frameCount;
             return empty;
         }
@@ -252,6 +253,9 @@ namespace StutterFix
                 MoveApply.LogicMaybe(d, true); return false;
             }
             if ((reason == 1 || (reason == 4 || reason == 5) && e.Engine == null) && (object)d != null && LateLean.Try(e, d, parent, parentOK, camera, cam, reason != 1)) return true;
+            // 마스크와 히트박스 이미지(메시로 그리는 것은 빼고): UpdateShader(true) 는 이미 꺼진 메시를 끄는 것뿐이고 자리 식은 보통 이미지와 같다. 보이는지만 GetVisible 로 본다.
+            // 마스크의 자리는 다른 코드가 바로 쓰기도 해서, 엔진이 가진 값까지 대조하는 LateLean 에 맡긴다 (12-23 PLUM 565초: 마스크 403개, 프레임당 0.44ms).
+            if (reason == 2 && LateLean.Masks && e.Engine == null && !meshOn((scrVisualDecoration)d) && LateLean.Try(e, d, parent, parentOK, camera, cam, true, true)) return true;
             if (reason != 0)
             {
                 if (e != null && e.Engine != null) DecoEngine.ExitDecoration(d, reason);
