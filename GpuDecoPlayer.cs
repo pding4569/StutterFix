@@ -394,8 +394,7 @@ namespace StutterFix
             return new[] { typeof(scrDecoration), typeof(scrVisualDecoration), typeof(scrParallax), typeof(ffxMoveDecorationsPlus) }
                 .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                 .Where(m => m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name == "Setup" || m.Name == "UpdatePosition" || m.Name == "StartEffect")
-                .Select(Harmony.GetPatchInfo).Where(p => p != null)
-                .Any(p => p.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
+                .Any(m => Foreign.Blocks("GPU 장식", m));
         }
         internal static bool CpuAdopting
         {
@@ -710,6 +709,13 @@ namespace StutterFix
                 int n = table.Decorations.Length;
                 RequireLive(n <= 0 || (long)table.Supported * 100 >= (long)n * pct,
                     "지원 장식 " + table.Supported + "/" + n + "개 = " + (n > 0 ? 100L * table.Supported / n : 0) + "% < 기준 " + pct + "%: 맡는 장식이 적어 원래 경로 사용");
+            }
+            // 보이는 장식이 적은 맵은 텍스처 준비 전에 물러난다. 거절은 G2 라 맵마다 기억되어 다음부터는 표도 만들지 않는다.
+            {
+                EstimateVisible(floors.Max(f => f.entryTime), out double mean, out double peak, out double ms);
+                int minMean = Main.Config == null ? 0 : Main.Config.GpuDecoMinVisible, minPeak = Main.Config == null ? 0 : Main.Config.GpuDecoMinPeakVisible;
+                Lg.I("[GPU 장식] 보이는 장식 추정: 평균 " + mean.ToString("F0", Inv) + "개, 가장 많은 10% 구간 " + peak.ToString("F0", Inv) + "개 (" + ms.ToString("F1", Inv) + "ms)");
+                RequireLive(mean >= minMean || peak >= minPeak, "보이는 장식이 적음: 평균 " + mean.ToString("F0", Inv) + "개 < " + minMean + ", 가장 많은 구간 " + peak.ToString("F0", Inv) + "개 < " + minPeak + ": 원래 경로가 더 빠름");
             }
             bool reuse = false;
             if (cacheCandidate)

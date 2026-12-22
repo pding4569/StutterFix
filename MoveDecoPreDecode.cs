@@ -96,7 +96,7 @@ namespace StutterFix
                 var patches = Harmony.GetPatchInfo(method);
                 if (patches == null) continue;
                 foreach (var owner in patches.Owners)
-                    if (owner != harmonyId) return true;
+                    if (owner != harmonyId && (Foreign.Ours(owner) || Foreign.Yield("장식 이동 미리 풀기", method, owner))) return true;
             }
             return false;
         }

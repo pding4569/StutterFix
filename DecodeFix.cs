@@ -158,10 +158,10 @@ namespace StutterFix
         {
             var info = Harmony.GetPatchInfo(m);
             if (info == null) return false;
-            foreach (var p in info.Prefixes) if (p.owner != own) return true;
-            foreach (var p in info.Postfixes) if (p.owner != own) return true;
-            foreach (var p in info.Transpilers) if (p.owner != own) return true;
-            foreach (var p in info.Finalizers) if (p.owner != own) return true;
+            foreach (var p in info.Prefixes) if (p.owner != own && (StutterFix.Foreign.Ours(p.owner) || StutterFix.Foreign.Yield("이벤트 해석", m, p.owner))) return true;
+            foreach (var p in info.Postfixes) if (p.owner != own && (StutterFix.Foreign.Ours(p.owner) || StutterFix.Foreign.Yield("이벤트 해석", m, p.owner))) return true;
+            foreach (var p in info.Transpilers) if (p.owner != own && (StutterFix.Foreign.Ours(p.owner) || StutterFix.Foreign.Yield("이벤트 해석", m, p.owner))) return true;
+            foreach (var p in info.Finalizers) if (p.owner != own && (StutterFix.Foreign.Ours(p.owner) || StutterFix.Foreign.Yield("이벤트 해석", m, p.owner))) return true;
             return false;
         }
         internal static string ForeignOwners(System.Reflection.MethodBase m)

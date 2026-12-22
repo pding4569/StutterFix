@@ -271,8 +271,7 @@ namespace StutterFix
             bool foreignSetter = new[] { typeof(scrVisualDecoration), typeof(scrParticleDecoration), typeof(scrCustomBackgroundSprite), typeof(ffxMoveDecorationsPlus) }
                 .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                 .Where(m => m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name == "StartEffect")
-                .Select(Harmony.GetPatchInfo).Where(p => p != null)
-                .Any(p => p.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
+                .Any(m => Foreign.Blocks("이미지 맡기기", m));
             if (foreignSetter) foreach (var e in entries.Values) Exclude(e, "foreign-setter");
             // GPU batching can retain independent texture bindings outside the game setters.
             if (SceneNever())

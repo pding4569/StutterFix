@@ -206,7 +206,7 @@ namespace StutterFix
                 var checkedPatches = wholeCallOnly ? info.Transpilers.AsEnumerable()
                     : afterOnly ? info.Prefixes.Concat(info.Transpilers) : info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers);
                 foreach (var patch in checkedPatches)
-                    if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(LoadWBlendLazy).Assembly)
+                    if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(LoadWBlendLazy).Assembly && (Foreign.Ours(patch.owner) || Foreign.Yield("블렌드 나중에 만들기", method, patch.owner)))
                         return $"foreign_patch:{method.DeclaringType.Name}.{method.Name}/{patch.owner}";
             }
 

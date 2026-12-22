@@ -87,7 +87,7 @@ namespace StutterFix
                     && m.Name != "SetColor" && m.Name != "SetOpacity" && m.Name != "ApplyColor") continue;
                 var info = Harmony.GetPatchInfo(m);
                 if (info != null) foreach (string id in info.Owners)
-                    if (id != Main.Entry.Info.Id && id != "StutterFix.movepos" && id != "StutterFix.fuseprobe")
+                    if (id != Main.Entry.Info.Id && id != "StutterFix.movepos" && id != "StutterFix.fuseprobe" && (Foreign.Ours(id) || Foreign.Yield("장식 엔진", m, id)))
                     { compatibility = "foreign setter " + id + ":" + m.Name; return; }
             }
             compatibility = "ok";

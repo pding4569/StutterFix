@@ -569,6 +569,7 @@ UiProf.Install(harmony);
 
                 ImagePrefetch.Install(harmony);
                 Compat.InstallQuartzPreloadGuard();
+                Foreign.PreferOurs = Config.PreferOurs; Foreign.RestOverlaps();
                 ImageOffload.Configure(Config.ImageOffload && !Resilience.SafeMode);
 
 #if DEV || AUTOTEST
@@ -1481,6 +1482,7 @@ Try(RenderCallbackScan.Shutdown);
 
 
             Try(Compat.UninstallQuartzPreloadGuard);
+            Try(Foreign.Uninstall);
             Try(TightLate.Uninstall);
 
             Try(PosFast.Uninstall);
@@ -1581,7 +1583,7 @@ Try(RenderCallbackScan.Shutdown);
         {
             EditorPanelLazy.Tick();
             DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
-            LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect();
+            LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick();
 
 
             // Ctrl+F5: 게임을 켠 채로 새 DLL을 불러온다. 옛 코드는 여기서 바로 빠져나가야 한다.
@@ -1794,6 +1796,7 @@ BlendProbe.Tick();
 
         {
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
+            Foreign.Set(Config.PreferOurs);
             if (!Config.PreDecodeMoveDeco) MoveDecoPreDecode.Forget();
 
             if (Config.ShowOverlay) { Config.ShowOverlay = false; Config.OverlayMode = 1; }   // 예전 "모니터 켜짐" 은 아이콘으로
@@ -2761,6 +2764,7 @@ BlendProbe.Tick();
 
         public bool SkipSameText = true;
 
+        public bool PreferOurs = true;        // 다른 모드가 같은 게임 함수를 고쳐도 이 모드의 빠른 길을 끄지 않는다(Foreign.cs)
         public bool ImagePrefetch = true;
         public bool ImageOffload = true;
         public bool ImageOffloadAhead = false;   // 실험: 한동안(60초 넘게) 안 쓸 그림도 맡기고 쓰기 30초 전에 돌려받음, 맵을 열 때부터 한도를 넘는 맵에도
@@ -3010,6 +3014,7 @@ BlendProbe.Tick();
         public int GpuDeco = 1;             // GPU 장식 처리: 기본 켬(3.0.0, DefaultsGen 5). 장식이 아주 많은 맵에서만 실제로 켜진다
 
         public int GpuDecoMinDecorations = 0;     // (옛 기준) 장식 수. 2026-11-23 부터 맡는 비율(GpuDecoMinOwnedPercent)로 정한다
+        public int GpuDecoMinVisible = 0, GpuDecoMinPeakVisible = 0;   // 곡 동안 보이는 장식 평균 / 가장 많은 10% 구간 평균이 둘 다 이보다 적으면 GPU 장식을 쓰지 않는다
         public int GpuDecoMinOwnedPercent = 50;   // GPU 장식이 맡는 장식이 전체의 이 % 미만이면 원래 경로(11맵 켬/끔 비교, GpuDecoPreparation.cs)
         public int GpuDecoImages = 1;       // GPU 장식 처리 사용 시 이미지 소유: 기본 켬
         public bool GpuDecoFastPrepare = true;  // 준비 할당과 반복 등록 절감. 12-14 Arche 2판씩: PrepVfx 9.30·9.44 -> 8.15·8.25초, PREP_DIGEST table·layout 같음

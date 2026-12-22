@@ -387,11 +387,11 @@ namespace StutterFix
                             if (o.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) continue;
                             // Quartz 3.0.8 IdleDecoTransformPatches: Setup 뒤 자기 변환 캐시만 무효로 한다. 가볍게 다시 설정한 장식에는 같은 무효화를 직접 불러 준다.
                             if (grp == info.Postfixes && m.Name == "Setup" && t == typeof(scrDecoration) && QuartzInvalidateFor(p.PatchMethod)) continue;
-                            if (!who.Contains(o + ":" + m.Name)) who.Add(o + ":" + m.Name);
+                            if (StutterFix.Foreign.Yield("장식 가볍게 다시 설정", m, o) && !who.Contains(o + ":" + m.Name)) who.Add(o + ":" + m.Name);
                         }
                 }
             var rd = Harmony.GetPatchInfo(AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations"));
-            if (rd != null) foreach (var p in rd.Transpilers) if (!p.owner.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) who.Add(p.owner + ":ResetDecorations");
+            if (rd != null) foreach (var p in rd.Transpilers) if (!StutterFix.Foreign.Ours(p.owner) && StutterFix.Foreign.Yield("장식 가볍게 다시 설정", null, p.owner)) who.Add(p.owner + ":ResetDecorations");
             foreign = who.Count > 0;
             if (foreign) Lg.I("[나가기] 다른 모드가 장식 설정을 고쳐서 가볍게 다시 설정은 끔: " + string.Join(", ", who.ToArray()));
             return foreign;
@@ -433,7 +433,10 @@ namespace StutterFix
                     if (info == null) continue;
                     foreach (var patch in info.Transpilers)
                         if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(ExitFix).Assembly)
+                        {
+                            if (!StutterFix.Foreign.Ours(patch.owner) && !StutterFix.Foreign.Yield("첫 재생 장식 설정", method, patch.owner)) continue;
                             return $"transpiler:{method.Name}:{patch.owner}";
+                        }
                     foreach (var group in new[] { info.Prefixes, info.Postfixes, info.Finalizers })
                         foreach (var patch in group)
                         {
@@ -441,6 +444,7 @@ namespace StutterFix
                             if (callback?.DeclaringType?.Assembly == typeof(ExitFix).Assembly) continue;
                             if (group == info.Postfixes && method.Name == nameof(scrDecoration.Setup) &&
                                 invalidate == null && TryQuartzInvalidate(callback, out var quartz)) { invalidate = quartz; continue; }
+                            if (!StutterFix.Foreign.Ours(patch.owner) && !StutterFix.Foreign.Yield("첫 재생 장식 설정", method, patch.owner)) continue;
                             return $"bypassed_callback:{method.Name}:{patch.owner}";
                         }
                 }

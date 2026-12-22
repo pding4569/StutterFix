@@ -110,23 +110,31 @@ namespace StutterFix
             pool?.Unused.Remove(__instance);
         }
 
+        // 이 모드의 훅 + (다른 모드에 물러나는 설정이면) 다른 모드의 훅
+        private static List<Patch> Known(IEnumerable<Patch> patches, MethodBase method)
+        {
+            var r = new List<Patch>();
+            foreach (var p in patches) if (Foreign.Ours(p.owner) || Foreign.Yield("판정 글자 다시 쓰기", method, p.owner)) r.Add(p);
+            return r;
+        }
         private static bool SupportedPatches()
         {
             var ctorPatches = Harmony.GetPatchInfo(constructor);
-            if (ctorPatches == null || ctorPatches.Transpilers.Count != 1 || ctorPatches.Transpilers[0].PatchMethod != transpiler ||
-                ctorPatches.Postfixes.Count != 1 || ctorPatches.Postfixes[0].PatchMethod != postfix ||
-                ctorPatches.Finalizers.Count != 0) return false;
+            if (ctorPatches == null) return false;
+            var ctorTrans = Known(ctorPatches.Transpilers, constructor); var ctorPost = Known(ctorPatches.Postfixes, constructor); var ctorPre = Known(ctorPatches.Prefixes, constructor);
+            if (ctorTrans.Count != 1 || ctorTrans[0].PatchMethod != transpiler || ctorPost.Count != 1 || ctorPost[0].PatchMethod != postfix ||
+                Known(ctorPatches.Finalizers, constructor).Count != 0) return false;
 #if AUTOTEST
-            if (ctorPatches.Prefixes.Count != 1 || ctorPatches.Prefixes[0].PatchMethod !=
+            if (ctorPre.Count != 1 || ctorPre[0].PatchMethod !=
                 AccessTools.Method(typeof(HitTextPool), nameof(BeginConstructor))) return false;
 #else
-            if (ctorPatches.Prefixes.Count != 0) return false;
+            if (ctorPre.Count != 0) return false;
 #endif
             var initPatches = Harmony.GetPatchInfo(init);
             if (initPatches == null) return true;
-            if (initPatches.Prefixes.Count != 0 || initPatches.Transpilers.Count != 0 || initPatches.Finalizers.Count != 0)
+            if (Known(initPatches.Prefixes, init).Count != 0 || Known(initPatches.Transpilers, init).Count != 0 || Known(initPatches.Finalizers, init).Count != 0)
                 return false;
-            foreach (var patch in initPatches.Postfixes)
+            foreach (var patch in Known(initPatches.Postfixes, init))
                 if (patch.PatchMethod != fadeInit) return false;
             return true;
         }

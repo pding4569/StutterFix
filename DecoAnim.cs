@@ -111,7 +111,7 @@ namespace StutterFix
                     if (m.Name != "SetPositionX" && m.Name != "SetPositionY" && m.Name != "SetPosition") continue;
                     var info = Harmony.GetPatchInfo(m);
                     if (info == null) continue;
-                    foreach (var o in info.Owners) if (!o.StartsWith("StutterFix")) { pairOk = 2; Lg.I("[장식 애니메이션] " + o + " 가 " + m.Name + " 을 감싸 위치 X·Y 합치기를 쓰지 않음"); return false; }
+                    foreach (var o in info.Owners) if (!o.StartsWith("StutterFix") && Foreign.Yield("위치 X·Y 합치기", m, o)) { pairOk = 2; Lg.I("[장식 애니메이션] " + o + " 가 " + m.Name + " 을 감싸 위치 X·Y 합치기를 쓰지 않음"); return false; }
                 }
             }
             catch { pairOk = 2; }

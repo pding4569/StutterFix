@@ -32,6 +32,8 @@ namespace StutterFix
         }
         static void Track(Texture2D tex, IntPtr n)
         {
+            if (ids.Count > 200000) ids.Clear();
+            ids.Add(tex.GetInstanceID());
             if (HandOff) { HandToUnity(n); return; }
             var l = new Live { Tex = tex, Native = n, Id = tex.GetInstanceID() }; live.Add(l); byId[l.Id] = l;
         }
@@ -42,6 +44,8 @@ namespace StutterFix
         static int state;   // 0 아직, 1 씀, -1 못 씀
         sealed class Desc { internal int Format, Bind, Misc; }
         static readonly Dictionary<TextureFormat, Desc> descs = new Dictionary<TextureFormat, Desc>();
+        static readonly HashSet<int> ids = new HashSet<int>();   // 이 실행에서 외부 텍스처로 만든 것(인스턴스 번호는 다시 쓰이지 않음)
+        internal static bool Owns(Texture2D t) => (object)t != null && ids.Contains(t.GetInstanceID());
         sealed class Live { internal Texture2D Tex; internal IntPtr Native; internal int DeadAt, Id; }
         static readonly List<Live> live = new List<Live>();
         static int nextSweep;

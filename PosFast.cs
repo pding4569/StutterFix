@@ -70,7 +70,7 @@ namespace StutterFix
                     var info = Harmony.GetPatchInfo(m);
                     if (info == null) continue;
                     foreach (string id in info.Owners)
-                        if (id != Main.Entry.Info.Id)
+                        if (id != Main.Entry.Info.Id && (Foreign.Ours(id) || Foreign.Yield("장식 위치 빠른 길", m, id)))
                         { compatible = 2; compatibility = m.Name + " owner=" + id; return false; }
                 }
                 compatibility = "ok"; compatible = 1; return true;

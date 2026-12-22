@@ -186,9 +186,20 @@ namespace StutterFix
                 if (firstCustom != null) return "property-block-custom:" + firstCustom;
                 return Nonempty && observed == 0 ? "property-block-unresolved" : null;
             }
+            // 엔진이 스프라이트에 넣어 주는 _MainTex 인가. 외부 텍스처(ExtTex, 12-21)는 되읽은 객체가 같지 않을 수 있어 표본을 남긴다.
+            internal static int TexSamples; internal static long ExtAccepted;
+            static bool MainTexIsSprite(Texture got, Texture2D want)
+            {
+                if (got == want) return true;
+                bool ext = ExtTex.Owns(want);
+                if (TexSamples++ == 0) Lg.I("[GPU 장식] _MainTex 다름 표본: 되읽음=" + (got == null ? "null" : got.GetType().Name + "/" + got.name + "/" + got.GetInstanceID() + "/" + got.width + "x" + got.height)
+                    + " 스프라이트=" + want.name + "/" + want.GetInstanceID() + "/" + want.width + "x" + want.height + " 외부=" + ext);
+                if (ext && got == null) { ExtAccepted++; return true; }
+                return false;
+            }
             static bool DefaultValue(MaterialPropertyBlock block, string name, SpriteRenderer renderer)
             {
-                if (name == "_MainTex") return block.HasTexture(name) && renderer.sprite && block.GetTexture(name) == renderer.sprite.texture;
+                if (name == "_MainTex") return block.HasTexture(name) && renderer.sprite && MainTexIsSprite(block.GetTexture(name), renderer.sprite.texture);
                 if (name == "_AlphaTex") return block.HasTexture(name) && !block.GetTexture(name);
                 if (name == "_EnableExternalAlpha") return block.HasFloat(name) && block.GetFloat(name) == 0;
                 if (name == "_Color" || name == "_RendererColor")

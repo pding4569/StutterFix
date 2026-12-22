@@ -225,6 +225,7 @@ namespace StutterFix
                     // Quartz 3.0.7 LevelData.Decode: 앞에서 편집기 저장 막기 표시만 지우고 뒤에서 저장 단추를 새로 고침(맵 사전·이벤트는 건드리지 않음, 12-15 확인)
                     var type = patch.PatchMethod?.DeclaringType?.FullName;
                     if (type == "Quartz.Features.Interop.StrippedLevelSaveGuard+DecodePatch" && group != patches.Transpilers) continue;
+                    if (!Foreign.Yield("이벤트 여러 코어 풀기", method, patch.owner)) continue;
                     ForeignOwner = patch.owner + ":" + type; return true;
                 }
             return false;

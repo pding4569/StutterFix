@@ -42,10 +42,11 @@ namespace StutterFix
                     if (method == null) { compatibility = "missing " + spec.Item2; return; }
                     var patches = Harmony.GetPatchInfo(method);
                     if (patches == null) continue;
-                    foreach (var p in patches.Prefixes) if (!Allowed(p, spec.Item2, false)) return;
-                    foreach (var p in patches.Postfixes) if (!Allowed(p, spec.Item2, true)) return;
-                    if (patches.Transpilers.Count != 0 || patches.Finalizers.Count != 0)
-                    { compatibility = "transpiler/finalizer " + spec.Item2; return; }
+                    foreach (var p in patches.Prefixes) if (!Allowed(p, spec.Item2, false) && (Foreign.Ours(p.owner) || Foreign.Yield("장식 색 빠른 길", method, p.owner))) return;
+                    foreach (var p in patches.Postfixes) if (!Allowed(p, spec.Item2, true) && (Foreign.Ours(p.owner) || Foreign.Yield("장식 색 빠른 길", method, p.owner))) return;
+                    foreach (var grp in new[] { patches.Transpilers, patches.Finalizers }) foreach (var p in grp)
+                        if (Foreign.Ours(p.owner) || Foreign.Yield("장식 색 빠른 길", method, p.owner))
+                        { compatibility = "transpiler/finalizer " + spec.Item2; return; }
                 }
                 compatible = true; compatibility = "ok (load-time patch snapshot)";
             }

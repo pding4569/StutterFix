@@ -103,7 +103,7 @@ namespace StutterFix
                 {
                     string owner = p.owner;
                     if (owner != null && owner.StartsWith("StutterFix", StringComparison.Ordinal)) continue;
-                    if (Harmless(method, p)) continue;
+                    if (Harmless(method, p) || !Foreign.Yield("편집기 패널 나중에 만들기", method, owner)) continue;
                     conflict = true;
                     Lg.I("[편집기 패널] 다른 모드 패치로 지연 생성 끔: " + method.DeclaringType.Name + "." + method.Name + " owner=" + owner);
                     FlushAll();

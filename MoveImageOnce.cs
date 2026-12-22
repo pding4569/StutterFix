@@ -62,8 +62,7 @@ namespace StutterFix
 
         static bool ForeignOnGet()
         {
-            var info = Harmony.GetPatchInfo(getM);
-            return info != null && info.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal));
+            return Foreign.Blocks("장식 이동 이미지 한 번만", getM);
         }
 
         public static void Begin()

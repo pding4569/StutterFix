@@ -33,6 +33,7 @@ namespace StutterFix
             internal Quaternion LastRot;
             internal int LastAngBits;
         }
+        // 12-22 다시 잼: Timeline +2.5%, Exit·HELLO·Arche 0%. 대조에서 틀린 값(크기 0 이어야 할 장식이 10, 회전 끝자리)이 나와 켜지 않는다.
         internal static bool SkipSame = false;   // DEV/AUTOTEST에서만 tightskip-on 파일로 켬
         internal static bool EulerMemo = true;   // 모드 폴더 eulermemo-off 파일로 끔 (같은 각도의 Quaternion.Euler 결과 재사용, 순수 함수라 비트 동일)
         private static bool eulerValid; private static int eulerBits; private static Quaternion eulerQ; internal static long eulerCalls, eulerHits;
@@ -375,7 +376,7 @@ namespace StutterFix
                 var patches = method == null ? null : Harmony.GetPatchInfo(method);
                 if (patches == null) continue;
                 foreach (var id in patches.Owners)
-                    if (id != Main.Entry.Info.Id)
+                    if (id != Main.Entry.Info.Id && (Foreign.Ours(id) || Foreign.Yield("장식 위치 한 번에", method, id)))
                     {
                         string message = spec.Item1.Name + "." + spec.Item2 + " owner=" + id;
                         if (compatibility != message) Lg.I("[tightlate] original loop retained: " + message);

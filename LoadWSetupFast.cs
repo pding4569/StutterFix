@@ -159,6 +159,7 @@ namespace StutterFix
                 {
                     var type = HarmonyResolve.Method(p)?.DeclaringType;
                     if (type?.Assembly == typeof(LoadWSetupFast).Assembly && Allowed(type.Name)) continue;
+                    if (!Foreign.Ours(p.owner) && !Foreign.Yield("장식 설정 빠르게", method, p.owner)) continue;
                     return method.Name + "/" + p.owner + ":" + (type?.Name ?? "?");
                 }
                 return null;

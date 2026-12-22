@@ -90,7 +90,7 @@ namespace StutterFix
         {
             var info = Harmony.GetPatchInfo(method);
             if (info != null) foreach (var owner in info.Owners)
-                if (!owner.StartsWith("StutterFix")) { groupCompatibility = owner + ":" + method.Name; return false; }
+                if (!owner.StartsWith("StutterFix") && Foreign.Yield("장식 애니메이션 묶기", method, owner)) { groupCompatibility = owner + ":" + method.Name; return false; }
             return true;
         }
         private static void GroupReason(int reason) { if (groupProbe) groupFallback[reason]++; }

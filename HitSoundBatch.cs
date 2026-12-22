@@ -356,7 +356,7 @@ namespace StutterFix
             foreach (var name in new[] { "Play", "_Play", "MakeSource" })
             {
                 var info = PatchInfoCache.Get(AccessTools.Method(typeof(AudioManager), name));
-                if (info != null && (info.Prefixes.Count != 0 || info.Postfixes.Count != 0 || info.Transpilers.Count != 0 || info.Finalizers.Count != 0))
+                if (info != null) foreach (var o in info.Owners) if (Foreign.Ours(o) || Foreign.Yield("히트음 묶기", AccessTools.Method(typeof(AudioManager), name), o))
                     throw new NotSupportedException("custom AudioManager path: " + name);
             }
             var prefab = am.audioSourcePrefab;

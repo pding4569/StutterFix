@@ -168,7 +168,7 @@ namespace StutterFix
             var info=Harmony.GetPatchInfo(method);
             patched=false;
             if(info!=null)foreach(string owner in info.Owners)
-                if(!allowOurs || owner!=Main.Entry.Info.Id){patched=true;break;}
+                if(Foreign.Ours(owner) ? (!allowOurs || owner!=Main.Entry.Info.Id) : Foreign.Yield("GPU 장식",method,owner)){patched=true;break;}
             nativePatches.Add(key,patched);return patched;
         }
         // Installed only on opt-in; the default-off path has no new frame hook.

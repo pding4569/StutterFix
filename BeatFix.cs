@@ -113,11 +113,11 @@ namespace StutterFix
             try
             {
                 var a = PatchInfoCache.Get(onBeat);
-                if (a != null && a.Owners.Count > 0) return true;
+                if (a != null) foreach (var o in a.Owners) if (StutterFix.Foreign.Ours(o) || StutterFix.Foreign.Yield("박자 건너뛰기", onBeat, o)) return true;
                 var b = PatchInfoCache.Get(prop);
                 if (b == null) return false;
-                if (b.Transpilers.Count > 0) return true;
-                foreach (var p in b.Prefixes) if (!p.owner.StartsWith("StutterFix", StringComparison.Ordinal)) return true;
+                foreach (var p in b.Transpilers) if (StutterFix.Foreign.Ours(p.owner) || StutterFix.Foreign.Yield("박자 건너뛰기", prop, p.owner)) return true;
+                foreach (var p in b.Prefixes) if (!StutterFix.Foreign.Ours(p.owner) && StutterFix.Foreign.Yield("박자 건너뛰기", prop, p.owner)) return true;
                 return false;
             }
             catch { return true; }

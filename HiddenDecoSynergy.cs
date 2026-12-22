@@ -55,16 +55,16 @@ namespace StutterFix
                 // Even an own patch is rejected unless its exact implementation is
                 // the known optional setter diagnostic (not a gameplay hook).
                 foreach (var x in p.Prefixes)
-                    if (x.PatchMethod.DeclaringType != typeof(FrameParts) || x.PatchMethod.Name != nameof(FrameParts.SetPre))
+                    if ((Foreign.Ours(x.owner) || Foreign.Yield("숨은 장식 변환", m, x.owner)) && (x.PatchMethod.DeclaringType != typeof(FrameParts) || x.PatchMethod.Name != nameof(FrameParts.SetPre)))
                     { reason = name + " prefix " + x.owner; return false; }
                 foreach (var x in p.Postfixes)
-                    if (x.PatchMethod.DeclaringType != typeof(FrameParts) || x.PatchMethod.Name != nameof(FrameParts.SetPost))
+                    if ((Foreign.Ours(x.owner) || Foreign.Yield("숨은 장식 변환", m, x.owner)) && (x.PatchMethod.DeclaringType != typeof(FrameParts) || x.PatchMethod.Name != nameof(FrameParts.SetPost)))
                     { reason = name + " postfix " + x.owner; return false; }
                 foreach (var x in p.Transpilers)
-                    if (name != "UpdatePosition" || x.PatchMethod.DeclaringType != typeof(MoveApply)
-                        || x.PatchMethod.Name != nameof(MoveApply.Transpiler))
+                    if ((Foreign.Ours(x.owner) || Foreign.Yield("숨은 장식 변환", m, x.owner)) && (name != "UpdatePosition" || x.PatchMethod.DeclaringType != typeof(MoveApply)
+                        || x.PatchMethod.Name != nameof(MoveApply.Transpiler)))
                     { reason = name + " transpiler " + x.owner; return false; }
-                if (p.Finalizers.Count != 0)
+                foreach (var x in p.Finalizers) if (Foreign.Ours(x.owner) || Foreign.Yield("숨은 장식 변환", m, x.owner))
                 { reason = name + " finalizer"; return false; }
             }
             reason = "ok (explicit switch-time snapshot)";

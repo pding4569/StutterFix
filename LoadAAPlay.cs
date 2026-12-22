@@ -214,7 +214,7 @@ namespace StutterFix
                 var patches = Harmony.GetPatchInfo(method);
                 if (patches == null) continue;
                 foreach (var patch in patches.Transpilers)
-                    if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(LoadAAPlay).Assembly)
+                    if (HarmonyResolve.Method(patch)?.DeclaringType?.Assembly != typeof(LoadAAPlay).Assembly && (Foreign.Ours(patch.owner) || Foreign.Yield("첫 재생 준비", method, patch.owner)))
                         return $"transpiler:{method.Name}:{patch.owner}";
             }
             return null;

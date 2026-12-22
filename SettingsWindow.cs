@@ -2612,6 +2612,9 @@ namespace StutterFix
                 T("지금 상태", "Status"), state,
                 T("같은 게임 함수를 고치는 다른 모드", "Other mods patching the same game functions"), shared,
             });
+            if (Option("preferours", ref Main.Config.PreferOurs, T("다른 모드보다 이 모드 우선", "Prioritize this mod over others"),
+                T("다른 모드가 같은 게임 함수를 고쳐도 이 모드의 최적화를 끄지 않습니다. 그 함수에 건 다른 모드의 기능은 빠른 길에서 적용되지 않을 수 있습니다. 다른 모드의 기능이 안 보이면 꺼 보세요.",
+                  "Keeps this mod's optimizations on even when another mod patches the same game function. That mod's change to the function may not apply on the fast path. Turn this off if another mod's feature stops working."), null)) Save();
             GUILayout.BeginHorizontal();
             if (!Resilience.SafeMode && Btn(T("안전 모드로 (이번 실행)", "Safe mode (this run)"), sPrimary, GUILayout.Width(210), GUILayout.Height(38))) Resilience.EnterSafeModeManual();
             if (Resilience.SafeMode && Btn(T("안전 모드 끄기", "Leave safe mode"), sPrimary, GUILayout.Width(170), GUILayout.Height(38))) Resilience.LeaveSafeMode();

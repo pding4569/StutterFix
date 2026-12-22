@@ -397,6 +397,7 @@
     <EmbeddedResource Include="effects/stutterfix_effects" LogicalName="StutterFix.effects" Condition="Exists('effects/stutterfix_effects')" />
     <Compile Include="Updater.cs" />
     <Compile Include="Compat.cs" />
+    <Compile Include="Foreign.cs" />
     <Compile Include="ParticleFix.cs" />
     <Compile Include="LeakGuard.cs" />
     <Compile Include="LoadFix.cs" />

@@ -427,7 +427,7 @@ namespace StutterFix
             float pitch = frozenPitch, tweenScale = frozenScale;
             bool foreignWriter = typeof(scrDecoration).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name == "Setup")
-                .Select(Harmony.GetPatchInfo).Where(info => info != null).Any(info => info.Owners.Any(o => !o.StartsWith("StutterFix", StringComparison.Ordinal)));
+                .Any(m => Foreign.Blocks("GPU 장식", m));
             var slice = Stopwatch.StartNew();
             for (int i = 0; i < count; i++)
             {

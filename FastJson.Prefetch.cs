@@ -193,8 +193,8 @@ namespace StutterFix
                 var request = pending;
                 var text = request?.Text;
                 if (WantsPrefetch && text != null && request.Stamp.Valid && SamePath(request.Path, path)
-                    && defaultRead != null && Harmony.GetPatchInfo(readAllText) == null
-                    && Harmony.GetPatchInfo(defaultRead) == null && (encoding == null || ReferenceEquals(encoding, request.Encoding)))
+                    && defaultRead != null && !Foreign.Blocks("맵 파일 미리 읽기", readAllText)
+                    && !Foreign.Blocks("맵 파일 미리 읽기", defaultRead) && (encoding == null || ReferenceEquals(encoding, request.Encoding)))
                 {
                     try
                     {

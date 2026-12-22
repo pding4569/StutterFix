@@ -39,7 +39,7 @@ namespace StutterFix
             foreach (var m in fastTargets)
             {
                 var info = PatchInfoCache.Get(m); if (info == null) continue;
-                foreach (var o in info.Owners) if (!o.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) return false;
+                foreach (var o in info.Owners) if (!Foreign.Ours(o) && Foreign.Yield("타일 색 빠른 길", m, o)) return false;
             }
             var lm = makerRef(e); if (ReferenceEquals(lm, null)) return false;
             cFloors = lm.listFloors; cKinds = kindsRef(e); if (cFloors == null || cKinds == null) return false;

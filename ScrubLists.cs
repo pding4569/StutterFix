@@ -118,7 +118,7 @@ namespace StutterFix
             {
                 if (m.Name != name || m.IsGenericMethodDefinition || m.DeclaringType != t) continue;
                 var info = Harmony.GetPatchInfo(m);
-                if (info != null && info.Owners.Count > 0) return false;
+                if (info != null) foreach (var o in info.Owners) if (Foreign.Ours(o) || Foreign.Yield("중간 시작 목록", m, o)) return false;
             }
             return true;
         }

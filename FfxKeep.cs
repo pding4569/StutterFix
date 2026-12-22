@@ -75,7 +75,7 @@ namespace StutterFix
             foreach (var m in keepMethods)
             {
                 var p = Harmony.GetPatchInfo(m);
-                if (p != null) foreach (var o in p.Owners) if (o != splitHarmony.Id) return false;
+                if (p != null) foreach (var o in p.Owners) if (o != splitHarmony.Id && (Foreign.Ours(o) || Foreign.Yield("효과 재사용", m, o))) return false;
             }
             return true;
         }
