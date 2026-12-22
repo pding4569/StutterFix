@@ -726,6 +726,9 @@ namespace StutterFix
         static void ReorderCopyForFallback()
         {
             var slice=gpuLiveSlices[0];
+            // 필요한 것만 만드는 방식: 만든 것만 빠진 것부터 이미 등록했다(SyncSpareCopies). 여기서 전부 등록하면
+            // 아직 없는 버퍼를 건드려 예외가 나고 GpuDeco 가 꺼졌다(2026-12-22 Exit 를 24초부터 재생)
+            if(slice.SpareRows!=null)return;
             if(gpuCollapseTextureFallbackCount==0 || slice.NativeCopy==null || slice.CopyMask==null)return;
             long t0=Stopwatch.GetTimestamp();
             int[] order=LiveCopyOrder(slice,true);
