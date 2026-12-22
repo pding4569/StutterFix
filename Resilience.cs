@@ -77,6 +77,7 @@ namespace StutterFix
                 Phase("시작");
                 System.Threading.ThreadPool.QueueUserWorkItem(_ => { });   // 스레드 풀을 미리 띄움: 곡 끝 첫 단계 쓰기가 풀 시작 비용을 내지 않게
                 Application.quitting += OnQuit;
+                CacheWriter.Start();
                 Application.logMessageReceivedThreaded += OnLog;
             }
             catch (Exception ex) { Lg.I("[안정성] 준비 실패: " + ex.Message); }
@@ -87,9 +88,10 @@ namespace StutterFix
             Application.quitting -= OnQuit;
             Application.logMessageReceivedThreaded -= OnLog;
             Stop();   // 모드를 끄거나 다시 불러오는 것도 정상
+            CacheWriter.Stop(3000);
         }
 
-        private static void OnQuit() { lock (fileLock) { System.Threading.Interlocked.Increment(ref writeSeq); try { if (lockPath != null && File.Exists(lockPath)) File.Delete(lockPath); } catch { } } }
+        private static void OnQuit() { CacheWriter.Stop(1500); lock (fileLock) { System.Threading.Interlocked.Increment(ref writeSeq); try { if (lockPath != null && File.Exists(lockPath)) File.Delete(lockPath); } catch { } } }
         // 모드를 끄면 단계 기록도 멈춘다 (다시 켜면 Init)
         private static void Stop() { OnQuit(); lockPath = null; phase = ""; }
 

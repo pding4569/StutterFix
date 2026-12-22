@@ -2096,6 +2096,9 @@ namespace StutterFix
 #endif
 #if AUTOTEST
                 case "phasewindow": Log(PhaseWatch.ResearchWindow(arg)); return true;
+                case "hashcheck": Log("[hashcheck] " + ImageOffloadHash.Check()); return true;
+                case "cachelist": PersistentBlobCache.UseList = arg != "off"; Log("[cachelist] 목록 쓰기 " + PersistentBlobCache.UseList); return true;
+                case "jitnames": Log("[jitnames] " + ProfSamp.Names(arg)); return true;
                 case "decosamp": if (arg == "begin") { DecoAnim.SampReset(); DecoAnim.SampOn = true; Log("[decosamp] 시작"); } else { DecoAnim.SampOn = false; Log("[decosamp] " + DecoAnim.SampReport()); } return true;
                 case "profsamp": Log("[profsamp] " + (arg.StartsWith("begin") ? ProfSamp.Begin(arg.Substring(5)) : ProfSamp.End(arg.Contains("frames") ? modDir : null))); return true;
                 case "dropscan":
@@ -2171,6 +2174,9 @@ namespace StutterFix
                 case "hiercensus": Log("[hiercensus] " + EngineCensus.Hierarchies()); return true;
                 case "floorapart": Log("[floorapart] " + BigLevel.Apart(arg.Trim())); return true;
                 case "mouse": Log("[mouse] " + Mouse(ed, arg.Trim())); return true;
+                case "cachewriter": if (arg == "on" || arg == "off") CacheWriter.On = arg == "on"; Log("[cachewriter] 켬 " + CacheWriter.On + ", " + CacheWriter.State()); return true;
+                case "pixelpool": if (arg == "on" || arg == "off") PixelPool.On = arg == "on"; Log("[pixelpool] 켬 " + PixelPool.On + ", " + PixelPool.State()); return true;
+                case "pngrows": if (arg == "on" || arg == "off") PngDecoder.Rows = arg == "on"; else if (arg.StartsWith("verify")) PngDecoder.RowsVerify = arg.EndsWith("on"); Log("[pngrows] 켬 " + PngDecoder.Rows + " 대조 " + PngDecoder.RowsVerify + " " + PngDecoder.RowsChecked + "장 다름 " + PngDecoder.RowsDiffer); return true;
                 case "blurlean": Log("[움직임 흐림] " + BlurLean.Command(arg.Trim())); return true;
                 case "matcensus": Log("[matcensus] " + EngineCensus.VisibleMaterials()); return true;
                 case "behcensus": Log("[behcensus] " + EngineCensus.BehaviourCensus()); return true;

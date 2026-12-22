@@ -1241,6 +1241,22 @@ namespace StutterFix
             if (runner) UnityEngine.Object.Destroy(runner.gameObject); runner = null;
             dxgi?.Dispose(); dxgi = null; records?.Clear(); replacements.Clear();
         }
+#if AUTOTEST
+        // 원본으로 넣은 그림마다 기록이 있는지, 기록의 해시가 GPU 텍스처의 실제 픽셀과 같은지 대조(동기 읽기라 시험에서만)
+        internal static string CheckRecords()
+        {
+            if (records == null) return "[offload] 기록 없음(꺼짐)";
+            int n = 0, bad = 0, lost = 0; long mb = 0;
+            foreach (var kv in records.ToArray())
+            {
+                if (!kv.Key) { lost++; continue; }
+                var q = UnityEngine.Rendering.AsyncGPUReadback.Request(kv.Key, 0); q.WaitForCompletion();
+                if (q.hasError) { lost++; continue; }
+                n++; mb += (long)kv.Key.width * kv.Key.height * 4; if (Xx(q.GetData<byte>()) != kv.Value.Hash) bad++;
+            }
+            return "[offload] 기록 대조 " + n + "장 " + mb / 1048576 + "MB 다름 " + bad + " 못 읽음 " + lost + " | 원본으로 넣었는데 기록 없는 PNG " + ImagePrefetch.RawNoRecord + "장";
+        }
+#endif
         internal static string Status() => FormatStatus(excluded, prepared, gpuBlocked, reason, SystemMonitor.SharedGameMB, SystemMonitor.VramGameMB);
         static string FormatStatus(Dictionary<string, int> table, bool isPrepared, bool gpuOwner, string state, float sharedMB, float dedicatedMB)
             => "OFFLOAD enabled=" + enabled + " prepared=" + isPrepared + " failed=" + roundFailed
@@ -1508,6 +1524,7 @@ namespace StutterFix
                 case "verify": verify = true; break;
                 case "nativeupload on": NativeUpload = true; break;
                 case "nativeupload off": NativeUpload = false; break;
+                case "records": return CheckRecords();
                 case "keys": return Status() + " " + OfferKeys();
                 case "prepcheck": prepCheckArmed = true; prepCheckResult = "armed for next PrepVfx"; break;
                 case "prepcheck status": break;

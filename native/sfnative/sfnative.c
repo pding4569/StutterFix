@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <d3d11.h>
 
+#include "psnrwave.h"
 #define SF_API __declspec(dllexport)
 
 SF_API int sf_version(void) { return 1; }
@@ -252,6 +253,7 @@ static void shrink_pixel(const Shrink* k, int x, int rows, uint8_t* q)
 SF_API int sf_downscale(const uint8_t* s0, int width, int height, int bpp, uint8_t* d0, int nw, int nh)
 {
     Shrink k;
+    if (s0 && d0 && bpp == 4 && nw > 0 && nh > 0 && width > 0 && (width == nw * 2 && height == nh * 2 || width == nw * 4 && height == nh * 4) && pr_has_avx2()) { pk_downscale(s0, width, nw, nh, width / nw, d0); return 1; }
     if (!s0 || !d0 || !shrink_init(&k, width, height, bpp, nw, nh)) return 0;
     size_t srow = (size_t)width * bpp;
     for (int y = 0; y < nh; y++)
@@ -764,3 +766,24 @@ SF_API long sf_present_count(void) { return g_presents; }
 SF_API long sf_present_fail_count(void) { return g_presentFails; }
 SF_API long sf_present_last_hr(void) { return g_lastHr; }
 SF_API long sf_present_rebind_count(void) { return g_rebinds; }
+
+/* xxHash64, seed 0 (ImageOffloadHash.Compute 와 같은 값) */
+static __forceinline uint64_t xx_round(uint64_t v, uint64_t x) { return _rotl64(v + x * 14029467366897019727ull, 31) * 11400714785074694791ull; }
+uint64_t sf_xxh64(const uint8_t* p, int64_t n)
+{
+    const uint64_t P1 = 11400714785074694791ull, P2 = 14029467366897019727ull, P3 = 1609587929392839161ull, P4 = 9650029242287828579ull, P5 = 2870177450012600261ull;
+    const uint8_t* end = p + n; uint64_t h, x; uint32_t y;
+    if (n >= 32)
+    {
+        uint64_t a = P1 + P2, b = P2, c = 0, d = 0 - P1; const uint8_t* limit = end - 32;
+        do { a = xx_round(a, *(const uint64_t*)p); b = xx_round(b, *(const uint64_t*)(p + 8)); c = xx_round(c, *(const uint64_t*)(p + 16)); d = xx_round(d, *(const uint64_t*)(p + 24)); p += 32; } while (p <= limit);
+        h = _rotl64(a, 1) + _rotl64(b, 7) + _rotl64(c, 12) + _rotl64(d, 18);
+        h = (h ^ xx_round(0, a)) * P1 + P4; h = (h ^ xx_round(0, b)) * P1 + P4; h = (h ^ xx_round(0, c)) * P1 + P4; h = (h ^ xx_round(0, d)) * P1 + P4;
+    }
+    else h = P5;
+    h += (uint64_t)n;
+    for (; end - p >= 8; p += 8) { memcpy(&x, p, 8); h ^= xx_round(0, x); h = _rotl64(h, 27) * P1 + P4; }
+    if (end - p >= 4) { memcpy(&y, p, 4); h ^= y * P1; h = _rotl64(h, 23) * P2 + P3; p += 4; }
+    for (; p < end; p++) { h ^= *p * P5; h = _rotl64(h, 11) * P1; }
+    h ^= h >> 33; h *= P2; h ^= h >> 29; h *= P3; return h ^ (h >> 32);
+}

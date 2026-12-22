@@ -119,6 +119,8 @@ namespace StutterFix
                 DownscaleReady = GetProcAddress(mod, "sf_downscale") != IntPtr.Zero;   // 2.5.1 (예전 DLL 이 올라와 있으면 C# 으로)
                 FuseReady = GetProcAddress(mod, "sf_unfilter_downscale") != IntPtr.Zero;
                 StreamReady = GetProcAddress(mod, "sf_png_shrink") != IntPtr.Zero;
+                RowsReady = GetProcAddress(mod, "sf_png_rows") != IntPtr.Zero && GetProcAddress(mod, "sf_png_rows_ready") != IntPtr.Zero && sf_png_rows_ready() != 0;
+                HashReady = GetProcAddress(mod, "sf_xxh64") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
                 ShapeRowsReady = GetProcAddress(mod, "sf_shape_begin") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_rows") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_end") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
@@ -189,6 +191,14 @@ namespace StutterFix
         internal static bool FuseReady;
         internal static bool CanFuse { get { return Use && FuseReady; } }
         // PNG 압축 데이터(IDAT) -> 압축 풀기(libdeflate 를 고쳐 흘려 쓰는 것) -> 필터 되돌리기 -> 줄이기. 풀린 원본 줄도 메모리에 쓰지 않는다.
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_png_rows(byte* zlib, int zlen, int w, int h, byte* d, IntPtr shape);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern int sf_png_rows_ready();
+        private static bool RowsReady;
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern ulong sf_xxh64(byte* p, long n);
+        private static bool HashReady; internal static bool CanHash { get { return Use && HashReady; } }
+        internal static ulong Hash64(byte* p, long n) { return sf_xxh64(p, n); }
+        internal static bool CanRows { get { return Use && RowsReady; } }
+        internal static bool PngRows(byte* zlib, int zlen, int w, int h, byte* d, IntPtr shape) { return sf_png_rows(zlib, zlen, w, h, d, shape) != 0; }
         internal static bool StreamReady;
         internal static bool CanStream { get { return Use && StreamReady; } }
         internal static bool PngShrink(byte* zlib, int zlen, int w, int h, int bpp, byte* d, int nw, int nh) { return sf_png_shrink(zlib, zlen, w, h, bpp, d, nw, nh) != 0; }

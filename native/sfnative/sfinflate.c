@@ -136,3 +136,84 @@ SF_API int sf_png_inflate_only(const uint8_t* zlib, int zlen, size_t total)
     free(win); libdeflate_free_decompressor(d);
     return ok;
 }
+
+/* ---- whole RGBA images at full size: the same streaming inflate, rows undone 8 at a time straight into the image (pngwave.h).
+ * The unpacked rows are never written to memory: maps' images are mostly empty (62:1 on one map), and writing them out and
+ * reading them back cost more than the arithmetic. Here the sink may leave bytes for later so groups of 8 rows stay whole. ---- */
+#include "pngwave.h"
+void sf_shape_rows(void* ctx, const uint8_t* px, int y0, int y1);
+typedef size_t (*sf_sink2_t)(void* ctx, const u8* p, size_t n, int last);
+#undef SF_FLUSH
+#define SF_FLUSH()                                                                                  \
+    do {                                                                                            \
+        size_t n_ = (size_t)(out_next - out_emit), used_; int last_;                                \
+        if (n_ > total_expected - total) n_ = total_expected - total;                               \
+        last_ = total + n_ >= total_expected;                                                       \
+        used_ = sink(ctx, out_emit, n_, last_);                                                     \
+        if (used_ == (size_t)-1) return LIBDEFLATE_BAD_DATA;                                        \
+        if (last_) return LIBDEFLATE_SUCCESS;                                                       \
+        total += used_; out_emit += used_;                                                          \
+        {                                                                                           \
+            u8* from_ = (size_t)(out_next - out) > SF_HISTORY ? out_next - SF_HISTORY : out;        \
+            if (out_emit < from_) from_ = out_emit;                                                 \
+            memmove(out, from_, (size_t)(out_next - from_));                                        \
+            out_emit -= from_ - out; out_next -= from_ - out;                                       \
+        }                                                                                           \
+    } while (0)
+#define sf_sink_t sf_sink2_t
+#ifdef SF_HAVE_BMI2
+#  define FUNCNAME sf_rows_bmi2
+#  define ATTRIBUTES _target_attribute("bmi2")
+#  undef EXTRACT_VARBITS
+#  undef EXTRACT_VARBITS8
+#  define EXTRACT_VARBITS(word, count)  _bzhi_u64((word), (count))
+#  define EXTRACT_VARBITS8(word, count) _bzhi_u64((word), (count))
+#  include "stream_template.h"
+#endif
+#undef sf_sink_t
+
+typedef struct { int w, h, y; u8* d0; const u8* zero; void* shape; } SfRows;
+static size_t rows_sink(void* v, const u8* p, size_t n, int last)
+{
+    SfRows* c = (SfRows*)v; size_t out = 4 * (size_t)c->w, st = 1 + out; int cnt = (int)(n / st);
+    if (!last) cnt &= ~7;
+    if (!cnt) return last ? (size_t)-1 : 0;
+    for (int r = 0; r < cnt; r += 8)
+    {
+        int k = cnt - r < 8 ? cnt - r : 8; u8* o = c->d0 + (size_t)(c->h - 1 - c->y) * out;
+        if (!pw_rows(p + (size_t)r * st, k, c->w, o, -(ptrdiff_t)out, c->y ? o + out : c->zero)) return (size_t)-1;
+        c->y += k;
+        if (c->shape) sf_shape_rows(c->shape, c->d0, c->h - c->y, c->h - c->y + k);
+    }
+    return (size_t)cnt * st;
+}
+
+SF_API int sf_png_rows_ready(void)
+{
+#ifdef SF_HAVE_BMI2
+    return HAVE_BMI2(get_x86_cpu_features()) && HAVE_AVX2(get_x86_cpu_features());
+#else
+    return 0;
+#endif
+}
+/* zlib data of an 8-bit RGBA PNG (not interlaced) -> the image in Unity order (bottom row first). shape: sf_shape_begin or NULL.
+ * Returns 1 on success, 0 if the data is bad or short (the caller then decodes the usual way). */
+SF_API int sf_png_rows(const uint8_t* zlib, int zlen, int width, int height, uint8_t* d0, void* shape)
+{
+    int ok = 0;
+#ifdef SF_HAVE_BMI2
+    if (!zlib || zlen < 3 || width <= 0 || height <= 0 || !sf_png_rows_ready()) return 0;
+    if ((zlib[0] & 0x0F) != 8 || (zlib[1] & 0x20)) return 0;
+    size_t st = 1 + 4 * (size_t)width, cap = SF_HISTORY + 8 * st + 131072;
+    struct libdeflate_decompressor* d = libdeflate_alloc_decompressor();
+    u8* win = (u8*)malloc(cap); u8* zero = (u8*)calloc(st + 64, 1);
+    if (d && win && zero)
+    {
+        SfRows c = { width, height, 0, d0, zero, shape };
+        ok = sf_rows_bmi2(d, zlib + 2, (size_t)zlen - 2, win, cap, st * (size_t)height, rows_sink, &c) == LIBDEFLATE_SUCCESS && c.y == height;
+        _mm256_zeroupper();
+    }
+    free(zero); free(win); libdeflate_free_decompressor(d);
+#endif
+    return ok;
+}

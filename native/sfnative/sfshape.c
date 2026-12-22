@@ -148,6 +148,7 @@ int sf_alpha_min(const uint8_t* px, int w, int h, int ao)
 }
 
 #include <math.h>
+#include "psnrwave.h"
 // 줄인 그림(s, sw x sh)을 GPU 처럼 쌍선형으로 원래 크기(w x h)로 늘렸을 때 원본(o)과의 화질(PSNR dB*100, 보이는 오차 = 알파를 곱한 RGB + 알파).
 // 오차는 보이는 픽셀(원본이나 결과의 알파>0) 수로 나눈다. bpp 4 = RGBA, 3 = RGB. rowStep 줄마다 하나만 본다(어림, 1 이면 전부). 이미지마다 해상도를 고르는 VRAM 맞춤 압축용(원래 흐린 그림은 줄여도 같다).
 int sf_upsample_psnr100(const uint8_t* o, int w, int h, int bpp, const uint8_t* s, int sw, int sh, int rowStep)
@@ -168,6 +169,7 @@ int sf_upsample_psnr100(const uint8_t* o, int w, int h, int bpp, const uint8_t* 
         float v = (y + 0.5f) * sh / (float)h - 0.5f; int a = (int)floorf(v); float t = v - a;
         int b = a + 1; if (a < 0) { a = 0; t = 0; } if (b > sh - 1) b = sh - 1; if (a > sh - 1) a = sh - 1;
         const uint8_t* r0 = s + (size_t)a * sw * bpp; const uint8_t* r1 = s + (size_t)b * sw * bpp; const uint8_t* orow = o + (size_t)y * w * bpp;
+        if (bpp == 4 && pr_has_avx2()) { pr_row(orow, r0, r1, x0, fx, t, w, &se, &n); continue; }   // 같은 계산을 두 픽셀씩, 오차가 0 인 칸은 건너뛴다
         for (int x = 0; x < w; x++)
         {
             const uint8_t* p00 = r0 + (size_t)x0[2 * x] * bpp; const uint8_t* p01 = r0 + (size_t)x0[2 * x + 1] * bpp;
@@ -215,6 +217,7 @@ int sf_res_probe100(const uint8_t* px, int w, int h, int bpp, int k, int step)
     for (int ty = (h % step) / 2 / k * k; ty + T <= h; ty += step)
         for (int tx = (w % step) / 2 / k * k; tx + T <= w; tx += step)
         {
+            if (bpp == 4 && pr_has_avx2()) { pk_tile(px + ((size_t)ty * w + tx) * 4, 4 * (size_t)w, k, &se, &n); continue; }
             for (int by = 0; by < nb; by++) for (int bx = 0; bx < nb; bx++)
             {
                 float sa = 0, sc[3] = { 0, 0, 0 }, pc[3] = { 0, 0, 0 };

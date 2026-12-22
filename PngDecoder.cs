@@ -60,9 +60,9 @@ namespace StutterFix
                 if (dec == IntPtr.Zero) { dec = libdeflate_alloc_decompressor(); if (dec == IntPtr.Zero) return null; }
                 if (cap < expected)
                 {
-                    if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+                    if (buf != IntPtr.Zero) PixelPool.Free(buf);
                     long want = Math.Max(expected, cap * 3 / 2);
-                    buf = Marshal.AllocHGlobal((IntPtr)want); cap = want;
+                    buf = PixelPool.Alloc((IntPtr)want); cap = want;
                 }
                 UIntPtr actual;
                 int r;
@@ -79,7 +79,7 @@ namespace StutterFix
             try
             {
                 if (dec != IntPtr.Zero) { libdeflate_free_decompressor(dec); dec = IntPtr.Zero; }
-                if (buf != IntPtr.Zero) { Marshal.FreeHGlobal(buf); buf = IntPtr.Zero; cap = 0; }
+                if (buf != IntPtr.Zero) { PixelPool.Free(buf); buf = IntPtr.Zero; cap = 0; }
             }
             catch { }
         }
@@ -199,7 +199,7 @@ namespace StutterFix
                 int nw = Math.Max(1, (int)Math.Round(width * (double)fct)), nh = Math.Max(1, (int)Math.Round(height * (double)fct));
                 long nsize = (long)nw * nh * outBpp;
                 long n0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                IntPtr small = Marshal.AllocHGlobal((IntPtr)nsize);
+                IntPtr small = PixelPool.Alloc((IntPtr)nsize);
                 bool sok;
                 fixed (byte* z = idat) sok = SfNative.PngShrink(z, (int)idatLen, width, height, outBpp, (byte*)small, nw, nh);
                 if (sok)
@@ -215,7 +215,7 @@ namespace StutterFix
                     pixels = small; width = nw; height = nh; size = nsize; factor = fct;
                     return true;
                 }
-                Marshal.FreeHGlobal(small);
+                PixelPool.Free(small);
                 System.Threading.Interlocked.Increment(ref StreamFallbacks);
             }
             if (shrinkTo > 0 && big > shrinkTo && interlace == 0 && bitDepth == 8 && (colorType == 6 || (colorType == 2 && !rgbKey)) && rowBytes == outRow
@@ -229,7 +229,7 @@ namespace StutterFix
                 long n1 = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (raw != null)
                 {
-                    IntPtr small = Marshal.AllocHGlobal((IntPtr)nsize);
+                    IntPtr small = PixelPool.Alloc((IntPtr)nsize);
                     if (SfNative.UnfilterDownscale(raw, width, height, outBpp, (byte*)small, nw, nh))
                     {
                         long n2 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -243,18 +243,39 @@ namespace StutterFix
                         pixels = small; width = nw; height = nh; size = nsize; factor = fct;
                         return true;
                     }
-                    Marshal.FreeHGlobal(small);
+                    PixelPool.Free(small);
                 }
                 System.Threading.Interlocked.Increment(ref NativeFallbacks);   // 아래 원래 길로 (같은 결과)
             }
 
-            pixels = Marshal.AllocHGlobal((IntPtr)size);
+            pixels = PixelPool.Alloc((IntPtr)size);
             bool ok = false;
             long tInflate = 0, tFilter = 0;
             try
             {
                 // libdeflate 가 있으면: 압축된 줄 전체를 한 번에 풀고(필터 바이트 포함 "원본 줄" 묶음), 거기서 결과 메모리로 필터를 되돌린다.
                 // 풀린 크기가 PNG 머리 정보로 계산한 크기와 정확히 같아야만 쓴다. 아니면(손상, 여분 데이터) 아래 원래 길로 다시 푼다.
+                // 8비트 RGBA(대부분의 그림): 풀린 줄을 메모리에 쓰지 않고 캐시 안에서 여덟 줄씩 필터를 되돌려 결과에 바로 쓴다(pngwave.h). 결과 바이트는 같다.
+                if (Rows && NativeInflate.Ready && SfNative.CanRows && interlace == 0 && bitDepth == 8 && colorType == 6)
+                {
+                    long n0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    IntPtr shape = IntPtr.Zero; ulong[] fine = null; int fg = 0; fusedOut = null; fusedPx = IntPtr.Zero; bool good = false;
+                    if (FuseShape && (width >= 64 || height >= 64)) { fg = ShapeCellsCpu.GridFor(width, height) * ShapeCellsCpu.FineFactor(width, height); shape = SfNative.ShapeBegin(width, height, 3, fg, ShapeCellsCpu.Margin); }
+                    try { fixed (byte* z = idat) good = SfNative.PngRows(z, (int)idatLen, width, height, (byte*)pixels, shape); }
+                    finally { if (shape != IntPtr.Zero) { fine = new ulong[(fg * fg + 63) / 64]; fixed (ulong* fp = fine) SfNative.ShapeEnd(shape, fp); } }
+                    if (good)
+                    {
+                        System.Threading.Interlocked.Add(ref RowsTicks, System.Diagnostics.Stopwatch.GetTimestamp() - n0);
+                        System.Threading.Interlocked.Increment(ref RowsImages); System.Threading.Interlocked.Increment(ref NativeImages);
+#if DEV || AUTOTEST
+                        if (RowsVerify) CheckRows(idat, (int)idatLen, width, height, channels, bpp, colorType, rgbKey, outBpp, outRow, cv, prev, cur, (byte*)pixels, size, fine, fg);
+#endif
+                        if (fine != null) { fusedPx = pixels; fusedW = width; fusedH = height; fusedOut = fine; }
+                        ok = true;
+                        return true;
+                    }
+                    System.Threading.Interlocked.Increment(ref RowsFallbacks);   // 깨진 데이터 등: 아래 원래 길로 (같은 결과)
+                }
                 if (NativeInflate.Ready)
                 {
                     long rawLen = 0;
@@ -368,17 +389,35 @@ namespace StutterFix
             catch { return false; }
             finally
             {
-                if (!ok) { Marshal.FreeHGlobal(pixels); pixels = IntPtr.Zero; size = 0; }
+                if (!ok) { PixelPool.Free(pixels); pixels = IntPtr.Zero; size = 0; }
             }
         }
 
         // 해독 시간 나눠 보기 (모든 작업 스레드 합계): 압축 풀기 / 필터 되돌리기+픽셀 옮기기. 맵 불러오기 끝에 로그로 남긴다.
         internal static long InflateTicks, FilterTicks, NewKinds, NativeImages, NativeFallbacks, DownscaleTicks, DownscalePixels, FusedTicks, FusedPixels, FusedImages;
         internal static long StreamTicks, StreamPixels, StreamImages, StreamFallbacks;
+        internal static bool Rows = true; internal static long RowsTicks, RowsImages, RowsFallbacks;
+#if DEV || AUTOTEST
+        // 시험: 같은 그림을 원래 길(한 번에 풀고 한 줄씩)로도 풀어 픽셀과 형태 칸을 바이트로 맞춰 본다
+        internal static bool RowsVerify; internal static long RowsChecked, RowsDiffer;
+        private static void CheckRows(byte[] idat, int len, int width, int height, int channels, int bpp, int colorType, bool rgbKey, int outBpp, long outRow, Conv cv, byte[] prev, byte[] cur, byte* got, long size, ulong[] fine, int fg)
+        {
+            byte* raw = NativeInflate.Inflate(idat, len, (long)height * (1 + outRow)); IntPtr full = PixelPool.Alloc((IntPtr)size), shape = IntPtr.Zero; bool same;
+            try
+            {
+                if (fine != null) shape = SfNative.ShapeBegin(width, height, 3, fg, ShapeCellsCpu.Margin);
+                same = raw != null && FromRaw(raw, width, height, channels, 8, bpp, 0, colorType, rgbKey, outBpp, outRow, cv, (byte*)full, prev, cur, shape);
+                if (shape != IntPtr.Zero) { var other = new ulong[fine.Length]; fixed (ulong* fp = other) SfNative.ShapeEnd(shape, fp); for (int i = 0; i < fine.Length; i++) same &= other[i] == fine[i]; }
+                byte* w = (byte*)full; long j = 0; for (; same && j + 8 <= size; j += 8) if (*(ulong*)(w + j) != *(ulong*)(got + j)) same = false; for (; same && j < size; j++) if (w[j] != got[j]) same = false;
+            }
+            finally { PixelPool.Free(full); }
+            System.Threading.Interlocked.Increment(ref RowsChecked); if (!same) System.Threading.Interlocked.Increment(ref RowsDiffer);
+        }
+#endif
         internal static void ResetStats()
         {
             InflateTicks = FilterTicks = NewKinds = NativeImages = NativeFallbacks = DownscaleTicks = DownscalePixels = FusedTicks = FusedPixels = FusedImages = 0;
-            StreamTicks = StreamPixels = StreamImages = StreamFallbacks = 0;
+            StreamTicks = StreamPixels = StreamImages = StreamFallbacks = RowsTicks = RowsImages = RowsFallbacks = 0;
         }
         private static int fusedChecked, streamChecked;
 
@@ -389,14 +428,14 @@ namespace StutterFix
             IntPtr full = IntPtr.Zero, want = IntPtr.Zero;
             try
             {
-                full = Marshal.AllocHGlobal((IntPtr)(outRow * height));
-                want = Marshal.AllocHGlobal((IntPtr)nsize);
+                full = PixelPool.Alloc((IntPtr)(outRow * height));
+                want = PixelPool.Alloc((IntPtr)nsize);
                 if (!FromRaw(raw, width, height, channels, 8, bpp, 0, colorType, rgbKey, outBpp, outRow, cv, (byte*)full, zeroBuf, rowBuf)) return;
                 ManagedDownscale((byte*)full, width, height, outBpp, (byte*)want, nw, nh);
                 SfNative.DevCompare(got, (byte*)want, nsize, what + width + "x" + height + " -> " + nw + "x" + nh);
             }
             catch { }
-            finally { if (full != IntPtr.Zero) Marshal.FreeHGlobal(full); if (want != IntPtr.Zero) Marshal.FreeHGlobal(want); }
+            finally { if (full != IntPtr.Zero) PixelPool.Free(full); if (want != IntPtr.Zero) PixelPool.Free(want); }
         }
 
         // libdeflate 로 한 번에 푼 "원본 줄" 묶음(줄마다 필터 바이트 1 + 데이터)에서 결과를 만든다. 원래 길과 같은 규칙.
@@ -681,7 +720,7 @@ namespace StutterFix
             int nw = Math.Max(1, (int)Math.Round(width * (double)factor)), nh = Math.Max(1, (int)Math.Round(height * (double)factor));
             int bpp = format == FormatRGB24 ? 3 : 4;
             long nsize = (long)nw * nh * bpp;
-            IntPtr dst = Marshal.AllocHGlobal((IntPtr)nsize);
+            IntPtr dst = PixelPool.Alloc((IntPtr)nsize);
             long dt0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
@@ -691,15 +730,15 @@ namespace StutterFix
                 if (!native) ManagedDownscale((byte*)pixels, width, height, bpp, (byte*)dst, nw, nh);
                 else if (Edition.Dev && (DownscaleVerifyAll || System.Threading.Interlocked.Increment(ref downscaleChecked) <= 40))
                 {
-                    IntPtr t = Marshal.AllocHGlobal((IntPtr)nsize);
+                    IntPtr t = PixelPool.Alloc((IntPtr)nsize);
                     try { ManagedDownscale((byte*)pixels, width, height, bpp, (byte*)t, nw, nh); SfNative.DevCompare((byte*)dst, (byte*)t, nsize, "줄이기 " + width + "x" + height + " -> " + nw + "x" + nh); }
-                    finally { Marshal.FreeHGlobal(t); }
+                    finally { PixelPool.Free(t); }
                 }
             }
-            catch { Marshal.FreeHGlobal(dst); factor = 1f; return false; }
+            catch { PixelPool.Free(dst); factor = 1f; return false; }
             System.Threading.Interlocked.Add(ref DownscaleTicks, System.Diagnostics.Stopwatch.GetTimestamp() - dt0);
             System.Threading.Interlocked.Add(ref DownscalePixels, (long)width * height);
-            Marshal.FreeHGlobal(pixels);
+            PixelPool.Free(pixels);
             pixels = dst; width = nw; height = nh; size = nsize;
             return true;
         }

@@ -389,8 +389,10 @@ static void load_px(const uint8_t* src, int w, int layout, int sx, int sy, int o
 
 long long sf_bc7_encode_rows_ispc(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1);
 // 제품 경로: ISPC 판(SIMD 레인마다 블록 하나, C 판과 같은 결과). 돌려주는 값은 그 줄들의 보이는 오차 제곱합(255^2 배)
-void sf_bc7_encode_rows2(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
-long long sf_bc7_encode_rows3(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { return sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
+// AVX2 가 있으면 같은 바이트를 내는 빠른 판(sfbc7f)
+int sf_bc7_fast_ready(void); long long sf_bc7_encode_rows_fast(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1);
+void sf_bc7_encode_rows2(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { if (sf_bc7_fast_ready()) sf_bc7_encode_rows_fast(src, w, h, layout, dst, by0, by1); else sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
+long long sf_bc7_encode_rows3(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1) { return sf_bc7_fast_ready() ? sf_bc7_encode_rows_fast(src, w, h, layout, dst, by0, by1) : sf_bc7_encode_rows_ispc(src, w, h, layout, dst, by0, by1); }
 // 대조용 C 판 (형식을 고를 수 있는 판, 블록 줄 [by0, by1) 을 압축)
 long long sf_bc7_encode_rows2_c(const uint8_t* src, int w, int h, int layout, uint8_t* dst, int by0, int by1)
 {
@@ -429,10 +431,12 @@ int sf_bc7_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t* 
 }
 
 // BC1(DXT1) 결과의 화질(PSNR dB*100, sf_bc7_psnr100 과 같은 보이는 오차). D3D 해독 규칙(c0>c1 이면 4색, 아니면 3색+투명). 차이가 없으면 9900.
+#include "dxt1psnr.h"
 int sf_dxt1_psnr100(const uint8_t* src, int w, int h, int layout, const uint8_t* blocks)
 {
-    int bw = (w + 3) / 4, bh = (h + 3) / 4; double se = 0;
-    for (int by = 0; by < bh; by++)
+    int bw = (w + 3) / 4, bh = (h + 3) / 4; double se = 0; long long fast = sf_bc7_fast_ready() ? d1_sum(src, w, h, layout, blocks) : -1;
+    if (fast >= 0) se = (double)fast;
+    else for (int by = 0; by < bh; by++)
         for (int bx = 0; bx < bw; bx++)
         {
             const uint8_t* blk = blocks + ((size_t)by * bw + bx) * 8;

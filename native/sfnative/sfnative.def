@@ -134,3 +134,6 @@ EXPORTS
     sf_blur_event @131
     sf_blur_status @132
     sf_blur_twin @133
+    sf_png_rows @134
+    sf_png_rows_ready @135
+    sf_xxh64 @136

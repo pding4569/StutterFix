@@ -85,9 +85,9 @@ namespace StutterFix
                     tj3Set(handle, TJPARAM_FASTUPSAMPLE, 0);
                     tj3Set(handle, TJPARAM_FASTDCT, 0);
                     IntPtr p;
-                    try { p = Marshal.AllocHGlobal((IntPtr)n); } catch { return Fail(); }
+                    try { p = PixelPool.Alloc((IntPtr)n); } catch { return Fail(); }
                     // 0 이 아니면 오류이거나 경고(손상된 데이터 등): 둘 다 원래 방식으로
-                    if (tj3Decompress8(handle, src, (UIntPtr)len, (byte*)p, w * 3, TJPF_RGB) != 0) { Marshal.FreeHGlobal(p); return Fail(); }
+                    if (tj3Decompress8(handle, src, (UIntPtr)len, (byte*)p, w * 3, TJPF_RGB) != 0) { PixelPool.Free(p); return Fail(); }
                     width = w; height = h; pixels = p; size = n;
                     Interlocked.Increment(ref Images);
                     return true;

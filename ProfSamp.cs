@@ -270,6 +270,21 @@ namespace StutterFix
         internal static bool Running => run;
         internal static string ResolveLeaf(ulong address,out bool managed)=>Resolve(address,mono_get_root_domain(),out managed);
         internal static void ClearLeafCache()=>cache.Clear();
+#if AUTOTEST
+        // 바깥 표본기(tsamp)가 적은 파일의 "? 주소" 줄을 관리 함수 이름으로 풀어 <파일>.names 에 적는다. 파일이 생길 때까지 20초까지 기다린다.
+        internal static string Names(string file)
+        {
+            for(int k=0;k<200&&!System.IO.File.Exists(file+".done");k++)System.Threading.Thread.Sleep(100);
+            if(!System.IO.File.Exists(file))return "표본 파일 없음";
+            var seen=new HashSet<string>();var o=new StringBuilder();int n=0;IntPtr dom=mono_get_root_domain();
+            foreach(var l in System.IO.File.ReadAllLines(file))
+            {
+                var p=l.Split(' ');if(p.Length<4||p[1]!="?"||!seen.Add(p[2]))continue;
+                bool m;string s=Resolve(ulong.Parse(p[2],System.Globalization.NumberStyles.HexNumber),dom,out m);o.Append(p[2]).Append(' ').Append(s).Append('\n');n++;
+            }
+            System.IO.File.WriteAllText(file+".names",o.ToString());return "이름 "+n+"개";
+        }
+#endif
         private static string Resolve(ulong addr, IntPtr domain, out bool managed)
         {
             managed = false;

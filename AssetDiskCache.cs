@@ -118,6 +118,34 @@ namespace StutterFix
                 return m.ToArray();
             }
         }
+        // PackBc7 과 바이트까지 같은 결과를 다시 쓰는 버퍼에(캐시 쓰기 스레드 전용). 돌려주는 값: 길이
+        internal static unsafe int PackBc7Into(ref byte[] buf,int w,int h,int format,float factor,bool resChecked,int logicalW,int logicalH,byte* p,int n)
+        {
+            const int head=36;int bs=n==(w/4)*(h/4)*8?8:16,nb=n/bs;long limit=n*9L/10;
+            if(buf==null||buf.Length<head+4+n+4096)buf=new byte[Math.Max(head+4+n+4096,1<<20)];
+            int packed=0;bool rle=n>0;
+            fixed(byte* b0=buf)
+            {
+                byte* o=b0+head+4;int i=0;
+                while(rle&&i<nb)
+                {
+                    int r=1;byte* c=p+(long)i*bs;while(i+r<nb&&r<128&&Same(c,c+(long)r*bs,bs))r++;
+                    if(r>=2){*o++=(byte)(127+r);Buffer.MemoryCopy(c,o,bs,bs);o+=bs;i+=r;}
+                    else
+                    {
+                        int l=1;i++;
+                        while(i<nb&&l<128&&!(i+1<nb&&Same(p+(long)i*bs,p+(long)(i+1)*bs,bs))){l++;i++;}
+                        *o++=(byte)(l-1);Buffer.MemoryCopy(c,o,(long)l*bs,(long)l*bs);o+=(long)l*bs;
+                    }
+                    if(o-(b0+head+4)>limit)rle=false;   // 10% 넘게 줄지 않는다: 그대로 쓴다
+                }
+                packed=(int)(o-(b0+head+4));
+                bool both=factor<1f&&logicalW>0;int* q=(int*)b0;
+                q[0]=rle?(both?0x3D434253:0x3A434253):(both?0x3C434253:0x39434253);q[1]=w;q[2]=h;q[3]=format;*(float*)(q+4)=factor;q[5]=resChecked?(ImagePrefetch.FitPad?2:1):0;q[6]=logicalW;q[7]=logicalH;q[8]=n;
+                if(rle){q[9]=packed;return head+4+packed;}
+                Buffer.MemoryCopy(p,b0+head,n,n);return head+n;
+            }
+        }
         private static unsafe byte[] Rle(byte[] d,int bs)
         {
             var o=new MemoryStream(d.Length/2);int nb=d.Length/bs,i=0;

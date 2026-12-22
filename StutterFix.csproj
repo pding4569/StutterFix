@@ -347,6 +347,8 @@
     <Compile Include="LevelFileStamp.cs" />
     <Compile Include="JsonStringPool.cs" />
     <Compile Include="PersistentBlobCache.cs" />
+    <Compile Include="CacheWriter.cs" />
+    <Compile Include="PixelPool.cs" />
     <Compile Include="JsonSnapshot.cs" />
     <Compile Include="AssetDiskCache.cs" />
     <Compile Include="DecodeFix.cs" />
