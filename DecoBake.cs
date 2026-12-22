@@ -96,12 +96,24 @@ namespace StutterFix
         private static void Stage(int value) { long now = Stopwatch.GetTimestamp();
             if (stageBegin != 0) { double ms = (now - stageBegin) * 1000.0 / Stopwatch.Frequency; stageMs[stage] += ms; stageSlice[stage] += ms; }
             stage = value; stageBegin = now; }
-        private static IEnumerable<scrDecoration> TimedTargets(ffxMoveDecorationsPlus f)
+        // 제품 준비는 한 프레임 안에서 끝까지 돌아 그동안 태그 사전이 바뀌지 않는다. 같은 태그를 쓰는 효과는
+        // 게임의 태그 찾기(LINQ, 중복 없애기)를 처음 한 번만 부르고 그 결과를 함께 쓴다. 나눠서 도는 연구용 길은 효과마다 다시 찾는다.
+        internal static bool CollectWhole, TagCache = true;
+        private sealed class TagTargets { internal scrDecoration[] Decos; internal int[] Ids; }
+        private static readonly Dictionary<string, TagTargets> tagTargets = new Dictionary<string, TagTargets>(StringComparer.Ordinal);
+        private static TagTargets TargetsOf(ffxMoveDecorationsPlus f, Dictionary<scrDecoration, int> ids, string missing)
         {
-            using (var iterator = f.decManager.GetTaggedDecorations((IEnumerable<string>)f.targetTags).GetEnumerator())
-                while (true) { long begin = Stopwatch.GetTimestamp(); bool more = iterator.MoveNext();
-                    tagMoveNextMaxMs = Math.Max(tagMoveNextMaxMs, (Stopwatch.GetTimestamp() - begin) * 1000.0 / Stopwatch.Frequency);
-                    if (!more) yield break; yield return iterator.Current; }
+            var tags = f.targetTags; string key = null;
+            if (CollectWhole && TagCache && tags != null)
+            {
+                key = tags.Count == 1 ? tags[0] : "\u0002" + string.Join("\u0001", tags);
+                if (key != null && tagTargets.TryGetValue(key, out var hit)) return hit;
+            }
+            var made = new TagTargets { Decos = f.decManager.GetTaggedDecorations((IEnumerable<string>)tags).ToArray() };
+            made.Ids = new int[made.Decos.Length];
+            for (int i = 0; i < made.Ids.Length; i++) if (!ids.TryGetValue(made.Decos[i], out made.Ids[i])) throw new InvalidOperationException(missing);
+            if (key != null) tagTargets[key] = made;
+            return made;
         }
         internal static int Generation => ready ? generation : -1;
         internal static DecoBakeCore.Table CaptureTable => ready ? table : null;
@@ -198,7 +210,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             gpuRenderMergePrepare=false;
 #endif
-            enabled = false; CancelBuild(); initial.Clear(); g1Initial.Clear(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null;
+            enabled = false; CancelBuild(); initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null;
 #if DEV || AUTOTEST
             DecoSim.ForgetBake();
 #endif
@@ -217,7 +229,7 @@ namespace StutterFix
         {
             if (!enabled) return;
             DisposeGpuLive();
-            CancelBuild(); initial.Clear(); g1Initial.Clear(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null; status = "새 맵 스냅샷 대기";
+            CancelBuild(); initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null; status = "새 맵 스냅샷 대기";
             setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1;
         }
         internal static string CaptureSkip; internal static int CaptureSkipped;
@@ -229,14 +241,14 @@ namespace StutterFix
             {
                 if (ready || collector != null || job != null) CancelBuild(manager == __instance.manager);
                 var d = __instance;
-                if (manager != d.manager) { initial.Clear(); g1Initial.Clear(); ClearBaseline(); manager = d.manager; setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1; }
+                if (manager != d.manager) { initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = d.manager; setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1; }
                 if (CaptureSkip != null) return;   // GpuDecoPlayer.BeforeDecorations: 이번 열기는 준비가 거절될 것이 확실
                 // Setup can run again during seek. Never replace pre-scrub values with animated values.
                 if (initial.ContainsKey(d)) return;
                 if (playerPrepKept) ClearPlayerPrepSnapshot(); // New objects must be captured normally before the next PreparePlayer.
                 if (baselineObjects != null) throw new InvalidOperationException("기준 스냅샷 재사용 거부: 새 장식 객체 Setup; 맵 다시 open 필요");
                 if (initial.Count >= MaxDecorations && !initial.ContainsKey(d)) throw new InvalidOperationException("장식 상한");
-                var row = new DecoBakeCore.Decoration { Id = d.GetInstanceID(), OriginalX = d.startPos.x, OriginalY = d.startPos.y };
+                var row = new DecoBakeCore.Decoration { Id = d.GetInstanceID(), Initial = new float[DecoBakeCore.Channels], OriginalX = d.startPos.x, OriginalY = d.startPos.y };
                 if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<Vector2>("position", out var sourcePosition))
                 {
                     // Same multiply/order as SetPlacementType(Global), without calling a setter.
@@ -358,12 +370,18 @@ namespace StutterFix
                 if(!gpuImageCandidate)
 #endif
                 r.Add("이미지 변경");
-            var movementReason = DecoBakeCore.MovementReason(f.movementType.ToString(), f.movementTypeUsed);
+            // 이름으로 바꾸기와 IsDefined 는 느려서 값마다 한 번만 구한다
+            string movementReason = null;
+            if (f.movementTypeUsed && !movementReasons.TryGetValue((int)f.movementType, out movementReason))
+                movementReasons[(int)f.movementType] = movementReason = DecoBakeCore.MovementReason(f.movementType.ToString(), true);
             if (movementReason != null) r.Add(movementReason);
-            if (!Enum.IsDefined(typeof(Ease), f.ease) || f.ease == Ease.INTERNAL_Custom || f.ease == Ease.Unset) r.Add("미확인/사용자 이징");
+            if (!easeDefined.TryGetValue((int)f.ease, out bool defined)) easeDefined[(int)f.ease] = defined = Enum.IsDefined(typeof(Ease), f.ease);
+            if (!defined || f.ease == Ease.INTERNAL_Custom || f.ease == Ease.Unset) r.Add("미확인/사용자 이징");
             if (!DecoBakeCore.Finite(f.duration) || f.duration < 0) r.Add("길이 비유한/음수");
-            return r.ToArray();
+            return r.Count == 0 ? Array.Empty<string>() : r.ToArray();
         }
+        private static readonly Dictionary<int, string> movementReasons = new Dictionary<int, string>();
+        private static readonly Dictionary<int, bool> easeDefined = new Dictionary<int, bool>();
         private static DecoBakeCore.Event CopyEvent(ffxMoveDecorationsPlus f)
         {
             var e = new DecoBakeCore.Event { T0 = DecoBakeCore.ScheduledTime(f.startTime, f.startEffectOffset), Duration = f.duration,
@@ -385,7 +403,8 @@ namespace StutterFix
             if (f.colorUsed) { e.Values[7] = f.targetColor.r; e.Values[8] = f.targetColor.g; e.Values[9] = f.targetColor.b; e.Values[10] = f.targetColor.a; }
             if (f.opacityUsed) e.Values[11] = f.targetOpacity;
             if (f.parallaxUsed) { e.Values[12] = f.targetParallax.x / 100f; e.Values[13] = f.targetParallax.y / 100f; }
-            if (e.Values.Any(x => float.IsInfinity(x))) e.Reasons = e.Reasons.Concat(new[] { "목표값 비유한" }).ToArray();
+            bool infinite = false; foreach (float x in e.Values) infinite |= float.IsInfinity(x);
+            if (infinite) e.Reasons = e.Reasons.Concat(new[] { "목표값 비유한" }).ToArray();
             return e;
         }
         private static bool UnknownWriter(ffxPlusBase fx)
@@ -402,7 +421,7 @@ namespace StutterFix
                 var snapshot = baselineDecorations;
                 var savedEvents = baselineEvents; float savedPitch = frozenPitch, savedScale = frozenScale;
                 cancellation = new CancellationTokenSource(); var savedToken = cancellation.Token;
-                job = Task.Run(() => DecoBakeCore.Compile(DecoBakeCore.CloneDecorations(snapshot), savedEvents, savedPitch, savedScale, EvaluateEase, savedToken));
+                job = Task.Run(() => DecoBakeCore.Bake(snapshot, savedEvents, savedPitch, savedScale, EvaluateEase, savedToken));
                 status = "기준 스냅샷 재굽기 중";
                 yield break;
             }
@@ -417,10 +436,7 @@ namespace StutterFix
             var curVisible = new Dictionary<scrDecoration, bool>();
             foreach(var kv in g1Initial) curVisible[kv.Key] = kv.Value.Visible;
             var shownAtStart = new bool[count]; var shownChanges = new List<ShownChange>[count];   // 렌더러 켬/끔(EstimateWork)
-            var imageWrites = new HashSet<scrDecoration>();
-            foreach(var f in schedule.OfType<ffxMoveDecorationsPlus>())
-                if(f.imageFilenameUsed)
-                    foreach(var d in TimedTargets(f)) imageWrites.Add(d);
+            var imageWrites = new bool[count]; tagTargets.Clear();
 #if AUTOTEST || GPUDECO
             var visualFlags = new List<int>();
             var imageSelectors = new List<string>();
@@ -446,8 +462,12 @@ namespace StutterFix
                 if (d.hitboxEvents.Count != 0 || d.hasConditionalChange) row.Reasons.Add("히트박스/조건 연결");
                 if (d is scrVisualDecoration v && v.spriteRenderer != null && v.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) row.Reasons.Add("마스크 대상");
                 decs[i] = row;
-                if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
             }
+            foreach (var fx in schedule)
+                if (fx is ffxMoveDecorationsPlus fi && fi.imageFilenameUsed)
+                    foreach (int id in TargetsOf(fi, ids, "대상/초기값 불일치").Ids) imageWrites[id] = true;
+            var visNowById = (bool[])shownAtStart.Clone();
             // Copy the game's final sorted sequence. Repeat-expanded objects remain distinct Source IDs.
             Stage(1);
             for (int i = 0; i < effects; i++)
@@ -456,26 +476,28 @@ namespace StutterFix
                 if (fx is ffxMoveDecorationsPlus f)
                 {
                     CaptureG1EventGuard(f);
-                    var e = CopyEvent(f); var targets = new List<int>();
+                    var e = CopyEvent(f);
 #if AUTOTEST || GPUDECO
                     int visualSnapshot=(f.imageFilenameUsed?1:0)|(f.originalSizeUsed?2:0)|(f.smoothingUsed?4:0)|(f.cropPivotOffsetUsed?8:0);
                     string imageSnapshot=FastMove.GpuImageSelector(f);
 #endif
                     Stage(2);
-                    foreach (var d in TimedTargets(f))
+                    var hits = TargetsOf(f, ids, "대상/초기값 불일치"); bool valueReasons = NeedsG1ValueReasons(f);
+                    for (int hit = 0; hit < hits.Ids.Length; hit++)
                     {
-                        if (!ids.TryGetValue(d, out int id)) throw new InvalidOperationException("대상/초기값 불일치");
-                        targets.Add(id); if (++refs > MaxTargetRefs) throw new InvalidOperationException("대상 참조 상한");
-                        bool visNow = curVisible.TryGetValue(d, out bool cv) && cv;
+                        int id = hits.Ids[hit]; var d = hits.Decos[hit];
+                        if (++refs > MaxTargetRefs) throw new InvalidOperationException("대상 참조 상한");
+                        bool visNow = visNowById[id];
                         if (f.visibleUsed)
                         {
                             if (visNow != f.visible) (shownChanges[id] ?? (shownChanges[id] = new List<ShownChange>())).Add(new ShownChange { T = e.T0, On = f.visible });
-                            visNow = f.visible; curVisible[d] = f.visible;
+                            visNow = f.visible; visNowById[id] = f.visible;
                         }
-                        AddG1ValueReasons(f,d,decs[id],visNow,imageWrites.Contains(d));
-                        if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                        if (valueReasons) AddG1ValueReasons(f,d,decs[id],visNow,imageWrites[id]);
+                        else if (!g1Initial.ContainsKey(d)) decs[id].Reasons.Add("초기 부가 상태 없음");
+                        if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
                     }
-                    e.Targets = targets.ToArray(); events.Add(e);
+                    e.Targets = hits.Ids; events.Add(e);   // 읽기만 하는 배열이라 같은 태그끼리 함께 쓴다
 #if AUTOTEST || GPUDECO
                     visualFlags.Add(visualSnapshot);
                     imageSelectors.Add(imageSnapshot);
@@ -483,8 +505,8 @@ namespace StutterFix
                     Stage(1);
                 }
                 else if (UnknownWriter(fx))
-                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
-                if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
+                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
             }
             // Conditional/manual effects are omitted by PrepVfx. Include their possible targets in exclusion counts.
             Stage(3);
@@ -493,16 +515,15 @@ namespace StutterFix
             {
                 if (fx is ffxMoveDecorationsPlus f && !ordered.Contains(fx))
                 {
-                    foreach (var d in TimedTargets(f))
+                    foreach (int id in TargetsOf(f, ids, "조건 대상 불일치").Ids)
                     {
-                        if (!ids.TryGetValue(d, out int id)) throw new InvalidOperationException("조건 대상 불일치");
                         decs[id].Reasons.Add("예약 목록 밖/조건/수동/타격");
-                        if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                        if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
                     }
                 }
                 else if (UnknownWriter(fx))
-                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
-                if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
+                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
             }
             if (epoch != generation || manager.allDecorations.Count != count || effectList != scrVfxPlus.instance.effects) throw new DecoBakeCore.SnapshotChangedException();
             Stage(4);
@@ -518,7 +539,7 @@ namespace StutterFix
             baselineVisualFlags = visualFlags.ToArray();
             baselineImageSelectors = imageSelectors.ToArray();
 #endif
-            job = Task.Run(() => DecoBakeCore.Compile(DecoBakeCore.CloneDecorations(decs), copied, pitch, tweenScale, EvaluateEase, token));
+            job = Task.Run(() => DecoBakeCore.Bake(decs, copied, pitch, tweenScale, EvaluateEase, token));
             status = "작업 스레드 굽기 중";
         }
         private static float EvaluateEase(int id, float t, float dur, float over, float period) => ZeroTween.Eval((Ease)id, t, dur, over, period);
@@ -557,6 +578,7 @@ namespace StutterFix
                 if (job != null && job.IsCompleted)
                 {
                     var completed = job; job = null; table = completed.GetAwaiter().GetResult();
+                    if (DecoBakeCore.CompareNote != null) { Lg.I(DecoBakeCore.CompareNote); DecoBakeCore.CompareNote = null; }
                     ValidateBaseline();
                     if (baselineSupported >= 0 && table.Supported != baselineSupported)
                         throw new InvalidOperationException("기준 재굽기 지원 수 불일치: 최초=" + baselineSupported + " 현재=" + table.Supported);

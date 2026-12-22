@@ -33,6 +33,9 @@ namespace StutterFix
         }
         // Once any value changes, the decoration is excluded for the entire song.
         // Thus comparing all writes against Setup is also a complete constant-value proof.
+        // 아래 함수가 이 효과에 대해 볼 것이 있는지(없으면 장식마다 부르지 않는다)
+        static bool NeedsG1ValueReasons(ffxMoveDecorationsPlus f)=>f.depthUsed || f.cropPivotOffsetUsed || f.smoothingUsed || f.originalSizeUsed
+            || f.maskingTypeUsed || f.maskingTargetUsed || f.useMaskingDepthUsed || f.maskingFrontDepthUsed || f.maskingBackDepthUsed;
         static void AddG1ValueReasons(ffxMoveDecorationsPlus f,scrDecoration d,DecoBakeCore.Decoration row,bool alwaysVisible,bool hasImageWrites)
         {
             // 소유하지 않을 장식의 깊이도 모두 모은다: 묶음을 가르는 장벽이 곡 중에 어느 깊이로 올 수 있는지(PrepareSpares)

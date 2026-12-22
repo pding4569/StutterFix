@@ -657,6 +657,7 @@ namespace StutterFix
             throw new InvalidOperationException("gpudeco: open부터 첫 export까지 300초 예산 초과");
         }
 
+        sealed class SpriteQuad { internal Vector2[] Corners, UV; internal int[] Triangles; internal Texture2D Texture; internal int TextureId; internal bool WrapU, WrapV; }
         static void RequireLive(bool ok, string reason)
         {
             if (!ok) throw new InvalidOperationException("gpudeco G2: " + reason);
@@ -1115,6 +1116,12 @@ namespace StutterFix
             return string.Join(";", props.Select(p => p.Key + "=" + p.Value));
         }
         static void PutVec(float[] output, int index, Vector3 v) { output[index] = v.x; output[index + 1] = v.y; output[index + 2] = v.z; }
+        static Renderer[] prepSceneRenderers;   // 준비 한 번 안에서만: 장면의 모든 렌더러(꺼진 것 포함)
+#if AUTOTEST
+        internal static bool PrepDiag;   // 장벽 종류 진단(이름 모으기). 준비 시간을 부풀려 기본 끔
+#endif
+        static readonly Dictionary<int, string> placementNames = new Dictionary<int, string>();
+        static string PlacementText(DecPlacementType t) { if (!placementNames.TryGetValue((int)t, out var s)) placementNames[(int)t] = s = t.ToString(); return s; }
         static GpuDecoData.Item CloneSliceItem(GpuDecoData.Item src)
         {
             return new GpuDecoData.Item
@@ -1175,7 +1182,7 @@ namespace StutterFix
             try
             {
                 PrepStage("bundle_and_compute");
-                gpuLiveBundle = GpuDecoPlayer.Product ? LoadPlayerGpuBundle() : AssetBundle.LoadFromFile(Path.GetFullPath(gpuBundlePath));
+                gpuLiveBundle = GpuDecoPlayer.Product ? TakeEarlyBundle() ?? LoadPlayerGpuBundle() : AssetBundle.LoadFromFile(Path.GetFullPath(gpuBundlePath));
                 RequireLive(gpuLiveBundle, "bundle load failed");
                 gpuLiveShader = gpuLiveBundle.LoadAsset<ComputeShader>("Assets/Shaders/GpuDeco.compute");
                 RequireLive(gpuLiveShader, "compute asset missing");
@@ -1197,6 +1204,9 @@ namespace StutterFix
 #else
                 var blockCensus = new GpuDecoScene.BlockCensus();
 #endif
+                // 장면에 정렬 그룹이 하나도 없으면(꺼진 것 포함) 렌더러마다 부모를 거슬러 찾는 GetComponentInParent 는 늘 null 이다.
+                bool anySortingGroup = UnityEngine.Object.FindObjectsByType<SortingGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length > 0;
+                blockCensus.NoSortingGroup = !anySortingGroup;
                 var protoItems = new Dictionary<int, GpuDecoData.Item>();
                 var sliceMasks = new Dictionary<int, int>();
                 var candidateByRenderer = new Dictionary<int, int>();
@@ -1214,6 +1224,8 @@ namespace StutterFix
                     if (DrawCollapsePolicy.RunLodSplit && Main.Config.RunLod) Lg.I("[GPU 장식] RunLod 와 나눠 맡기: " + (DrawCollapsePolicy.SplitNow ? "나눔" : "전부 맡음") + " (장식 " + baselineObjects.Length + "개, 이벤트 대상 " + refs + ")");
                 }
                 PrepStage("candidate_admission");
+                var spriteQuads = new Dictionary<int, SpriteQuad>();   // 같은 그림을 쓰는 장식이 많다: 꼭짓점·UV·면 배열을 장식마다 새로 받지 않는다
+                var repeats = new Dictionary<int, Vector2>();
                 for (int index = 0; index < baselineObjects.Length; index++)
                 {
                     if (table.Decorations[index].Reasons.Count != 0) continue;
@@ -1243,31 +1255,41 @@ namespace StutterFix
                         continue;
                     }
                     var r = d.spriteRenderer; var sp = r.sprite;
-                    var cornerSrc = sp.vertices;
-                    if (cornerSrc.Length != 4) continue;
-                    var uvSrc = sp.uv;
-                    if (uvSrc.Length != 4) continue;
-                    var triangles = sp.triangles;
-                    if (triangles.Length != 6) continue;
-                    if (!fast) { cornerSrc = sp.vertices; uvSrc = sp.uv; }
+                    int spriteId = sp.GetInstanceID();
+                    if (!spriteQuads.TryGetValue(spriteId, out var quad))
+                    {
+                        quad = new SpriteQuad { Corners = sp.vertices, UV = sp.uv, Texture = sp.texture };
+                        var tri = sp.triangles;
+                        if (quad.Corners.Length == 4 && quad.UV.Length == 4 && tri.Length == 6)
+                        {
 #if AUTOTEST || GPUDECO
-                    TryTrimRawQuad(sp.texture, ref cornerSrc, ref uvSrc);
+                            TryTrimRawQuad(quad.Texture, ref quad.Corners, ref quad.UV);
 #endif
+                            quad.Triangles = Array.ConvertAll(tri, x => (int)x);
+                            quad.TextureId = quad.Texture.GetInstanceID();
+                            quad.WrapU = quad.Texture.wrapModeU == TextureWrapMode.Repeat; quad.WrapV = quad.Texture.wrapModeV == TextureWrapMode.Repeat;
+                        }
+                        spriteQuads.Add(spriteId, quad);
+                    }
+                    if (quad.Triangles == null) continue;
+                    var cornerSrc = quad.Corners; var uvSrc = quad.UV;
+                    var itemMaterial = r.sharedMaterial; int itemMaterialId = itemMaterial.GetInstanceID();
+                    if (!repeats.TryGetValue(itemMaterialId, out var repeat)) repeats.Add(itemMaterialId, repeat = new Vector2(GpuDecoBlend.EffectiveRepeat(r, "RepeatX"), GpuDecoBlend.EffectiveRepeat(r, "RepeatY")));
                     var geometry = LiveDecoGeometry.Capture(d.pivotTrans, d.childTransform, r.transform, cornerSrc, r.flipX, r.flipY);
                     if (geometry == null) continue;
                     var ts = d.scaleMultiplier * d.textureScaleMultiplier;
                     if (ts.x == 0 || ts.y == 0 || d.textureScaleMultiplier.x == 0 || d.textureScaleMultiplier.y == 0) continue;
                     var item = new GpuDecoData.Item
                     {
-                        Index = index, Id = d.GetInstanceID(), MaterialId = r.sharedMaterial.GetInstanceID(), TextureId = sp.texture.GetInstanceID(),
-                        Layer = r.sortingLayerID, Order = r.sortingOrder, Placement = d.placementType.ToString(),
+                        Index = index, Id = d.GetInstanceID(), MaterialId = itemMaterialId, TextureId = quad.TextureId,
+                        Layer = r.sortingLayerID, Order = r.sortingOrder, Placement = PlacementText(d.placementType),
                         Flags = (d.lockScale ? 1 : 0) | (d.lockRotation ? 2 : 0) | (d.parallax.dontAlterX ? 4 : 0) | (d.parallax.dontAlterY ? 8 : 0) | (r.flipX ? 16 : 0) | (r.flipY ? 32 : 0)
                             | (DrawCollapsePolicy.ScreenFixed && d.parallax.clampToScreen ? 128 : 0) | (DrawCollapsePolicy.ScreenFixed && d.placementType == DecPlacementType.CameraAspect ? 256 : 0),
                         Constants = new[] { ts.x, ts.y, d.textureScaleMultiplier.x, d.textureScaleMultiplier.y, d.startRot, d.croppedPivotOffset.x, d.croppedPivotOffset.y, d.pivotTrans.position.z },
                         Initial = (float[])table.Decorations[index].Initial.Clone(),
-                        Triangles = fast ? Array.ConvertAll(triangles, x => (int)x) : sp.triangles.Select(x => (int)x).ToArray(),
-                        RepeatX = GpuDecoBlend.EffectiveRepeat(r, "RepeatX"), RepeatY = GpuDecoBlend.EffectiveRepeat(r, "RepeatY"),
-                        WrapU = sp.texture && sp.texture.wrapModeU == TextureWrapMode.Repeat, WrapV = sp.texture && sp.texture.wrapModeV == TextureWrapMode.Repeat, BlendMode = GpuDecoBlend.ItemMode(d, r)
+                        Triangles = (int[])quad.Triangles.Clone(),
+                        RepeatX = repeat.x, RepeatY = repeat.y,
+                        WrapU = quad.WrapU, WrapV = quad.WrapV, BlendMode = GpuDecoBlend.ItemMode(d, r)
                     };
                     // Live G2 never binary-searches Tracks on GPU; pass empty Tracks to save VRAM and guarantee 0 fallback searches.
                     for (int ch = 0; ch < 16; ch++) item.Tracks[ch] = Array.Empty<DecoBakeCore.Segment>();
@@ -1304,9 +1326,8 @@ namespace StutterFix
                             auxiliaryOwners.Add(auxiliary.GetInstanceID(), index);
                 }
                 var masterRows = new List<GpuLiveRow>();
-                // 장면에 정렬 그룹이 하나도 없으면(꺼진 것 포함) 렌더러마다 부모를 거슬러 찾는 GetComponentInParent 는 늘 null 이다.
-                bool anySortingGroup = UnityEngine.Object.FindObjectsByType<SortingGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length > 0;
-                foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
+                var sceneRenderers = Resources.FindObjectsOfTypeAll<Renderer>();
+                foreach (var r in sceneRenderers)
                 {
                     // Merged runs must also respect currently hidden barriers:
                     // a CPU decoration can wake later inside this time window.
@@ -1441,7 +1462,8 @@ namespace StutterFix
                             int masterIdx = baselineToMaster[row.Item];
                             gpuLiveMasterToSliceItem[masterIdx][s] = newIdx;
                             sliceMasters.Add(masterIdx);
-                            var cloned = CloneSliceItem(protoItems[row.Item]);
+                            // 구간이 하나면(곡 전체) 원본을 그대로 쓴다: 이 뒤로 원본을 읽는 곳이 없다
+                            var cloned = sliceCount == 1 ? protoItems[row.Item] : CloneSliceItem(protoItems[row.Item]);
                             for (int ch = 0; ch < 16; ch++)
                             {
                                 float initVal = cloned.Initial[ch];
@@ -1503,7 +1525,8 @@ namespace StutterFix
                 PrepareGpuMerge(masterRows);
                 if (collapseRows != null)
                 {
-                    PrepareDrawCollapse(collapseRows);
+                    prepSceneRenderers = sceneRenderers;
+                    try { PrepareDrawCollapse(collapseRows); } finally { prepSceneRenderers = null; }
                     if (gpuLiveSlices[0].SpareRows != null) { PrepStage("spare_renderers"); PrepareSpares(); }
                     else if (deferNativeCopy) PrepareLiveNativeCopy(gpuLiveSlices[0], gpuCollapseTextureFallbackCount > 0);
                     else if (GpuDecoPlayer.Product) ReorderCopyForFallback();
@@ -3512,7 +3535,7 @@ namespace StutterFix
                 var item = new GpuDecoData.Item
                 {
                     Index = index, Id = d.GetInstanceID(), MaterialId = r.sharedMaterial.GetInstanceID(), TextureId = r.sprite.texture.GetInstanceID(),
-                    Layer = r.sortingLayerID, Order = r.sortingOrder, Placement = d.placementType.ToString(),
+                    Layer = r.sortingLayerID, Order = r.sortingOrder, Placement = PlacementText(d.placementType),
                     Flags = (d.lockScale ? 1 : 0) | (d.lockRotation ? 2 : 0) | (d.parallax.dontAlterX ? 4 : 0) | (d.parallax.dontAlterY ? 8 : 0) | (r.flipX ? 16 : 0) | (r.flipY ? 32 : 0)
                         | (DrawCollapsePolicy.ScreenFixed && d.parallax.clampToScreen ? 128 : 0) | (DrawCollapsePolicy.ScreenFixed && d.placementType == DecPlacementType.CameraAspect ? 256 : 0)
                 };

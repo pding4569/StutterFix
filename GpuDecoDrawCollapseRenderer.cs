@@ -316,7 +316,7 @@ namespace StutterFix
                 if(!activeBucketMinMat.TryGetValue(skey,out long curMin) || bk.Rank<curMin)activeBucketMinMat[skey]=bk.Rank;
                 if(!activeBucketMaxMat.TryGetValue(skey,out long curMax) || bk.Rank>curMax)activeBucketMaxMat[skey]=bk.Rank;
 #if AUTOTEST
-                if(!tieDiagKind.ContainsKey(bkey))tieDiagKind[bkey]=row.R.GetType().Name+":"+(row.M?row.M.shader.name:"-")+":L"+bk.Layer+"/O"+bk.Order+(row.R.GetComponentInParent<scrDecoration>() is scrDecoration dd0?":deco:"+dd0.name+":blend="+(dd0 is scrVisualDecoration vv0?GpuDecoBlend.Id(vv0)+":take="+GpuDecoBlend.Takeable(vv0,vv0.spriteRenderer)+":mask="+vv0.spriteRenderer.maskInteraction+":fx="+(vv0.blendModeEffect?vv0.blendModeEffect.MaskMode.ToString():"-")+":mesh="+(vv0.meshRenderer&&vv0.meshRenderer.enabled):"-"):"");
+                if(PrepDiag && !tieDiagKind.ContainsKey(bkey))tieDiagKind[bkey]=row.R.GetType().Name+":"+(row.M?row.M.shader.name:"-")+":L"+bk.Layer+"/O"+bk.Order+(row.R.GetComponentInParent<scrDecoration>() is scrDecoration dd0?":deco:"+dd0.name+":blend="+(dd0 is scrVisualDecoration vv0?GpuDecoBlend.Id(vv0)+":take="+GpuDecoBlend.Takeable(vv0,vv0.spriteRenderer)+":mask="+vv0.spriteRenderer.maskInteraction+":fx="+(vv0.blendModeEffect?vv0.blendModeEffect.MaskMode.ToString():"-")+":mesh="+(vv0.meshRenderer&&vv0.meshRenderer.enabled):"-"):"");
 #endif
             }
             if(activeBucketMinMat.Count==0)return;
@@ -349,7 +349,14 @@ namespace StutterFix
             foreach(var row in rows)if(demoted.Contains(row.AuxiliaryOwner))row.AuxiliaryOwner=-1;
             if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 동점 묶음 사전 정리(원본 컬링 유지): 내린 장식 "+demoted.Count+"개");
         }
-        static string CollapseTier(Texture2D t)=>CollapseSize(t)+"/"+ArrayFormat(t);
+        // 이름 만들기(숫자·형식 이름)가 장식마다 불려 준비 때 93ms 였다. (크기 단계, 형식)마다 한 번만 만든다
+        static readonly Dictionary<long,string> collapseTierNames=new Dictionary<long,string>();
+        static string CollapseTier(Texture2D t)
+        {
+            int size=CollapseSize(t);var format=ArrayFormat(t);long key=((long)size<<32)|(uint)format;
+            if(!collapseTierNames.TryGetValue(key,out var name))collapseTierNames[key]=name=size+"/"+format;
+            return name;
+        }
         // The graphics format determines payload size. A texel is not always
         // one byte (DXT1 = half a byte; RGBA32 = four bytes). This is allocation
         // payload, not evidence that those bytes are physically resident.
@@ -495,16 +502,18 @@ namespace StutterFix
                 gpuCollapseIncluded[i]=true;
             }
             var textures=new Dictionary<int,Texture2D>();
-            var info=new Vector4[source.Data.Items.Length*2];
+            var info=new Vector4[source.Data.Items.Length*2];var okMaterials=new HashSet<(int,int)>();   // 통과한 (재질, 섞기 모드). 통과 못 하면 바로 예외라 통과만 기억하면 된다
             for(int i=0;i<source.Data.Items.Length;i++)
             {
                 var row=gpuCollapseOwnedRows[i];var sprite=row?.R as SpriteRenderer;
-                RequireLive(sprite && sprite.sprite && row.M && (row.M.shader.name=="Sprites/Tile" || (DrawCollapsePolicy.BlendModes && GpuDecoBlend.ShaderFits(row.M.shader,source.Data.Items[i].BlendMode)))
+                bool seenMaterial=row!=null && row.M && okMaterials.Contains((row.M.GetInstanceID(),source.Data.Items[i].BlendMode));
+                RequireLive(sprite && sprite.sprite && row.M && (seenMaterial || row.M.shader.name=="Sprites/Tile" || (DrawCollapsePolicy.BlendModes && GpuDecoBlend.ShaderFits(row.M.shader,source.Data.Items[i].BlendMode)))
                     && sprite.maskInteraction==SpriteMaskInteraction.None,"drawcollapse unsupported owned material/mask");
-                RequireLive(row.M.shaderKeywords.All(k=>k=="USE_POINT_SAMPLING" || (source.Data.Items[i].BlendMode>0 && (k.StartsWith("BLENDMODES_MODE_") || k=="FORCE_POINT_SAMPLING"))),"drawcollapse unsupported shader keywords: "+string.Join(",",row.M.shaderKeywords));
-                RequireLive((!row.M.HasProperty("_Color") || row.M.GetColor("_Color")==Color.white)
+                if(!seenMaterial)RequireLive(row.M.shaderKeywords.All(k=>k=="USE_POINT_SAMPLING" || (source.Data.Items[i].BlendMode>0 && (k.StartsWith("BLENDMODES_MODE_") || k=="FORCE_POINT_SAMPLING"))),"drawcollapse unsupported shader keywords: "+string.Join(",",row.M.shaderKeywords));
+                if(!seenMaterial)RequireLive((!row.M.HasProperty("_Color") || row.M.GetColor("_Color")==Color.white)
                     && (!row.M.HasProperty("_Opacity") || row.M.GetFloat("_Opacity")==1),
                     "drawcollapse unsupported material tint/opacity");
+                if(!seenMaterial)okMaterials.Add((row.M.GetInstanceID(),source.Data.Items[i].BlendMode));
                 var t=sprite.sprite.texture;
                 RequireLive(t && t.GetInstanceID()==source.Data.Items[i].TextureId && t.mipmapCount==1
                     && ((t.wrapModeU==TextureWrapMode.Clamp && t.wrapModeV==TextureWrapMode.Clamp) || GpuImageCollapseUvInUnitRange(source.Data.Items[i].UV)),
@@ -744,6 +753,7 @@ namespace StutterFix
             return GpuDecoPlayerPolicy.FitsTextures(all.Length,all.Count(t=>CollapseSize(t)==0),
                 all.Where(t=>CollapseSize(t)>0).GroupBy(CollapseTier).Select(g=>g.Count()).ToArray(),SystemInfo.maxTextureArraySlices);
         }
+        static readonly string[] BlendNames={"_SrcBlend","_DstBlend","_BlendOp"};
         static Material DrawCollapseMaterial(GpuLiveRow row)
         {
             if(!row.R)return null;
@@ -1368,7 +1378,8 @@ namespace StutterFix
             {
                 if(DrawCollapsePolicy.FullScanOnReplan || !gpuCollapseScanned)
                 {
-                    foreach(var r in Resources.FindObjectsOfTypeAll<Renderer>())addedBarriers+=TryAddCollapseBarrier(r);
+                    // 준비가 방금 훑은 목록이 있으면(같은 호출 안) 다시 찾지 않는다
+                    foreach(var r in prepSceneRenderers??Resources.FindObjectsOfTypeAll<Renderer>())addedBarriers+=TryAddCollapseBarrier(r);
                     gpuCollapseScanned=true;
                 }
                 else
@@ -1395,14 +1406,14 @@ namespace StutterFix
                 for(int i=0;i<gpuCollapseOwnedRows.Length;i++)
                 {
                     var row=gpuCollapseOwnedRows[i];var material=DrawCollapseMaterial(row);
-                    RequireLive(row.R && material,"drawcollapse replan owned renderer lost item="+i);
-                    RequireLive(material==row.M,"drawcollapse replan owned material changed item="+i);
+                    if(!row.R || !material)RequireLive(false,"drawcollapse replan owned renderer lost item="+i);
+                    if(material!=row.M)RequireLive(false,"drawcollapse replan owned material changed item="+i);
                     row.Key=GpuDecoScene.SortKey(row.R,material,gpuLiveCamera,row.Key.Slot);
                 }
             }
             // 장벽: 지금 활성이거나 변경 이벤트가 온 것만 다시 읽고, 나머지는 보정한 캐시 키를 쓴다.
 #if AUTOTEST
-            diagBucketKinds.Clear();
+            diagBucketKinds.Clear(); bool prepDiag=GpuDecoPlayer.Product && PrepDiag;
 #endif
             // 키 = (층,순서,큐,거리,셰이더). 같은 셰이더 안에서만 재질 ID 순서가 측정으로 확인됐다. 다른 셰이더 사이 순서는 아직 모른다
             // (다른 셰이더까지 순위로 비교하면 7777 124초에서 화면이 밝게 틀렸다: 셰이더 ID 만 106.9, 화면 복사 뒤 규칙 더해도 107 대 원래 74).
@@ -1434,14 +1445,14 @@ namespace StutterFix
                 {
                     var bk=row.Key;var bkey=(bk.Layer,bk.Order,bk.Queue,bk.Distance);var skey=(bk.Layer,bk.Order,bk.Queue,bk.Distance,bk.Shader);
 #if AUTOTEST
-                    if(GpuDecoPlayer.Product){if(!diagBucketKinds.TryGetValue(bkey,out var ks)){ks=new HashSet<string>();diagBucketKinds[bkey]=ks;}ks.Add(row.R.GetType().Name+":"+row.R.name+(active?"[활성]":"[숨김]"));}
+                    if(prepDiag){if(!diagBucketKinds.TryGetValue(bkey,out var ks)){ks=new HashSet<string>();diagBucketKinds[bkey]=ks;}ks.Add(row.R.GetType().Name+":"+row.R.name+(active?"[활성]":"[숨김]"));}
 #endif
                     if(!activeBucketMinMat.TryGetValue(skey,out long curMin) || bk.Rank<curMin)activeBucketMinMat[skey]=bk.Rank;
                     if(!activeBucketMaxMat.TryGetValue(skey,out long curMax) || bk.Rank>curMax)activeBucketMaxMat[skey]=bk.Rank;
                 }
             }
 #if AUTOTEST
-            if(GpuDecoPlayer.Product)
+            if(prepDiag)
             {
                 var kinds=new Dictionary<string,int>();
                 foreach(var row in gpuCollapseBarriers)
@@ -1452,7 +1463,7 @@ namespace StutterFix
                 }
                 Lg.I("[GPU 장식] 장벽 종류: "+string.Join(" | ",kinds.OrderByDescending(x=>x.Value).Take(14).Select(x=>x.Key+"="+x.Value)));
             }
-            if(GpuDecoPlayer.Product)
+            if(prepDiag)
             {
                 var ob=new HashSet<(int,int,int,int)>();
                 for(int i=0;i<gpuCollapseOwnedRows.Length;i++){var orw=gpuCollapseOwnedRows[i];if(orw!=null && gpuCollapseIncluded[i]){var ok2=orw.Key;ob.Add(BKey(ok2.Layer,ok2.Order,ok2.Queue,ok2.Distance));}}
@@ -1527,6 +1538,13 @@ namespace StutterFix
             // 그 묶음의 구간들을 모두 같은 화면 복사 셰이더로 그려 대표 렌더러 순서가 계획(재질 ID) 순서를 따르게 한다(7777 124초).
             var grabBuckets=new HashSet<(int,int,int,float)>();
             if(gpuCollapseBlendShader)foreach(var it0 in plan){if(it0.Any(it=>GpuDecoBlend.NeedsGrab(source.Data.Items[CR(it)].BlendMode))){var fk1=CRow(it0[0]).Key;grabBuckets.Add((fk1.Layer,fk1.Order,fk1.Queue,fk1.Distance));}}
+            var blendOf=new Dictionary<int,float[]>();   // 재질 -> 섞기 값 셋(재질에 없으면 NaN). 장식마다 엔진에 여섯 번 묻던 것
+            float[] BlendOf(Material m)
+            {
+                int id=m.GetInstanceID();if(blendOf.TryGetValue(id,out var v))return v;
+                v=new[]{float.NaN,float.NaN,float.NaN};for(int q=0;q<3;q++)if(m.HasProperty(BlendNames[q]))v[q]=m.GetFloat(BlendNames[q]);
+                blendOf.Add(id,v);return v;
+            }
             for(int planIndex=0;planIndex<plan.Count;planIndex++)
             {
                 var items=plan[planIndex];
@@ -1539,12 +1557,11 @@ namespace StutterFix
                     "drawcollapse span crosses camera culling layers");
                 // 블렌드 상태와 큐가 같은 구간은 재질 하나를 공유한다(엔진의 CanFlattenSharedMaterialData 해시 비용을 구간 수만큼 안 낸다).
                 var blend=new float[3];int bi=0;
-                foreach(string p in new[]{"_SrcBlend","_DstBlend","_BlendOp"})
+                for(;bi<3;bi++)
                 {
-                    float expected=first.M.HasProperty(p)?first.M.GetFloat(p):(p=="_SrcBlend"?1:p=="_DstBlend"?10:0);
-                    RequireLive(items.All(i=>!CRow(i).M.HasProperty(p) || CRow(i).M.GetFloat(p)==expected),
-                        "drawcollapse incompatible blend states "+p);
-                    blend[bi++]=expected;
+                    float have=BlendOf(first.M)[bi],expected=!float.IsNaN(have)?have:(bi==0?1:bi==1?10:0);
+                    foreach(int i in items){float v=BlendOf(CRow(i).M)[bi];if(!float.IsNaN(v) && v!=expected)RequireLive(false,"drawcollapse incompatible blend states "+BlendNames[bi]);}
+                    blend[bi]=expected;
                 }
                 bool noDirect=supportsNoDirect && gpuCollapseArrayOnly!=null
                     && items.All(i=>(uint)CR(i)<(uint)gpuCollapseArrayOnly.Length && gpuCollapseArrayOnly[CR(i)]);

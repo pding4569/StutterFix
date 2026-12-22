@@ -429,11 +429,25 @@ namespace StutterFix
         private static long lastCleanMB = -1;
         // GPU 장식 준비가 관리 힙에 쓰레기를 1GB 넘게 남기면(맵 연 뒤 첫 준비), 첫 죽음·다시 하기의 정리가 0.8초 멈춘다(힙 2.5GB -> 1.3GB, 766~778ms).
         // 그 정리를 이미 멈춰 있는 준비(로딩) 끝에서 한 번에 해 둔다: 곡 중·죽은 뒤 끊김 대신 첫 로딩이 그만큼 길어진다.
+        // 12-23: 메모리가 넉넉하면 치우지 않고 지금 힙을 새 기준으로 삼는다(Arche 준비 끝 671ms, 두 번 훑음). 기준이 지금 힙이면 다음 다시 하기도
+        // 곡 중 쌓인 것만 보고 건너뛰므로 원래 막으려던 0.8초 멈춤도 생기지 않는다. 남은 쓰레기는 맵을 떠날 때의 정리가 치운다.
+        // 곡 중 한계까지 2.5GB 이상, 비어 있는 실제 메모리 5GB 이상일 때만. 아니면 전처럼 치우되, 준비 때 쌓인 것이 거의 다 치워졌으면 한 번만 돈다.
+        internal static bool KeepPrepGarbage = true;
         internal static void CleanAfterPrepare(long grownMB)
         {
-            if (!Enabled || grownMB < 600) return;
+            if (!Enabled || grownMB < 50) return;   // 적게 늘었어도 기준은 새로 잡는다: 안 잡으면 첫 다시 하기의 정리가 돈다(Arche 480MB 늘어난 뒤 337ms)
             try
             {
+                long heap = GC.GetTotalMemory(false) / 1048576;
+                if (ramMB == 0) { try { ramMB = SystemInfo.systemMemorySize; } catch { ramMB = -1; } }
+                if (KeepPrepGarbage && MemoryBudget.Available(out double freeMB, out double commitMB) && freeMB >= 5120 && commitMB >= 6144
+                    && MemoryBudget.Limit(HardLimitMB, ramMB, heap) - heap >= 2560)
+                {
+                    NoteClean();
+                    Lg.I("[GC] 장식 준비 직후 정리 생략: 준비로 늘어난 것 " + grownMB + "MB, 힙 " + heap + "MB, 빈 메모리 " + freeMB.ToString("F0") + "MB (새 기준 " + lastCleanMB + "MB)");
+                    return;
+                }
+                if (grownMB < 600) return;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 long before = GC.GetTotalMemory(false) / 1048576, prev = before;
                 string passes = "";
@@ -443,7 +457,7 @@ namespace StutterFix
                     GC.Collect(); GC.WaitForPendingFinalizers();
                     long now = GC.GetTotalMemory(false) / 1048576;
                     passes += (i == 0 ? "" : ", ") + now + "MB " + (sw.ElapsedMilliseconds - passStart) + "ms";
-                    if (now > prev - 50) break;
+                    if (now > prev - 50 || before - now >= grownMB * 8 / 10) break;
                     prev = now;
                 }
                 sw.Stop();

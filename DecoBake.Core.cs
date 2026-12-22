@@ -54,15 +54,15 @@ namespace StutterFix
         internal static Decoration[] CloneDecorations(Decoration[] source)
         {
             var copy = new Decoration[source.Length];
-            for (int i = 0; i < source.Length; i++)
-            {
-                var d = source[i];
-                var c = new Decoration { Id = d.Id, Initial = (float[])d.Initial.Clone(), OriginalX = d.OriginalX, OriginalY = d.OriginalY,
-                    GlobalX = d.GlobalX, GlobalY = d.GlobalY, ScaleUnitsX = d.ScaleUnitsX, ScaleUnitsY = d.ScaleUnitsY };
-                foreach (string reason in d.Reasons) c.Reasons.Add(reason);
-                copy[i] = c;
-            }
+            for (int i = 0; i < source.Length; i++) copy[i] = CloneOne(source[i]);
             return copy;
+        }
+        private static Decoration CloneOne(Decoration d)
+        {
+            var c = new Decoration { Id = d.Id, Initial = (float[])d.Initial.Clone(), OriginalX = d.OriginalX, OriginalY = d.OriginalY,
+                GlobalX = d.GlobalX, GlobalY = d.GlobalY, ScaleUnitsX = d.ScaleUnitsX, ScaleUnitsY = d.ScaleUnitsY };
+            if (d.Reasons.Count != 0) foreach (string reason in d.Reasons) c.Reasons.Add(reason);
+            return c;
         }
         // A coroutine may resume after seek mutated a list in place. Check BEFORE indexing.
         internal static T SnapshotItem<T>(IList<T> list, int index, int count, int epoch, int currentEpoch)
@@ -101,7 +101,7 @@ namespace StutterFix
         internal sealed class Decoration
         {
             internal int Id;
-            internal float[] Initial = new float[Channels];
+            internal float[] Initial;   // 만드는 쪽이 늘 넣는다
             internal float OriginalX, OriginalY, GlobalX, GlobalY;
             // Sprite bounds * constant scale multipliers. Nominal axis extent, not final rendered pixels.
             internal float ScaleUnitsX = float.NaN, ScaleUnitsY = float.NaN;
@@ -322,6 +322,138 @@ namespace StutterFix
             if (placement == "Tile") return "Tile-동적 효과 시점 재배치";
             if (placement == "Camera" || placement == "CameraAspect") return "Camera-동적 배치 변경";
             return "Global 이외 배치 변경";
+        }
+        // 표 만들기 빠른 길(2026-12-23): 장식끼리는 서로 영향을 주지 않으므로 장식 번호 범위로 나눠 여러 코어로 굽는다. 구간 수를 먼저 세어
+        // 배열을 정확한 크기로 한 번만 잡는다(List 를 키우며 버리는 것과 ToArray 사본이 없다). 식과 순서는 Compile 과 같다.
+        internal static bool FastCompile = true, CompareCompile = false;
+        internal static long CompareRuns, CompareDifferent;
+        internal static Table Bake(Decoration[] source, Event[] events, float pitch, float tweenScale, EaseFn ease, CancellationToken cancel)
+        {
+            if (!FastCompile) return Compile(CloneDecorations(source), events, pitch, tweenScale, ease, cancel);
+            var fast = CompileFast(source, events, pitch, tweenScale, ease, cancel);
+            if (CompareCompile)
+            {
+                var slow = Compile(CloneDecorations(source), events, pitch, tweenScale, ease, cancel);
+                System.Threading.Interlocked.Increment(ref CompareRuns);
+                string why = Difference(slow, fast); if (why != null) System.Threading.Interlocked.Increment(ref CompareDifferent);
+                CompareNote = "[GPU 장식] 표 대조: 장식 " + slow.Decorations.Length + "개, 구간 " + slow.Segments + "개, " + (why ?? "다름 0") + " (원래 " + slow.CompileMs.ToString("F0") + "ms, 새 길 " + fast.CompileMs.ToString("F0") + "ms)";
+            }
+            return fast;
+        }
+        internal static string CompareNote;
+        private static string Difference(Table a, Table b)
+        {
+            if (a.Segments != b.Segments || a.Supported != b.Supported || a.Events != b.Events || a.PayloadBytes != b.PayloadBytes || a.Tracks.Length != b.Tracks.Length) return "합계 다름";
+            for (int i = 0; i < a.Decorations.Length; i++)
+            {
+                if (a.Replaced[i] != b.Replaced[i]) return "교체 표시 다름 " + i;
+                var x = a.Decorations[i]; var y = b.Decorations[i];
+                if (x.Id != y.Id || !System.Linq.Enumerable.SequenceEqual(x.Reasons, y.Reasons) || !System.Linq.Enumerable.SequenceEqual(x.Initial, y.Initial)
+                    || x.OriginalX != y.OriginalX || x.OriginalY != y.OriginalY || x.GlobalX != y.GlobalX || x.GlobalY != y.GlobalY
+                    || !x.ScaleUnitsX.Equals(y.ScaleUnitsX) || !x.ScaleUnitsY.Equals(y.ScaleUnitsY)) return "장식 다름 " + i;
+            }
+            for (int i = 0; i < a.Tracks.Length; i++)
+            {
+                var x = a.Tracks[i]; var y = b.Tracks[i]; if (x.Length != y.Length) return "구간 수 다름 " + i;
+                for (int k = 0; k < x.Length; k++) if (!x[k].Equals(y[k])) return "구간 다름 " + i + "/" + k;
+            }
+            return null;
+        }
+        private static Table CompileFast(Decoration[] source, Event[] events, float pitch, float tweenScale, EaseFn ease, CancellationToken cancel)
+        {
+            if (!Finite(pitch) || pitch <= 0 || !Finite(tweenScale) || tweenScale <= 0 || ease == null) throw new ArgumentException("clock/ease");
+            var sw = Stopwatch.StartNew();
+            int count = source.Length; var decorations = new Decoration[count];
+            var result = new Table { InputEvents = events, Decorations = decorations, Events = events.Length, Pitch = pitch, TweenScale = tweenScale,
+                Ease = ease, Replaced = new bool[count], Tracks = new Segment[count * Channels][] };
+            double previous = double.NegativeInfinity; bool anyReason = false;
+            foreach (var e in events)
+            {
+                if (!Finite(e.T0) || e.T0 < previous) throw new ArgumentException("unsorted/invalid event time");
+                previous = e.T0; if (e.Reasons.Length != 0 || !Finite(e.Duration) || e.Duration < 0) anyReason = true;
+            }
+            int parts = Math.Max(1, Math.Min(4, Math.Min(Environment.ProcessorCount - 1, count / 256)));
+            var segments = new long[parts]; var supported = new int[parts];
+            // 값의 양은 장식마다 크게 다르다: 대상 참조 수가 비슷하게 나뉘도록 자른다
+            var weight = new int[count]; long total = 0;
+            foreach (var e in events) { foreach (int d in e.Targets) weight[d]++; total += e.Targets.Length; }
+            var cut = new int[parts + 1]; { long acc = 0; int p = 1; for (int d = 0; d < count && p < parts; d++) { acc += weight[d] * 4L + 1; while (p < parts && acc >= (total * 4 + count) * p / parts) cut[p++] = d + 1; } for (; p < parts; p++) cut[p] = count; cut[parts] = count; }
+            void Part(int part)
+            {
+                int lo = cut[part], hi = cut[part + 1]; if (lo >= hi) return;
+                for (int d = lo; d < hi; d++) decorations[d] = CloneOne(source[d]);
+                if (anyReason)
+                    foreach (var e in events)
+                    {
+                        bool bad = !Finite(e.Duration) || e.Duration < 0; if (e.Reasons.Length == 0 && !bad) continue;
+                        cancel.ThrowIfCancellationRequested();
+                        foreach (int d in e.Targets)
+                        {
+                            if (d < lo || d >= hi) continue;
+                            foreach (string reason in e.Reasons) decorations[d].Reasons.Add(reason);
+                            if (bad) decorations[d].Reasons.Add("길이 비유한/음수");
+                        }
+                    }
+                int slots = (hi - lo) * Channels, first = lo * Channels; var need = new int[slots]; var tracks = result.Tracks; var skip = new bool[hi - lo];
+                for (int d = lo; d < hi; d++) skip[d - lo] = decorations[d].Reasons.Count != 0;
+                foreach (var e in events)
+                    foreach (int d in e.Targets)
+                    {
+                        if (d < lo || d >= hi || skip[d - lo]) continue; int slot = d * Channels - first; var values = e.Values;
+                        for (int c = 0; c < Channels; c++) if (!float.IsNaN(values[c])) need[slot + c]++;
+                    }
+                for (int s = 0; s < slots; s++) tracks[first + s] = need[s] == 0 ? Array.Empty<Segment>() : new Segment[need[s]];
+                Array.Clear(need, 0, slots); var globalOrigin = new bool[hi - lo];
+                foreach (var e in events)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    foreach (int d in e.Targets)
+                    {
+                        if (d < lo || d >= hi || skip[d - lo]) continue;
+                        var dec = decorations[d]; if (e.ResetGlobalOrigin) globalOrigin[d - lo] = true;
+                        for (int c = 0; c < Channels; c++)
+                        {
+                            float target = e.Values[c]; if (float.IsNaN(target)) continue;
+                            if (!Finite(target)) throw new ArgumentException("nonfinite target");
+                            int slot = d * Channels + c, n = need[slot - first]; var list = tracks[slot];
+                            float current = n == 0 ? dec.Initial[c] : Value(list[n - 1], e.T0, pitch, tweenScale, ease);
+                            if (c < 2) target += e.RelativePosition ? current : globalOrigin[d - lo]
+                                ? (c == 0 ? dec.GlobalX : dec.GlobalY) : (c == 0 ? dec.OriginalX : dec.OriginalY);
+                            bool replacement = n != 0 && list[n - 1].Duration > 0 && (e.T0 - list[n - 1].T0) / pitch * tweenScale < list[n - 1].Duration;
+                            float start = n == 0 ? current : list[n - 1].End;
+                            bool isScale = c == ScaleX || c == ScaleY || c == 12 || c == 13;
+                            float end = isScale ? start + (target - start) * ease(e.Ease,
+                                e.Duration == 0 ? 1 : e.Duration, e.Duration == 0 ? 1 : e.Duration, e.Over, e.Period) : target;
+                            if (isScale && (!Finite(target - start) || !Finite(end)))
+                            { dec.Reasons.Add("크기 산술 비유한"); skip[d - lo] = true; break; }
+                            list[n] = new Segment { T0 = e.T0, Duration = e.Duration, Start = start, End = end, Target = target, IsScale = isScale,
+                                Ease = e.Ease, Over = e.Over, Period = e.Period, Source = e.Source, Replacement = replacement };
+                            need[slot - first] = n + 1; if (replacement) result.Replaced[d] = true;
+                        }
+                    }
+                }
+                long sum = 0; int good = 0;
+                for (int d = lo; d < hi; d++)
+                {
+                    int slot = d * Channels;
+                    if (decorations[d].Reasons.Count != 0) { for (int c = 0; c < Channels; c++) tracks[slot + c] = Array.Empty<Segment>(); continue; }
+                    good++; for (int c = 0; c < Channels; c++) sum += tracks[slot + c].Length;
+                }
+                segments[part] = sum; supported[part] = good;
+            }
+            if (parts == 1) Part(0);
+            else
+            {
+                var tasks = new System.Threading.Tasks.Task[parts - 1];
+                for (int i = 1; i < parts; i++) { int part = i; tasks[i - 1] = System.Threading.Tasks.Task.Run(() => Part(part)); }
+                Exception own = null; try { Part(0); } catch (Exception ex) { own = ex; }
+                try { System.Threading.Tasks.Task.WaitAll(tasks); } catch (AggregateException ex) { if (own == null) own = ex.GetBaseException(); }
+                if (own != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(own).Throw();
+            }
+            for (int i = 0; i < parts; i++) { result.Segments += (int)segments[i]; result.Supported += supported[i]; }
+            result.PayloadBytes = result.Segments * 48L + result.Tracks.Length * (long)IntPtr.Size + count * (Channels * 4L + 32);
+            result.CompileMs = sw.Elapsed.TotalMilliseconds;
+            return result;
         }
         internal static Table Compile(Decoration[] decorations, Event[] events, float pitch, float tweenScale, EaseFn ease, CancellationToken cancel)
         {

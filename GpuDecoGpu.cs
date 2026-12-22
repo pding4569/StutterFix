@@ -83,38 +83,53 @@ namespace StutterFix
             sourceProgress=new float[Math.Max(Math.Max(1,data.Sources.Length), maxLiveSources)];
             try
             {
-                int segTotal=0; for(int i=0;i<data.Items.Length;i++) for(int ch=0;ch<16;ch++) segTotal+=data.Items[i].Tracks[ch].Length;   // 미리 크기를 잡아 늘리며 버리는 배열 없앰
-                var segments=new List<Segment>(segTotal); var tracks=new List<Track>(data.Items.Length*16); var anchors=new List<Anchor>(data.Items.Length*16);
+                int items=data.Items.Length, segTotal=0; var segFirst=new int[items+1];
+                for(int i=0;i<items;i++) { segFirst[i]=segTotal; for(int ch=0;ch<16;ch++) segTotal+=data.Items[i].Tracks[ch].Length; } segFirst[items]=segTotal;   // 미리 크기를 잡아 늘리며 버리는 배열 없앰
+                var segments=new Segment[segTotal]; var tracks=new Track[items*16]; var anchors=new Anchor[items*16];
                 var liveChannels=new LiveChannel[Math.Max(1, data.Items.Length*16)];
-                var shape=new List<Vector4>(data.Items.Length*10); var uv=new List<Vector2>(data.Items.Length*4); var triangles=new List<int>(data.Items.Length*6);
-                for(int i=0;i<data.Items.Length;i++)
+                var shape=new Vector4[items*10]; var uv=new Vector2[items*4]; var triangles=new int[items*6];
+                // 장식마다 자리가 정해져 있고 관리 메모리만 읽으므로 여러 코어로 나눠 채운다(Arche 2만 5천 개 155ms, 한 스레드)
+                void Fill(int from,int to)
                 {
-                    var d=data.Items[i];
+                for(int i=from;i<to;i++)
+                {
+                    var d=data.Items[i]; int seg=segFirst[i],sh=i*10;
                     for(int ch=0;ch<16;ch++)
                     {
                         var a=d.Anchors[ch]; var s0=a.Segment;
-                        if(a.Valid) Require(Supported(s0.Ease),"unsupported anchor ease " + s0.Ease);
-                        anchors.Add(new Anchor { valid=a.Valid?1u:0u, clock=(uint)a.Clock, segment=new Segment {
+                        if(a.Valid && !Supported(s0.Ease)) Require(false,"unsupported anchor ease " + s0.Ease);
+                        anchors[i*16+ch]=(new Anchor { valid=a.Valid?1u:0u, clock=(uint)a.Clock, segment=new Segment {
                             duration=s0.Duration,start=s0.Start,end=s0.End,target=s0.Target,over=s0.Over,period=s0.Period,ease=(uint)s0.Ease,scale=s0.IsScale?1u:0u } });
-                        tracks.Add(new Track { first=(uint)segments.Count,count=(uint)d.Tracks[ch].Length,initial=d.Initial[ch] });
+                        tracks[i*16+ch]=(new Track { first=(uint)seg,count=(uint)d.Tracks[ch].Length,initial=d.Initial[ch] });
                         float initVal = d.Initial[ch];
                         liveChannels[i*16+ch] = new LiveChannel { start=initVal, change=0f, end=initVal, sourceIndex=-1 };
                         foreach(var s in d.Tracks[ch])
                         {
-                            Require(Supported(s.Ease),"unsupported ease " + s.Ease + " decoration="+d.Id);
+                            if(!Supported(s.Ease)) Require(false,"unsupported ease " + s.Ease + " decoration="+d.Id);   // 문장을 먼저 만들면 구간마다 글자를 할당한다(Arche 99만 개)
                             float hi=(float)s.T0;
-                            segments.Add(new Segment { hi=hi,lo=(float)(s.T0-hi),duration=s.Duration,start=s.Start,end=s.End,target=s.Target,over=s.Over,period=s.Period,ease=(uint)s.Ease,scale=s.IsScale?1u:0u });
+                            segments[seg++]=(new Segment { hi=hi,lo=(float)(s.T0-hi),duration=s.Duration,start=s.Start,end=s.End,target=s.Target,over=s.Over,period=s.Period,ease=(uint)s.Ease,scale=s.IsScale?1u:0u });
                         }
                     }
-                    for(int v=0;v<4;v++) { shape.Add(new Vector4(d.Shape[v*3],d.Shape[v*3+1],d.Shape[v*3+2],0)); uv.Add(new Vector2(d.UV[v*2],d.UV[v*2+1])); }
-                    for(int v=0;v<3;v++) shape.Add(new Vector4(d.OffsetBasis[v*3],d.OffsetBasis[v*3+1],d.OffsetBasis[v*3+2],0));
-                    var c=d.Constants; shape.Add(new Vector4(c[0],c[1],c[2],c[3])); shape.Add(new Vector4(c[5],c[6],c[7],d.Flags)); shape.Add(new Vector4(c[4],0,0,0));
-                    triangles.AddRange(d.Triangles.Select(x=>i*4+x));
+                    for(int v=0;v<4;v++) { shape[sh++]=new Vector4(d.Shape[v*3],d.Shape[v*3+1],d.Shape[v*3+2],0); uv[i*4+v]=new Vector2(d.UV[v*2],d.UV[v*2+1]); }
+                    for(int v=0;v<3;v++) shape[sh++]=new Vector4(d.OffsetBasis[v*3],d.OffsetBasis[v*3+1],d.OffsetBasis[v*3+2],0);
+                    var c=d.Constants; shape[sh++]=new Vector4(c[0],c[1],c[2],c[3]); shape[sh++]=new Vector4(c[5],c[6],c[7],d.Flags); shape[sh++]=new Vector4(c[4],0,0,0);
+                    Require(d.Triangles.Length==6,"quad indices"); for(int t=0;t<6;t++) triangles[i*6+t]=i*4+d.Triangles[t];
+                }
+                }
+                int parts=Math.Max(1,Math.Min(4,Math.Min(Environment.ProcessorCount-1,items/512)));
+                if(parts==1) Fill(0,items);
+                else
+                {
+                    var tasks=new System.Threading.Tasks.Task[parts-1];
+                    for(int p=1;p<parts;p++) { int lo=(int)((long)items*p/parts),hi=(int)((long)items*(p+1)/parts); tasks[p-1]=System.Threading.Tasks.Task.Run(()=>Fill(lo,hi)); }
+                    Exception failed=null; try { Fill(0,items/parts); } catch(Exception e) { failed=e; }
+                    try { System.Threading.Tasks.Task.WaitAll(tasks); } catch(AggregateException e) { if(failed==null) failed=e.GetBaseException(); }
+                    if(failed!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
                 }
 #if AUTOTEST
                 DecoBake.PrepStage("gpu_buffer_upload");
 #endif
-                SegmentCount=segments.Count;
+                SegmentCount=segments.Length;
                 segmentsBuffer=Buffer(segments,40);
                 tracksBuffer=Buffer(tracks,16);
                 Require(Marshal.SizeOf<Anchor>()==48,"anchor GPU stride");
@@ -136,7 +151,7 @@ namespace StutterFix
                 Mesh.SetVertexBufferParams(data.Items.Length*4,new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3),
                     new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.Float32,4),new VertexAttributeDescriptor(VertexAttribute.TexCoord0,VertexAttributeFormat.Float32,2));
                 Mesh.SetVertexBufferData(new Vertex[data.Items.Length*4],0,0,data.Items.Length*4);
-                Mesh.SetIndices(triangles.ToArray(),MeshTopology.Triangles,0,false); Mesh.bounds=new Bounds(Vector3.zero,Vector3.one*1000000);
+                Mesh.SetIndices(triangles,MeshTopology.Triangles,0,false); Mesh.bounds=new Bounds(Vector3.zero,Vector3.one*1000000);
                 // The CPU shadow contains only initialization zeros. Discard it
                 // before acquiring the GPU buffer so CPU batching cannot consume it.
                 Mesh.UploadMeshData(true);

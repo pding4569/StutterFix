@@ -673,11 +673,13 @@ namespace StutterFix
                 PrepStage("collect");
                 ClearPlayerPrepSnapshot();
                 BeginPrepCollection(floors, true);
-                while (collector != null) { if (!collector.MoveNext()) collector = null; }
+                CollectWhole = true;
+                try { while (collector != null) { if (!collector.MoveNext()) collector = null; } } finally { CollectWhole = false; tagTargets.Clear(); }
             }
             long p1 = Stopwatch.GetTimestamp();HpMark("수집");
             if (!prepReuse)
             {
+                PrepStage("early_trim_submit"); StartEarlyTrim();
                 PrepStage("bake_wait_publish");
                 if (job != null) job.GetAwaiter().GetResult();
                 Tick();
@@ -908,7 +910,7 @@ namespace StutterFix
             gpuPlanPreBuilt = false; DisposeGpuLive(); gpuPreparedHash = 0; gpuCollapseIncludedPrepared = null; gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
             CancelBuild(); ClearBaseline(); table = null; // initial(처음 Setup 기록)은 남긴다: 다시 하기는 장식을 새로 Setup 하지 않을 수 있다
             effectList = null; prepEffectSnapshot = null; prepFloors = null;
-            gpuTrimBounds.Clear(); gpuImageBlock.Clear(); ForgetShapes(); shownStart = null; shownLater = null;
+            DropEarlyTrim(); gpuImageBlock.Clear(); ForgetShapes(); shownStart = null; shownLater = null;
 #if !DEV && !AUTOTEST
             DecoAnim.ClearGpuRecordMetadata();
 #endif

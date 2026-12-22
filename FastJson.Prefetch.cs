@@ -409,6 +409,7 @@ namespace StutterFix
             try
             {
                 path = Path.GetFullPath(path);
+                WarmFiles.Begin(path);   // 이미지 캐시 파일도 미리 읽어 둔다
                 if (pending != null && SamePath(pending.Path, path)
                     && (pending.Text == null ? !pending.Work.IsCompleted : pending.SameMetadata())) return;
                 ForgetRequest();
@@ -522,6 +523,7 @@ namespace StutterFix
 
         internal static void StopPrefetch()
         {
+            WarmFiles.Cancel();
             ForgetPrefetch();
             adoptedDom = null;
             adoptedRequest = null;

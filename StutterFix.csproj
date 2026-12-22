@@ -347,6 +347,8 @@
     <Compile Include="LevelFileStamp.cs" />
     <Compile Include="JsonStringPool.cs" />
     <Compile Include="PersistentBlobCache.cs" />
+    <Compile Include="DimsIndex.cs" />
+    <Compile Include="WarmFiles.cs" />
     <Compile Include="CacheWriter.cs" />
     <Compile Include="PixelPool.cs" />
     <Compile Include="JsonSnapshot.cs" />
@@ -397,6 +399,7 @@
     <Compile Include="EngineCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="CamCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="ProfSamp.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
+    <Compile Include="PrepDigest.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="DropScan.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="AudioTap.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="HalfRender.cs" />

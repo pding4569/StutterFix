@@ -139,3 +139,7 @@ EXPORTS
     sf_xxh64 @136
     sf_utf8_units @137
     sf_utf8_decode @138
+    sf_cache_read @139
+    sf_cache_free @140
+    sf_unrle @141
+    sf_deco_copy_warm @142

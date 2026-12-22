@@ -88,6 +88,9 @@ namespace StutterFix
             internal readonly SortedDictionary<string, int> States = new SortedDictionary<string, int>(StringComparer.Ordinal);
             internal readonly SortedDictionary<string, int> Custom = new SortedDictionary<string, int>(StringComparer.Ordinal);
             internal bool Nonempty;
+            // 준비 한 번 안에서만 쓰는 기억: 재질은 그동안 바뀌지 않는다. 장식 수만큼 이름·키워드 배열을 새로 받던 것을 재질마다 한 번으로
+            internal readonly Dictionary<(int, int), string> MaterialReasons = new Dictionary<(int, int), string>();
+            internal bool NoSortingGroup;   // 장면에 정렬 그룹이 하나도 없음(꺼진 것 포함): 부모를 거슬러 찾을 것이 없다
 
             static readonly string[] Defaults = { "_MainTex", "_MainTex_ST", "_Color", "_RendererColor", "_Flip", "_EnableExternalAlpha", "_AlphaTex", "_AlphaTex_ST" };
             // Names recovered from ShaderUtilities, ADOStartup and SpriteAlphaMask.
@@ -211,7 +214,7 @@ namespace StutterFix
             }
         }
 
-        internal static string Reason(scrVisualDecoration d, SpriteRenderer r, IReadOnlyList<Material> materials, Camera camera)
+        internal static string Reason(scrVisualDecoration d, SpriteRenderer r, IReadOnlyList<Material> materials, Camera camera, BlockCensus memo = null)
         {
             if ((camera.cullingMask & (1 << r.gameObject.layer)) == 0) return "camera-layer";
             if (d.GetType() != typeof(scrVisualDecoration)) return "subclass";
@@ -220,7 +223,7 @@ namespace StutterFix
             // The game toggles meshRendererObj.SetActive(), not Renderer.enabled.
             // A dormant prefab mesh with enabled=true is not a live draw barrier.
             if ((d.meshRenderer && d.meshRenderer.enabled && d.meshRenderer.gameObject.activeInHierarchy && !d.meshRenderer.forceRenderingOff)) return "mesh-live:blend=" + Blend(d) + "(" + (int)Blend(d) + ")";
-            if (r.GetComponentInParent<SortingGroup>()) return "sorting-group";
+            if ((memo == null || !memo.NoSortingGroup) && r.GetComponentInParent<SortingGroup>()) return "sorting-group";
             if (!r.sprite || !r.sprite.texture) return "missing-sprite-texture";
             if (r.sprite.associatedAlphaSplitTexture) return "split-alpha";
             if (r.drawMode != SpriteDrawMode.Simple) return "sliced-or-tiled";
@@ -229,6 +232,13 @@ namespace StutterFix
             if (d.blendModeEffect && d.blendModeEffect.enabled && !blendOk) return "blend-effect";
             if (materials.Count != 1 || !materials[0] || !materials[0].shader) return "material-slots";
             var m = materials[0];
+            if (memo == null) return MaterialReason(d, m, blendOk);
+            var key = (m.GetInstanceID(), blendOk ? GpuDecoBlend.Id(d) : -1);
+            if (!memo.MaterialReasons.TryGetValue(key, out var why)) memo.MaterialReasons.Add(key, why = MaterialReason(d, m, blendOk));
+            return why;
+        }
+        static string MaterialReason(scrVisualDecoration d, Material m, bool blendOk)
+        {
             if (blendOk && GpuDecoBlend.Id(d) == GpuDecoBlend.LinearDodge && m.shader.name == GpuDecoBlend.AddShader)
             {
                 // 모드의 FastBlend 가 끼운 더하기 재질: 한 패스, 키워드 없음
@@ -295,7 +305,7 @@ namespace StutterFix
             if (fast)
             {
                 r.GetSharedMaterials(blocks.Materials);
-                why = Reason(d, r, blocks.Materials, cam);
+                why = Reason(d, r, blocks.Materials, cam, blocks);
                 if (why == null && r.HasPropertyBlock()) why = blocks.ReadAdmission(r, blocks.Materials[0]);
             }
             else

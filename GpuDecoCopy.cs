@@ -23,6 +23,14 @@ namespace StutterFix
         [StructLayout(LayoutKind.Sequential)]
         internal struct Totals {internal ulong Submitted,Executed,Ticks,MaxTicks,Errors;}
         [DllImport("sfnative",CallingConvention=CallingConvention.Cdecl)] static extern int sf_deco_copy_version();
+        [DllImport("sfnative",CallingConvention=CallingConvention.Cdecl)] static extern int sf_deco_copy_warm();
+        static int warmed;
+        // 복사 셰이더 컴파일(44ms)을 다른 스레드에서 미리. 준비가 먼저 닿으면 그 자리에서 끝나기를 기다릴 뿐이다.
+        internal static void Warm()
+        {
+            if(!SfNative.Ready || System.Threading.Interlocked.Exchange(ref warmed,1)!=0)return;
+            System.Threading.Tasks.Task.Run(()=>{try{sf_deco_copy_warm();}catch{}});
+        }
         [DllImport("sfnative",CallingConvention=CallingConvention.Cdecl)] static extern int sf_deco_copy_create(IntPtr source,[In] IntPtr[] targets,[In] uint[] offsets,int count,uint bytes);
         [DllImport("sfnative",CallingConvention=CallingConvention.Cdecl)] static extern int sf_deco_copy_create8(IntPtr source,[In] IntPtr[] targets,[In] uint[] offsets,int count,uint bytes);
         [DllImport("sfnative",CallingConvention=CallingConvention.Cdecl)] static extern int sf_deco_copy_create8masked(IntPtr source,[In] IntPtr[] targets,[In] uint[] offsets,int count,uint bytes);

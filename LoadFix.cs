@@ -90,7 +90,7 @@ namespace StutterFix
                 TimeHits++;
             else
             {
-                t = new FileInfo(path).LastWriteTimeUtc;   // 없는 파일, 잘못된 경로도 원래와 같은 값·예외
+                if (!PersistentBlobCache.TimeOf(path, out t)) t = new FileInfo(path).LastWriteTimeUtc;   // 없는 파일, 잘못된 경로도 원래와 같은 값·예외. 이번 열기에서 이미 물은 파일은 그 값
                 times[path] = t;
                 TimeMisses++;
             }

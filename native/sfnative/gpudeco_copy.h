@@ -38,7 +38,10 @@ static std::shared_ptr<Copy> find(int id) {
     auto& r=registry();std::lock_guard<std::mutex> lock(r.mutex);auto it=r.entries.find(id);return it==r.entries.end()?nullptr:it->second;
 }
 static void checked(HRESULT hr) {if(FAILED(hr))throw std::runtime_error("D3D11 copy initialization failed");}
-static void recordEight(Copy& copy,ID3D11DeviceContext* deferred,const unsigned* offsets,size_t begin,size_t end,bool scatter=false) {
+// 코드 글자가 같으면 컴파일 결과도 같다: 한 번 만든 것을 기억한다(준비 때마다 44ms).
+static ComPtr<ID3DBlob> compiledEight(bool scatter) {
+    static std::mutex mutex;static ComPtr<ID3DBlob> made[2];
+    std::lock_guard<std::mutex> lock(mutex);auto& binary=made[scatter?1:0];if(binary)return binary;
     std::string code=scatter?"cbuffer Info:register(b0){uint4 a;uint4 b;uint valid;uint3 pad;}ByteAddressBuffer src:register(t0);"
         :"cbuffer Info:register(b0){uint first;uint valid;uint2 pad;}ByteAddressBuffer src:register(t0);";
     for(int i=0;i<8;i++)code+="RWByteAddressBuffer d"+std::to_string(i)+":register(u"+std::to_string(i)+");";
@@ -48,7 +51,11 @@ static void recordEight(Copy& copy,ID3D11DeviceContext* deferred,const unsigned*
         code+="if(valid>"+std::to_string(i)+")d"+std::to_string(i)+".Store(id.x*4,src.Load(("+offset+"+id.x)*4));";
     }
     code+="}}";
-    ComPtr<ID3DBlob> binary,error;checked(D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"CS","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&binary,&error));
+    ComPtr<ID3DBlob> fresh,error;checked(D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"CS","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&fresh,&error));
+    binary=fresh;return binary;
+}
+static void recordEight(Copy& copy,ID3D11DeviceContext* deferred,const unsigned* offsets,size_t begin,size_t end,bool scatter=false) {
+    auto binary=compiledEight(scatter);
     ComPtr<ID3D11ComputeShader> copyShader;checked(copy.device->CreateComputeShader(binary->GetBufferPointer(),binary->GetBufferSize(),nullptr,&copyShader));
     D3D11_BUFFER_DESC source{};copy.source->GetDesc(&source);
     D3D11_SHADER_RESOURCE_VIEW_DESC sv{};sv.Format=DXGI_FORMAT_R32_TYPELESS;sv.ViewDimension=D3D11_SRV_DIMENSION_BUFFEREX;
@@ -100,6 +107,7 @@ static void CALLBACK replay(int id) noexcept {
 }
 }
 API int sf_deco_copy_version() noexcept {return 1;}
+API int sf_deco_copy_warm() noexcept {try{sf_deco_copy::compiledEight(true);sf_deco_copy::compiledEight(false);return 1;}catch(...){return 0;}}
 static int sf_deco_copy_create_impl(void* source,void* const* targets,const unsigned* offsets,int count,unsigned bytes,bool eight,bool masked=false) noexcept {
     try {
         if(!source || !targets || !offsets || count<=0 || count>65536 || bytes==0 || (bytes&3)!=0 || (eight && bytes!=144))return 0;

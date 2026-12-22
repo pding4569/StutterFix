@@ -14,7 +14,40 @@ namespace StutterFix
         static int gpuTrimTrimmed,gpuTrimKept;
         internal static void PrecomputeAllTrimBounds()
         {
+            ReadTrimBounds();   // 먼저 보내 둔 것
             if(!DrawCollapsePolicy.TightLargeQuads||baselineObjects==null||!gpuLiveShader||!gpuLiveShader.HasKernel("AlphaBounds"))return;
+            var allTex=UnprobedTrimTextures();
+            if(allTex.Count==0)return;
+            int prevMin=DrawCollapsePolicy.TightMinSide;
+            DrawCollapsePolicy.TightMinSide=DrawCollapsePolicy.TrimMinSide;
+            try{ComputeTrimBounds(gpuLiveShader,allTex);}finally{DrawCollapsePolicy.TightMinSide=prevMin;}
+        }
+        // 장식 수집이 끝나 어떤 그림이 있는지 알게 된 때. GPU 는 표를 굽고 확인하는 동안 재고, 준비가 답을 읽을 때는 끝나 있다.
+        static AssetBundle gpuEarlyBundle;
+        static AssetBundle TakeEarlyBundle(){var b=gpuEarlyBundle;gpuEarlyBundle=null;return b?b:null;}
+        static void DropEarlyTrim()
+        {
+            foreach(var s in trimSent){s.Out.Release();gpuTrimProbed.Remove(s.Id);}trimSent.Clear();
+            if(gpuEarlyBundle){try{gpuEarlyBundle.Unload(true);}catch{}}gpuEarlyBundle=null;
+        }
+        internal static bool EarlyTrim=true;
+        static void StartEarlyTrim()
+        {
+            if(!EarlyTrim||!DrawCollapsePolicy.TightLargeQuads||baselineObjects==null||baselineDecorations==null||gpuLiveBundle||gpuEarlyBundle)return;
+            int able=0;foreach(var d in baselineDecorations)if(d.Reasons.Count==0)able++;
+            if(able<GpuDecoPlayerPolicy.MinimumOwned||(long)able*100<(long)baselineDecorations.Length*Main.Config.GpuDecoMinOwnedPercent)return;   // 곧 거절될 맵
+            GpuDecoCopy.Warm();
+            LazySprite.FlushAll();
+            var textures=UnprobedTrimTextures();if(textures.Count==0)return;
+            gpuEarlyBundle=LoadPlayerGpuBundle();var cs=gpuEarlyBundle?gpuEarlyBundle.LoadAsset<ComputeShader>("Assets/Shaders/GpuDeco.compute"):null;
+            if(!cs||!cs.HasKernel("AlphaBounds")){foreach(int id in textures.Keys)gpuTrimProbed.Remove(id);return;}
+            int prevMin=DrawCollapsePolicy.TightMinSide;
+            DrawCollapsePolicy.TightMinSide=DrawCollapsePolicy.TrimMinSide;
+            try{SendTrimBounds(cs,textures);}finally{DrawCollapsePolicy.TightMinSide=prevMin;}
+            GL.Flush();
+        }
+        static Dictionary<int,Texture2D> UnprobedTrimTextures()
+        {
             var allTex=new Dictionary<int,Texture2D>();
             for(int i=0;i<baselineObjects.Length;i++)
             {
@@ -26,10 +59,7 @@ namespace StutterFix
                     if(gpuTrimProbed.Add(id))allTex[id]=t;
                 }
             }
-            if(allTex.Count==0)return;
-            int prevMin=DrawCollapsePolicy.TightMinSide;
-            DrawCollapsePolicy.TightMinSide=DrawCollapsePolicy.TrimMinSide;
-            try{ComputeTrimBounds(gpuLiveShader,allTex);}finally{DrawCollapsePolicy.TightMinSide=prevMin;}
+            return allTex;
         }
         internal static void TryTrimRawQuad(Texture2D texture,ref Vector2[] corners,ref Vector2[] uv)
         {
@@ -84,31 +114,46 @@ namespace StutterFix
             var cs=gpuLiveSlices[0].Gpu?.Shader;if(!cs||!cs.HasKernel("AlphaBounds"))return;
             ComputeTrimBounds(cs,textures);
         }
-        static void ComputeTrimBounds(ComputeShader cs,Dictionary<int,Texture2D> textures)
+        struct TrimSent { internal int Id; internal Texture2D Tex; internal ComputeBuffer Out; }
+        static readonly List<TrimSent> trimSent=new List<TrimSent>();
+        // 맵이 바뀌었다: 지난 맵 그림의 기록을 버린다. 판이 끝날 때는 버리지 않는다(같은 그림이라 답이 같다. 전에는 답만 지우고 잰 표시를 남겨
+        // 편집기 두 번째 재생부터 여백을 줄이지 못했다).
+        static void ForgetTrim(){DropEarlyTrim();gpuTrimBounds.Clear();gpuTrimProbed.Clear();}
+        static void ComputeTrimBounds(ComputeShader cs,Dictionary<int,Texture2D> textures){SendTrimBounds(cs,textures);ReadTrimBounds();}
+        static void SendTrimBounds(ComputeShader cs,Dictionary<int,Texture2D> textures)
         {
             int kernel=cs.FindKernel("AlphaBounds");
-            long t0=System.Diagnostics.Stopwatch.GetTimestamp();int n=0;
-            var buffer=new ComputeBuffer(5,4);var result=new uint[5];
+            // 그림마다 GPU 에 보내고 답을 기다리면 그림 수만큼 GPU 를 오간다(Arche 준비 때 162ms). 답 그릇을 그림마다 따로 두어 모두 보낸 뒤 읽는다.
+            var clean=new uint[]{uint.MaxValue,uint.MaxValue,0,0,0};
+            foreach(var pair in textures)
+            {
+                var t=pair.Value;
+                if(!t||gpuTrimBounds.ContainsKey(pair.Key)||Math.Max(t.width,t.height)<DrawCollapsePolicy.TightMinSide||t.mipmapCount!=1)continue;
+                var buffer=new ComputeBuffer(5,4);trimSent.Add(new TrimSent{Id=pair.Key,Tex=t,Out=buffer});
+                buffer.SetData(clean);
+                cs.SetTexture(kernel,"_TrimTex",t);cs.SetBuffer(kernel,"_TrimOut",buffer);
+                cs.SetInts("_TrimSize",t.width,t.height);
+                cs.Dispatch(kernel,(t.width+15)/16,(t.height+15)/16,1);
+            }
+        }
+        static void ReadTrimBounds()
+        {
+            if(trimSent.Count==0)return;
+            long t0=System.Diagnostics.Stopwatch.GetTimestamp();int n=0;var result=new uint[5];
             try
             {
-                foreach(var pair in textures)
+                foreach(var s in trimSent)
                 {
-                    var t=pair.Value;
-                    if(!t||gpuTrimBounds.ContainsKey(pair.Key)||Math.Max(t.width,t.height)<DrawCollapsePolicy.TightMinSide||t.mipmapCount!=1)continue;
-                    buffer.SetData(new uint[]{uint.MaxValue,uint.MaxValue,0,0,0});
-                    cs.SetTexture(kernel,"_TrimTex",t);cs.SetBuffer(kernel,"_TrimOut",buffer);
-                    cs.SetInts("_TrimSize",t.width,t.height);
-                    cs.Dispatch(kernel,(t.width+15)/16,(t.height+15)/16,1);
-                    buffer.GetData(result);
+                    var t=s.Tex;if(!t)continue;s.Out.GetData(result);
                     if(result[0]==uint.MaxValue||result[2]<result[0]||result[3]<result[1])continue; // 완전 투명: 줄이지 않음
                     int m=DrawCollapsePolicy.TightMarginTexels;
                     float u0=Mathf.Max(0,(result[0]-m))/(float)t.width,u1=Mathf.Min(t.width,result[2]+1+m)/(float)t.width;
                     float v0=Mathf.Max(0,(result[1]-m))/(float)t.height,v1=Mathf.Min(t.height,result[3]+1+m)/(float)t.height;
-                    gpuTrimBounds[pair.Key]=new Vector4(u0,v0,u1,v1);n++;
+                    gpuTrimBounds[s.Id]=new Vector4(u0,v0,u1,v1);n++;
                 }
             }
-            finally{buffer.Release();}
-            if(n>0)GpuLog("GPUTRIM_BOUNDS textures="+n+" min_side="+DrawCollapsePolicy.TightMinSide+" margin="+DrawCollapsePolicy.TightMarginTexels
+            finally{foreach(var s in trimSent)s.Out.Release();trimSent.Clear();}
+            if(n>0)GpuLog("GPUTRIM_BOUNDS textures="+n+" margin="+DrawCollapsePolicy.TightMarginTexels
                 +" ms="+(System.Diagnostics.Stopwatch.GetTimestamp()-t0)*1000.0/System.Diagnostics.Stopwatch.Frequency);
         }
 

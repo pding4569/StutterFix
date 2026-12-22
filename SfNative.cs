@@ -122,6 +122,7 @@ namespace StutterFix
                 RowsReady = GetProcAddress(mod, "sf_png_rows") != IntPtr.Zero && GetProcAddress(mod, "sf_png_rows_ready") != IntPtr.Zero && sf_png_rows_ready() != 0;
                 HashReady = GetProcAddress(mod, "sf_xxh64") != IntPtr.Zero;
                 Utf8Ready = GetProcAddress(mod, "sf_utf8_decode") != IntPtr.Zero;
+                BlobReady = GetProcAddress(mod, "sf_unrle") != IntPtr.Zero && GetProcAddress(mod, "sf_cache_read") != IntPtr.Zero;
                 ShapeReady = GetProcAddress(mod, "sf_shape_scan") != IntPtr.Zero;
                 ShapeRowsReady = GetProcAddress(mod, "sf_shape_begin") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_rows") != IntPtr.Zero && GetProcAddress(mod, "sf_shape_end") != IntPtr.Zero;
                 ResReady = GetProcAddress(mod, "sf_upsample_psnr100") != IntPtr.Zero;
@@ -199,6 +200,10 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] internal static extern long sf_utf8_units(byte* p, long n);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] internal static extern long sf_utf8_decode(byte* p, long n, char* d, long cap);
         private static bool Utf8Ready; internal static bool CanUtf8 { get { return Use && Utf8Ready; } }
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)] internal static extern long sf_cache_read([MarshalAs(UnmanagedType.LPWStr)] string path, byte* key, ref byte* buf, ref long cap, long maximum);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] internal static extern void sf_cache_free(byte* buf);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] internal static extern int sf_unrle(byte* s, long len, byte* d, long count, int bs);
+        private static bool BlobReady; internal static bool CanBlob { get { return Use && BlobReady; } }
         private static bool HashReady; internal static bool CanHash { get { return Use && HashReady; } }
         internal static ulong Hash64(byte* p, long n) { return sf_xxh64(p, n); }
         internal static bool CanRows { get { return Use && RowsReady; } }

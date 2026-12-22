@@ -790,6 +790,74 @@ uint64_t sf_xxh64(const uint8_t* p, int64_t n)
 
 /* 맵 파일 글자: UTF-8 -> UTF-16. sf_utf8_units 는 올바른 UTF-8 일 때의 UTF-16 칸 수, sf_utf8_decode 는 엄격하게 검사하며 바꾸고 칸 수를 돌려준다.
  * 잘못된 바이트가 하나라도 있으면 -1 (부르는 쪽이 원래 StreamReader 로 읽는다: 대체 글자 규칙을 따라 하지 않는다). */
+/* One entry of the managed PersistentBlobCache (magic, size, 64 byte key, checksum, 24 reserved bytes, payload), read whole into a buffer the caller
+   keeps per thread. Returns the payload length (payload at *buf + 104), -2 when the file does not exist, -1 for anything PersistentBlobCache.TryRead rejects. */
+int64_t sf_cache_read(const wchar_t* path, const char* key, uint8_t** buf, int64_t* cap, int64_t maximum)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    LARGE_INTEGER size; int64_t got = 0, n; uint8_t* b; uint64_t h, sum;
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? -2 : -1;
+    if (!GetFileSizeEx(f, &size) || size.QuadPart < 104 || size.QuadPart > maximum + 104) { CloseHandle(f); return -1; }
+    if (*cap < size.QuadPart)
+    {
+        int64_t want = (size.QuadPart + size.QuadPart / 4 + 65535) & ~65535LL;
+        if (*buf) VirtualFree(*buf, 0, MEM_RELEASE);
+        *buf = (uint8_t*)VirtualAlloc(NULL, (SIZE_T)want, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); *cap = *buf ? want : 0;
+        if (!*buf) { CloseHandle(f); return -1; }
+    }
+    b = *buf;
+    while (got < size.QuadPart)
+    {
+        DWORD r = 0, ask = (DWORD)(size.QuadPart - got > (32 << 20) ? (32 << 20) : size.QuadPart - got);
+        if (!ReadFile(f, b + got, ask, &r, NULL) || r == 0) { CloseHandle(f); return -1; }
+        got += r;
+    }
+    CloseHandle(f);
+    n = size.QuadPart - 104;
+    if (*(uint32_t*)b != 0x32434653u || *(int32_t*)(b + 4) != n || memcmp(b + 8, key, 64) != 0) return -1;
+    {
+        const uint8_t* p = b + 104; int64_t i = 0;
+        h = 0x9E3779B97F4A7C15ull ^ (uint64_t)n;
+        for (; i + 8 <= n; i += 8) { h = (h ^ *(const uint64_t*)(p + i)) * 0xFF51AFD7ED558CCDull; h ^= h >> 29; }
+        for (; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+        h ^= h >> 32; h *= 0xC4CEB9FE1A85EC53ull; h ^= h >> 29;
+    }
+    memcpy(&sum, b + 72, 8);
+    return h == sum ? n : -1;
+}
+void sf_cache_free(uint8_t* buf) { if (buf) VirtualFree(buf, 0, MEM_RELEASE); }
+
+/* Expands the block runs AssetDiskCache.Rle writes (control byte n: n < 128 = n + 1 literal blocks, n >= 128 = next block n - 127 times).
+   bs is 16 or 8 (0: plain copy). Returns 1 only when the input ends exactly at count bytes of output. */
+int sf_unrle(const uint8_t* s, int64_t len, uint8_t* d, int64_t count, int bs)
+{
+    const uint8_t* e = s + len; uint8_t* o = d; uint8_t* end = d + count;
+    if (bs == 0) { if (len != count) return 0; memcpy(d, s, (size_t)count); return 1; }
+    while (s < e)
+    {
+        int n = *s++;
+        if (n >= 128)
+        {
+            int64_t l = (int64_t)(n - 127) * bs, k = 0; __m128i v;
+            if (e - s < bs || end - o < l) return 0;
+            if (bs == 16) v = _mm_loadu_si128((const __m128i*)s); else { v = _mm_loadl_epi64((const __m128i*)s); v = _mm_unpacklo_epi64(v, v); }
+            for (; k + 64 <= l; k += 64) { _mm_storeu_si128((__m128i*)(o + k), v); _mm_storeu_si128((__m128i*)(o + k + 16), v); _mm_storeu_si128((__m128i*)(o + k + 32), v); _mm_storeu_si128((__m128i*)(o + k + 48), v); }
+            for (; k + 16 <= l; k += 16) _mm_storeu_si128((__m128i*)(o + k), v);
+            if (k < l) _mm_storel_epi64((__m128i*)(o + k), v);
+            o += l; s += bs;
+        }
+        else
+        {
+            int64_t l = (int64_t)(n + 1) * bs, k = 0;
+            if (e - s < l || end - o < l) return 0;
+            for (; k + 16 <= l; k += 16) _mm_storeu_si128((__m128i*)(o + k), _mm_loadu_si128((const __m128i*)(s + k)));
+            if (k < l) _mm_storel_epi64((__m128i*)(o + k), _mm_loadl_epi64((const __m128i*)(s + k)));
+            o += l; s += l;
+        }
+    }
+    return o == end;
+}
+
 int64_t sf_utf8_units(const uint8_t* p, int64_t n)
 {
     int64_t i = 0, c = 0; const __m128i cont = _mm_set1_epi8(-65), four = _mm_set1_epi8((char)0xF0), z = _mm_setzero_si128(); __m128i sum = z;

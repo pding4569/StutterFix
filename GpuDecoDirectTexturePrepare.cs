@@ -78,15 +78,12 @@ namespace StutterFix
                     .GroupBy(t=>t.width+"x"+t.height+"/"+ArrayFormat(t))
                     .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
                     .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(ExactGroupLimit(smallKinds)).ToArray();
+                var arrayed=new HashSet<int>();
                 foreach(var bigGrp in bigGrps)
-                {
-                    foreach(var bt in bigGrp.Take(SystemInfo.maxTextureArraySlices))
-                    {
-                        int bid=bt.GetInstanceID();
-                        textures.Remove(bid);
-                        foreach(var hs in dependencies.Values)hs.Remove(bid);
-                    }
-                }
+                    foreach(var bt in bigGrp.Take(SystemInfo.maxTextureArraySlices))arrayed.Add(bt.GetInstanceID());
+                foreach(int bid in arrayed)textures.Remove(bid);
+                // 그림마다 모든 장식을 훑던 것을 장식을 한 번만 훑게
+                if(arrayed.Count!=0)foreach(var hs in dependencies.Values)if(hs.Count!=0)hs.RemoveWhere(arrayed.Contains);
             }
             if(textures.Count<=DrawCollapsePolicy.GlobalDirectLimit)return;
             var counts=new Dictionary<int,int>();

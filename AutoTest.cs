@@ -1531,6 +1531,31 @@ namespace StutterFix
                         if (arg == "status") { Log("[maskcheck] fast=" + MaskCacheFix.FastRuns + " slow=" + MaskCacheFix.SlowRuns + " checks=" + MaskCacheFix.CheckRuns + " diffs=" + MaskCacheFix.CheckDiffs); return MaskCacheFix.CheckDiffs == 0; }
                         MaskCacheFix.CheckNext = true; Log("[maskcheck] armed"); return true;
                     }
+                case "evscale":
+                    {
+                        // evscale <맵 파일>: 다른 일이 없을 때 스레드 수별 해석·이벤트 만들기 시간(가장 빠른 판). 판마다 GC 를 돌린다
+                        string text = System.IO.File.ReadAllText(arg.Trim(), PlayerPrefsJson.DefaultLevelEncoding); int keep = ParallelDecode.MaxLanes; var ctx = ParallelDecode.Capture(customDestination: true);
+                        for (int lanes = 1; lanes <= 6; lanes++)
+                        {
+                            double pj = 1e9, pe = 1e9; long alloc = 0;
+                            for (int r = 0; r < 3; r++)
+                            {
+                                GC.Collect(); System.Threading.Thread.Sleep(200); var sw = System.Diagnostics.Stopwatch.StartNew(); ParallelDecode.MaxLanes = lanes;
+                                var dom = FastJsonParser.ParseParallel(text, lanes, FastJsonParser.PoolStrings, FastJsonParser.NumberCache, default, out int ch) as System.Collections.Generic.Dictionary<string, object>;
+                                pj = Math.Min(pj, sw.Elapsed.TotalMilliseconds); long h0 = GC.GetTotalMemory(false); sw.Restart();
+                                System.Threading.Tasks.Task.Run(() => ParallelDecode.Build(dom, ctx, default, true)).Wait(); pe = Math.Min(pe, sw.Elapsed.TotalMilliseconds); alloc = GC.GetTotalMemory(false) - h0;
+                            }
+                            Log(string.Format("[evscale] 스레드 {0}: 해석 {1:F0}ms, 이벤트 {2:F0}ms (할당 {3}MB) {4}", lanes, pj, pe, alloc >> 20, ParallelDecode.BuildWhy));
+                        }
+                        ParallelDecode.MaxLanes = keep; return true;
+                    }
+                case "evict":
+                    {
+                        // evict <맵 파일>: 이미지 캐시 폴더와 그 맵 폴더의 파일을 윈도우 파일 캐시에서 내보낸다(켜고 처음 여는 상황)
+                        int a = AssetDiskCache.Store != null ? WarmFiles.Evict(AssetDiskCache.Store.Root) : -1, c = WarmFiles.Evict(System.IO.Path.GetDirectoryName(arg.Trim()));
+                        Log("[evict] 캐시 " + a + "개, 맵 폴더 " + c + "개"); return true;
+                    }
+                case "warm": WarmFiles.Begin(System.IO.Path.GetFullPath(arg.Trim())); return true;   // 메뉴에서 맵이 보였을 때처럼 미리 읽기만 시작
                 case "textcheck":
                     {
                         // textcheck <폴더>: 모든 .adofai 를 한 번에 읽기와 원래 StreamReader 로 읽어 글자 대조. 헤르츠 폴더 제외.
@@ -2111,6 +2136,7 @@ namespace StutterFix
 #endif
 #if AUTOTEST
                 case "phasewindow": Log(PhaseWatch.ResearchWindow(arg)); return true;
+                case "prepdigest": DecoBake.PrepDigestReport(); return true;   // GPU 장식 준비 결과 지문(고치기 전·후 DLL 비교)
                 case "hashcheck": Log("[hashcheck] " + ImageOffloadHash.Check()); return true;
                 case "cachelist": PersistentBlobCache.UseList = arg != "off"; Log("[cachelist] 목록 쓰기 " + PersistentBlobCache.UseList); return true;
                 case "jitnames": Log("[jitnames] " + ProfSamp.Names(arg)); return true;

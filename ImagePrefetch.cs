@@ -71,6 +71,7 @@ namespace StutterFix
         private static List<Item> items = new List<Item>();
         private static Dictionary<string, Item> byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
         private static int next;
+        internal static int PassedIndex => running ? next - 1 : -1;   // 작업 스레드가 이미 손댄 마지막 이미지(잠그지 않고 대충 본다)
         private static long pendingBytes;
         private static int consumed;   // 메인 스레드가 마지막으로 가져간 순번
         private static bool running;
@@ -569,19 +570,26 @@ namespace StutterFix
             var paths = new List<string>(); var seenRaw = new HashSet<string>(StringComparer.Ordinal); var seenP = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var img in ImageNames(g)) { if (!seenRaw.Add(img)) continue; string p = Path.Combine(dir, img); if (seenP.Add(p)) paths.Add(p); }
             var memo = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
-            if (paths.Count < 64) return null;
+            if (paths.Count == 0 || paths.Count < 64 && !DimsIndex.On) return null;
             bool bc7 = AssetDiskCache.LenMemo != null && AssetDiskCache.Store != null;
             if (!dims && !bc7) return null;
             // 찾을 때와 같은 쪽(메인 스레드의 ThreadSide/KeySide)으로 채운다. 예전에는 0 으로 채워 KeySide 가 0 이 아니면 모두 빗나갔다.
             int side = AssetDiskCache.ThreadSide > 0 ? AssetDiskCache.ThreadSide - 1 : AssetDiskCache.KeySide;
-            int threads = Math.Max(1, Math.Min(Environment.ProcessorCount - 1, 6));
+            int threads = Math.Max(1, Math.Min(Math.Min(Environment.ProcessorCount - 1, 6), 1 + paths.Count / 8));
+            if (dims) DimsIndex.Open();   // 지난번에 읽은 크기
             System.Threading.Tasks.Parallel.For(0, paths.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = threads }, () => new byte[24], (i, st, buf) =>
             {
                 string p = paths[i];
-                if (dims) memo[p] = ReadDims(p, out int w, out int h, buf) ? ((long)w << 32) | (uint)h : -1;
+                if (dims)
+                {
+                    string id = PersistentBlobCache.IdentOf(p);
+                    if (DimsIndex.TryGet(id, out long known)) memo[p] = known;
+                    else { long v = ReadDims(p, out int w, out int h, buf) ? ((long)w << 32) | (uint)h : -1; memo[p] = v; DimsIndex.Add(id, v); }
+                }
                 if (bc7) AssetDiskCache.MemoFill(p, side);
                 return buf;
             }, _ => { });
+            if (dims) DimsIndex.SaveLater();
             PrewarmPaths = paths.Count; PrewarmMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             return memo;
         }
@@ -1029,13 +1037,15 @@ namespace StutterFix
                 PngDecoder.DownscaleVerifyAll = Edition.Dev && File.Exists(Path.Combine(Main.Entry.Path, "downscale-verify.txt"));   // 개발자용: 줄인 이미지 전부를 C# 과 비교
                 maxTexture = SystemInfo.maxTextureSize;   // 유니티는 이보다 큰 이미지를 못 올린다(JPG 는 원래 방식으로 넘겨 같은 오류가 나게 한다)
                 bool extOn = ExtWorker && ExtAllowedAtBegin() && ExtTex.Prepare();
-                workers = new Thread[n + (extOn ? 1 : 0)];
+                int extN = extOn ? Math.Max(1, ExtThreads) : 0;
+                workers = new Thread[n + extN];
                 for (int i = 0; i < n; i++)
                 {
                     workers[i] = new Thread(Work) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
                     workers[i].Start();
                 }
-                if (extOn) { workers[n] = new Thread(ExtLoop) { IsBackground = true, Name = "StutterFix.ImageExt" }; workers[n].Start(); }
+                for (int i = 0; i < extN; i++) { workers[n + i] = new Thread(ExtLoop) { IsBackground = true, Name = "StutterFix.ImageExt" + i }; workers[n + i].Start(); }
+                WarmFiles.ImagesStart();
                 Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + (Compat.QuartzPreloadsYielded > 0 ? ", Quartz 미리 불러오기 대신 " + Compat.QuartzPreloadsYielded + "번" : "") + ")");
             }
             catch (Exception ex) { Lg.E("[이미지] 시작 실패: " + ex.Message); Stop(); }
@@ -1045,7 +1055,7 @@ namespace StutterFix
         // 외부 텍스처 스레드: BC7/BC1 블록이 준비된 그림을 게임이 가져가기 전에 D3D11 텍스처로 만들어 둔다(ExtTex).
         // 메인 스레드는 Texture2D.CreateExternalTexture 로 감싸기만 한다. 메인에서 만들면 드라이버 복사가 그대로 남아 오히려 느렸다
         // (HELLO 넣기 0.83 -> 1.03초, DD 1.4 -> 1.8초). D3D11 장치의 생성 함수는 여러 스레드에서 불러도 된다(한 스레드 전용 장치면 Prepare 가 거절).
-        internal static bool ExtWorker = true;
+        internal static bool ExtWorker = true; internal static int ExtThreads = Math.Max(1, Math.Min(3, Environment.ProcessorCount / 2));   // 외부 텍스처를 만드는 스레드 수(PLUM 넣기 1,050 -> 710ms)
         static bool ExtAllowedAtBegin()
         {
 #if AUTOTEST
@@ -1267,10 +1277,30 @@ namespace StutterFix
         private static void Work()
         {
             try { WorkLoop(); }
-            finally { NativeInflate.FreeThread(); TurboJpeg.FreeThread(); }   // 스레드마다 둔 libdeflate·libjpeg-turbo 해독기와 풀 자리
+            finally { NativeInflate.FreeThread(); TurboJpeg.FreeThread(); FreeBlobBuffer(); }   // 스레드마다 둔 libdeflate·libjpeg-turbo 해독기와 풀 자리
         }
 
-        private static void WorkLoop()
+        // 캐시 파일을 통째로 읽어 두는 자리(작업 스레드마다 하나, 끝날 때 놓는다)
+        [ThreadStatic] private static unsafe byte* blobBuf; [ThreadStatic] private static long blobCap;
+        private static unsafe void FreeBlobBuffer() { if (blobBuf != null) { SfNative.sf_cache_free(blobBuf); blobBuf = null; blobCap = 0; } }
+        internal static bool NativeBlob = true; internal static long BlobNative;
+#if AUTOTEST
+        internal static bool BlobVerify = false; internal static int BlobChecked, BlobDiff;
+        private static unsafe void CheckBlob(PersistentBlobCache cache, string key, byte* p, int len, IntPtr pixels, int count)
+        {
+            // 원래 길(관리 읽기 + 관리 풀기)로 한 번 더 만들어 바이트로 견준다
+            bool same = cache.TryRead(key, out var b) && b.Length == len; if (same) fixed (byte* q = b) for (int i = 0; i < len && same; i++) same = q[i] == p[i];
+            if (same && count > 0)
+            {
+                same = AssetDiskCache.UnpackBc7(b, out int w, out int h, out _, out _, out _, out _, out _, out int off, out int cnt, out int cpk) && cnt == count; int bs = cnt == (w / 4) * (h / 4) * 8 ? 8 : 16;
+                if (same) { byte* d = (byte*)pixels; int o = 0; if (cpk == 0) { for (int i = 0; i < cnt && same; i++) same = b[off + i] == d[i]; }
+                    else { int s = off, e = off + cpk; while (same && s < e) { int n = b[s++]; int l = n >= 128 ? bs : (n + 1) * bs, rep = n >= 128 ? n - 127 : 1; for (int k = 0; k < rep; k++) for (int i = 0; i < l && same; i++) same = o < cnt && b[s + i] == d[o++]; s += l; } same &= o == cnt; } }
+            }
+            Interlocked.Increment(ref BlobChecked); if (!same) Interlocked.Increment(ref BlobDiff);
+        }
+#endif
+
+        private static unsafe void WorkLoop()
         {
             while (true)
             {
@@ -1322,12 +1352,17 @@ namespace StutterFix
 #if AUTOTEST
                         if (blob != null) Interlocked.Increment(ref earlyBc7Hits);
 #endif
-                        bool rd = blob != null || readCache.TryRead(key, out blob);
-                        if(!rd)CacheSkip("miss",it.Path);else if(!AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))CacheSkip("unpack len="+blob.Length,it.Path);
-                        if(rd&&AssetDiskCache.UnpackBc7(blob,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
+                        byte* bp = null; int bl = 0; bool nat = blob == null && NativeBlob && SfNative.CanBlob, rd;
+                        if (nat) { rd = readCache.TryReadNative(key, ref blobBuf, ref blobCap, out bp, out bl); Interlocked.Increment(ref BlobNative); }
+                        else rd = blob != null || readCache.TryRead(key, out blob);
+                        fixed(byte* managed=blob)
+                        {
+                        if(!nat&&rd){bp=managed;bl=blob.Length;}
+                        if(!rd)CacheSkip("miss",it.Path);else if(!AssetDiskCache.UnpackBc7(bp,bl,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))CacheSkip("unpack len="+bl,it.Path);
+                        if(rd&&AssetDiskCache.UnpackBc7(bp,bl,out cw,out ch,out cf,out cfac,out cres,out clw,out clh,out off,out cnt,out cpk))
                         {
                             bool cbc1=cnt==(cw/4)*(ch/4)*8;
-                            if(cnt==0&&FitLowGate&&blob.Length!=AssetDiskCache.LowRejectBlob){}   // 같은 압축기 판의 45dB 미달도 낮춘 기준에서는 다시 압축
+                            if(cnt==0&&FitLowGate&&bl!=AssetDiskCache.LowRejectBlob){}   // 같은 압축기 판의 45dB 미달도 낮춘 기준에서는 다시 압축
                             else if(cnt==0){it.Bc7Reject=true;Interlocked.Increment(ref AssetDiskCache.Bc7RejectHits);}
                             else if(cbc1&&!(Main.Config!=null&&Main.Config.ImageBc1Opaque&&SfNative.Bc1)){CacheSkip("bc1",it.Path);}
                             else if(!cres&&ResWanted||cfac<1f&&!ResWanted&&FitSide==0){CacheSkip("res cres="+cres+" want="+ResWanted+" fac="+cfac,it.Path);}
@@ -1335,14 +1370,22 @@ namespace StutterFix
                             else
                             {
                                 lock(gate)NoteFitLocked(cw,ch,false);
-                                if(ResPad&&ResWanted&&FitPad&&FitSide==0&&cf!=PngDecoder.FormatARGB32&&AssetDiskCache.ResLevel(blob)<2
+                                if(ResPad&&ResWanted&&FitPad&&FitSide==0&&cf!=PngDecoder.FormatARGB32&&AssetDiskCache.ResLevel(bp,bl)<2
                                     &&ResStale((int)Math.Round((clw>0?clw:cw)/cfac),(int)Math.Round((clh>0?clh:ch)/cfac),cfac))
                                 {
                                     // 이번에는 있는 것을 쓰고, 맵을 연 뒤 뒤에서 다시 골라 다음 열기부터 쓴다
                                     var again=it.Path+"|0!";lock(bgGate)if(bgQueued.Add(again)){bgQueue.Enqueue(again);ResRefreshQueued++;}
                                 }
                                 IntPtr pointer=PixelPool.Alloc(cnt);
-                                try{if(cpk>0){if(!AssetDiskCache.UnRle(blob,off,cpk,pointer,cnt,cbc1?8:16))throw new InvalidDataException("rle");}else Marshal.Copy(blob,off,pointer,cnt);}catch{PixelPool.Free(pointer);throw;}
+                                try
+                                {
+                                    if(cpk>0){if(!AssetDiskCache.UnRle(bp+off,cpk,(byte*)pointer,cnt,cbc1?8:16))throw new InvalidDataException("rle");}
+                                    else if(nat)SfNative.sf_unrle(bp+off,cnt,(byte*)pointer,cnt,0);else Marshal.Copy(blob,off,pointer,cnt);
+#if AUTOTEST
+                                    if(BlobVerify&&nat)CheckBlob(readCache,key,bp,bl,pointer,cnt);
+#endif
+                                }
+                                catch{PixelPool.Free(pointer);throw;}
                                 lock(gate)
                                 {
                                     if(!running||it.State!=1||it.Index<consumed)PixelPool.Free(pointer);
@@ -1356,6 +1399,7 @@ namespace StutterFix
                                 }
                                 continue;
                             }
+                        }
                         }
                     }
                     catch{}
@@ -2192,6 +2236,19 @@ namespace StutterFix
                     + string.Format(" | 장식 만들기 {0}개 {1:F0}ms, 그중 텍스처 불러오기 {2:F0}ms", createCount, createTicks * 1000.0 / Stopwatch.Frequency, loadTicks * 1000.0 / Stopwatch.Frequency) + (compressWaitMs > 0 ? string.Format(", 압축 마저 기다림 {0:F0}ms", compressWaitMs) : "")
                     + string.Format(" | 작업 스레드 쉼 합계 {0:F1}초(그중 풀어 둔 양 한도 {1:F1}초), 메인이 첫 이미지를 가져간 때 {2:F1}초, 작업 스레드 파일 읽기 {3:F1}초·해독 전체 {4:F1}초·형태 칸 {5:F1}초 | 해상도 고르기 {6:F1}초·채우기 {7:F1}초·맛보기 {8:F1}초·BC1(압축+검사) {9:F1}초", workerIdleTicks / (double)Stopwatch.Frequency, workerFullTicks / (double)Stopwatch.Frequency, firstTakeTicks > 0 ? (firstTakeTicks - startTicks) / (double)Stopwatch.Frequency : -1, wReadTicks / (double)Stopwatch.Frequency, wDecodeTicks / (double)Stopwatch.Frequency, wCellsTicks / (double)Stopwatch.Frequency, tkRes / (double)Stopwatch.Frequency, tkPad / (double)Stopwatch.Frequency, tkProbe / (double)Stopwatch.Frequency, tkBc1 / (double)Stopwatch.Frequency);
                 if (CacheWriter.Written + CacheWriter.Inline > 0) Last += " | 캐시 " + CacheWriter.State();
+                try
+                {
+                    var used = new List<string>(items.Count); lock (gate) foreach (var it in items) used.Add(it.Path);
+                    WarmFiles.Save(__instance.levelPath, used, TexCompress.Planned ? AssetDiskCache.DxtVariant(sideNow) : AssetDiskCache.Bc7Variant(AssetDiskCache.KeySide));
+                    WarmFiles.Finished(__instance.levelPath); if (WarmFiles.Last.Length > 0) Last += " | 파일 " + WarmFiles.Last;
+                }
+                catch { }
+                Last += string.Format(" | 크기 미리 읽기 {0}장 {1:F0}ms(색인 {2}줄 {3:F1}ms, 그대로 쓴 것 {4}, 새로 읽은 것 {5})", PrewarmPaths, PrewarmMs, DimsIndex.Loaded, DimsIndex.LoadMs, DimsIndex.Hits, DimsIndex.Added);
+#if AUTOTEST
+                if (BlobVerify) { Last += " 캐시 풀기 대조 " + BlobChecked + "장, 다름 " + BlobDiff + "장(네이티브 " + BlobNative + ")"; BlobChecked = BlobDiff = 0; } BlobNative = 0;
+                if (PrewarmVerify) { Last += " 크기 대조 " + PrewarmChecked + "장, 다름 " + PrewarmDiff + "장"; PrewarmChecked = PrewarmDiff = 0; }
+#endif
+                PrewarmPaths = 0; PrewarmMs = 0;
                 if (PersistentBlobCache.ListFiles != 0 || PersistentBlobCache.ListMisses > 0) Last += string.Format(" | 캐시 폴더 목록 {0}개 {1:F1}ms, 목록에 없어 바로 넘긴 것 {2}번, 키 정보 다시 쓴 것 {3}번", PersistentBlobCache.ListFiles, PersistentBlobCache.ListMs, PersistentBlobCache.ListMisses, PersistentBlobCache.IdentHits);
                 if (PixelPool.Reused > 0) Last += " | " + PixelPool.State();
                 Lg.I("[이미지] " + Last);
