@@ -1129,7 +1129,7 @@ ParticleTextWatch.Install(harmony);
             "StutterFix", "StutterFix.GcControl", "StutterFix.AllocScan", "StutterFix.SlowScan", "StutterFix.Profiler",
 
             "StutterFix.matprobe", "StutterFix.fuseprobe", "StutterFix.cpubreak",
-            "StutterFix.ImageOffload", Compat.QuartzPreloadId,
+            "StutterFix.ImageOffload", Compat.QuartzPreloadId, HiddenHit.Id, BlurLean.Id,
 
         };
 
@@ -1233,7 +1233,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
-            Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown);
+            Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(TileRest.Shutdown);
             Try(TrackFloorBatch.Shutdown);
             Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
@@ -1334,6 +1334,7 @@ ParticleTextWatch.Install(harmony);
             Try(HalfRender.Shutdown);
             Try(TwoScale.Shutdown);
             Try(CutDraw.Shutdown);
+            Try(BlurLean.Shutdown);
 
             Try(ParticleFix.Shutdown);
 
@@ -1585,7 +1586,7 @@ Try(RenderCallbackScan.Shutdown);
 
         {
             EditorPanelLazy.Tick();
-            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
+            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); TileRest.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick();
 
 
@@ -1634,7 +1635,7 @@ AutoTest.Tick();
 
 #endif
 
-} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2305,7 +2306,7 @@ BlendProbe.Tick();
 #endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
-            FrameTax.SetEnabled(E("FrameTax", Config.FrameTax));
+            FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
             TileGhost.SetEnabled(E("TileGhost", Config.TileGhost));
@@ -2792,9 +2793,12 @@ BlendProbe.Tick();
         public bool MouseEventsSkip = true;   // 곡 중 SendMouseEvents 단계를 뺀다(프레임당 0.04~0.13ms). MouseSkip.cs
         public bool BgCamSkip = true;        // 그릴 것이 없는 배경 카메라 두 대(Bgcamstatic·BGcam)를 끄고 지우기만 대신 함. BgCamSkip.cs
         public bool ObjFloorBatch = true;     // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
+        public bool BlurLean = true;         // 움직임 흐림 필터에서 결과에 영향 없는 깊이 읽기를 뺌(깊이 그림이 비어 있음을 확인한 프레임만). 화면은 그대로. BlurLean.cs
         public bool CutDraw = true;          // 필요한 칸만 그리기: 스프라이트의 투명한 자리를 GPU 가 칠하지 않게(2026-12-22). GPU 가 한계일 때만. 화면은 그대로. docs/cut-draw-20261222.md
         public bool TileGhost = true;        // 안 보이는 타일(투명도 0)과 꺼진 발광(알파 0)의 그리기 빼기(2026-12-22). 화면은 그대로
         public bool TrackFloorBatch = false;  // 트랙 타일과 topGlow를 원래 순서로 묶기. 게임 안 threshold 0 검증 전 기본 끔.
+        public bool HiddenHit = true;   // Quartz 가 숨기는 판정 글자는 만들지 않는다. HiddenHit.cs
+        public bool TileRest = true;   // 보이는 타일의 Update/LateUpdate 를 엔진 대신 모드가, 할 일이 있는 타일만 부른다. TileRest.cs
         public bool FrameTax = true;   // 곡 중 매 프레임 고정 비용(조이스틱 없을 때 Rewired, 가만히 있는 마우스의 UI 검사) 줄이기. FrameTax.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔

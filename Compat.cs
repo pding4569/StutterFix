@@ -118,6 +118,7 @@ namespace StutterFix
                         if (getter != null && getter.ReturnType == typeof(bool)) xperfectInstalled = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), getter);
                     }
                     catch { }
+                    try { HiddenHit.Found(asm); } catch (Exception ex) { Lg.I("[판정 글자] 준비 실패: " + ex.Message); }
                     if (t == null) continue;
                     var m = AccessTools.Method(t, "ShouldPreload", new[] { typeof(string) });
                     if (m == null || m.ReturnType != typeof(bool) || preloadGuarded.Contains(m)) continue;
@@ -141,13 +142,14 @@ namespace StutterFix
         private static float nextXPerfect;
         internal static void WarmQuartzXPerfect()
         {
+            if (!Hitch.Playing) HiddenHit.Recheck();
             if (xperfectInstalled == null || Hitch.Playing || UnityEngine.Time.realtimeSinceStartup < nextXPerfect) return;
             nextXPerfect = UnityEngine.Time.realtimeSinceStartup + 1f;
             try { xperfectInstalled(); } catch { xperfectInstalled = null; }
         }
         internal static void UninstallQuartzPreloadGuard()   // 패치 자체는 Main.Unload 의 HarmonyIds 로 풀린다
         {
-            xperfectInstalled = null;
+            xperfectInstalled = null; HiddenHit.Release();
             if (assemblyHook) { AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad; assemblyHook = false; }
             preloadGuarded.Clear();
         }

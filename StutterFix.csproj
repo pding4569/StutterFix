@@ -82,6 +82,9 @@
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
     <Compile Include="FrameTax.cs" />
+    <Compile Include="TileRest.cs" />
+    <Compile Include="CacheProbe.cs" />
+    <Compile Include="HiddenHit.cs" />
     <Compile Include="ObjFloorBatch.cs" />
     <Compile Include="EngineRead.cs" />
     <Compile Include="PhysMoves.cs" />
@@ -502,6 +505,9 @@
     <Compile Include="SettingsStore.cs" />
     <Compile Include="TileGhost.cs" />
     <Compile Include="CutDraw.cs" />
+    <Compile Include="BlurLean.cs" />
+    <Compile Include="LateLean.cs" />
+    <Compile Include="LateCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="UpdateFixture.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BootConfig.cs" />
     <Compile Include="SceneReset.cs" />

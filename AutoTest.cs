@@ -1254,6 +1254,9 @@ namespace StutterFix
                         foreach (var cv in Resources.FindObjectsOfTypeAll<Canvas>()) if (cv && cv.gameObject.scene.IsValid() && (cv.gameObject.layer == 10 || cv.gameObject.layer == 11)) sb.Append("CANVAS ").Append(cv.name).Append(" layer=").Append(cv.gameObject.layer).Append(" | ");
                         Log("[layercensus] " + sb); return true;
                     }
+                case "cacheprobe": Log("[캐시 탐침] " + CacheProbe.Command(arg)); return true;
+                case "hiddenhit": if (arg == "on") HiddenHit.Enabled = true; else if (arg == "off") HiddenHit.Enabled = false; Log("[판정 글자] " + HiddenHit.Enabled + " " + HiddenHit.State); return true;
+                case "tilerest": Log("[타일 쉬기] " + TileRest.Command(arg)); return true;
                 case "frametax": Log("[고정 비용] " + FrameTax.State()); return true;
                 case "flashskip": { var a0 = arg.Trim(); if (a0 == "on" || a0 == "off") FlashSkip.SetEnabled(a0 == "on"); Log("[flashskip] " + FlashSkip.State()); return true; }
                 case "flashcolor":
@@ -2137,7 +2140,7 @@ namespace StutterFix
                     // bgcam on|off|state: 배경 카메라 건너뛰기 켜고 끄기(설정은 안 바꿈)
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
                     else if (arg == "wide") BgCamSkip.WideHook = true; else if (arg == "narrow") BgCamSkip.WideHook = false; else if (arg == "uniform") BgCamSkip.UniformFilters = true; else if (arg == "nouniform") BgCamSkip.UniformFilters = false;
-                    Log("[bgcam] " + BgCamSkip.State()); return true;
+                    if (arg == "count") BgCamSkip.Counting = true; Log("[bgcam] " + BgCamSkip.State()); return true;
                 case "togglepause":
                     {
                         // 게임 자체 일시정지(Esc 와 같은 함수). 다시 부르면 재개(카운트다운은 게임이 한다).
@@ -2165,6 +2168,11 @@ namespace StutterFix
                 case "alphaprobe": Log("[alphaprobe] " + HitMeterAlphaProbe.Run()); return true;
                 case "overlayskip": Log("[overlayskip] skipped=" + PerfOverlay.RedrawSkipped + " cap=" + Main.Config.OverlayRedrawCap); return true;
                 case "metershow": Log("[metershow] " + EngineCensus.MeterShow()); return true;
+                case "hiercensus": Log("[hiercensus] " + EngineCensus.Hierarchies()); return true;
+                case "floorapart": Log("[floorapart] " + BigLevel.Apart(arg.Trim())); return true;
+                case "mouse": Log("[mouse] " + Mouse(ed, arg.Trim())); return true;
+                case "blurlean": Log("[움직임 흐림] " + BlurLean.Command(arg.Trim())); return true;
+                case "matcensus": Log("[matcensus] " + EngineCensus.VisibleMaterials()); return true;
                 case "behcensus": Log("[behcensus] " + EngineCensus.BehaviourCensus()); return true;
                 case "canvaslist": Log("[canvaslist] " + EngineCensus.CanvasList()); return true;
                 case "canvasoff": Log("[canvasoff] " + EngineCensus.CanvasOff(arg)); return true;
@@ -2412,6 +2420,8 @@ namespace StutterFix
                 case "scriptcensus": Log("[scriptcensus] " + ScriptCensus.Command(arg)); return true;
                 case "updatecost": Log("[updatecost] " + UpdateCostProbe.Command(arg)); return true;
                 case "decojob": Log("[decojob] " + DecoJobShadow.Command(arg)); return true;
+                case "latelean": Log("[latelean] " + LateLean.Command(arg)); return true;
+                case "latecensus": Log("[latecensus] " + LateCensus.Command(arg)); return true;
                 case "tightlate": Log("[tightlate] " + TightLate.Command(arg)); return true;
                 case "decoengine": Log("[decoengine] " + DecoEngine.Command(arg)); return true;
                 case "posfast": Log("[posfast] " + PosFast.Command(arg)); return true;
@@ -3064,6 +3074,24 @@ namespace StutterFix
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct POINT { public int x, y; }
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out WinRect r);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref WinPoint p);
+        private struct WinRect { public int L, T, R, B; }
+        private struct WinPoint { public int X, Y; }
+        // 편집기에서 진짜 마우스로 타일을 누르거나 끈다: mouse floor <번호> [dx dy] | down | up | alt | altup | state
+        private static string Mouse(scnEditor ed, string a)
+        {
+            if (ed == null) return "편집기가 아님"; var w = a.Split(' '); var h = GetForegroundWindow(); GetClientRect(h, out var rc);
+            if (w[0] == "floor")
+            {
+                var f = ADOBase.lm.listFloors[int.Parse(w[1])]; var s = ed.camera.WorldToScreenPoint(f.transform.position); var pt = new WinPoint { X = Mathf.RoundToInt(s.x * rc.R / Screen.width), Y = Mathf.RoundToInt((Screen.height - s.y) * rc.B / Screen.height) };
+                if (w.Length > 3) { pt.X += int.Parse(w[2]); pt.Y += int.Parse(w[3]); } ClientToScreen(h, ref pt); SetCursorPos(pt.X, pt.Y); return "타일 " + w[1] + " -> 화면 " + pt.X + "," + pt.Y + " 부모 " + (f.transform.parent ? f.transform.parent.name : "없음");
+            }
+            if (w[0] == "down") mouse_event(2, 0, 0, 0, UIntPtr.Zero); else if (w[0] == "up") mouse_event(4, 0, 0, 0, UIntPtr.Zero); else if (w[0] == "alt") keybd_event(0x12, 0, 0, UIntPtr.Zero); else if (w[0] == "altup") keybd_event(0x12, 0, 2, UIntPtr.Zero);
+            var sel = new System.Text.StringBuilder(); foreach (var f in ed.selectedFloors) sel.Append(f.seqID).Append(' '); return a + " | 고른 타일 " + sel + "| 고른 장식 " + ed.selectedDecorations.Count + " | 카메라 " + ed.camera.transform.position.ToString("F2");
+        }
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         private static void AltTab()
         {

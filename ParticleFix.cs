@@ -23,13 +23,14 @@ namespace StutterFix
         internal static bool CatchupOffscreen;
         internal static long Skipped, Written, Paused;
 
-        private sealed class State
+        internal sealed class State
         {
             public ParticleSystem Ps;
             public bool HasScale, HasSpeed, CullSet;
             public Vector3 Scale; public float Speed;
             public bool HasLocal; public Vector3 Local;   // SetScale 이 마지막으로 쓴 particleTransform.localScale
             public ParticleSystemCullingMode CullBefore, CullApplied;
+            public Transform Pt; public bool HasEditor; public Vector2 Box; public Vector3 Gizmo;   // 편집기 전용 두 쓰기(고르기 상자, 기즈모)의 마지막 값
         }
         private static readonly ConditionalWeakTable<scrParticleDecoration, State> states = new ConditionalWeakTable<scrParticleDecoration, State>();
         private static readonly AccessTools.FieldRef<scrParticleDecoration, ParticleSystem> psRef = AccessTools.FieldRefAccess<scrParticleDecoration, ParticleSystem>("particleSystem");
@@ -106,7 +107,7 @@ namespace StutterFix
         {
             if (scaleHandled) { scaleHandled = false; return; }   // 바로 앞 SetScalePrefix 가 쓴 값을 기억에 맞춰 두었다
             State s;
-            if (states.TryGetValue(__instance, out s)) { s.HasScale = s.HasSpeed = false; s.HasLocal = false; }
+            if (states.TryGetValue(__instance, out s)) { s.HasScale = s.HasSpeed = false; s.HasLocal = false; s.HasEditor = false; }
         }
 
         // SetScale(2026-11-23): 장식 위치 갱신(UpdatePosition)이 보이는 파티클 장식마다 매 프레임 부른다(Lost 논리 갱신의 약 15%).
@@ -124,31 +125,43 @@ namespace StutterFix
         private static bool B(float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
         public static bool SetScalePrefix(scrParticleDecoration __instance, Vector2 scale)
         {
-            if (!SkipScale || !Active) return true;
+            State s = null; if (!TryApplyScale(__instance, scale, __instance.camScaleMultiplier, ref s)) return true;
+            scaleHandled = true;
+            return false;
+        }
+        // LateLean 도 바로 부른다(known: 이 장식의 기억. 한 번 이어지면 바뀌지 않으므로 표를 다시 찾지 않는다)
+        internal static bool TryApplyScale(scrParticleDecoration __instance, Vector2 scale, Vector2 camScale, ref State known)
+        {
+            if (!SkipScale || !Active) return false;
             bool editor = ADOBase.isLevelEditor;
-            if (editor && (!SkipScaleEditor || (object)__instance.editorCollider == null)) return true;
+            if (editor && (!SkipScaleEditor || (object)__instance.editorCollider == null)) return false;
             var ps = psRef(__instance); var pt = ptRef(__instance);
-            if ((object)ps == null || (object)pt == null || !ps || !pt) return true;
-            var s = states.GetOrCreateValue(__instance);
+            if ((object)ps == null || (object)pt == null || (EngineRead.Ok ? EngineRead.Ptr(ps) == 0 || EngineRead.Ptr(pt) == 0 : !ps || !pt)) return false;
+            var s = known ?? (known = states.GetOrCreateValue(__instance)); if (!ReferenceEquals(s.Pt, pt)) { s.Pt = pt; s.HasLocal = false; }
             if (!ReferenceEquals(s.Ps, ps)) { s.Ps = ps; s.HasScale = s.HasSpeed = false; s.HasLocal = false; s.CullSet = false; }
             __instance.scaleVec = scale;
             Vector3 v = scale;
             if (s.HasScale && B(s.Scale.x, v.x) && B(s.Scale.y, v.y) && B(s.Scale.z, v.z)) ScaleSkips++;
             else { var sh = ps.shape; sh.scale = v; s.Scale = v; s.HasScale = true; ScaleWrites++; }
             __instance.scale = scale;
-            Vector3 l = Vector3.one * __instance.camScaleMultiplier;
+            Vector3 l = Vector3.one * camScale;
             if (s.HasLocal && B(s.Local.x, l.x) && B(s.Local.y, l.y) && B(s.Local.z, l.z)) ScaleSkips++;
             else { pt.localScale = l; s.Local = l; s.HasLocal = true; ScaleWrites++; }
             if (editor)
             {
-                __instance.editorCollider.size = scale;
-                if (__instance.gizmoTransform != null) __instance.gizmoTransform.localScale = Vector3.one / __instance.camScaleMultiplier;
+                // 두 값을 쓰는 곳은 SetScale 뿐이다(원래 코드가 돌면 Forget 이 기억을 지운다)
+                Vector3 g = Vector3.one / camScale;
+                if (!(s.HasEditor && B(s.Box.x, scale.x) && B(s.Box.y, scale.y) && B(s.Gizmo.x, g.x) && B(s.Gizmo.y, g.y) && B(s.Gizmo.z, g.z)))
+                {
+                    __instance.editorCollider.size = scale;
+                    if (__instance.gizmoTransform != null) __instance.gizmoTransform.localScale = g;
+                    s.HasEditor = true; s.Box = scale; s.Gizmo = g;
+                }
             }
 #if DEV || AUTOTEST
             if (VerifyScale) CheckScale(ps, pt, v, l);
 #endif
-            scaleHandled = true;
-            return false;
+            return true;
         }
 
 #if DEV || AUTOTEST

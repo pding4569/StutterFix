@@ -31,7 +31,7 @@ namespace StutterFix
         // CPU 경로(GPU 장식이 꺼진 맵): 장식이 많으면(Windflower 6,290 +4.5%, Exit 3,524 +3.0%) 같은 방식으로 뗀다. TightLate 가 떼어진 루트를 부모 일치로 받아들인다
         // (원본 UpdatePosition 과 비트 비교 20,577번 불일치 0, 떼기·되붙이기 전후 화면 픽셀 0 차이로 확인).
         internal static bool CpuEnabled = true;
-        internal static int CpuMinDecos = 3000;
+        internal static int CpuMinDecos = 1000;
         private static bool cpuDriven;
         internal static long CpuStarts;
         internal static bool DetachActive { get { return mode != 0 && offCount > 0; } }
@@ -155,6 +155,7 @@ namespace StutterFix
             }
             if (a[0] == "unforce") { AllDetachedForced = false; FinishReattach(); TightLate.Invalidate(); return State(); }
             if (a[0] == "cpu" && a.Length > 1) { CpuEnabled = a[1] == "on"; if (!CpuEnabled) { FinishReattach(); TightLate.Invalidate(); } return "cpu=" + CpuEnabled + " " + State(); }
+            if (a[0] == "small" && a.Length > 1) { CpuMinDecos = a[1] == "on" ? 1000 : 3000; FinishReattach(); TightLate.Invalidate(); return "min=" + CpuMinDecos + " " + State(); }
             if (a[0] == "state") return State();
             if (a[0] == "on") { Enabled = true; return State(); }
             if (a[0] == "off") { Enabled = false; FinishReattach(); return State(); }

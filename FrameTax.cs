@@ -12,6 +12,8 @@ namespace StutterFix
     //     그동안은 30ms 마다만 갱신해 새로 꽂은 조이스틱을 찾는다. 조이스틱이 하나라도 있으면 원래대로 매 프레임.
     //   마우스 UI 검사 40us: 마우스가 그대로이고 버튼·휠도 없으면 같은 자리에 같은 검사를 되풀이한다. 그동안은 30ms 마다만.
     //   AsyncInputManager.OnGUI 의 배치(Layout) 단계: 디버그 글자를 정해진 사각형에 그릴 뿐이라 GUILayout 을 쓰지 않는다.
+    //   PlanetSprite.LateUpdate: 행성마다(장식 행성 포함, HELLO 24개 43us) 재질의 _Frame 을 이름으로 찾아 넣는다. 꺼진 렌더러는 넣지 않고(켜지면 그 프레임의
+    //     LateUpdate 가 넣는다), 켜진 것은 번호로 넣는다. 넣는 값은 같다.
     // 일시정지, 설정 창이 열려 있을 때, 곡 밖에서는 전부 원래대로 매 프레임 돈다.
     internal static class FrameTax
     {
@@ -43,10 +45,12 @@ namespace StutterFix
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(StandaloneInputModule), "ProcessMouseEvent", new[] { typeof(int) }), prefix: new HarmonyMethod(typeof(FrameTax), nameof(MouseBefore)));
             }
             catch (Exception e) { Lg.I("[고정 비용] 마우스: " + e.Message); }
+            try { harmony.Patch(AccessTools.DeclaredMethod(typeof(PlanetSprite), "LateUpdate"), prefix: new HarmonyMethod(typeof(FrameTax), nameof(PlanetBefore))); }
+            catch (Exception e) { Lg.I("[고정 비용] 행성: " + e.Message); }
         }
         internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.UnpatchAll(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = false; }
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
-        internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " gui=" + (gui ? "nolayout" : "-"); }
+        internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 
         // 곡이 시작될 때 한 번: Rewired 를 직접 쓰는 다른 모드가 있으면 그 모드는 키보드도 물을 수 있으므로 손대지 않는다
         private static void Started()
@@ -70,6 +74,13 @@ namespace StutterFix
             if (now - rewiredAt < Gap) { __state = false; RewiredSkip++; return false; } rewiredAt = now; RewiredRun++; return true;
         }
         private static void RewiredAfter(bool __state) { if (!__state || !Enabled || joysticks == null || !wasPlaying) return; try { noPads = joysticks() == 0; } catch { noPads = false; joysticks = null; } }
+        private static readonly int frameId = Shader.PropertyToID("_Frame"); internal static long PlanetOff, PlanetOn;
+        private static bool PlanetBefore(PlanetSprite __instance)
+        {
+            var r = __instance.meshRenderer; if (!Enabled || !Hitch.Playing || (object)r == null) return true;
+            if (r.enabled) { PlanetOn++; r.material.SetFloat(frameId, Time.unscaledTime * 12f % 11f); } else PlanetOff++;
+            return false;
+        }
         private static bool MouseBefore(StandaloneInputModule __instance)
         {
             if (!Active() || (object)overrideRef(__instance) != null) { MouseRun++; return true; } float now = Time.unscaledTime; var p = Input.mousePosition;

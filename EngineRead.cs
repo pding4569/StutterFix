@@ -53,6 +53,13 @@ namespace StutterFix
             v.x = f[0]; v.y = f[1]; v.z = f[2]; LocalHits++; return true;
         }
 
+        // 로컬 변환 전체: 자리 3 + 빈칸, 회전 4, 크기 3 + 빈칸 (float 12개). 엔진 작업이 도는 중이거나 아직 핸들이 없으면 null
+        internal static float* Trs(UnityEngine.Transform t)
+        {
+            if (!LocalOk) return null; long p = cached(t).ToInt64(); if (p == 0 || *(long*)(p + 0x38) == 0) return null;
+            long h = *(long*)(p + 0x28); if (h == 0 || *(long*)h != 0) return null; return (float*)(*(long*)(h + 0x18) + (long)*(uint*)(p + 0x30) * 48);
+        }
+
         internal static bool MatchAt(int rva, byte[] b) { return Match(rva, b); }
         static bool Match(int rva, byte[] b) { byte* p = (byte*)(mod + rva); for (int i = 0; i < b.Length; i++) if (p[i] != b[i]) return false; return true; }
         static void Init()

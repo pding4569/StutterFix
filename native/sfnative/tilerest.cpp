@@ -1,0 +1,96 @@
+// StutterFix: reads a few fields of many managed tile objects (scrFloor) in one pass, so the engine does not have to call
+// Update/LateUpdate on every visible tile just to find out that nothing changed. Read only; Mono's collector never moves objects.
+#include <windows.h>
+#include <xmmintrin.h>
+#include <emmintrin.h>
+#include <intrin.h>
+
+namespace {
+enum { CACHED, OPACITY, OPACITY_LAST, GLOW, GLOW_LAST, COLOR, ICON, LINE, NEXT, STARTED };
+inline float F(const char* p, int o) { return *reinterpret_cast<const float*>(p + o); }
+inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
+inline const char* P(const char* p, int o) { return *reinterpret_cast<const char* const*>(p + o); }
+}
+
+// late = 0: tiles whose Update can do something (moving colour, moving icon, not started yet)
+// late = 1: tiles whose LateUpdate can do something (opacity or glow differs from the last frame, multi-planet line, no next tile)
+// out: index, or ~index for a tile the engine has destroyed. Returns how many were written.
+extern "C" int __stdcall sf_tile_poll(const char* const* tile, int n, const int* off, int late, int* out)
+{
+    int count = 0;
+    for (int i = 0; i < n; i++)
+    {
+        if (i + 10 < n)
+        {
+            const char* a = tile[i + 10]; _mm_prefetch(a + off[CACHED], _MM_HINT_T0);
+            if (late) { _mm_prefetch(a + off[OPACITY], _MM_HINT_T0); _mm_prefetch(a + off[OPACITY_LAST], _MM_HINT_T0); _mm_prefetch(a + off[GLOW], _MM_HINT_T0); _mm_prefetch(a + off[LINE], _MM_HINT_T0); _mm_prefetch(a + off[NEXT], _MM_HINT_T0); }
+            else { _mm_prefetch(a + off[COLOR], _MM_HINT_T0); _mm_prefetch(a + off[ICON], _MM_HINT_T0); _mm_prefetch(a + off[STARTED], _MM_HINT_T0); }
+        }
+        if (late && i + 5 < n) { const char* b = P(tile[i + 5], off[NEXT]); if (b) _mm_prefetch(b + off[CACHED], _MM_HINT_T0); }
+        const char* t = tile[i];
+        if (!P(t, off[CACHED])) { out[count++] = ~i; continue; }
+        bool need;
+        if (late)
+        {
+            // the same comparisons as the game (NaN counts as changed); anything unusual goes to the game's own function
+            const char* next = P(t, off[NEXT]);
+            need = F(t, off[OPACITY_LAST]) != F(t, off[OPACITY]) || F(t, off[GLOW_LAST]) != F(t, off[GLOW]) || P(t, off[LINE]) || !next || !P(next, off[CACHED]);
+        }
+        else
+        {
+            const int color = I(t, off[COLOR]), icon = I(t, off[ICON]);
+            need = (color != 0 && color != 1) || (icon >= 19 && icon <= 22) || !*(t + off[STARTED]);
+        }
+        if (need) out[count++] = i;
+    }
+    return count;
+}
+
+// brings memory that is about to be used into the cache, many lines at once; a hint only, bad addresses are harmless
+extern "C" void __stdcall sf_prefetch(const char* const* at, int n)
+{
+    for (int i = 0; i < n; i++) _mm_prefetch(at[i], _MM_HINT_T0);
+}
+
+// Material::SetColor/SetFloat walk a std::map<int, value> (red-black tree) of the material: four loads that each depend on the one before,
+// all of them cache misses, once per tile. Here the same walk is done for many materials side by side, so the waits overlap.
+// Layout (checked against the engine's machine code by the managed side): material + tree -> head; head + 8 -> root;
+// node: left +0, right +0x10, is_nil +0x19, key +0x1C. object[i] is the managed Material; other[i] is any object whose first line is about to be read.
+extern "C" void __stdcall sf_prefetch_materials(const char* const* object, const char* const* other, int n, int cached, int tree, int key)
+{
+    const char* at[64];
+    for (int from = 0; from < n; from += 64)
+    {
+        const int m = n - from < 64 ? n - from : 64;
+        for (int i = 0; i < m; i++) { _mm_prefetch(object[from + i] + cached, _MM_HINT_T0); _mm_prefetch(other[from + i], _MM_HINT_T0); _mm_prefetch(other[from + i] + 64, _MM_HINT_T0); }
+        for (int i = 0; i < m; i++) { at[i] = P(object[from + i], cached); if (at[i]) { _mm_prefetch(at[i] + tree, _MM_HINT_T0); _mm_prefetch(at[i] + 0xE0, _MM_HINT_T0); } }
+        for (int i = 0; i < m; i++) if (at[i]) { const char* head = P(at[i], tree); at[i] = head; _mm_prefetch(head + 8, _MM_HINT_T0); }
+        for (int i = 0; i < m; i++) if (at[i]) { at[i] = P(at[i], 8); _mm_prefetch(at[i], _MM_HINT_T0); }
+        for (int level = 0; level < 5; level++)
+            for (int i = 0; i < m; i++) if (at[i])
+            {
+                if (at[i][0x19]) { at[i] = nullptr; continue; }
+                at[i] = P(at[i], I(at[i], 0x1C) < key ? 0x10 : 0); _mm_prefetch(at[i], _MM_HINT_T0);
+            }
+    }
+}
+
+// Diagnostic only: how much of a small private buffer survived in the cache since the last call. Returns the average time per line in 1/100 ns.
+// The lines are visited in a random order through pointers, so neither the prefetcher nor out-of-order execution hides a miss.
+extern "C" int __stdcall sf_cache_probe(int lines, unsigned int* slow)
+{
+    static char* base; static int have; static LARGE_INTEGER f;
+    if (have != lines)
+    {
+        if (base) VirtualFree(base, 0, MEM_RELEASE);
+        base = static_cast<char*>(VirtualAlloc(nullptr, static_cast<size_t>(lines) * 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)); if (!base) { have = 0; return -1; }
+        int* order = new int[lines]; for (int i = 0; i < lines; i++) order[i] = i; unsigned r = 12345;
+        for (int i = lines - 1; i > 0; i--) { r = r * 1664525u + 1013904223u; const int j = static_cast<int>((r >> 8) % static_cast<unsigned>(i)); const int t = order[i]; order[i] = order[j]; order[j] = t; }   // one cycle through all lines
+        for (int i = 0; i < lines; i++) *reinterpret_cast<char**>(base + static_cast<size_t>(order[i]) * 64) = base + static_cast<size_t>(order[(i + 1) % lines]) * 64;
+        delete[] order; have = lines; QueryPerformanceFrequency(&f); return -1;
+    }
+    char* p = base; unsigned int aux; unsigned many = 0; LARGE_INTEGER a, b; QueryPerformanceCounter(&a); unsigned long long last = __rdtscp(&aux);
+    for (int i = 0; i < lines; i++) { p = *reinterpret_cast<char**>(p); if (slow) { _mm_lfence(); const unsigned long long now = __rdtscp(&aux); if (now - last > 200) many++; last = now; } }
+    QueryPerformanceCounter(&b); if (slow) *slow = many; static volatile char* keep; keep = p;
+    return static_cast<int>((b.QuadPart - a.QuadPart) * 100000000000ll / f.QuadPart / lines);
+}

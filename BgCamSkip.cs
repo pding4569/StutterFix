@@ -31,6 +31,7 @@ namespace StutterFix
         static bool uniformIn;   // 시험: M 에 화면 필터가 있어도 S 를 건너뛰고 지우기를 M 앞에 붙임
         internal static long Frames, SkipS, SkipM, CleanS, CleanM;
         internal static string LastBlock = "";
+        internal static bool Counting;   // 진단 문자열은 볼 때만 만든다(매 프레임 이름을 읽으면 곡 중 메모리가 쌓인다)
         static readonly Dictionary<string, long> BlockS = new Dictionary<string, long>(), BlockM = new Dictionary<string, long>();
         static string Key(string b) { return b.Length > 40 ? b.Substring(0, 40) : b; }
         static string Top(Dictionary<string, long> d) { var l = new List<KeyValuePair<string, long>>(d); l.Sort((a, b) => b.Value.CompareTo(a.Value)); var sb = new System.Text.StringBuilder(); for (int i = 0; i < l.Count && i < 5; i++) sb.Append(l[i].Key).Append('=').Append(l[i].Value).Append(' '); return sb.ToString(); }
@@ -52,7 +53,7 @@ namespace StutterFix
         static readonly List<MonoBehaviour> comps = new List<MonoBehaviour>();
         // 카메라마다 OnRenderImage 류를 가진 컴포넌트만 기억한다(30프레임마다 다시 읽음). 매 프레임은 켜짐만 본다.
         static readonly List<MonoBehaviour> hooksS = new List<MonoBehaviour>(), hooksM = new List<MonoBehaviour>();
-        static int hooksFrame = -999, countS = -1, countM = -1;
+        static int hooksFrame = -999, countS = -1, countM = -1; static int liveS, liveM;
         static readonly Dictionary<Shader, bool> spriteDefault = new Dictionary<Shader, bool>();
         static readonly Dictionary<Type, bool> hookTypes = new Dictionary<Type, bool>();
         static readonly int SpritesDefault = Shader.PropertyToID("_Color");
@@ -199,9 +200,9 @@ namespace StutterFix
                 // M 이 화면 필터·명령 버퍼·동영상과 함께 그리면 S 는 그대로 둔다. M 의 onPreCull 에서 camRT 를 지워도
                 // 필터가 쓰는 임시 텍스처 재사용 순서가 달라져 픽셀이 달라졌다(7777 140초, AAA_SuperComputer: 2픽셀, 최대 27).
                 if (skipS && !skipM && !(bm.StartsWith("renderer") || bm == "flash" || bm == "disabled" || bm == "inactive")) skipS = false;
-                if (bs != null) BlockS[Key(bs)] = (BlockS.TryGetValue(Key(bs), out var n1) ? n1 : 0) + 1;
-                if (bm != null) BlockM[Key(bm)] = (BlockM.TryGetValue(Key(bm), out var n2) ? n2 : 0) + 1;
-                block = bs != null ? "S:" + bs : bm != null ? "M:" + bm : null;
+                if (Counting && bs != null) BlockS[Key(bs)] = (BlockS.TryGetValue(Key(bs), out var n1) ? n1 : 0) + 1;
+                if (Counting && bm != null) BlockM[Key(bm)] = (BlockM.TryGetValue(Key(bm), out var n2) ? n2 : 0) + 1;
+                block = Counting ? bs != null ? "S:" + bs : bm != null ? "M:" + bm : null : bs ?? bm;
             }
             LastBlock = block ?? "";
 
@@ -260,9 +261,12 @@ namespace StutterFix
             for (int i = 0; i < hooks.Count; i++)
             {
                 var mb = hooks[i];
-                if (mb && mb.enabled && !(cam == M && uniformIn && UniformSafe.Contains(mb.GetType().Name))) return "hook " + mb.GetType().Name;
+                if (mb && mb.enabled && !(cam == M && uniformIn && UniformSafe.Contains(mb.GetType().Name))) return Counting ? "hook " + mb.GetType().Name : "hook";
             }
-            for (int i = 0; i < layerList.Count; i++) if (Live(layerList[i], layer)) return "renderer " + layerList[i].name;
+            // 지난 프레임에 걸린 것부터 본다(대부분 그대로라 목록을 다 돌지 않는다)
+            int at = cam == S ? liveS : liveM;
+            if (at < layerList.Count && Live(layerList[at], layer)) return Counting ? "renderer " + layerList[at].name : "renderer";
+            for (int i = 0; i < layerList.Count; i++) if (i != at && Live(layerList[i], layer)) { if (cam == S) liveS = i; else liveM = i; return Counting ? "renderer " + layerList[i].name : "renderer"; }
             for (int i = 0; i < flash.Count; i++) if (Live(flash[i], layer)) return "flash";
             for (int i = 0; i < videos.Length; i++)
             {

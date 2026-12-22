@@ -156,6 +156,9 @@ namespace StutterFix
         }
         private static void Frame(int fc)
         {
+#if DEV || AUTOTEST
+            CacheProbe.Here("cull");
+#endif
             var ctl = scrController.instance;
             if (!Hitch.Playing || !ctl || TrackFloorBatch.Enabled) { playFrames = 0; if (active) ReleaseAll(); return; }
             if (!active)

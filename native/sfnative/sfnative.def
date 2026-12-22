@@ -127,3 +127,10 @@ EXPORTS
     sf_cut_dump @124
     sf_cut_range @125
     sf_cut_twin @126
+    sf_tile_poll @127
+    sf_prefetch @128
+    sf_prefetch_materials @129
+    sf_cache_probe @130
+    sf_blur_event @131
+    sf_blur_status @132
+    sf_blur_twin @133

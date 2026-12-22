@@ -20,6 +20,26 @@ namespace StutterFix
         static string Top(Dictionary<string, int> d, int n) => string.Join(", ", d.OrderByDescending(kv => kv.Value).Take(n).Select(kv => kv.Key + "=" + kv.Value));
         static void Add(Dictionary<string, int> d, string k) { d.TryGetValue(k, out int v); d[k] = v + 1; }
 
+        // 진단: 변환 계층(같은 뿌리 아래 전부)의 크기. 엔진은 계층 안에서 하나만 움직여도 그 계층 전체를 훑는다(TransformChangeDispatch)
+        internal static string Hierarchies()
+        {
+            var all = new List<Transform>(); foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None)) if (t.parent == null) all.Add(t);
+            long sum = 0; foreach (var t in all) sum += t.hierarchyCount; all.Sort((a, b) => b.hierarchyCount.CompareTo(a.hierarchyCount));
+            return "뿌리 " + all.Count + " 변환 " + sum + " | " + string.Join(", ", all.Take(10).Select(t => t.name + "=" + t.hierarchyCount + "(용량 " + t.hierarchyCapacity + ", 자식 " + t.childCount + (t.gameObject.scene.name == "DontDestroyOnLoad" ? ", 상주" : "") + ")"));
+        }
+
+        // 진단: 지금 보이는 렌더러를 종류·주인별로 세고, 저마다 다른 재질을 몇 개나 쓰는지 센다(그리기 준비는 재질마다 메모리를 새로 읽는다)
+        internal static string VisibleMaterials()
+        {
+            var n = new Dictionary<string, int>(); var mats = new Dictionary<string, HashSet<Material>>(); int all = 0, scene = 0; var every = new HashSet<Material>(); var inScene = new Dictionary<string, int>();
+            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                if (!r.enabled) continue; scene++; Add(inScene, r.GetType().Name + "/" + r.name.Split('(')[0]); if (!r.isVisible || r.forceRenderingOff) continue; all++; var k = r.GetType().Name + "/" + Owner(r) + (r.GetComponentInParent<scrFloor>() ? "/" + r.name.Split('(')[0] : ""); Add(n, k);
+                if (!mats.TryGetValue(k, out var s)) mats[k] = s = new HashSet<Material>(); foreach (var m in r.sharedMaterials) if (m) { s.Add(m); every.Add(m); }
+            }
+            return "장면에 있는 렌더러 " + scene + " [" + Top(inScene, 8) + "] 보임 " + all + " 재질 " + every.Count + " | " + string.Join(", ", n.OrderByDescending(kv => kv.Value).Take(14).Select(kv => kv.Key + "=" + kv.Value + "/재질" + mats[kv.Key].Count));
+        }
+
         private static readonly List<AudioSource> disabled = new List<AudioSource>();
         // 진단: 이름에 key 가 들어간 루트 아래의 켜져 있지만 재생 중이 아닌 AudioSource 를 끈다(on 으로 되돌림). 측정 전용.
         internal static string AudioOff(string arg)

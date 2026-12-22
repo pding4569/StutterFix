@@ -20,7 +20,7 @@ namespace StutterFix
     internal static class BigLevel
     {
         internal static bool Enabled = true;
-        internal static int MinFloors = 30000;
+        internal static int MinFloors = 30000, ApartMin = 1000;
         internal static int NoNumMin = 200000;   // 이만큼 넘는 맵은 타일마다 붙은 에디터 번호 표시(Canvas+UI 글자)를 만들자마자 없앤다 (메모리)
         internal static long Stripped;
         private static bool strip;
@@ -46,6 +46,25 @@ namespace StutterFix
                 }
             }
             catch (Exception ex) { Lg.I("[큰 맵] 설치 실패: " + ex.Message); }
+            // 편집기에서 물체를 누르거나 끌면 게임이 그 물체의 transform.parent 를 확인 없이 쓴다. 각자 둔 타일은 부모가 없어 예외가 나므로 빈 물체를 준다.
+            // 빈 물체에는 게임이 찾는 부품(장식, 타일, 이벤트 표시)이 하나도 없어 "Floors" 를 봤을 때와 결과가 같다.
+            guarded = true;
+            foreach (var (name, want) in new[] { ("HandleMouseActions", 4), ("DragEventIndicatorStart", 1), ("CycleObjectSelection", 1) })
+            {
+                try
+                {
+                    var m = AccessTools.Method(typeof(scnEditor), name); parents = 0; if (m != null) h.Patch(m, transpiler: new HarmonyMethod(typeof(BigLevel), nameof(ParentTranspiler)));
+                    if (parents != want) { guarded = false; Lg.I("[타일 각자] scnEditor." + name + " 모양이 달라 편집기에서는 쓰지 않음 (" + parents + "곳)"); }
+                }
+                catch (Exception ex) { guarded = false; Lg.I("[타일 각자] scnEditor." + name + ": " + ex.Message); }
+            }
+        }
+        private static bool guarded; private static int parents;
+        public static Transform ParentOf(Transform t) { var p = t.parent; if ((object)p == null) { NumObj(null); p = dummy.transform; } return p; }
+        public static System.Collections.Generic.IEnumerable<CodeInstruction> ParentTranspiler(System.Collections.Generic.IEnumerable<CodeInstruction> code)
+        {
+            var parent = AccessTools.PropertyGetter(typeof(Transform), "parent"); var mine = AccessTools.Method(typeof(BigLevel), nameof(ParentOf));
+            foreach (var ci in code) { if (ci.operand is System.Reflection.MethodInfo m && m == parent) { ci.opcode = System.Reflection.Emit.OpCodes.Call; ci.operand = mine; parents++; } yield return ci; }
         }
 
         private static int FloorCount(scrLevelMaker lm)
@@ -56,10 +75,12 @@ namespace StutterFix
         public static void InstPrefix(scrLevelMaker __instance)
         {
             int n = Enabled ? FloorCount(__instance) : 0;
-            active = n >= MinFloors; FloorBatch.Begin(__instance, anglesRef(__instance), active);
-            strip = active && n >= NoNumMin;
+            // 작은 맵도 타일을 각자 둔다: 한 계층에 모여 있으면 타일 하나만 움직여도 엔진이 모든 타일의 변환을 훑는다(TransformChangeDispatch).
+            // 공식 레벨은 레이저(LaserSpawner)가 콜라이더의 부모를 확인 없이 쓰므로 커스텀 맵 화면에서만.
+            bool big = n >= MinFloors; active = big || (n >= ApartMin && (ADOBase.isLevelEditor ? guarded : ADOBase.isScnGame)); FloorBatch.Begin(__instance, anglesRef(__instance), active);
+            strip = big && n >= NoNumMin;
             if (strip) Lg.I("[큰 맵] 타일 " + n + "개: 타일마다 붙은 에디터 번호 표시를 없애 메모리를 줄임 (이 맵에서는 타일 번호 보기가 안 나옴)");
-            if (active) { Maps++; Lg.I("[큰 맵] 타일 " + n + "개: 새 타일을 Floors 밑으로 옮기지 않고 각자 둠 (열기가 타일 수의 제곱으로 느려지는 것 막기)"); }
+            if (big) { Maps++; Lg.I("[큰 맵] 타일 " + n + "개: 새 타일을 Floors 밑으로 옮기지 않고 각자 둠 (열기가 타일 수의 제곱으로 느려지는 것 막기)"); }
         }
         public static Exception InstFinalizer(Exception __exception)
         {
@@ -105,6 +126,20 @@ namespace StutterFix
                 yield return ci;
             }
         }
+
+#if DEV || AUTOTEST
+        // 시험: 지금 맵의 타일을 각자 두기/한 계층으로 모으기 (같은 실행 안에서 비교)
+        internal static string Apart(string arg)
+        {
+            if (arg.StartsWith("min ")) { ApartMin = int.Parse(arg.Substring(4)); return "ApartMin=" + ApartMin; }
+            var lm = scrLevelMaker.instance; if (lm == null || lm.listFloors == null) return "타일 없음";
+            var g = GameObject.Find("Floors"); int n = 0; long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (arg == "on" || arg == "off") foreach (var f in lm.listFloors) { if (f == null) continue; var t = f.transform; var to = arg == "on" ? null : g.transform; if (t.parent != to) { t.SetParent(to, false); n++; } }
+            int apart = 0; foreach (var f in lm.listFloors) if (f != null && f.transform.parent == null) apart++;
+            int all = UnityEngine.Object.FindObjectsByType<scrFloor>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length;   // 맵을 바꾼 뒤 옛 타일이 남았는지
+            return arg + " 장면 안 타일 " + all + " 옮김 " + n + " 각자 " + apart + "/" + lm.listFloors.Count + " " + ((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms";
+        }
+#endif
 
         // transform.parent = Floors 대신. 큰 맵이면 옮기지 않는다.
         public static void SetParentMaybe(Transform child, Transform parent)

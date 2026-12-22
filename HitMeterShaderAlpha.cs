@@ -96,22 +96,30 @@ namespace StutterFix
             RestoreAll();
             Lg.I("[meteralpha] fallback: " + ex.Message);
         }
+        // 눈금의 구조(부모, 마스크, 붙은 부품)는 한 번 확인하면 장면이 바뀔 때까지 그대로다. 박자마다 부모를 세 번 훑고 부품을 전부 꺼내던 것(HELLO 프레임당 11us)을
+        // 눈금마다 처음 한 번만 한다. 재질은 매번 본다. RestoreAll(장면 다시 설정)·Shutdown 에서 잊는다
+        private static readonly Dictionary<Image, HitMeterAlphaSlot> known = new Dictionary<Image, HitMeterAlphaSlot>(FfxReuse.RefEq<Image>.I); private static readonly Dictionary<Image, Transform> knownParent = new Dictionary<Image, Transform>(FfxReuse.RefEq<Image>.I);
+        private static bool Known(Image image, out HitMeterAlphaSlot slot)
+        {
+            slot = null; if ((object)image == null || !known.TryGetValue(image, out slot)) return false;
+            if (image != null && ReferenceEquals(knownParent[image], image.transform.parent) && image.material == image.defaultMaterial && (slot == null || (slot.Owner == null && !slot.enabled))) return true;
+            known.Remove(image); knownParent.Remove(image); slot = null; return false;
+        }
         internal static Entry TryAttach(Image image)
         {
             if (!enabled || failed || calibrated < 0) return null;
             try
             {
                 // Only the known tick hierarchy, with the unmodified stock UI material/mesh path.
-                if (image == null || image.GetType() != typeof(Image) || image.transform.parent == null
+                HitMeterAlphaSlot reusable; bool seen = Known(image, out reusable);
+                if (!seen && (image == null || image.GetType() != typeof(Image) || image.transform.parent == null
                     || image.transform.parent.parent == null
                     || image.transform.parent.parent.GetComponent("ADOFAI.ErrorMeterTick") == null || rawMaterial == null
                     || image.material != image.defaultMaterial || image.materialForRendering != image.defaultMaterial
                     || image.GetComponentsInParent<Mask>(true).Length != 0
                     || image.GetComponentsInParent<RectMask2D>(true).Length != 0
-                    || image.GetComponentsInParent<CanvasGroup>(true).Length != 0) return null;
-                var components = image.GetComponents<Component>();
-                HitMeterAlphaSlot reusable = null;
-                foreach (var c in components)
+                    || image.GetComponentsInParent<CanvasGroup>(true).Length != 0)) return null;
+                if (!seen) foreach (var c in image.GetComponents<Component>())
                 {
                     if (c is HitMeterAlphaSlot old && old.Owner == null && !old.enabled) { reusable = old; continue; }
                     if (!(c is RectTransform) && !(c is CanvasRenderer) && c != image) return null;
@@ -134,6 +142,7 @@ namespace StutterFix
                         canvas.additionalShaderChannels |= AdditionalCanvasShaderChannels.TexCoord1;
                     entry.Effect = reusable != null ? reusable : image.gameObject.AddComponent<HitMeterAlphaSlot>();
                     if (reusable == null) effects.Add(entry.Effect);
+                    known[image] = entry.Effect; knownParent[image] = image.transform.parent;
                     entry.Effect.Owner = entry;
                     entry.Effect.enabled = true;
                     image.material = material;
@@ -223,7 +232,7 @@ namespace StutterFix
         {
             foreach (var entry in entries) Restore(entry);
             foreach (var effect in effects) if (effect != null) { effect.Owner = null; effect.enabled = false; UnityEngine.Object.Destroy(effect); }
-            effects.Clear();
+            effects.Clear(); known.Clear(); knownParent.Clear();
         }
         internal static void Shutdown()
         {

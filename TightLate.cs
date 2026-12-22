@@ -32,6 +32,7 @@ namespace StutterFix
             internal Vector3 LastPos, LastScale;
             internal Quaternion LastRot;
             internal int LastAngBits;
+            internal LateLean.Memo Lean;   // 글자·오브젝트·파티클 장식의 마지막 값 (LateLean)
         }
         // 12-22 다시 잼: Timeline +2.5%, Exit·HELLO·Arche 0%. 대조에서 틀린 값(크기 0 이어야 할 장식이 10, 회전 끝자리)이 나와 켜지 않는다.
         internal static bool SkipSame = false;   // DEV/AUTOTEST에서만 tightskip-on 파일로 켬
@@ -91,6 +92,7 @@ namespace StutterFix
         {
             // No additional patches on per-decoration UpdatePosition/LogicUpdate/setters.
             // All mutable managed data is read in place; only the parent relationship is cached.
+            try { LateLean.Install(h); } catch (Exception ex) { LateLean.Enabled = false; Lg.I("[장식 갱신] 설치 실패: " + ex.Message); }
             h.Patch(AccessTools.Method(typeof(scrDecoration), "Setup"),
                 postfix: new HarmonyMethod(typeof(TightLate), nameof(Invalidate)));
             var reorderType = AccessTools.TypeByName("ADOFAI.LevelEditor.Controls.PropertyControl_DecorationsList")
@@ -176,7 +178,7 @@ namespace StutterFix
             {
                 ownerCamera = ADOBase.controller.camy; cameraTransform = ownerCamera.transform;
                 parentTransform = mgr.transform; parentIdentity = Identity(parentTransform);
-                compatible = Compatible(); preparedEpoch = epoch;
+                compatible = Compatible(); LateLean.Prepare(); preparedEpoch = epoch;
             }
             if (!compatible) { DecoDetach.CpuLost(); return list; }
             var camera = cameraTransform;
@@ -196,6 +198,7 @@ namespace StutterFix
             }
 #endif
             if (slots.Length < count) Array.Resize(ref slots, Math.Max(count, slots.Length * 2 + 64));
+            LateLean.Begin();
             long t = Stopwatch.GetTimestamp();
             lastProcessed = 0;
 #if DEV || AUTOTEST || GPUDECO
@@ -248,12 +251,16 @@ namespace StutterFix
                 e.Engine.Visible = false; e.Has = false; e.LastFrame = Time.frameCount;
                 MoveApply.LogicMaybe(d, true); return false;
             }
+            if ((reason == 1 || (reason == 4 || reason == 5) && e.Engine == null) && (object)d != null && LateLean.Try(e, d, parent, parentOK, camera, cam, reason != 1)) return true;
             if (reason != 0)
             {
                 if (e != null && e.Engine != null) DecoEngine.ExitDecoration(d, reason);
                 reasons[reason]++;
                 if (e != null) e.Has = false;   // 원래 경로가 Transform 을 쓸 수 있다
                 // Preserve Unity's destroyed-object null test on fallback, as the original manager does.
+#if DEV || AUTOTEST
+                if (LateCensus.On && d != null) { LateCensus.Before(d, reason); MoveApply.LogicMaybe(d, true); LateCensus.After(d); return false; }
+#endif
                 if (d != null) MoveApply.LogicMaybe(d, true);
                 return false;
             }
@@ -288,6 +295,14 @@ namespace StutterFix
             }
             if (!parentOK || !e.ParentOK) return 6;
             return 0;
+        }
+        internal static bool ParentFine(Entry e, Transform pivot, Transform parent)
+        {
+            if (e.Epoch != epoch || !ReferenceEquals(e.Pivot, pivot))
+            {
+                e.Pivot = pivot; e.ParentOK = ReferenceEquals(pivot.parent, parent) || (DecoDetach.DetachActive && (object)pivot.parent == null); e.Epoch = epoch; e.Has = false; e.Lean.Has = false;
+            }
+            return e.ParentOK;
         }
         internal static List<scrDecoration> AllDecorations() { var l = new List<scrDecoration>(records.Count); foreach (var k in records.Keys) l.Add(k); return l; }
         internal static Entry EngineEntry(scrDecoration d, out int missing)
