@@ -212,7 +212,10 @@ namespace StutterFix
         static bool WantMod(Type t)
         {
             while (t.DeclaringType != null) t = t.DeclaringType;
-            return t != typeof(FrameGenRuntime) && t != typeof(DecoBake)
+            if (t == typeof(FrameGenRuntime)) return false;
+            // GPU 장식이 켜져 있으면(기본) 그 코드도 미리 컴파일한다: 빠져 있어서 곡에서 처음 켜질 때 한 프레임에 약 40ms 를 썼다
+            if (Main.Config != null && Main.Config.GpuDeco != 0) return true;
+            return t != typeof(DecoBake)
                 && !t.Name.StartsWith("GpuDeco", StringComparison.Ordinal)
                 && !t.Name.StartsWith("DrawCollapse", StringComparison.Ordinal)
                 && !t.Name.StartsWith("LiveDeco", StringComparison.Ordinal);

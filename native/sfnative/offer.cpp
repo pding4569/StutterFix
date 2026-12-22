@@ -6,6 +6,13 @@
 #include <d3d11.h>
 #include <dxgi1_4.h>
 
+void CutAbsent(ID3D11Resource* resource, bool gone);   // cutdraw.cpp: no alpha table may be built from an image whose content is away
+static void Tell(IUnknown* any, bool gone)
+{
+    ID3D11Resource* r = nullptr;
+    if (any && SUCCEEDED(any->QueryInterface(__uuidof(ID3D11Resource), reinterpret_cast<void**>(&r)))) { CutAbsent(r, gone); r->Release(); }
+}
+
 struct SfOfferJob
 {
     int op;                     // 1 offer, 2 reclaim, 3 video memory budget, 4 upload pixels into an existing texture
@@ -41,6 +48,7 @@ static HRESULT Upload(SfOfferJob* job)
         device->GetImmediateContext(&context);
         context->UpdateSubresource(texture, 0, nullptr, reinterpret_cast<const void*>(job->usage), width * 4, 0);
         hr = device->GetDeviceRemovedReason();
+        if (SUCCEEDED(hr)) Tell(texture, false);
         context->Release();
         device->Release();
     }
@@ -84,9 +92,17 @@ static void __stdcall OfferEvent(int, void* data)
         if (SUCCEEDED(hr))
         {
             if (job->op == 1)
+            {
+                for (int i = 0; i < job->count; i++) Tell(job->resources[i], true);
                 hr = device->OfferResources(static_cast<UINT>(job->count), job->resources, static_cast<DXGI_OFFER_RESOURCE_PRIORITY>(job->priority));
+                if (FAILED(hr)) for (int i = 0; i < job->count; i++) Tell(job->resources[i], false);
+            }
             else if (job->op == 2)
+            {
                 hr = device->ReclaimResources(static_cast<UINT>(job->count), job->resources, job->discarded);
+                // Discarded images stay marked until their pixels are uploaded again.
+                if (SUCCEEDED(hr) && job->discarded) for (int i = 0; i < job->count; i++) if (!job->discarded[i]) Tell(job->resources[i], false);
+            }
             else
                 hr = Budget(device, job);
             device->Release();

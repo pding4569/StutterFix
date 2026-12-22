@@ -1254,6 +1254,7 @@ namespace StutterFix
                         foreach (var cv in Resources.FindObjectsOfTypeAll<Canvas>()) if (cv && cv.gameObject.scene.IsValid() && (cv.gameObject.layer == 10 || cv.gameObject.layer == 11)) sb.Append("CANVAS ").Append(cv.name).Append(" layer=").Append(cv.gameObject.layer).Append(" | ");
                         Log("[layercensus] " + sb); return true;
                     }
+                case "frametax": Log("[고정 비용] " + FrameTax.State()); return true;
                 case "flashskip": { var a0 = arg.Trim(); if (a0 == "on" || a0 == "off") FlashSkip.SetEnabled(a0 == "on"); Log("[flashskip] " + FlashSkip.State()); return true; }
                 case "flashcolor":
                     {
@@ -1830,6 +1831,7 @@ namespace StutterFix
                 case "fxinput":
                     {var input=arg.Split(new[]{' '},2);if(input.Length!=2)throw new Exception("fxinput <slider key> <text>");SettingsWindow.InputFxForTest(input[0],input[1]);return true;}
                 case "tileghost": if (arg == "verify") TileGhost.Verify = true; if (arg == "noverify") TileGhost.Verify = false; Log("[안 보이는 타일] " + (arg == "audit" ? TileGhost.Audit() : TileGhost.State())); return true;
+                case "cutdraw": Log("[필요한 칸만] " + CutDraw.Command(arg)); return true;
                 case "savecheck": Log("[설정 저장] " + SettingsStore.Check()); return true;
                 case "fxpersist":
                     {

@@ -32,6 +32,9 @@ namespace StutterFix
             if (Main.Config.GpuDeco != 1) { if (Product) Shutdown(); return; }
             if (Product) return;
             Product = true; lifetime.NewRound(); reported=false; GpuDecoGpu.AlphaEarlyOut = 1;
+            // 맵을 연 채로 켜면(또는 껐다 켜면) 처음 Setup 기록이 비어 있다. 안 바뀐 장식을 가볍게 되돌리는 길은 Setup 을 부르지 않아 기록이 다시 차지 않으므로,
+            // 다음 재생 한 번만 장식 전체를 게임 원래 길(Setup)로 되돌리게 한다. 안 그러면 맵을 다시 열 때까지 '초기 Setup 누락' 으로 GPU 장식이 켜지지 않는다.
+            ExitFix.Forget();
             try
             {
                 if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 || !SystemInfo.supportsComputeShaders)

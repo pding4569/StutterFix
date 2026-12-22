@@ -1238,6 +1238,9 @@ namespace StutterFix
                 SubHeading(T("그리기", "Rendering"), T("보이지 않거나 바뀌지 않는 장식·글자를 그리기와 갱신에서 뺍니다. 화면은 같습니다.",
                     "Leaves hidden or unchanged decorations and text out of drawing and updates. Looks identical."));
                 BeginGroup();
+                ch |= Option("cutdraw", ref c.CutDraw, T("필요한 자리만 칠하기", "Paint only where it matters"),
+                    T("큰 이미지 장식의 투명한 자리를 그래픽카드가 칠하지 않게 합니다. 그래픽카드가 한계인 장면에서만 켜집니다. 화면은 같습니다. 화면을 덮는 반투명 장식이 겹친 맵에서 크게 오릅니다(HELLO 2026 254 → 349, DDONGSSADA 234 → 376 FPS). 화면이 이상하면 끄고 알려 주세요.",
+                      "Keeps the graphics card from painting the transparent parts of large image decorations. Works only while the graphics card is the bottleneck. Looks identical. Big gain on maps that stack screen-sized translucent images (HELLO 2026 254 → 349, DDONGSSADA 234 → 376 fps). If anything looks wrong, turn it off and tell us."), null);
                 ch |= Option("invis", ref c.SkipInvisible, T("투명한 장식 그리지 않기", "Skip invisible decorations"),
                     T("투명도가 0 이라 보이지 않는 이미지 장식을 그리기에서 뺍니다. 다시 보이게 되면 바로 그립니다. 화면은 같고, 나중에 나타날 이미지를 깔아 둔 맵에서 프레임이 오릅니다. 에디터가 아무도 안 보는 썸네일 이미지를 매 프레임 그리던 것도 멈춥니다(썸네일 저장은 그대로). 타일이 3천 개 넘는 맵에서는 화면에서 먼 타일도 그리기에서 빼서, 유니티가 카메라마다 모든 타일을 검사하던 비용을 없앱니다(9만 타일 맵 295→420 FPS). 화면에 가까워지면 그리기 전에 다시 넣고, 움직이는 타일은 빼지 않습니다.",
                       "Leaves fully transparent image decorations out of rendering and draws them again as soon as they become visible. Looks identical; raises FPS on maps that pre-place hidden images. Also stops the editor from redrawing an unused thumbnail image every frame (saving thumbnails still works). On levels with over 3,000 tiles, far off-screen tiles are also left out of rendering so Unity stops testing every tile for every camera (90k-tile level 295 → 420 FPS); they come back before they can appear, and moving tiles are never left out."), null);
@@ -1417,8 +1420,8 @@ namespace StutterFix
                 "Applies from the next playback. Do not toggle it during playback."), sDim);
             P(T("지원하지 않는 맵·환경에서는 알아서 원래 처리로 돌아갑니다.",
                 "Unsupported maps or setups automatically fall back to the original processing."), sDim);
-            P(T("같은 정렬 순서로 그려야 하는 극히 일부 장식은 원래 렌더러로 남습니다. 아주 드물게 화면이 한두 픽셀 다를 수 있습니다.",
-                "A very small number of decorations that must keep the same draw order stay on the original renderer. Very rarely, the picture may differ by a pixel or two."), sDim);
+            P(T("같은 정렬 순서로 그려야 하는 극히 일부 장식은 원래 렌더러로 남습니다. 장식 색이 원래와 아주 조금 다를 수 있습니다(시험한 맵에서 픽셀의 1% 미만, 255단계 중 최대 13단계).",
+                "A very small number of decorations that must keep the same draw order stay on the original renderer. Decoration colors can differ very slightly from the original (under 1% of pixels, at most 13 of 255 levels on the tested maps)."), sDim);
             EndGroup();
             P(GpuDecoPlayer.Active ? T("이번 맵: GPU 처리 중", "Current map: GPU processing active")
                 : T("이번 맵: GPU 처리 중 아님", "Current map: GPU processing inactive"), sDim);

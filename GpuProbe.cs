@@ -15,6 +15,7 @@ namespace StutterFix
     {
         const string Id = "StutterFix.GpuProbe";
         const int ScopeCount = 512, FirstEffect = 35;
+        [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string path);   // 시험 전용 DLL 이라 게임 폴더에 두지 않고 작업 폴더 것을 미리 올린다
         [DllImport("gpuprobe", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr gp_event();
         [DllImport("gpuprobe", CallingConvention = CallingConvention.Cdecl)] static extern ulong gp_status(int k);
         [DllImport("gpuprobe", CallingConvention = CallingConvention.Cdecl)] static extern ulong gp_pstat(int k);
@@ -79,6 +80,7 @@ namespace StutterFix
             if (GpuHide.Busy) throw new InvalidOperationException("gpuhide active; cancel it before restarting probe");
             Stop();
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) throw new InvalidOperationException("gpuprobe requires D3D11");
+            LoadLibraryW(@"E:\StutterFixWork\wt-cov\tools\gpuprobe\gpuprobe.dll");
             // Resolve the optional DLL before creating any Unity objects or hooks.
             IntPtr cb = gp_event();
             var go = new GameObject(Id); DontDestroyOnLoad(go);

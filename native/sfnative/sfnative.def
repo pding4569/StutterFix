@@ -118,3 +118,12 @@ EXPORTS
     sf_ext_tiled_take @115
     sf_ext_tiled_state @116
     sf_ext_tiled_drop @117
+    sf_cut_event @118
+    sf_cut_config @119
+    sf_cut_status @120
+    sf_cut_notes @121
+    sf_cut_touch @122
+    sf_cut_audit @123
+    sf_cut_dump @124
+    sf_cut_range @125
+    sf_cut_twin @126
