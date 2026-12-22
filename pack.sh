@@ -7,6 +7,8 @@
 set -e
 cd "$(dirname "$0")"
 ver=$(grep -oE '"Version": *"[^"]+"' Info.json | grep -oE '[0-9][0-9.]*')
+# 공개 저장소에 없는 묶음(게임 셰이더에서 옮긴 것). 빠지면 오류 없이 기능이 꺼진 zip 이 만들어지므로 여기서 멈춘다.
+[ -f tools/gpudeco-lab/evidence/drawcollapse5/bundle/stutterfix_floorinst ] || { echo "stutterfix_floorinst 묶음이 없다: 타일 모양 장식 묶어 그리기가 빠진다. 로컬 작업 폴더에서 복사한 뒤 다시 실행" >&2; exit 1; }
 
 # 테스터용: ./pack.sh test <번호>  ->  dist/StutterFix-<마지막 릴리스>.<번호>-tester.zip
 #   DLL 은 플레이어용 그대로, Info.json 의 이름과 버전만 바꾼다(UMM 목록에 "테스터 x.y.z.n" 으로 보임).

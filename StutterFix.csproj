@@ -640,6 +640,7 @@
   </Target>
   <Target Name="CheckUiEncoding" AfterTargets="Build">
     <Warning Condition="!Exists('tools/hitmeter-alpha/hitmeteralpha.bundle')" Text="HitMeterShaderAlpha bundle missing: feature will fall back. Run tools/hitmeter-alpha/build.ps1 with working Unity licensing IPC." />
+    <Warning Condition="!Exists('tools/gpudeco-lab/evidence/drawcollapse5/bundle/stutterfix_floorinst')" Text="stutterfix_floorinst 묶음 없음: 타일 모양 장식 묶어 그리기(ObjFloorBatch)가 빠진 DLL 이 된다. 이 파일은 공개 저장소에 올리지 않으므로 로컬에서 복사해 넣는다." />
     <Exec Command="py -3 &quot;$(MSBuildProjectDirectory)/tools/check-ui-encoding.py&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true" />
   </Target>
 </Project>

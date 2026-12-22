@@ -68,7 +68,7 @@ namespace StutterFix
         {
             var b = new ComputeBuffer(Math.Max(1,source.Count),stride); resources.Add(b);
             // List 는 SetData(List<T>) 로 복사 없이 올린다(12-14: ToArray 가 GPU 준비 할당을 키워 준비 뒤 GC 790ms). 올리는 내용은 같다.
-            if(source.Count>0) { if(source is List<T> list) b.SetData(list); else if(source is T[] arr) b.SetData(arr); else b.SetData(source.ToArray()); } return b;
+            if(source.Count>0) { if(source is List<T> list) b.SetData(list); else if(source is T[] arr) b.SetData(arr); else b.SetData(source.ToArray()); } else b.SetData(new T[1]); return b;
         }
         internal GpuDecoGpu(ComputeShader shader, GpuDecoData data, int maxLiveSources = 2048)
         {

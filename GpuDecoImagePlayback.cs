@@ -154,6 +154,7 @@ namespace StutterFix
             if (LoadBGpuCoverageShadow) return;
 #endif
             RequireLive(valid,ImageCoverageFailure);
+            SendTrimAhead(textures);
         }
 
         static void RememberGpuImageCollapseAddresses(Dictionary<int,Vector4> addresses)

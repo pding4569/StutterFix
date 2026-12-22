@@ -27,7 +27,7 @@ namespace StutterFix
         static AssetBundle TakeEarlyBundle(){var b=gpuEarlyBundle;gpuEarlyBundle=null;return b?b:null;}
         static void DropEarlyTrim()
         {
-            foreach(var s in trimSent){s.Out.Release();gpuTrimProbed.Remove(s.Id);}trimSent.Clear();
+            foreach(var s in trimSent){s.Out.Release();gpuTrimProbed.Remove(s.Id);}trimSent.Clear();trimPending.Clear();
             if(gpuEarlyBundle){try{gpuEarlyBundle.Unload(true);}catch{}}gpuEarlyBundle=null;
         }
         internal static bool EarlyTrim=true;
@@ -115,7 +115,13 @@ namespace StutterFix
             ComputeTrimBounds(cs,textures);
         }
         struct TrimSent { internal int Id; internal Texture2D Tex; internal ComputeBuffer Out; }
-        static readonly List<TrimSent> trimSent=new List<TrimSent>();
+        static readonly List<TrimSent> trimSent=new List<TrimSent>();static readonly HashSet<int> trimPending=new HashSet<int>();
+        // 그림 바꾸기 이벤트의 그림까지 모두 알게 된 때 미리 보낸다(나중 단계가 같은 목록으로 부르면 답만 읽는다)
+        static void SendTrimAhead(Dictionary<int,Texture2D> textures)
+        {
+            if(!EarlyTrim||!DrawCollapsePolicy.TightLargeQuads||!gpuLiveShader||!gpuLiveShader.HasKernel("AlphaBounds"))return;
+            int had=trimSent.Count;SendTrimBounds(gpuLiveShader,textures);if(trimSent.Count!=had)GL.Flush();
+        }
         // 맵이 바뀌었다: 지난 맵 그림의 기록을 버린다. 판이 끝날 때는 버리지 않는다(같은 그림이라 답이 같다. 전에는 답만 지우고 잰 표시를 남겨
         // 편집기 두 번째 재생부터 여백을 줄이지 못했다).
         static void ForgetTrim(){DropEarlyTrim();gpuTrimBounds.Clear();gpuTrimProbed.Clear();}
@@ -128,7 +134,7 @@ namespace StutterFix
             foreach(var pair in textures)
             {
                 var t=pair.Value;
-                if(!t||gpuTrimBounds.ContainsKey(pair.Key)||Math.Max(t.width,t.height)<DrawCollapsePolicy.TightMinSide||t.mipmapCount!=1)continue;
+                if(!t||gpuTrimBounds.ContainsKey(pair.Key)||Math.Max(t.width,t.height)<DrawCollapsePolicy.TightMinSide||t.mipmapCount!=1||!trimPending.Add(pair.Key))continue;
                 var buffer=new ComputeBuffer(5,4);trimSent.Add(new TrimSent{Id=pair.Key,Tex=t,Out=buffer});
                 buffer.SetData(clean);
                 cs.SetTexture(kernel,"_TrimTex",t);cs.SetBuffer(kernel,"_TrimOut",buffer);
@@ -152,7 +158,7 @@ namespace StutterFix
                     gpuTrimBounds[s.Id]=new Vector4(u0,v0,u1,v1);n++;
                 }
             }
-            finally{foreach(var s in trimSent)s.Out.Release();trimSent.Clear();}
+            finally{foreach(var s in trimSent)s.Out.Release();trimSent.Clear();trimPending.Clear();}
             if(n>0)GpuLog("GPUTRIM_BOUNDS textures="+n+" margin="+DrawCollapsePolicy.TightMarginTexels
                 +" ms="+(System.Diagnostics.Stopwatch.GetTimestamp()-t0)*1000.0/System.Diagnostics.Stopwatch.Frequency);
         }

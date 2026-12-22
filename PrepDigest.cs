@@ -67,6 +67,10 @@ namespace StutterFix
                     else continue;
                     o["통합." + f.Name] = h.ToString();
                 }
+                // 장벽(통합이 넘지 못하는 다른 렌더러)의 종류별 수: 개수가 다르면 무엇이 더 들어갔는지 바로 보이게
+                var kinds = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                foreach (var row in gpuCollapseBarriers) { string k = row.R ? row.R.GetType().Name + ":" + row.R.name + "@" + (row.M ? row.M.shader.name + "/" + row.M.renderQueue : "-") : "없어짐"; kinds.TryGetValue(k, out int c); kinds[k] = c + 1; }
+                foreach (var k in kinds) o["장벽." + k.Key] = k.Value.ToString();
             }
             catch (Exception ex) { o["실패"] = ex.ToString(); }
             foreach (var kv in o) Lg.I("[지문] " + kv.Key + " = " + kv.Value);
