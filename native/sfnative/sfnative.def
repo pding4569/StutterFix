@@ -137,3 +137,5 @@ EXPORTS
     sf_png_rows @134
     sf_png_rows_ready @135
     sf_xxh64 @136
+    sf_utf8_units @137
+    sf_utf8_decode @138

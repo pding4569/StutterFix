@@ -1531,6 +1531,21 @@ namespace StutterFix
                         if (arg == "status") { Log("[maskcheck] fast=" + MaskCacheFix.FastRuns + " slow=" + MaskCacheFix.SlowRuns + " checks=" + MaskCacheFix.CheckRuns + " diffs=" + MaskCacheFix.CheckDiffs); return MaskCacheFix.CheckDiffs == 0; }
                         MaskCacheFix.CheckNext = true; Log("[maskcheck] armed"); return true;
                     }
+                case "textcheck":
+                    {
+                        // textcheck <폴더>: 모든 .adofai 를 한 번에 읽기와 원래 StreamReader 로 읽어 글자 대조. 헤르츠 폴더 제외.
+                        int same = 0, diff = 0, skip = 0; double a = 0, b = 0; long bytes = 0;
+                        foreach (var f in System.IO.Directory.EnumerateFiles(arg.Trim(), "*.adofai", System.IO.SearchOption.AllDirectories))
+                        {
+                            if (f.Contains("헤르츠")) continue;
+                            var enc = PlayerPrefsJson.DefaultLevelEncoding; var sw = System.Diagnostics.Stopwatch.StartNew(); string t1, t2; long len;
+                            using (var fs = new System.IO.FileStream(f, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read, 4096)) { len = fs.Length; t1 = FastJson.ReadWhole(fs, len, enc, default); }
+                            a += sw.Elapsed.TotalMilliseconds; sw.Restart(); t2 = System.IO.File.ReadAllText(f, enc); b += sw.Elapsed.TotalMilliseconds; bytes += len;
+                            if (t1 == null) skip++; else if (string.Equals(t1, t2, StringComparison.Ordinal)) same++; else { diff++; Log("[textcheck] 다름 " + f); }
+                        }
+                        Log(string.Format("[textcheck] 같음 {0}, 다름 {1}, 원래 길로 넘긴 것 {2} | {3}MB, 한 번에 {4:F0}ms, 원래 {5:F0}ms", same, diff, skip, bytes >> 20, a, b)); return true;
+                    }
+                case "textwait": FastJson.WaitForText = FastJson.WholeRead = FastJson.QuietWait = arg.Trim() != "off"; Log("[textwait] " + FastJson.WaitForText); return true;
                 case "titlecheck":
                     {
                         // titlecheck <폴더>: 아래 모든 .adofai 에서 곡 이름 settings 훑기와 원래 GetCustomLevelName(기억·훑기 끔) 대조. 헤르츠 폴더 제외.

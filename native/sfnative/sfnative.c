@@ -787,3 +787,56 @@ uint64_t sf_xxh64(const uint8_t* p, int64_t n)
     for (; p < end; p++) { h ^= *p * P5; h = _rotl64(h, 11) * P1; }
     h ^= h >> 33; h *= P2; h ^= h >> 29; h *= P3; return h ^ (h >> 32);
 }
+
+/* 맵 파일 글자: UTF-8 -> UTF-16. sf_utf8_units 는 올바른 UTF-8 일 때의 UTF-16 칸 수, sf_utf8_decode 는 엄격하게 검사하며 바꾸고 칸 수를 돌려준다.
+ * 잘못된 바이트가 하나라도 있으면 -1 (부르는 쪽이 원래 StreamReader 로 읽는다: 대체 글자 규칙을 따라 하지 않는다). */
+int64_t sf_utf8_units(const uint8_t* p, int64_t n)
+{
+    int64_t i = 0, c = 0; const __m128i cont = _mm_set1_epi8(-65), four = _mm_set1_epi8((char)0xF0), z = _mm_setzero_si128(); __m128i sum = z;
+    while (i + 16 <= n)
+    {
+        __m128i acc = z; int64_t e = i + 16 * 100 <= n ? i + 16 * 100 : n - 15;   /* 바이트 칸 합계가 넘치지 않게 100번(최대 200)씩 */
+        for (; i < e; i += 16)
+        {
+            __m128i v = _mm_loadu_si128((const __m128i*)(p + i));
+            acc = _mm_sub_epi8(acc, _mm_cmpgt_epi8(v, cont)); acc = _mm_sub_epi8(acc, _mm_cmpeq_epi8(_mm_and_si128(v, four), four));
+        }
+        sum = _mm_add_epi64(sum, _mm_sad_epu8(acc, z));
+    }
+    { int64_t t[2]; _mm_storeu_si128((__m128i*)t, sum); c = t[0] + t[1]; }
+    for (; i < n; i++) c += ((int8_t)p[i] > -65) + (p[i] >= 0xF0);
+    return c;
+}
+int64_t sf_utf8_decode(const uint8_t* p, int64_t n, uint16_t* d, int64_t cap)
+{
+    const uint8_t* e = p + n; uint16_t* d0 = d, * de = d + cap; const __m128i z = _mm_setzero_si128();
+    while (p < e)
+    {
+        while (e - p >= 16 && de - d >= 16)
+        {
+            __m128i v = _mm_loadu_si128((const __m128i*)p); int m = _mm_movemask_epi8(v);
+            _mm_storeu_si128((__m128i*)d, _mm_unpacklo_epi8(v, z)); _mm_storeu_si128((__m128i*)(d + 8), _mm_unpackhi_epi8(v, z));
+            if (m) { unsigned long k; _BitScanForward(&k, (unsigned long)m); p += k; d += k; break; }
+            p += 16; d += 16;
+        }
+        if (p >= e) break;
+        {
+            unsigned a = *p;
+            if (a < 0x80) { if (d >= de) return -1; *d++ = (uint16_t)a; p++; }
+            else if (a < 0xC2) return -1;
+            else if (a < 0xE0) { if (e - p < 2 || (p[1] & 0xC0) != 0x80 || d >= de) return -1; *d++ = (uint16_t)((a & 31) << 6 | (p[1] & 63)); p += 2; }
+            else if (a < 0xF0)
+            {
+                unsigned u; if (e - p < 3 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 || d >= de) return -1;
+                u = (a & 15) << 12 | (p[1] & 63) << 6 | (p[2] & 63); if (u < 0x800 || (u >= 0xD800 && u < 0xE000)) return -1; *d++ = (uint16_t)u; p += 3;
+            }
+            else
+            {
+                unsigned u; if (a > 0xF4 || e - p < 4 || (p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 || (p[3] & 0xC0) != 0x80 || de - d < 2) return -1;
+                u = (a & 7) << 18 | (p[1] & 63) << 12 | (p[2] & 63) << 6 | (p[3] & 63); if (u < 0x10000 || u > 0x10FFFF) return -1;
+                u -= 0x10000; *d++ = (uint16_t)(0xD800 | u >> 10); *d++ = (uint16_t)(0xDC00 | (u & 1023)); p += 4;
+            }
+        }
+    }
+    return d - d0;
+}
