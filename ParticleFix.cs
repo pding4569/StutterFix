@@ -114,13 +114,19 @@ namespace StutterFix
         // 같은 순서로 하되, 엔진에 넣을 두 값이 이 장식에 마지막으로 넣은 값과 비트까지 같으면 그 엔진 호출만 건너뛴다.
         // 두 값을 쓰는 곳은 게임 전체에서 SetScale·Update(shape.scale, ParticleFix 가 같은 기억으로 추적)·ResetParticle·SetSprite(기억을 지움)뿐이다.
         internal static bool SkipScale = true;
+        // 편집기 재생(2026-12-22): 전에는 편집기면 원래 코드로 돌렸다. shape.scale 쓰기 하나가 파티클 작업이 끝나길 기다려
+        // HELLO 35초에서 프레임당 약 190us 였고, 그때마다 기억이 지워져 Update 의 건너뛰기도 함께 무력했다.
+        // 편집기에서만 하는 두 쓰기(충돌 상자, 기즈모)는 원래 순서·원래 값 그대로 매번 한다.
+        internal static bool SkipScaleEditor = true;
         internal static long ScaleSkips, ScaleWrites;
         [ThreadStatic] private static bool scaleHandled;
         private static readonly AccessTools.FieldRef<scrParticleDecoration, Transform> ptRef = AccessTools.FieldRefAccess<scrParticleDecoration, Transform>("particleTransform");
         private static bool B(float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
         public static bool SetScalePrefix(scrParticleDecoration __instance, Vector2 scale)
         {
-            if (!SkipScale || !Active || ADOBase.isLevelEditor) return true;
+            if (!SkipScale || !Active) return true;
+            bool editor = ADOBase.isLevelEditor;
+            if (editor && (!SkipScaleEditor || (object)__instance.editorCollider == null)) return true;
             var ps = psRef(__instance); var pt = ptRef(__instance);
             if ((object)ps == null || (object)pt == null || !ps || !pt) return true;
             var s = states.GetOrCreateValue(__instance);
@@ -133,9 +139,29 @@ namespace StutterFix
             Vector3 l = Vector3.one * __instance.camScaleMultiplier;
             if (s.HasLocal && B(s.Local.x, l.x) && B(s.Local.y, l.y) && B(s.Local.z, l.z)) ScaleSkips++;
             else { pt.localScale = l; s.Local = l; s.HasLocal = true; ScaleWrites++; }
+            if (editor)
+            {
+                __instance.editorCollider.size = scale;
+                if (__instance.gizmoTransform != null) __instance.gizmoTransform.localScale = Vector3.one / __instance.camScaleMultiplier;
+            }
+#if DEV || AUTOTEST
+            if (VerifyScale) CheckScale(ps, pt, v, l);
+#endif
             scaleHandled = true;
             return false;
         }
+
+#if DEV || AUTOTEST
+        // 건너뛴 뒤 엔진이 실제로 갖고 있는 값이 원래 코드가 넣었을 값과 같은지(읽기도 작업을 기다리므로 성능 판에서는 끈다)
+        internal static bool VerifyScale; internal static long ScaleChecked, ScaleWrong;
+        private static void CheckScale(ParticleSystem ps, Transform pt, Vector3 v, Vector3 l)
+        {
+            Vector3 a = ps.shape.scale, b = pt.localScale; ScaleChecked++;
+            if (B(a.x, v.x) && B(a.y, v.y) && B(a.z, v.z) && B(b.x, l.x) && B(b.y, l.y) && B(b.z, l.z)) return;
+            if (ScaleWrong++ < 5) Lg.I("[파티클] 크기 다름: 모양 " + a.ToString("R") + " / " + v.ToString("R") + ", 변환 " + b.ToString("R") + " / " + l.ToString("R"));
+        }
+        internal static string ScaleStatus() { return "대조 " + ScaleChecked + "번 다름 " + ScaleWrong + ", 건너뜀 " + ScaleSkips + " 씀 " + ScaleWrites; }
+#endif
 
         public static void ShapeScale(ref ParticleSystem.ShapeModule m, Vector3 v)
         {
