@@ -144,7 +144,8 @@ namespace StutterFix
                 // 다 만든 뒤 마지막 검사(직접 텍스처 81 > 한도 48)에서 거절돼 다시 하기마다 1.5초 + 0.6초 프레임이 생겼다.
                 string failKey = scnEditor.instance != null ? null : ADOBase.levelPath + "|" + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : 0)
                     + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height
-                    + "|" + Main.Config.GpuDecoImages + "|" + ImagePrefetch.FitActive + "|" + Main.Config.LoadBEarlyGpuCheck;
+                    + "|" + Main.Config.GpuDecoImages + "|" + ImagePrefetch.FitActive + "|" + Main.Config.LoadBEarlyGpuCheck
+                    + "|" + Main.Config.GpuDecoMinWorkPeak + "|" + Main.Config.GpuDecoMinOwnedPercent;
                 if (failKey != null && failKey == lastFailKey) throw new InvalidOperationException(lastFailReason + " (같은 맵 다시: 준비 건너뜀)");
                 string diskKey = failKey != null ? DiskFailKey(failKey) : null;
                 string diskReason = diskKey != null ? DiskFailGet(diskKey) : null;
@@ -651,7 +652,7 @@ namespace StutterFix
             if (initial.Count > 0) { var dead = initial.Keys.Where(k => !k).ToArray(); deadCount = dead.Length; foreach (var k in dead) initial.Remove(k); }
             bool cacheCandidate = gpuLivePrepared && !gpuRecoveryBlocked && gpuLastRestoreComplete && gpuLiveSlices.Count > 0 && gpuScope != null && gpuScope.WholeSong
                 && gpuLivePreparedFast == Main.Config.GpuDecoFastPrepare
-                && gpuPreparedHash != 0 && gpuLiveManager == manager && manager == scrDecorationManager.instance;
+                && gpuPreparedHash != 0 && gpuLiveManager == manager && manager == scrDecorationManager.instance && CollapseArraysAlive();
             if (!cacheCandidate) { if (gpuLivePrepared || gpuLiveSlices.Count > 0) DisposeGpuLive(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
 #if AUTOTEST
             Lg.I("[GPU 장식] 메모리: 관리 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB, 프로세스 개인 " + (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20)
@@ -710,12 +711,16 @@ namespace StutterFix
                 RequireLive(n <= 0 || (long)table.Supported * 100 >= (long)n * pct,
                     "지원 장식 " + table.Supported + "/" + n + "개 = " + (n > 0 ? 100L * table.Supported / n : 0) + "% < 기준 " + pct + "%: 맡는 장식이 적어 원래 경로 사용");
             }
-            // 보이는 장식이 적은 맵은 텍스처 준비 전에 물러난다. 거절은 G2 라 맵마다 기억되어 다음부터는 표도 만들지 않는다.
+            // 매 프레임 훑는 장식이 적은 맵은 텍스처 준비 전에 물러난다. 거절은 G2 라 맵마다 기억되어 다음부터는 표도 만들지 않는다.
             {
-                EstimateVisible(floors.Max(f => f.entryTime), out double mean, out double peak, out double ms);
-                int minMean = Main.Config == null ? 0 : Main.Config.GpuDecoMinVisible, minPeak = Main.Config == null ? 0 : Main.Config.GpuDecoMinPeakVisible;
-                Lg.I("[GPU 장식] 보이는 장식 추정: 평균 " + mean.ToString("F0", Inv) + "개, 가장 많은 10% 구간 " + peak.ToString("F0", Inv) + "개 (" + ms.ToString("F1", Inv) + "ms)");
-                RequireLive(mean >= minMean || peak >= minPeak, "보이는 장식이 적음: 평균 " + mean.ToString("F0", Inv) + "개 < " + minMean + ", 가장 많은 구간 " + peak.ToString("F0", Inv) + "개 < " + minPeak + ": 원래 경로가 더 빠름");
+                double songEnd = floors.Max(f => f.entryTime);
+                var work = EstimateWork(songEnd);
+                int minPeak = Main.Config == null ? 0 : Main.Config.GpuDecoMinWorkPeak;
+                Lg.I("[GPU 장식] 매 프레임 훑는 장식 추정: 평균 " + work.Mean.ToString("F0", Inv) + "개, 가장 많은 10% 구간 " + work.Peak.ToString("F0", Inv) + "개" + (work.Known ? "" : " (모름)") + " (" + work.Ms.ToString("F1", Inv) + "ms)");
+#if AUTOTEST
+                Lg.I("[GPU 장식] 훑는 장식 구간별(" + (songEnd / work.At.Length).ToString("F2", Inv) + "초씩): " + string.Join(",", work.At));
+#endif
+                RequireLive(!work.Known || work.Peak >= minPeak, "매 프레임 훑는 장식이 적음: 가장 많은 구간 " + work.Peak.ToString("F0", Inv) + "개 < " + minPeak + "개: 원래 경로와 차이가 없음");
             }
             bool reuse = false;
             if (cacheCandidate)
@@ -729,7 +734,8 @@ namespace StutterFix
             long p3 = Stopwatch.GetTimestamp();HpMark("이미지계획");
             PrepareGpuLive();HpMark("GPU준비");   // 재사용이면 준비 결과가 그대로라 바로 돌아온다
             PrepStage("workload_and_save_state");
-            if(gpuWorkloadGate || Edition.AutoTest)
+            // 시험 빌드에서만 늘 돌던 계산이라 준비 시간을 부풀렸다(Arche 약 0.43초). 연구 명령으로 켰을 때만 한다(12-22). 켤지 말지는 EstimateWork 가 정한다.
+            if(gpuWorkloadGate)
             {
                 bool admit=CheckGpuWorkload(floors.Max(f=>f.entryTime));
                 RequireLive(!gpuWorkloadGate || admit,"workload below measured beneficial calibration");
@@ -899,7 +905,7 @@ namespace StutterFix
             gpuPlanPreBuilt = false; DisposeGpuLive(); gpuPreparedHash = 0; gpuCollapseIncludedPrepared = null; gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
             CancelBuild(); ClearBaseline(); table = null; // initial(처음 Setup 기록)은 남긴다: 다시 하기는 장식을 새로 Setup 하지 않을 수 있다
             effectList = null; prepEffectSnapshot = null; prepFloors = null;
-            gpuTrimBounds.Clear(); gpuImageBlock.Clear(); ForgetShapes();
+            gpuTrimBounds.Clear(); gpuImageBlock.Clear(); ForgetShapes(); shownStart = null; shownLater = null;
 #if !DEV && !AUTOTEST
             DecoAnim.ClearGpuRecordMetadata();
 #endif
@@ -924,7 +930,7 @@ namespace StutterFix
                 int item=gpuLiveMasterToSliceItem[master][0];
                 var sprite=original?original.sprite:null;
                 var texture=sprite?sprite.texture:null;
-                RequireLive(original && (texture || G1ExpectedEmpty(master)) && item>=0 && slice.Renderers[item], "소유 장식 또는 GPU 렌더러 소실");
+                RequireLive(original && (texture || G1ExpectedEmpty(master)) && item>=0 && (slice.Renderers[item] || slice.SpareRows!=null && !DrawCollapseTextureFallback(item)), "소유 장식 또는 GPU 렌더러 소실");
                 RequireLive(original.enabled==(DrawCollapsePolicy.DisableOwnedRenderers?false:!G1DrawHidden(master))
                     && original.gameObject.activeInHierarchy && original.forceRenderingOff, "다른 처리에서 소유 렌더러 상태 변경");
                 RequireLive(original.maskInteraction==SpriteMaskInteraction.None && !original.GetComponentInParent<SortingGroup>(), "소유 장식 마스크 또는 정렬 그룹 변경");

@@ -78,7 +78,7 @@ namespace StutterFix
             writer.Write(gpuCollapseArrays.Count);
             foreach (var array in gpuCollapseArrays)
             {
-                writer.Write(array.width); writer.Write(array.height); writer.Write(array.depth);
+                writer.Write(array.width); writer.Write(array.height); writer.Write(CollapseArrayDepth(array));
                 writer.Write((int)array.graphicsFormat);
             }
             writer.Write(gpuCollapseDirect.Count);

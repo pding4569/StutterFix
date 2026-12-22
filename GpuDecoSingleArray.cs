@@ -76,7 +76,7 @@ namespace StutterFix
                             {
                                 if(!singleArrayControl)
                                 {
-                                    int depth=gpuCollapseArrays.Max(a=>a.depth);
+                                    int depth=gpuCollapseArrays.Max(a=>CollapseArrayDepth(a));
                                     singleArrayControl=new Texture2DArray(1,1,depth,TextureFormat.RGBA32,false,true);
                                     for(int i=0;i<depth;i++)singleArrayControl.SetPixels32(new[]{new Color32(255,0,255,255)},i);
                                     singleArrayControl.Apply(false,true);

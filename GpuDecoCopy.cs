@@ -51,7 +51,7 @@ namespace StutterFix
         bool masked,failed;
         internal bool Ready=>token!=0;
 
-        internal static GpuDecoCopy TryCreate(ComputeShader shader,GraphicsBuffer source,IReadOnlyList<GraphicsBuffer> targets,int vertexCount,int[] order=null)
+        internal static GpuDecoCopy TryCreate(ComputeShader shader,GraphicsBuffer source,IReadOnlyList<GraphicsBuffer> targets,int vertexCount,int[] order=null,IntPtr[] known=null)
         {
             if(!Enabled)return null;
             var result=new GpuDecoCopy();
@@ -61,12 +61,16 @@ namespace StutterFix
                 if(SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Direct3D11 || !SfNative.Ready || vertexCount!=targets.Count*4
                     || sf_deco_copy_version()!=1)throw new InvalidOperationException("D3D11/native copy contract unavailable");
                 result.normalized=new GraphicsBuffer(GraphicsBuffer.Target.Raw,vertexCount*9,4);
-                var pointers=new IntPtr[targets.Count];var offsets=new uint[targets.Count];
-                for(int i=0;i<targets.Count;i++)
+                int registered=order==null?targets.Count:order.Length;   // 순서 목록이 있으면 그 항목만 등록한다
+                var pointers=new IntPtr[registered];var offsets=new uint[registered];
+                for(int i=0;i<registered;i++)
                 {
                     int item=order==null?i:order[i];
                     if(targets[item].count*targets[item].stride!=144)throw new InvalidOperationException("quad target size changed");
-                    pointers[i]=targets[item].GetNativeBufferPtr();offsets[i]=checked((uint)(item*144));
+                    // 주소를 묻는 호출은 렌더 스레드를 기다린다(하나 약 20us): 이미 아는 것은 다시 묻지 않는다
+                    IntPtr p=known!=null?known[item]:IntPtr.Zero;
+                    if(p==IntPtr.Zero){p=targets[item].GetNativeBufferPtr();if(known!=null)known[item]=p;}
+                    pointers[i]=p;offsets[i]=checked((uint)(item*144));
                 }
                 result.token=result.masked
                     ? EightUavEnabled

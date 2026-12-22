@@ -40,7 +40,7 @@ namespace StutterFix
             return string.Format("{0}x{1} " + fmt + " 블록 모드별 {2} | GPU 와 우리 해독이 다른 픽셀 {3} (최대 차 {4}, 모드별 {5}) | 대조(압축 안 한 그림) 다른 값 {6}",
                 w, h, used, bad, maxd, diffs, ctlBad);
         }
-        static byte[] Read(Texture tex, int w, int h)
+        internal static byte[] Read(Texture tex, int w, int h)
         {
             var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
             var prev = RenderTexture.active; Graphics.Blit(tex, rt); RenderTexture.active = rt;

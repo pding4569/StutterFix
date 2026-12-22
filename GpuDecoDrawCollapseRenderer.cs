@@ -20,7 +20,123 @@ namespace StutterFix
         static int gpuCollapseOwnedCursor;
         static readonly List<Material> gpuCollapseMaterials=new List<Material>();
         static readonly List<CollapseSpan> gpuCollapseSpans=new List<CollapseSpan>();
-        static readonly List<Texture2DArray> gpuCollapseArrays=new List<Texture2DArray>();
+        static readonly List<Texture> gpuCollapseArrays=new List<Texture>();
+        // 배열을 GPU 에만 만든다(12-22). Texture2DArray 생성자는 같은 크기의 빈 사본을 시스템 메모리에 만들고 GPU 로 올린다:
+        // MB 당 0.61~0.65ms (Exit 1,820MB 1,116ms, Arche 1,617MB 1,026ms). 내용은 곧바로 CopyTexture 로 모두 덮어쓴다.
+        internal static bool ArrayGpuOnlyCreate=true;
+        static Texture NewCollapseArray(int width,int height,int depth,GraphicsFormat format,string name)
+        {
+            if(ArrayGpuOnlyCreate && (format==GraphicsFormat.R8G8B8A8_UNorm || format==GraphicsFormat.B8G8R8A8_UNorm)
+                && SystemInfo.IsFormatSupported(format,GraphicsFormatUsage.Render))
+            {
+                var desc=new RenderTextureDescriptor(width,height)
+                    {graphicsFormat=format,depthStencilFormat=GraphicsFormat.None,dimension=UnityEngine.Rendering.TextureDimension.Tex2DArray,
+                        volumeDepth=depth,msaaSamples=1,useMipMap=false,autoGenerateMips=false};
+                var rt=new RenderTexture(desc){name=name,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+                if(rt.Create() && rt.graphicsFormat==format && rt.volumeDepth==depth)return rt;
+                rt.Release();UnityEngine.Object.Destroy(rt);
+            }
+            return new Texture2DArray(width,height,depth,format,TextureCreationFlags.None,1){name=name,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+        }
+        // 압축된 그림(BC7·BC1·BC3)을 GPU 가 풀어서 RGBA8 배열에 넣는다(12-22). 압축한 맵은 같은 크기 그림의 형식이 갈려 배열 4종류·직접 48장 한도를
+        // 넘었고(Arche 직접 60장, Exit 55장) 그래서 GPU 장식이 첫 열기에는 늘 거절되고, 압축 없이 다시 연 뒤에야 켜졌다. 에디터에서만 여는 맵은 끝내 켜지지 않았다.
+        // 원본은 압축된 채로 남으므로 VRAM 은 "압축 안 함 + 배열"보다 적게 쓴다. BC7 은 풀린 값이 8비트라 표본 값이 같다(Bc7GpuCheck).
+        internal static bool ArrayDecode=true;
+        internal static bool DecodeReady=>ArrayDecode && ArrayGpuOnlyCreate && !DrawCollapsePolicy.ImageArrayReuse
+            && SystemInfo.IsFormatSupported(GraphicsFormat.R8G8B8A8_UNorm,GraphicsFormatUsage.Render);
+        // 배열에 들어갈 때의 형식. 묶음 나누기·VRAM 예산·배열 만들기가 모두 이 값을 쓴다.
+        static GraphicsFormat ArrayFormat(Texture2D t)
+        {
+            var f=t.graphicsFormat;
+            return DecodeReady && (f==GraphicsFormat.RGBA_BC7_UNorm || f==GraphicsFormat.RGBA_DXT1_UNorm || f==GraphicsFormat.RGBA_DXT5_UNorm)?GraphicsFormat.R8G8B8A8_UNorm:f;
+        }
+        static void CopyIntoArray(Texture2D source,Texture array,int slice)
+        {
+            if(source.graphicsFormat==array.graphicsFormat)
+            {
+                Graphics.CopyTexture(source,0,0,0,0,source.width,source.height,array,slice,0,0,0);return;
+            }
+            RequireLive(array is RenderTexture && array.graphicsFormat==GraphicsFormat.R8G8B8A8_UNorm,"drawcollapse array format conversion rejected");
+            var desc=new RenderTextureDescriptor(source.width,source.height){graphicsFormat=GraphicsFormat.R8G8B8A8_UNorm,depthStencilFormat=GraphicsFormat.None,msaaSamples=1,useMipMap=false,autoGenerateMips=false};
+            var active=RenderTexture.active;var temp=RenderTexture.GetTemporary(desc);
+            try
+            {
+#if AUTOTEST
+                if(DecodeRoute==2 && source.width==array.width && source.height==array.height){Graphics.Blit(source,(RenderTexture)array,0,slice);gpuCollapseDecoded++;return;}
+                if(DecodeRoute>=1)
+                {
+                    Graphics.Blit(source,temp);
+                    var plain=new Texture2D(source.width,source.height,GraphicsFormat.R8G8B8A8_UNorm,TextureCreationFlags.None);
+                    Graphics.CopyTexture(temp,0,0,plain,0,0);
+                    Graphics.CopyTexture(plain,0,0,0,0,source.width,source.height,array,slice,0,0,0);
+                    UnityEngine.Object.Destroy(plain);gpuCollapseDecoded++;return;
+                }
+#endif
+                Graphics.Blit(source,temp);
+                Graphics.CopyTexture(temp,0,0,0,0,source.width,source.height,array,slice,0,0,0);
+                gpuCollapseDecoded++;
+            }
+            finally{RenderTexture.active=active;RenderTexture.ReleaseTemporary(temp);}
+        }
+#if AUTOTEST
+        internal static int DecodeRoute;   // 진단: 0 = 임시 그림에서 복사, 1 = 일반 텍스처를 거쳐 복사, 2 = 배열 칸에 바로 그림
+#endif
+        static int gpuCollapseDecoded;
+        // GPU 에만 있는 배열은 장치를 잃으면 내용이 사라진다. 다시 하기에서 배열을 이어 쓰기 전에 본다.
+        static bool CollapseArraysAlive()
+        {
+            foreach(var a in gpuCollapseArrays){if(!a)return false;if(a is RenderTexture r && !r.IsCreated())return false;}
+            return true;
+        }
+#if AUTOTEST
+        struct ArrayCopy{internal Texture Source,Array;internal int Slice;}
+        static readonly List<ArrayCopy> gpuCollapseCopies=new List<ArrayCopy>();
+        // (시험) 배열의 모든 칸을 원본 그림과 바이트 단위로 비교한다. 대조로 한 칸 밀린 그림과도 비교해 검사가 다름을 잡는지 본다.
+        internal static unsafe string ArrayCheck()
+        {
+            int same=0,diff=0,skipped=0,control=0,controlDiff=0,decoded=0;long bytes=0;string first="";
+            Unity.Collections.NativeArray<byte> Read(Texture t,int slice,int w,int h)
+            {
+                var q=UnityEngine.Rendering.AsyncGPUReadback.Request(t,0,0,w,0,h,slice,1);q.WaitForCompletion();
+                return q.hasError?default:new Unity.Collections.NativeArray<byte>(q.GetData<byte>(),Unity.Collections.Allocator.Persistent);
+            }
+            for(int i=0;i<gpuCollapseCopies.Count;i++)
+            {
+                var c=gpuCollapseCopies[i];if(!c.Source||!c.Array){skipped++;continue;}
+                int w=c.Source.width,h=c.Source.height;
+                Unity.Collections.NativeArray<byte> a;
+                if(c.Source.graphicsFormat==c.Array.graphicsFormat)a=Read(c.Source,0,w,h);
+                else {decoded++;a=new Unity.Collections.NativeArray<byte>(Bc7GpuCheck.Read(c.Source,w,h),Unity.Collections.Allocator.Persistent);}   // 다른 길(그려서 ReadPixels)로 푼 값
+                var b=Read(c.Array,c.Slice,w,h);
+                if(!a.IsCreated||!b.IsCreated||a.Length!=b.Length||a.Length==0)skipped++;
+                else
+                {
+                    bytes+=a.Length;
+                    bool eq=Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCmp(
+                        Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(a),
+                        Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(b),a.Length)==0;
+                    if(eq)same++;else{diff++;if(first=="")first=c.Source.name+" "+w+"x"+h+" slice="+c.Slice;}
+                    if(i+1<gpuCollapseCopies.Count && gpuCollapseCopies[i+1].Array==c.Array && gpuCollapseCopies[i+1].Slice!=c.Slice && control<16)
+                    {
+                        var n=Read(c.Array,gpuCollapseCopies[i+1].Slice,w,h);
+                        if(n.IsCreated && n.Length==a.Length)
+                        {
+                            control++;
+                            if(Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCmp(
+                                Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(a),
+                                Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(n),a.Length)!=0)controlDiff++;
+                        }
+                        if(n.IsCreated)n.Dispose();
+                    }
+                }
+                if(a.IsCreated)a.Dispose();if(b.IsCreated)b.Dispose();
+            }
+            int gpuOnly=0;foreach(var t in gpuCollapseArrays)if(t is RenderTexture)gpuOnly++;
+            return "arrays="+gpuCollapseArrays.Count+" gpu_only="+gpuOnly+" copies="+gpuCollapseCopies.Count+" decoded="+decoded+" same="+same+" diff="+diff+" skipped="+skipped
+                +" mb="+(bytes>>20)+" control="+control+" control_diff="+controlDiff+(first==""?"":" first="+first);
+        }
+#endif
+        static int CollapseArrayDepth(Texture t)=>t is Texture2DArray a?a.depth:t is RenderTexture r?r.volumeDepth:0;
         static readonly List<Texture2D> gpuCollapseDirect=new List<Texture2D>(); // Borrowed, never destroyed.
         static readonly List<GpuLiveRow> gpuCollapseBarriers=new List<GpuLiveRow>();
         // 동점 때문에 독립 렌더러로 뺀 장식의 장벽 줄 -> 그 장식 항목. 기준 상태 복원으로 장식이 다시 통합에 들어오면 그 줄을 지운다.
@@ -121,6 +237,9 @@ namespace StutterFix
             gpuCollapseAllVerts?.Dispose();gpuCollapseAllVerts=null;gpuCollapseAllMap?.Dispose();gpuCollapseAllMap=null;gpuCollapseAllCount=0;
             gpuCollapseTexture?.Dispose();gpuCollapseTexture=null;gpuCollapseShader=null;gpuCollapseOwnedCursor=0;
             foreach(var a in gpuCollapseArrays)if(a)UnityEngine.Object.Destroy(a);
+#if AUTOTEST
+            gpuCollapseCopies.Clear();
+#endif
             gpuCollapseArrays.Clear();gpuCollapseBarriers.Clear();gpuTieBarrierItem.Clear();gpuCollapseAuxiliaries.Clear();
             gpuCollapseDirect.Clear();
             gpuCollapseArrayOnly=null;
@@ -230,7 +349,7 @@ namespace StutterFix
             foreach(var row in rows)if(demoted.Contains(row.AuxiliaryOwner))row.AuxiliaryOwner=-1;
             if(GpuDecoPlayer.Product)Lg.I("[GPU 장식] 동점 묶음 사전 정리(원본 컬링 유지): 내린 장식 "+demoted.Count+"개");
         }
-        static string CollapseTier(Texture2D t)=>CollapseSize(t)+"/"+t.graphicsFormat;
+        static string CollapseTier(Texture2D t)=>CollapseSize(t)+"/"+ArrayFormat(t);
         // The graphics format determines payload size. A texel is not always
         // one byte (DXT1 = half a byte; RGBA32 = four bytes). This is allocation
         // payload, not evidence that those bytes are physically resident.
@@ -270,7 +389,7 @@ namespace StutterFix
             {
                 int maxExact=ExactGroupLimit(smallGroups.Length);
                 var bigCandidates=textures.Values.Where(t=>CollapseSize(t)==0 && CollapseSupportedFormat(t) && (long)t.width*t.height<=16777216L)
-                    .GroupBy(t=>t.width+"x"+t.height+"/"+t.graphicsFormat)
+                    .GroupBy(t=>t.width+"x"+t.height+"/"+ArrayFormat(t))
                     .Where(g=>g.Count()>=DrawCollapsePolicy.ExactBigMin)
                     .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(maxExact);
                 foreach(var bg in bigCandidates)exactGroups.Add(bg.Take(SystemInfo.maxTextureArraySlices).ToArray());
@@ -284,7 +403,7 @@ namespace StutterFix
                 var keptExact=new List<Texture2D[]>();
                 foreach(var g in exactGroups)
                 {
-                    long cost=CollapseArrayBytes(g[0].width,g[0].height,g.Length,g[0].graphicsFormat);
+                    long cost=CollapseArrayBytes(g[0].width,g[0].height,g.Length,ArrayFormat(g[0]));
                     if(budgetUsed+cost<=vramBudget){keptExact.Add(g);budgetUsed+=cost;}else budgetDropped+=g.Length;
                 }
                 exactGroups=keptExact;
@@ -301,7 +420,7 @@ namespace StutterFix
                 {
                     // 같은 묶음의 조각은 묶음 안 가장 큰 크기로 잡힌다. 묶음 크기 상한(512/1024)으로 보수적으로 센다.
                     int tier=CollapseSize(ordered[0]);
-                    long slice=CollapseArrayBytes(tier,tier,1,ordered[0].graphicsFormat);
+                    long slice=CollapseArrayBytes(tier,tier,1,ArrayFormat(ordered[0]));
                     int fit=(int)Math.Min(take,Math.Max(0,(vramBudget-budgetUsed)/Math.Max(1,slice)));
                     budgetDropped+=take-fit;take=fit;budgetUsed+=slice*take;
                 }
@@ -431,18 +550,18 @@ namespace StutterFix
                     int depth=Math.Min(SystemInfo.maxTextureArraySlices,group.Length-start),maxW=0,maxH=0;
                     for(int slice=0;slice<depth;slice++)
                     {var tex=group[start+slice];maxW=Math.Max(maxW,tex.width);maxH=Math.Max(maxH,tex.height);}
-                    long payload=CollapseArrayBytes(maxW,maxH,depth,group[start].graphicsFormat);
+                    long payload=CollapseArrayBytes(maxW,maxH,depth,ArrayFormat(group[start]));
                     total=checked(total+payload);arrays++;
-                    GpuLog("DRAWCOLLAPSE_ARRAY_PLAN kind=tier width="+maxW+" height="+maxH+" slices="+depth+" format="+group[start].graphicsFormat+" bytes="+payload);
+                    GpuLog("DRAWCOLLAPSE_ARRAY_PLAN kind=tier width="+maxW+" height="+maxH+" slices="+depth+" format="+ArrayFormat(group[start])+" bytes="+payload);
                 }
             }
             foreach(var exactGroup in exactGroups)
             {
                 int depth=exactPlans[exactGroup]?.Slices??exactGroup.Length;
-                arrays+=1;long payload=CollapseArrayBytes(exactGroup[0].width,exactGroup[0].height,depth,exactGroup[0].graphicsFormat);
+                arrays+=1;long payload=CollapseArrayBytes(exactGroup[0].width,exactGroup[0].height,depth,ArrayFormat(exactGroup[0]));
                 total=checked(total+payload);
                 GpuLog("DRAWCOLLAPSE_EXACT_ARRAY size="+exactGroup[0].width+"x"+exactGroup[0].height+" slices="+exactGroup.Length);
-                GpuLog("DRAWCOLLAPSE_ARRAY_PLAN kind=exact width="+exactGroup[0].width+" height="+exactGroup[0].height+" slices="+depth+" format="+exactGroup[0].graphicsFormat+" bytes="+payload);
+                GpuLog("DRAWCOLLAPSE_ARRAY_PLAN kind=exact width="+exactGroup[0].width+" height="+exactGroup[0].height+" slices="+depth+" format="+ArrayFormat(exactGroup[0])+" bytes="+payload);
             }
             GpuLog("DRAWCOLLAPSE_ARRAY_TOTAL layout=small_dxt5_tiers_plus_borrowed_2d bytes_known="+total+" total_mb="+(total/1048576.0).ToString("F6",Inv)
                 +" planned_arrays_known="+arrays+" direct_textures="+direct.Length+" active_texture_slots="+(arrays+direct.Length)
@@ -451,7 +570,7 @@ namespace StutterFix
                 "drawcollapse array budget exceeds total VRAM"); // Free VRAM still needs external measurement.
             RequireLive(arrays<=DrawCollapsePolicy.ArrayBindings && direct.Length<=DrawCollapsePolicy.GlobalDirectLimit,
                 "drawcollapse texture binding budget exceeds 4 arrays + 32 borrowed 2D");
-            PrepStage("array_create_and_copy_submit");
+            PrepStage("array_create_and_copy_submit");gpuCollapseDecoded=0;
             foreach(var tier in small.GroupBy(CollapseTier))
             {
                 var group=tier.ToArray();var t=group[0];
@@ -461,14 +580,16 @@ namespace StutterFix
                     int depth=Math.Min(SystemInfo.maxTextureArraySlices,group.Length-start),array=gpuCollapseArrays.Count;
                     int maxW=0,maxH=0;
                     for(int slice=0;slice<depth;slice++){var tx=group[start+slice];if(tx.width>maxW)maxW=tx.width;if(tx.height>maxH)maxH=tx.height;}
-                    var a=new Texture2DArray(maxW,maxH,depth,t.graphicsFormat,TextureCreationFlags.None,1)
-                        {name="GpuDeco collapse tier "+array,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+                    var a=NewCollapseArray(maxW,maxH,depth,ArrayFormat(t),"GpuDeco collapse tier "+array);
                     gpuCollapseArrays.Add(a);
-                    RequireLive(a.graphicsFormat==t.graphicsFormat,"drawcollapse array format conversion rejected");
+                    RequireLive(a.graphicsFormat==ArrayFormat(t),"drawcollapse array format conversion rejected");
                     for(int slice=0;slice<depth;slice++)
                     {
                         var tex=group[start+slice];addresses.Add(tex.GetInstanceID(),new Vector4(array,slice,tex.width/(float)maxW,tex.height/(float)maxH));
-                        Graphics.CopyTexture(tex,0,0,0,0,tex.width,tex.height,a,slice,0,0,0);copies++;
+                        CopyIntoArray(tex,a,slice);copies++;
+#if AUTOTEST
+                        gpuCollapseCopies.Add(new ArrayCopy{Source=tex,Array=a,Slice=slice});
+#endif
                     }
                 }
             }
@@ -477,17 +598,19 @@ namespace StutterFix
                 RequireLive(gpuCollapseArrays.Count<DrawCollapsePolicy.ArrayBindings,"drawcollapse exact array exceeds array bindings");
                 var t0=exactGroup[0];int exArray=gpuCollapseArrays.Count;
                 var lease=exactPlans[exactGroup];
-                var ea=new Texture2DArray(t0.width,t0.height,lease?.Slices??exactGroup.Length,t0.graphicsFormat,TextureCreationFlags.None,1)
-                    {name="GpuDeco collapse exact "+t0.width+"x"+t0.height,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+                string exactName="GpuDeco collapse exact "+t0.width+"x"+t0.height;
+                var leased=lease!=null?new Texture2DArray(t0.width,t0.height,lease.Slices,ArrayFormat(t0),TextureCreationFlags.None,1)
+                    {name=exactName,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear}:null;
+                Texture ea=leased?leased:NewCollapseArray(t0.width,t0.height,exactGroup.Length,ArrayFormat(t0),exactName);
                 gpuCollapseArrays.Add(ea);
-                RequireLive(ea.graphicsFormat==t0.graphicsFormat,"drawcollapse exact array format conversion rejected");
+                RequireLive(ea.graphicsFormat==ArrayFormat(t0),"drawcollapse exact array format conversion rejected");
                 if(lease!=null)
                 {
                     // Apply BEFORE CopyTexture: applying after GPU copies could
                     // upload stale CPU pixels over the correct GPU contents.
                     // The array is only sampled/copied on the GPU thereafter.
-                    if(DrawCollapsePolicy.ImageArrayGpuOnly && ea.isReadable)ea.Apply(false,true);
-                    var bank=new ImageArrayBank{Plan=lease,Texture=ea,Array=exArray,Loaded=new int[lease.Slices],Originals=exactGroup};
+                    if(DrawCollapsePolicy.ImageArrayGpuOnly && leased.isReadable)leased.Apply(false,true);
+                    var bank=new ImageArrayBank{Plan=lease,Texture=leased,Array=exArray,Loaded=new int[lease.Slices],Originals=exactGroup};
                     foreach(var tex in exactGroup)
                     {
                         // A negative slice is a virtual registry entry, never
@@ -500,9 +623,13 @@ namespace StutterFix
                 for(int slice=0;slice<exactGroup.Length;slice++)
                 {
                     var tex=exactGroup[slice];addresses.Add(tex.GetInstanceID(),new Vector4(exArray,slice,1f,1f));
-                    Graphics.CopyTexture(tex,0,0,0,0,tex.width,tex.height,ea,slice,0,0,0);copies++;
+                    CopyIntoArray(tex,ea,slice);copies++;
+#if AUTOTEST
+                    gpuCollapseCopies.Add(new ArrayCopy{Source=tex,Array=ea,Slice=slice});
+#endif
                 }
             }
+            if(GpuDecoPlayer.Product && gpuCollapseDecoded>0)Lg.I("[GPU 장식] 압축된 그림 "+gpuCollapseDecoded+"장을 GPU 에서 풀어 배열에 넣음");
             PrepStage("array_addresses_and_shapes");
             foreach(var t in direct)
             {
@@ -580,7 +707,7 @@ namespace StutterFix
             // SpriteRenderer's key. Retain even currently invisible overflow.
             for(int i=0;i<gpuCollapseTextureFallback.Length;i++)if(DrawCollapseTextureFallback(i))
             {
-                var renderer=source.Renderers[i];var material=renderer.sharedMaterial;
+                var renderer=EnsureSpare(source,i);var material=renderer.sharedMaterial;
                 var key=GpuDecoScene.SortKey(renderer,material,gpuLiveCamera);
                 gpuCollapseBarriers.Add(new GpuLiveRow{R=renderer,M=material,Key=key,Item=-1});
             }
@@ -811,7 +938,7 @@ namespace StutterFix
                 {
                     gpuCollapseIncluded[i]=false;dropped++;
                     if(!gpuCollapseTextureFallback[i]){gpuCollapseTextureFallback[i]=true;gpuCollapseTextureFallbackCount++;}
-                    var ir=source.Renderers[i];
+                    var ir=EnsureSpare(source,i);
                     if(ir){var tieRow=new GpuLiveRow{R=ir,M=ir.sharedMaterial,Item=-1,AuxiliaryOwner=-1,Key=GpuDecoScene.SortKey(ir,ir.sharedMaterial,gpuLiveCamera)};gpuCollapseBarriers.Add(tieRow);gpuTieBarrierItem[tieRow]=i;}
                     continue;
                 }
@@ -908,6 +1035,7 @@ namespace StutterFix
                 {
                     int item=gpuLiveMasterToSliceItem[master][s];if(item<0)continue;
                     var ir=gpuLiveSlices[s].Renderers[item];
+                    if(gpuLiveSlices[s].SpareRows!=null){gpuLiveSlices[s].SpareOrder[item]=r.sortingOrder;gpuLiveSlices[s].SpareLayer[item]=r.sortingLayerID;}
                     if(ir && (ir.sortingOrder!=r.sortingOrder || ir.sortingLayerID!=r.sortingLayerID)){ir.sortingLayerID=r.sortingLayerID;ir.sortingOrder=r.sortingOrder;ir.gameObject.layer=r.gameObject.layer;if(gpuCollapseOn)EnsureWatchedBarrier(ir);}
                 }
                 if(!gpuCollapseOn || gpuItemDepthNow==null || gpuLiveSlices.Count==0)return;
@@ -1128,6 +1256,7 @@ namespace StutterFix
             if(gpuSpanExcluded[k])return;
             gpuSpanExcluded[k]=true;gpuDynExcludedSpans++;
             var sp=gpuCollapseSpans[k];var slice=gpuLiveSlices[0];bool mapDirty=false;
+            EnsureSpanSpares(slice,k);
             foreach(int id in sp.Items)
             {
                 int item=CR(id);
@@ -1351,7 +1480,7 @@ namespace StutterFix
                 if(GpuDecoPlayer.Product && diagBucketKinds.TryGetValue((ok.Layer,ok.Order,ok.Queue,ok.Distance),out var dk))foreach(var kk in dk){diagExcludeKinds.TryGetValue(kk,out int dc);diagExcludeKinds[kk]=dc+1;}
 #endif
                 if(!gpuCollapseTextureFallback[i]){gpuCollapseTextureFallback[i]=true;gpuCollapseTextureFallbackCount++;}
-                var ir=source.Renderers[i];
+                var ir=EnsureSpare(source,i);
                 if(ir){var tieRow=new GpuLiveRow{R=ir,M=ir.sharedMaterial,Item=-1,AuxiliaryOwner=-1,Key=GpuDecoScene.SortKey(ir,ir.sharedMaterial,gpuLiveCamera)};newBarriers.Add(tieRow);gpuTieBarrierItem[tieRow]=i;}
                 tieExcluded++;
             }
@@ -1695,6 +1824,7 @@ namespace StutterFix
                 foreach(var span in gpuCollapseSpans)span.Dispose();gpuCollapseSpans.Clear();
                 throw;
             }
+            PrepareSpares();
             GpuLog("DRAWCOLLAPSE_REPLAN_MS scan="+dcScanMs.ToString("F1",Inv)+" tie="+dcTieMs.ToString("F1",Inv)+" plan="+dcPlanMs.ToString("F1",Inv)+" mat="+dcMatMs.ToString("F1",Inv)+" mesh="+dcMeshBuildMs.ToString("F1",Inv)+" buf="+dcBufMs.ToString("F1",Inv)+" go="+dcGoMs.ToString("F1",Inv)+" dispose="+dcDisposeMs.ToString("F1",Inv)+" total="+DcMs(dcReadyT0).ToString("F1",Inv));
             gpuCollapseReplanTime=Time.realtimeSinceStartupAsDouble;
             SyncStaticFallbackList();

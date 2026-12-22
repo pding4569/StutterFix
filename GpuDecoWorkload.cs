@@ -1,5 +1,6 @@
 #if DEV || AUTOTEST || GPUDECO
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -9,37 +10,44 @@ namespace StutterFix
     {
         // Preparation-only census. Midpoint quadrature is explicitly an estimate,
         // not a visibility proof or a frame-time predictor. No per-frame work.
-        // 표를 만든 직후(이미지 계획·텍스처 배열 전)에 "곡 동안 실제로 보이는 장식 수"를 센다. GPU 장식이 줄이는 시간은 보이는 장식 수에 비례하고 고정 비용이 있다.
-        // 맡는 비율은 기준이 못 된다: Exit 는 85% 를 맡고도 565 -> 550 FPS (보이는 장식 평균 170개), Timeline 은 80% 로 591 -> 713 (477개). 2026-12-22 같은 판 비교.
-        const int VisibleSteps=64;
-        internal static void EstimateVisible(double end,out double mean,out double peak,out double ms)
+        // 표를 만든 직후(이미지 계획·텍스처 배열 전)에 "CPU 길이면 매 프레임 훑을 장식 수"를 센다: 렌더러가 켜져 있고 투명도가 0 이 아닌 것.
+        // 게임 GetVisible·모드 Dormancy.IsDormant 와 같은 규칙이다. GPU 장식은 이 수만큼 훑기·위치 쓰기·엔진 갱신을 없앤다.
+        // 2026-12-22 같은 실행 비교(줄어든 훑기 -> FPS): Arche 258초 2,060 -> 약 +130%, Exit 26초 1,072 -> +29%, Timeline 477 -> +21%, Windflower 30 -> +1%, HELLO 27 -> +3%, Exit 56초 약 60 -> -3%.
+        // 맡는 비율, 투명도만 본 수, 시차로 움직이는 수는 모두 결과와 어긋났다(HELLO 가 1,357개·938개로 나왔다).
+        const int WorkSteps=64;
+        internal struct ShownChange { internal double T; internal bool On; }
+        static bool[] shownStart;static List<ShownChange>[] shownLater;
+        internal struct WorkEstimate { internal bool Known; internal double Mean,Peak,Ms; internal int[] At; }
+        internal static WorkEstimate EstimateWork(double end)
         {
-            long begin=System.Diagnostics.Stopwatch.GetTimestamp();mean=peak=0;
-            if(table!=null && end>0 && !double.IsInfinity(end) && !double.IsNaN(end))
+            long begin=System.Diagnostics.Stopwatch.GetTimestamp();
+            var r=new WorkEstimate{At=new int[WorkSteps]};
+            if(table!=null && shownStart!=null && shownLater!=null && shownStart.Length==table.Decorations.Length
+                && end>0 && !double.IsInfinity(end) && !double.IsNaN(end))
             {
-                var counts=new int[VisibleSteps];int always=0;
+                r.Known=true;
                 for(int d=0;d<table.Decorations.Length;d++)
                 {
                     if(table.Decorations[d].Reasons.Count!=0)continue;
-                    if(table.Tracks[d*DecoBakeCore.Channels+10].Length==0 && table.Tracks[d*DecoBakeCore.Channels+11].Length==0)
+                    var later=shownLater[d];bool on=shownStart[d];int next=0;
+                    if(!on && later==null)continue;
+                    bool still=table.Tracks[d*DecoBakeCore.Channels+10].Length==0 && table.Tracks[d*DecoBakeCore.Channels+11].Length==0;
+                    if(still && !(table.Decorations[d].Initial[10]>0 && table.Decorations[d].Initial[11]>0))continue;
+                    for(int i=0;i<WorkSteps;i++)
                     {
-                        if(table.Decorations[d].Initial[10]>0 && table.Decorations[d].Initial[11]>0)always++;
-                        continue;
-                    }
-                    for(int i=0;i<VisibleSteps;i++)
-                    {
-                        double t=end*(i+.5)/VisibleSteps;
-                        if(table.Eval(d,11,t)>0 && table.Eval(d,10,t)>0)counts[i]++;
+                        double t=end*(i+.5)/WorkSteps;
+                        while(later!=null && next<later.Count && later[next].T<=t)on=later[next++].On;
+                        if(on && (still || table.Eval(d,11,t)>0 && table.Eval(d,10,t)>0))r.At[i]++;
                     }
                 }
-                Array.Sort(counts);
-                double sum=0;foreach(int c in counts)sum+=c+always;
-                mean=sum/VisibleSteps;
+                var sorted=(int[])r.At.Clone();Array.Sort(sorted);
+                double sum=0;foreach(int c in sorted)sum+=c;r.Mean=sum/WorkSteps;
                 // 가장 무거운 10% 구간의 평균
-                int top=Math.Max(1,VisibleSteps/10);sum=0;for(int i=VisibleSteps-top;i<VisibleSteps;i++)sum+=counts[i]+always;
-                peak=sum/top;
+                int top=Math.Max(1,WorkSteps/10);sum=0;for(int i=WorkSteps-top;i<WorkSteps;i++)sum+=sorted[i];
+                r.Peak=sum/top;
             }
-            ms=(System.Diagnostics.Stopwatch.GetTimestamp()-begin)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+            r.Ms=(System.Diagnostics.Stopwatch.GetTimestamp()-begin)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+            return r;
         }
         static bool gpuWorkloadGate; // explicit research candidate, default off
         static bool CheckGpuWorkload(double end)

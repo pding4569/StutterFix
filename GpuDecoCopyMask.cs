@@ -18,9 +18,11 @@ namespace StutterFix
             visible=new bool[items];counts=new int[(items+ChunkSize-1)/ChunkSize];
             if(order!=null)
             {
-                if(order.Length!=items)throw new ArgumentException("copy order length");
+                // 일부만 등록할 수 있다(독립 렌더러를 필요한 것만 만들 때). 등록하지 않은 항목은 -1.
+                if(order.Length>items)throw new ArgumentException("copy order length");
                 copyIndex=new int[items];var seen=new bool[items];
-                for(int i=0;i<items;i++)
+                for(int i=0;i<items;i++)copyIndex[i]=-1;
+                for(int i=0;i<order.Length;i++)
                 {
                     int item=order[i];
                     if((uint)item>=(uint)items || seen[item])throw new ArgumentException("copy order is not a permutation");
@@ -30,6 +32,7 @@ namespace StutterFix
         }
         internal void Set(int item,bool enabled)
         {
+            if(copyIndex!=null && copyIndex[item]<0)return;
             if(visible[item]==enabled)return;
             visible[item]=enabled;int chunk=(copyIndex==null?item:copyIndex[item])/ChunkSize;
             counts[chunk]+=enabled?1:-1;

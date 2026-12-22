@@ -3014,7 +3014,7 @@ BlendProbe.Tick();
         public int GpuDeco = 1;             // GPU 장식 처리: 기본 켬(3.0.0, DefaultsGen 5). 장식이 아주 많은 맵에서만 실제로 켜진다
 
         public int GpuDecoMinDecorations = 0;     // (옛 기준) 장식 수. 2026-11-23 부터 맡는 비율(GpuDecoMinOwnedPercent)로 정한다
-        public int GpuDecoMinVisible = 0, GpuDecoMinPeakVisible = 0;   // 곡 동안 보이는 장식 평균 / 가장 많은 10% 구간 평균이 둘 다 이보다 적으면 GPU 장식을 쓰지 않는다
+        public int GpuDecoMinWorkPeak = 350;   // 매 프레임 훑는 장식(렌더러 켜짐·투명도 0 아님)이 가장 많은 10% 구간에서 이보다 적으면 GPU 장식을 쓰지 않는다. 2026-12-22 다섯 맵: 이득 없음 158·269개, 이득 490개 이상 (GpuDecoWorkload.cs)
         public int GpuDecoMinOwnedPercent = 50;   // GPU 장식이 맡는 장식이 전체의 이 % 미만이면 원래 경로(11맵 켬/끔 비교, GpuDecoPreparation.cs)
         public int GpuDecoImages = 1;       // GPU 장식 처리 사용 시 이미지 소유: 기본 켬
         public bool GpuDecoFastPrepare = true;  // 준비 할당과 반복 등록 절감. 12-14 Arche 2판씩: PrepVfx 9.30·9.44 -> 8.15·8.25초, PREP_DIGEST table·layout 같음

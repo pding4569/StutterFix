@@ -21,6 +21,58 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sf_ext_release_func();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_released_count();
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_zero_count();
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sf_ext_tiled_prepare(int w, int h, int format, int bind, int misc, byte* data, int pitch, int blockBytes, int minSave, int* o);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sf_ext_tiled_func();
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_pending();
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_count(int failed);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sf_ext_tiled_take(IntPtr job, int waitMs, int* state);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_state(IntPtr job);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern void sf_ext_tiled_drop(IntPtr job);
+        // 똑같은 64KB 칸 함께 쓰기 (2026-12-22): 압축 그림에서 내용이 같은 칸(대부분 완전히 투명한 곳)을 메모리 한 곳에 잇는다.
+        // 읽히는 값은 비트까지 같고 VRAM 과 GPU 가 읽는 메모리만 준다. 줄어드는 칸이 MergeMin 보다 적으면 보통 텍스처로 만든다.
+        // 작업 스레드는 같은 칸을 찾아 내용만 모으고(PrepareMerged), D3D 텍스처는 렌더 스레드 이벤트가 만든다(드라이버 교착 때문, sfextex.cpp).
+        internal static bool Merge = true; internal static int MergeMin = 16;   // 16칸 = 1MB
+        internal static long MergedMade, MergedTiles, MergedUnique, MergedLate; internal static double MergeMs, MergeWaitMs; static IntPtr tiledFunc;
+        internal static bool MergeRgba = true; internal static long MergedRgba;   // 압축하지 않은 그림도(픽셀당 4바이트라 줄어드는 양이 더 크다)
+        // blockBytes: BC7 16, BC1 8, RGBA32 4
+        internal static IntPtr PrepareMerged(int w, int h, int bb, IntPtr src, long size)
+        {
+            bool raw = bb == 4; var d = raw ? rgbaDesc : bb == 8 ? bc1Desc : bc7Desc; int pitch = raw ? w * 4 : w / 4 * bb;
+            if (!Merge || raw && !MergeRgba || d == null || src == IntPtr.Zero || !raw && ((w & 3) != 0 || (h & 3) != 0) || (long)pitch * (raw ? h : h / 4) != size) return IntPtr.Zero;
+            // 내려놓기(ImageOffload)가 켜져 있으면, 절반 넘게 줄 때만 합친다(합친 그림은 내려놓지 못한다)
+            int min = raw && ImageOffload.RecordingEnabled ? Math.Max(MergeMin, ((w + 127) / 128) * ((h + 127) / 128) / 2) : MergeMin;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); int* o = stackalloc int[2]; o[0] = o[1] = 0;
+            IntPtr job = sf_ext_tiled_prepare(w, h, d.Format, d.Bind, d.Misc, (byte*)src, pitch, bb, min, o);
+            lock (descs)
+            {
+                MergeMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (job != IntPtr.Zero) { MergedMade++; if (raw) MergedRgba++; MergedTiles += o[0]; MergedUnique += o[1]; }
+            }
+            return job;
+        }
+        // 메인 스레드: 기다리는 일이 있으면 렌더 스레드에 맡긴다(그림을 하나 받을 때마다 불러 미리 만들게 한다)
+        internal static void PumpMerged()
+        {
+            if (MergedMade == 0 || sf_ext_tiled_pending() == 0) return;
+            if (tiledFunc == IntPtr.Zero) tiledFunc = sf_ext_tiled_func();
+            GL.IssuePluginEvent(tiledFunc, 0);
+        }
+        // 메인 스레드: 만들어진 텍스처. 아직이면 렌더 스레드를 잠깐 기다린다. 실패하면 0(호출한 쪽이 원래 길로)
+        internal static IntPtr TakeMerged(IntPtr job)
+        {
+            int st = sf_ext_tiled_state(job);
+            if (st == 0) { PumpMerged(); GL.Flush(); }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            IntPtr n = sf_ext_tiled_take(job, 5000, &st);
+            MergeWaitMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (st == 0) { MergedLate++; Merge = false; Lg.E("[이미지] 같은 칸 합치기: 렌더 스레드가 5초 안에 만들지 못해 이번 실행에서는 끔"); }
+#if AUTOTEST
+            if (Verify && n != IntPtr.Zero) merged.Add(n);
+#endif
+            return n;
+        }
+        internal static void DropMerged(IntPtr job) { if (job != IntPtr.Zero) sf_ext_tiled_drop(job); }
+        internal static string MergeState() => MergedMade == 0 ? "" : ", 같은 칸 합침 " + MergedMade + "장(원본 " + MergedRgba + ") " + (MergedTiles / 16) + "->" + (MergedUnique / 16) + "MB(찾기 " + MergeMs.ToString("F0") + "ms, 기다림 " + MergeWaitMs.ToString("F0") + "ms, 만듦 " + sf_ext_tiled_count(0) + ", 실패 " + sf_ext_tiled_count(1) + ")";
         // 유니티에 넘기기: 감싼 직후 렌더 스레드 이벤트로 우리 참조를 놓는다. 유니티가 렌더 스레드에서 그 텍스처의 뷰(SRV)를 만들며 참조를 잡으므로
         // (참조 수 1 -> 2 확인) 그 뒤로는 유니티가 지울 때 원래 텍스처처럼 바로 풀린다. 맵을 바꿀 때 앞 맵 텍스처가 열기 프레임 동안 남는 일이 없다.
         // 놓을 때 참조가 0 이 되면(유니티가 잡지 않음) 그 텍스처는 이미 풀린 것이라 위험하다: 개수를 세어 로그에 남긴다(0 이어야 함)
@@ -103,6 +155,7 @@ namespace StutterFix
             lock (descs) WorkerMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             return n;
         }
+        static void ReleaseOnRender(IntPtr n) { if (releaseFunc == IntPtr.Zero) releaseFunc = sf_ext_release_func(); sf_ext_queue(n, batch); GL.IssuePluginEvent(releaseFunc, batch); batch++; }
         internal static void ReleaseNative(IntPtr n) { if (n != IntPtr.Zero) sf_ext_release(n); }
         // 메인 스레드: 작업 스레드가 만든 것을 유니티 텍스처로 감싼다. 실패하면 null(만든 것은 놓음)
         internal static IntPtr wrapSrc; internal static long wrapSize;   // 자동 시험 대조용 원본 바이트
@@ -113,7 +166,7 @@ namespace StutterFix
             int r0 = RefLog > 0 ? sf_ext_refs(n) : 0;
             try { tex = Texture2D.CreateExternalTexture(w, h, f, false, false, n); } catch { tex = null; }
             if (RefLog > 0 && tex != null) { RefLog--;  if (refSample == IntPtr.Zero) { refSample = n; refTex = tex; } Lg.I("[이미지] 외부 텍스처 참조 수: 만들기 전 " + r0 + ", 감싼 뒤 " + sf_ext_refs(n) + ", 유니티 포인터 같음 " + (tex.GetNativeTexturePtr() == n)); }
-            if (tex == null) { sf_ext_release(n); Failed++; return null; }
+            if (tex == null) { ReleaseOnRender(n); Failed++; return null; }
 #if AUTOTEST
             if (Verify && Checked < VerifyMax && wrapSrc != IntPtr.Zero) Check(tex, w, h, f, wrapSrc, wrapSize);
 #endif
@@ -209,7 +262,7 @@ namespace StutterFix
         }
 #if AUTOTEST
         // 자동 시험: 같은 바이트를 유니티 원래 길(LoadRawTextureData + Apply)로 만든 텍스처와 RT 에 그려 픽셀 비교 (sfield ExtTex.Verify true)
-        internal static bool Verify; internal static int VerifyMax = 400; internal static long Checked, Different, DiffPixels;
+        internal static bool Verify; internal static int VerifyMax = 400; internal static long Checked, Different, DiffPixels, NonBlank, MergedChecked; static readonly HashSet<IntPtr> merged = new HashSet<IntPtr>();
         static void Check(Texture2D ext, int w, int h, TextureFormat f, IntPtr src, long size)
         {
             Texture2D r = null; RenderTexture a = null, b = null; Texture2D ra = null, rb = null;
@@ -225,9 +278,14 @@ namespace StutterFix
                 RenderTexture.active = a; ra.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
                 RenderTexture.active = b; rb.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
                 RenderTexture.active = prev;
-                var pa = ra.GetRawTextureData<byte>(); var pb = rb.GetRawTextureData<byte>(); long diff = 0;
-                for (int i = 0; i < pa.Length; i += 4) if (pa[i] != pb[i] || pa[i + 1] != pb[i + 1] || pa[i + 2] != pb[i + 2] || pa[i + 3] != pb[i + 3]) diff++;
-                Checked++; if (diff > 0) { Different++; DiffPixels += diff; if (Different <= 5) Lg.I("[이미지] 외부 텍스처 대조 다름 " + w + "x" + h + " " + f + " 픽셀 " + diff); }
+                var pa = ra.GetRawTextureData<byte>(); var pb = rb.GetRawTextureData<byte>(); long diff = 0; uint seen = 0;
+                // 통째로 비교하고, 다를 때만 몇 픽셀인지 센다(하나씩 비교하면 4,600만 픽셀 그림 한 장에 몇 초가 걸려 맵 열기가 끝나지 않았다)
+                uint* qa = (uint*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(pa), qb = (uint*)Unity.Collections.LowLevel.Unsafe.NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(pb);
+                if (pa.Length != pb.Length) diff = -1;
+                else if (Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCmp(qa, qb, pa.Length) != 0) for (int i = 0, m = pa.Length / 4; i < m; i++) if (qa[i] != qb[i]) diff++;
+                for (int i = 0, m = pa.Length / 4; i < m && seen == 0; i += 97) seen = qa[i];
+                if (seen != 0) NonBlank++;
+                Checked++; if (merged.Contains(ext.GetNativeTexturePtr())) MergedChecked++; if (diff > 0) { Different++; DiffPixels += diff; if (Different <= 5) Lg.I("[이미지] 외부 텍스처 대조 다름 " + w + "x" + h + " " + f + " 픽셀 " + diff); }
             }
             catch (Exception e) { Lg.I("[이미지] 외부 텍스처 대조 실패: " + e.Message); }
             finally
@@ -239,9 +297,9 @@ namespace StutterFix
 #endif
         internal static string State() { return "외부 텍스처" +
 #if AUTOTEST
-            (Checked > 0 ? "(대조 " + Checked + "장 다름 " + Different + ", 픽셀 " + DiffPixels + ")" : "") +
+            (Checked > 0 ? "(대조 " + Checked + "장 다름 " + Different + ", 픽셀 " + DiffPixels + ", 칸 합친 것 " + MergedChecked + "장, 빈 그림 아님 " + NonBlank + ")" : "") +
 #endif
             (Wrapped > 0 ? " 작업 스레드 " + WorkerMade + "장(원본 " + WorkerRgba + "장, " + WorkerMs.ToString("F0") + "ms, 실패 " + WorkerFailed + ") 감싸기 " + Wrapped + "장(" + WrapMs.ToString("F0") + "ms)" : "") +
-            (Made > 0 ? " 메인 " + Made + "장(" + MakeMs.ToString("F0") + "ms)" : "") + ", 실패 " + Failed + ", 놓음 " + Released + "(렌더 스레드에서 " + sf_ext_released_count() + ", 유니티에 넘김 " + handed + ", 놓을 때 0 " + sf_ext_zero_count() + ")" + ", 살아 있음 " + live.Count; }
+            (Made > 0 ? " 메인 " + Made + "장(" + MakeMs.ToString("F0") + "ms)" : "") + MergeState() + ", 실패 " + Failed + ", 놓음 " + Released + "(렌더 스레드에서 " + sf_ext_released_count() + ", 유니티에 넘김 " + handed + ", 놓을 때 0 " + sf_ext_zero_count() + ")" + ", 살아 있음 " + live.Count; }
     }
 }

@@ -20,6 +20,7 @@ namespace StutterFix
         static readonly Dictionary<scrDecoration,G1Initial> g1Initial = new Dictionary<scrDecoration,G1Initial>();
         // 곡 중 깊이가 바뀌는 장식의 모든 깊이(처음 깊이 포함). 깊이 인스턴스를 켰을 때만 채운다.
         static readonly Dictionary<scrDecoration,HashSet<int>> g1DepthSets = new Dictionary<scrDecoration,HashSet<int>>();
+        static readonly Dictionary<scrDecoration,HashSet<int>> g1EventDepths = new Dictionary<scrDecoration,HashSet<int>>();
         static readonly AccessTools.FieldRef<scrDecoration,bool> g1RendererEnabled = AccessTools.FieldRefAccess<scrDecoration,bool>("rendererEnabled");
         static readonly AccessTools.FieldRef<scrVisualDecoration,MaskingType> g1Mask = AccessTools.FieldRefAccess<scrVisualDecoration,MaskingType>("maskingType");
         static void CaptureG1Initial(scrDecoration d)
@@ -34,6 +35,12 @@ namespace StutterFix
         // Thus comparing all writes against Setup is also a complete constant-value proof.
         static void AddG1ValueReasons(ffxMoveDecorationsPlus f,scrDecoration d,DecoBakeCore.Decoration row,bool alwaysVisible,bool hasImageWrites)
         {
+            // 소유하지 않을 장식의 깊이도 모두 모은다: 묶음을 가르는 장벽이 곡 중에 어느 깊이로 올 수 있는지(PrepareSpares)
+            if(f.depthUsed)
+            {
+                if(!g1EventDepths.TryGetValue(d,out var seen))g1EventDepths[d]=seen=new HashSet<int>();
+                seen.Add(d.syncFloorDepth?int.MinValue:f.targetDepth);   // 타일 깊이 따르기는 값을 미리 모른다
+            }
             if(!g1Initial.TryGetValue(d,out var s)){row.Reasons.Add("초기 부가 상태 없음");return;}
             var v=(scrVisualDecoration)d;
             if(f.depthUsed && (d.syncFloorDepth || f.targetDepth!=s.Depth))

@@ -167,9 +167,15 @@ namespace StutterFix
             }
             void ApplyAlpha(int item)
             {
-                var r=Renderers[item];if(!r)return;
+                var r=Renderers[item];if(!r && SpareRows==null)return;
                 if(active && gpuCollapseOn){SyncG1CollapseItem(item);CollapseSpanAlpha(item,HiddenAlpha(item));ValidateDrawCollapseItem(item);}
                 bool wanted=active && !G1DrawHidden(MasterItems[item]) && !gpuRenderMergeOn && (!gpuCollapseOn || DrawCollapseTextureFallback(item)) && (!Independent || !GpuCpuFallback(MasterItems[item])) && (!gpuZeroAlpha || !Independent || !HiddenAlpha(item)) && !DynExcludedZero(item);
+                // 독립 렌더러를 아직 안 만든 항목: 묶음이 그린다. 묶음에서 빠졌는데 없으면 여기서 만든다(원래는 PrepareSpares/EnsureSpanSpares 가 먼저 만든다)
+                if(!r)
+                {
+                    if(!wanted || !gpuCollapseOn)return;
+                    r=EnsureSpare(this,item);SyncSpareCopies(this);SpareLate++;
+                }
                 CopyMask?.Set(item,wanted);
                 if(r.enabled!=wanted){
 #if DEV || AUTOTEST
@@ -206,6 +212,13 @@ namespace StutterFix
             internal readonly List<GraphicsBuffer> Buffers = new List<GraphicsBuffer>();
             internal readonly List<MeshRenderer> Renderers = new List<MeshRenderer>();
             internal int RunCount, SubmeshCount;
+            // 독립 렌더러를 필요한 것만 만들 때(GpuDecoSpare.cs). null 이면 예전처럼 모두 만들었다.
+            internal GpuLiveRow[] SpareRows; internal IntPtr[] SparePointers;
+            internal int[] SpareOrder, SpareLayer;
+            internal readonly List<int> SpareBuilt = new List<int>();
+            internal bool SpareDirty;
+            internal int SpareKernel;
+            internal IndependentRunScratch SpareScratch;
             internal void InitChannels(int channelCount)
             {
                 Channels = new LiveChannel[channelCount];
@@ -1468,7 +1481,9 @@ namespace StutterFix
                         slice.Commands = new CommandBuffer { name = "GpuDeco.Live copy slice " + s };
                         slice.Commands.SetComputeBufferParam(gpuLiveShader, copyKernel, "_CopySource", slice.Gpu.VertexBuffer);
                         slice.Commands.SetComputeIntParam(gpuLiveShader, "_CopyQuantizeColor", 1);
-                        for (int a = 0; a < sliceRows.Count;)
+                        bool spares = SpareOnDemand && GpuDecoPlayer.Product && deferNativeCopy && collapseRows != null && sliceCount == 1;
+                        if (spares) ReserveSpares(slice, sliceRows, copyKernel, runScratch);
+                        for (int a = 0; !spares && a < sliceRows.Count;)
                         {
                             if (sliceRows[a].Item < 0) { a++; continue; }
                             int b = a + 1;
@@ -1489,7 +1504,8 @@ namespace StutterFix
                 if (collapseRows != null)
                 {
                     PrepareDrawCollapse(collapseRows);
-                    if (deferNativeCopy) PrepareLiveNativeCopy(gpuLiveSlices[0], gpuCollapseTextureFallbackCount > 0);
+                    if (gpuLiveSlices[0].SpareRows != null) { PrepStage("spare_renderers"); PrepareSpares(); }
+                    else if (deferNativeCopy) PrepareLiveNativeCopy(gpuLiveSlices[0], gpuCollapseTextureFallbackCount > 0);
                     else if (GpuDecoPlayer.Product) ReorderCopyForFallback();
                 }
                 PrepStage("publish_gpu_prepare");

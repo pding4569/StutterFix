@@ -111,3 +111,10 @@ EXPORTS
     sf_ext_release_func @108
     sf_ext_released_count @109
     sf_ext_zero_count @110
+    sf_ext_tiled_prepare @111
+    sf_ext_tiled_func @112
+    sf_ext_tiled_pending @113
+    sf_ext_tiled_count @114
+    sf_ext_tiled_take @115
+    sf_ext_tiled_state @116
+    sf_ext_tiled_drop @117

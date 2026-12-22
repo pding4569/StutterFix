@@ -413,9 +413,10 @@ namespace StutterFix
             var ids = new Dictionary<scrDecoration, int>();
             var ordered = new HashSet<ffxPlusBase>();
             var events = new List<DecoBakeCore.Event>();
-            g1EventGuards.Clear(); g1DepthSets.Clear();
+            g1EventGuards.Clear(); g1DepthSets.Clear(); g1EventDepths.Clear();
             var curVisible = new Dictionary<scrDecoration, bool>();
             foreach(var kv in g1Initial) curVisible[kv.Key] = kv.Value.Visible;
+            var shownAtStart = new bool[count]; var shownChanges = new List<ShownChange>[count];   // 렌더러 켬/끔(EstimateWork)
             var imageWrites = new HashSet<scrDecoration>();
             foreach(var f in schedule.OfType<ffxMoveDecorationsPlus>())
                 if(f.imageFilenameUsed)
@@ -434,6 +435,7 @@ namespace StutterFix
                 var d = DecoBakeCore.SnapshotItem(all, i, count, epoch, generation);
                 if (d == null || ids.ContainsKey(d)) throw new InvalidOperationException("null/중복 장식");
                 ids.Add(d, i);
+                shownAtStart[i] = curVisible.TryGetValue(d, out bool shown0) && shown0;
                 if (!initial.TryGetValue(d, out var source)) throw new InvalidOperationException("초기 Setup 누락");
                 var row = new DecoBakeCore.Decoration { Id = source.Id, Initial = (float[])source.Initial.Clone(), OriginalX = source.OriginalX, OriginalY = source.OriginalY,
                     GlobalX = source.GlobalX, GlobalY = source.GlobalY,
@@ -465,7 +467,11 @@ namespace StutterFix
                         if (!ids.TryGetValue(d, out int id)) throw new InvalidOperationException("대상/초기값 불일치");
                         targets.Add(id); if (++refs > MaxTargetRefs) throw new InvalidOperationException("대상 참조 상한");
                         bool visNow = curVisible.TryGetValue(d, out bool cv) && cv;
-                        if (f.visibleUsed) { visNow = f.visible; curVisible[d] = f.visible; }
+                        if (f.visibleUsed)
+                        {
+                            if (visNow != f.visible) (shownChanges[id] ?? (shownChanges[id] = new List<ShownChange>())).Add(new ShownChange { T = e.T0, On = f.visible });
+                            visNow = f.visible; curVisible[d] = f.visible;
+                        }
                         AddG1ValueReasons(f,d,decs[id],visNow,imageWrites.Contains(d));
                         if (slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
                     }
@@ -502,6 +508,9 @@ namespace StutterFix
             Stage(4);
             cancellation = new CancellationTokenSource(); var token = cancellation.Token;
             var copied = events.ToArray();
+#if DEV || AUTOTEST || GPUDECO
+            shownStart = shownAtStart; shownLater = shownChanges;
+#endif
             // Freeze the COMPLETE first timeline, before Compile can add computed reasons.
             baselineObjects = all.ToArray(); baselineIds = decs.Select(d => d.Id).ToArray();
             baselineDecorations = decs; baselineEvents = copied; baselineSortedCount = effects;

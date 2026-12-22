@@ -436,10 +436,13 @@ namespace StutterFix
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 long before = GC.GetTotalMemory(false) / 1048576, prev = before;
+                string passes = "";
                 for (int i = 0; i < 5; i++)
                 {
+                    long passStart = sw.ElapsedMilliseconds;
                     GC.Collect(); GC.WaitForPendingFinalizers();
                     long now = GC.GetTotalMemory(false) / 1048576;
+                    passes += (i == 0 ? "" : ", ") + now + "MB " + (sw.ElapsedMilliseconds - passStart) + "ms";
                     if (now > prev - 50) break;
                     prev = now;
                 }
@@ -447,7 +450,7 @@ namespace StutterFix
                 lastCleanMB = GC.GetTotalMemory(false) / 1048576;
                 ForcedCollects++;
                 ModCost.Add(SettingsWindow.T("메모리 정리 (준비 직후)", "Memory cleanup (after prepare)"), sw.Elapsed.TotalMilliseconds);
-                Lg.I(string.Format("[GC] 장식 준비 직후 정리 {0}MB -> {1}MB, {2}ms", before, lastCleanMB, sw.ElapsedMilliseconds));
+                Lg.I(string.Format("[GC] 장식 준비 직후 정리 {0}MB -> {1}MB, {2}ms (회차별 {3})", before, lastCleanMB, sw.ElapsedMilliseconds, passes));
             }
             catch (Exception ex) { Lg.E("준비 직후 정리 실패: " + ex.Message); }
         }

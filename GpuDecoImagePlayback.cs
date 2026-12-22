@@ -318,10 +318,14 @@ namespace StutterFix
                 if(item<0)continue;
                 RequireLive(slice.Independent&&slice.Gpu!=null&&slice.Gpu.HasNativeLiveKernel&&slice.Renderers.Count==slice.Data.Items.Length,"GPU image renderer mapping");
                 var prior=slice.Data.Items[item];var renderer=slice.Renderers[item];
-                RequireLive(renderer&&source.sharedMaterial&&renderer.sharedMaterial
-                    &&(source.sharedMaterial.shader==renderer.sharedMaterial.shader || prior.BlendMode>0 || GpuDecoBlend.ShaderFits(source.sharedMaterial.shader,prior.BlendMode))
-                    &&source.sharedMaterial.renderQueue==renderer.sharedMaterial.renderQueue
-                    &&source.sortingLayerID==renderer.sortingLayerID&&source.sortingOrder==renderer.sortingOrder,"GPU image material/order changed");
+                // 독립 렌더러를 만들지 않은 항목은 준비 때 적어 둔 재질·순서와 비교한다
+                var spare=renderer||slice.SpareRows==null?null:slice.SpareRows[item];
+                var prepared=renderer?renderer.sharedMaterial:spare?.M;
+                int preparedLayer=renderer?renderer.sortingLayerID:spare!=null?slice.SpareLayer[item]:0,preparedOrder=renderer?renderer.sortingOrder:spare!=null?slice.SpareOrder[item]:0;
+                RequireLive((renderer||spare!=null)&&source.sharedMaterial&&prepared
+                    &&(source.sharedMaterial.shader==prepared.shader || prior.BlendMode>0 || GpuDecoBlend.ShaderFits(source.sharedMaterial.shader,prior.BlendMode))
+                    &&source.sharedMaterial.renderQueue==prepared.renderQueue
+                    &&source.sortingLayerID==preparedLayer&&source.sortingOrder==preparedOrder,"GPU image material/order changed");
                 next.Index=prior.Index;next.Id=prior.Id;next.MaterialId=source.sharedMaterial.GetInstanceID();
                 next.Flags|=prior.Flags&(128|256);   // 화면 고정(시차 clampToScreen / CameraAspect) 표시는 이미지가 바뀌어도 그대로
                 next.RepeatX=prior.RepeatX;next.RepeatY=prior.RepeatY;next.BlendMode=prior.BlendMode;
@@ -335,6 +339,7 @@ namespace StutterFix
                 slice.Gpu.UpdateImageGeometry(item,next);
                 UpdateDrawCollapseTextureSlot(item,source.sprite.texture,source.sharedMaterial);
                 if(gpuImageUploadFault){gpuImageUploadFault=false;throw new InvalidOperationException("injected_image_upload");}
+                if(spare!=null){spare.M=source.sharedMaterial;gpuImageUploads++;continue;}
                 renderer.sharedMaterial=source.sharedMaterial;
                 gpuImageBlock.Clear();renderer.GetPropertyBlock(gpuImageBlock,0);
                 gpuImageBlock.SetTexture(Shader.PropertyToID("_MainTex"),source.sprite.texture);
@@ -469,6 +474,7 @@ namespace StutterFix
                     if(col)colorBad++;if(tex)uvBad++;
                     if(error>1e-5f){poseBad++;if(examples.Count<8)examples.Add(gpuLiveOwnedIndices[master]+":"+error.ToString("R",Inv)+":"+d.rotAngle.ToString("R",Inv));}
                     maxWorld=Mathf.Max(maxWorld,error);maxDegrees=Mathf.Max(maxDegrees,Mathf.Abs(d.rotAngle));
+                    if(!slice.Renderers[i])continue;   // 독립 렌더러를 만들지 않은 항목
                     gpuImageBlock.Clear();slice.Renderers[i].GetPropertyBlock(gpuImageBlock,0);
                     if(gpuImageBlock.GetTexture(Shader.PropertyToID("_MainTex"))!=r.sprite.texture||slice.Renderers[i].sharedMaterial!=r.sharedMaterial)materialBad++;
                 }

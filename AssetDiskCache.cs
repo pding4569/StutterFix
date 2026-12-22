@@ -111,7 +111,9 @@ namespace StutterFix
             if(data!=null&&data.Length>0){rle=Rle(data,bs);if(rle.Length>data.Length*9L/10)rle=null;}
             using(var m=new MemoryStream())using(var b=new BinaryWriter(m))
             {
-                b.Write(rle!=null?0x3A434253:0x39434253);b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?1:0);b.Write(logicalW);b.Write(logicalH);int n=data==null?0:data.Length;b.Write(n);
+                // 줄이고 채운 그림(12-22)은 새 표시를 쓴다: 옛 판은 원래 크기를 채운 크기로 계산하므로 읽지 않고 다시 만들게 한다.
+                bool both=factor<1f&&logicalW>0;
+                b.Write(rle!=null?(both?0x3D434253:0x3A434253):(both?0x3C434253:0x39434253));b.Write(w);b.Write(h);b.Write(format);b.Write(factor);b.Write(resChecked?(ImagePrefetch.FitPad?2:1):0);b.Write(logicalW);b.Write(logicalH);int n=data==null?0:data.Length;b.Write(n);
                 if(rle!=null){b.Write(rle.Length);b.Write(rle);}else if(n>0)b.Write(data);
                 return m.ToArray();
             }
@@ -149,6 +151,9 @@ namespace StutterFix
             }
             return o==count;
         }
+        // 해상도 고르기 판: 0 = 안 해 봄, 1 = 줄인 크기가 4의 배수일 때만 해 봄(12-21 까지), 2 = 채우기까지 쳐서 모두 해 봄
+        internal static int ResLevel(byte[] blob)=>blob!=null&&blob.Length>=24&&BitConverter.ToInt32(blob,0)!=0x37434253?BitConverter.ToInt32(blob,20):0;
+        internal static void SetResLevel(byte[] blob,int level){Buffer.BlockCopy(BitConverter.GetBytes(level),0,blob,20,4);}
         internal static bool UnpackBc7(byte[] data,out int w,out int h,out int format,out float factor,out bool resChecked,out int logicalW,out int logicalH,out int offset,out int count,out int packed)
         {
             w=h=format=offset=count=logicalW=logicalH=packed=0;factor=1f;resChecked=false;
@@ -157,6 +162,7 @@ namespace StutterFix
                 using(var m=new MemoryStream(data,false))using(var b=new BinaryReader(m))
                 {
                     int magic=b.ReadInt32();
+                    if(magic==0x3C434253)magic=0x39434253;else if(magic==0x3D434253)magic=0x3A434253;
                     if(magic!=0x37434253&&magic!=0x38434253&&magic!=0x39434253&&magic!=0x3A434253&&magic!=0x3B434253)return false;
                     w=b.ReadInt32();h=b.ReadInt32();format=b.ReadInt32();
                     if(magic!=0x37434253){factor=b.ReadSingle();resChecked=b.ReadInt32()!=0;if(!(factor>0f&&factor<=1f))return false;}

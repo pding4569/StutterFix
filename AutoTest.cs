@@ -403,6 +403,9 @@ namespace StutterFix
                         if (now - stepStart >= waitSec) { Log("곡이 끝나지 않음 (" + waitSec + "초)"); return true; }
                         return false;
                     }
+                case "bgwait": if (ImagePrefetch.BgPending > 0 && now - stepStart < 170) return false; Log("[bgwait] 남은 것 " + ImagePrefetch.BgPending + ", 해상도 다시 보기: 넣음 " + ImagePrefetch.ResRefreshQueued + ", 봄 " + ImagePrefetch.ResRefreshDone + ", 더 작아짐 " + ImagePrefetch.ResRefreshSmaller); return true;
+                case "spancost": return DecoBake.SpanCost(arg);
+                case "drawcost": return DecoBake.DrawCost(arg);
                 case "waitsongpos":
                     {
                         // waitsongpos <곡 초> [최대 대기 초=400]: 곡 시계가 그 값에 닿을 때까지 (창을 판마다 같은 곡 시각에 맞춘다)
@@ -1143,6 +1146,9 @@ namespace StutterFix
                     if (arg.Trim() == "on") DecoBake.dupCheck = true; else if (arg.Trim() == "off") DecoBake.dupCheck = false;
                     Log("[slotcheck] on=" + DecoBake.dupCheck + " dup_mismatch=" + DecoBake.DupMismatch + " shadow_mismatch=" + DecoBake.ShadowMismatch + " shadow_checks=" + DecoBake.ShadowChecks + " | " + DecoBake.SrcCheck());
                     return true;
+#endif
+#if AUTOTEST
+                case "arrcheck": Log("[arrcheck] " + DecoBake.ArrayCheck() + " | 독립 렌더러 " + DecoBake.SpareStatus()); return true;
 #endif
                 case "beatprobe": Log("[beatprobe] " + BeatProbe.Run()); return true;
                 case "beatskip": BeatFix.DiagSkipFloors = arg == "on"; Log("[beatskip] " + BeatFix.DiagSkipFloors); return true;
