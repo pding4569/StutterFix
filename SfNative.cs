@@ -45,6 +45,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_shape_end(IntPtr ctx, ulong* fine);
         // 형태 칸을 줄 단위로(그림을 푸는 동안 줄이 캐시에 있을 때). 2026-12-21
         internal static bool TileReady;   // 타일 쉬기(TileRest.cs)
+        internal static bool DecoPrefetchReady;   // 장식 위치 미리 당기기(TightLate.cs)
         internal static bool ShapeRowsReady;
         internal static IntPtr ShapeBegin(int w, int h, int ao, int fg, int margin) { return Use && ShapeRowsReady ? sf_shape_begin(w, h, ao, fg, margin) : IntPtr.Zero; }
         internal static void ShapeRows(IntPtr ctx, byte* px, int y0, int y1) { sf_shape_rows(ctx, px, y0, y1); }
@@ -113,6 +114,7 @@ namespace StutterFix
                 PresentReady = GetProcAddress(mod, "sf_present_rebind_count") != IntPtr.Zero;
                 FrameGenReady = GetProcAddress(mod, "sf_framegen_setup") != IntPtr.Zero;
                 TwoScaleReady = GetProcAddress(mod, "sf_ts_event") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_config") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_status") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_prepare_texture") != IntPtr.Zero;
+                DecoPrefetchReady = GetProcAddress(mod, "sf_prefetch_decos") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_recs") != IntPtr.Zero;
                 TileReady = GetProcAddress(mod, "sf_tile_poll") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_materials") != IntPtr.Zero;
                 BlurReady = GetProcAddress(mod, "sf_blur_event") != IntPtr.Zero && GetProcAddress(mod, "sf_blur_status") != IntPtr.Zero && GetProcAddress(mod, "sf_filter_status") != IntPtr.Zero;
                 PollReady = GetProcAddress(mod, "sf_filter_poll") != IntPtr.Zero; BarReady = GetProcAddress(mod, "sf_bar_event") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_set") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_size") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_status") != IntPtr.Zero;

@@ -61,12 +61,12 @@ static void Fence(bool building)
 {
     if(cfgMode!=1 || !context || !device) return; LARGE_INTEGER t; QueryPerformanceCounter(&t); laps[gateTurn%64]=lastEnd?static_cast<float>(t.QuadPart-lastEnd):0; lastEnd=t.QuadPart;
     if(!fence) { D3D11_QUERY_DESC d={D3D11_QUERY_EVENT,0}; if(FAILED(device->CreateQuery(&d,&fence))) { fence=nullptr; return; } }
+    // 재생을 시작하거나 다시 하면 한참 멈췄다가 무거운 첫 장면들이 이어진다. 그 앞뒤를 견주면 틀리므로 처음부터 다시 잰다(2026-12-23: 여기서 잘못 꺼져 HELLO 54초가 350 대신 267 FPS 였다)
+    if(laps[gateTurn%64]*qpcUs>50000) { breakAt=gateTurn; banUntil=0; tries=delays=probe=again=0; if(hot) { judge=300; judgedAt=gateTurn; } }
     fenceEver=true; const bool sparse=!hot; if(sparse && gateTurn%4>=2) { fenceSet=false; return; }
     BOOL done=FALSE; const bool behind=fenceSet && context->GetData(fence,&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_FALSE; if(sparse && gateTurn%4==1) fenceSet=false; else { context->End(fence); fenceSet=true; if(sparse) return; }
     if(behind) cs_stat.behind++; streak=behind?std::min(24,streak+(sparse?8:2)):std::max(0,streak-(sparse?4:1));
-    // 재생을 시작하거나 다시 하면 한참 멈췄다가 무거운 첫 장면들이 이어진다. 그 앞뒤를 견주면 틀리므로 처음부터 다시 잰다(2026-12-23: 여기서 잘못 꺼져 HELLO 54초가 350 대신 267 FPS 였다)
-    if(laps[gateTurn%64]*qpcUs>50000) { breakAt=gateTurn; banUntil=0; tries=delays=probe=again=0; if(hot) { judge=300; judgedAt=gateTurn; } }
-    if(!hot && gateTurn<banUntil && gateTurn%32==0 && streak>=24 && Middle(48)>banLap*1.15) { banUntil=0; tries=0; }   // 가벼운 구간에서 되돌린 뒤 무거운 구간이 오면 기다리지 않는다
+    if(!hot && gateTurn<banUntil && gateTurn%32==1 && streak>=24 && Middle(48)>banLap*1.15) { banUntil=0; tries=0; }   // 가벼운 구간에서 되돌린 뒤 무거운 구간이 오면 기다리지 않는다
     if(!hot) { if(streak>=24 && gateTurn>=banUntil) { hot=300; judge=300; delays=probe=0; judgedAt=0; offLap=Middle(20); turnedOn=gateTurn; GateSay('+',0,offLap,building); } return; }
     // 곡 내용이 계속 바뀌므로 켜기 전과 견주면 틀린다. 끈 장면 28개를 바로 붙여 재고, 1.5% 넘게 빨라지지 않았으면 끈다(GPU 가 밀려 있어도)
     // 장면이 점점 가벼워지거나 무거워지는 중이면 앞만 재서는 속는다. 끈 뒤에 다시 켜서도 재고, 끈 값이 두 켠 값 사이에 있으면 판단을 미룬다

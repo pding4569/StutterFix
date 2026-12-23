@@ -198,6 +198,7 @@ namespace StutterFix
             }
 #endif
             if (slots.Length < count) Array.Resize(ref slots, Math.Max(count, slots.Length * 2 + 64));
+            bool ahead = Prefetch && count >= 32 && AheadOk();
             LateLean.Begin();
             long t = Stopwatch.GetTimestamp();
             lastProcessed = 0;
@@ -208,6 +209,7 @@ namespace StutterFix
             {
                 for (int i = 0; i < count; i++)
                 {
+                    if (ahead && (i & 15) == 0) Ahead(i, Math.Min(16, count - i));
 #if DEV || AUTOTEST || GPUDECO
                     var d = useGpuList ? gpuList.Items[i] : list[i];
 #else
@@ -280,6 +282,42 @@ namespace StutterFix
 #endif
             return true;
         }
+        // 장식 하나에 이어진 객체 예닐곱 개를 차례로 따라가며 매번 메모리를 기다린다. 열여섯 개씩 묶어 한 단계씩 나란히 당긴다(sf_prefetch_decos, 읽기 힌트일 뿐이라 결과와 무관).
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_prefetch_decos(long* entry, int n, int* o, int frame);
+        internal static bool Prefetch = true; private static int aheadState; private static int[] aheadAt;   // 0 모름, 1 됨, -1 안 됨
+        private static readonly byte[] SetPositionCode = { 0x48, 0x83, 0xEC, 0x38, 0x48, 0x83, 0x79, 0x38, 0x00, 0x75, 0x19, 0x8B, 0x41, 0x08, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8D, 0x41, 0x28, 0x48, 0x89, 0x44, 0x24, 0x20, 0x0F, 0x10, 0x44, 0x24, 0x20, 0x0F, 0x11, 0x41, 0x38 };
+        private static readonly byte[] WriteCode = { 0x0F, 0x10, 0x0B, 0x66, 0x0F, 0x6F, 0xC1, 0x66, 0x0F, 0x73, 0xD8, 0x08, 0x66, 0x0F, 0x7E, 0xC0, 0x48, 0x8D, 0x14, 0x40, 0x66, 0x48, 0x0F, 0x7E, 0xC8, 0x48, 0xC1, 0xE2, 0x04, 0x48, 0x03, 0x50, 0x18 };
+        private static readonly byte[] MarkCode = { 0x48, 0x8B, 0x48, 0x50, 0x66, 0x41, 0x0F, 0x7E, 0xC1, 0x4E, 0x8B, 0x04, 0xC9, 0x48, 0x8B, 0x48, 0x48, 0x4C, 0x23, 0xC2, 0x49, 0x8B, 0xD0, 0x4A, 0x0B, 0x14, 0xC9, 0x4A, 0x89, 0x14, 0xC9, 0x4C, 0x09, 0x40, 0x40, 0x48, 0x8B, 0x48, 0x28, 0x46, 0x8B, 0x04, 0x89, 0x48, 0x8B, 0x48, 0x70, 0x42, 0x8B, 0x14, 0x89 };
+        internal static bool AheadOk() { return aheadState != 0 ? aheadState > 0 : AheadLearn(); }
+        private static unsafe bool AheadLearn()
+        {
+            aheadState = -1;
+            try
+            {
+                if (!SfNative.Ready || !SfNative.DecoPrefetchReady || !EngineRead.Ok || !EngineRead.MatchAt(0xCD240, SetPositionCode) || !EngineRead.MatchAt(0x5AB5B, WriteCode) || !EngineRead.MatchAt(0x5ABB0, MarkCode)) return false;
+                Func<Type, string, int> at = (t, name) => { var f = AccessTools.Field(t, name); if (f == null) throw new MissingFieldException(t.Name + "." + name); return Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(f); };
+                var s = typeof(scrDecoration); var p = typeof(scrParallax);
+                var deco = new List<int> { 0 }; foreach (var name in new[] { "hitbox", "rendererEnabled", "rendererColor", "followPlanet", "stickToFloor", "lockRotation", "lockScale", "parallax", "pivotTrans", "pivotPosVec", "rotAngle", "scaleVec", "scaleMultiplier", "textureScaleMultiplier", "parallaxOffset", "startRot" }) deco.Add(at(s, name)); deco.Add(at(typeof(scrVisualDecoration), "meshRendererEnabled"));
+                var par = new List<int>(); foreach (var name in new[] { "inited", "isDecoration", "decoration", "cachedTransform", "cameraTransform", "clampToScreen", "dontAlterX", "dontAlterY", "startPosition", "posCamAtStart", "multiplier_x", "multiplier_y", "endPosition" }) par.Add(at(p, name));
+                Thin(deco); Thin(par); var o = new List<int> { at(typeof(UnityEngine.Object), "m_CachedPtr"), at(typeof(Entry), "D"), at(typeof(Entry), "Pivot"), at(typeof(Entry), "LastFrame"), at(s, "parallax"), deco.Count, par.Count }; o.AddRange(deco); o.AddRange(par);
+                var probe = new Entry(); var array = new[] { null, probe }; if (*(long*)(TileRest.Address(array) + 0x28) != TileRest.Address(probe)) return false;   // 배열 자료는 0x20 부터
+                aheadAt = o.ToArray();
+                // 도는 애니메이션(DecoAnim): 기록 -> 장식 -> 자식 변환(위치) 또는 스프라이트 렌더러(색)
+                var rec = new List<int> { 0 }; foreach (var name in new[] { "Engine", "EngineSkipFrame", "D", "Key", "Dur", "Pos", "Started", "Running", "E", "FStart", "FLast", "CStart", "CLast", "VStart", "VLast" }) rec.Add(at(typeof(DecoAnim.Rec), name));
+                var body = new List<int> { 0 }; foreach (var name in new[] { "hitbox", "rendererEnabled", "rendererColor", "parallax", "childTransform", "pivotPosVec", "pivotOffsetVec", "croppedPivotOffset", "rotAngle", "scaleVec", "scaleMultiplier", "color", "opacity" }) body.Add(at(s, name)); body.Add(at(typeof(scrVisualDecoration), "spriteRenderer"));
+                Thin(rec); Thin(body); var q = new List<int> { o[0], at(typeof(DecoAnim.Rec), "D"), at(typeof(DecoAnim.Rec), "Key"), at(s, "childTransform"), at(typeof(scrVisualDecoration), "spriteRenderer"), at(s, "parallax"), rec.Count, body.Count }; q.AddRange(rec); q.AddRange(body);
+                recAt = q.ToArray(); recItems = AccessTools.FieldRefAccess<List<DecoAnim.Rec>, DecoAnim.Rec[]>("_items");
+                aheadState = 1; Lg.I("[tightlate] 미리 당기기: 장식 " + string.Join(",", deco) + " | 시차 " + string.Join(",", par) + " | 기록 " + string.Join(",", rec) + " | 몸 " + string.Join(",", body)); return true;
+            }
+            catch (Exception x) { Lg.I("[tightlate] 미리 당기기 안 함: " + x.Message); return false; }
+        }
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_prefetch_recs(long* rec, int n, int* o);
+        private static int[] recAt; private static AccessTools.FieldRef<List<DecoAnim.Rec>, DecoAnim.Rec[]> recItems;
+        internal static unsafe void AheadRecs(List<DecoAnim.Rec> l, int from, int n) { fixed (int* o = recAt) sf_prefetch_recs((long*)(TileRest.Address(recItems(l)) + 0x20) + from, n, o); }
+        // 64바이트 줄 하나에 한 번만: 앞 자리에서 40바이트 안쪽이면 뺀다(객체 시작이 줄 시작과 맞지 않으므로 조금 겹치게)
+        private static void Thin(List<int> l) { l.Sort(); int last = -100; for (int i = 0; i < l.Count;) if (l[i] - last < 40) l.RemoveAt(i); else last = l[i++]; }
+        private static unsafe void Ahead(int from, int n) { fixed (int* o = aheadAt) sf_prefetch_decos((long*)(TileRest.Address(slots) + 0x20) + from, n, o, Time.frameCount); }
+
         private static int Eligible(Entry e, Transform parent, bool parentOK, Transform camera, bool allowHidden = false)
         {
             if (e == null || e.D.GetType() != typeof(scrVisualDecoration)) return 1;
@@ -485,6 +523,7 @@ namespace StutterFix
         }
         internal static string Command(string arg)
         {
+            if (arg == "prefetch on" || arg == "prefetch off") { Prefetch = arg == "prefetch on"; return "prefetch " + Prefetch + " 자리 " + aheadState + "; " + State(); }
             if (arg == "verify") { Verify = true; return "verify on (1/64); " + State(); }
             if (arg == "verify off") { Verify = false; return "verify off; " + State(); }
             if (arg == "bench") return Bench();

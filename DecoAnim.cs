@@ -714,9 +714,10 @@ namespace StutterFix
                 else
                 {
                 if (batchCount != 0) BatchRestoreAll();
-                PrepareNative(td);
+                PrepareNative(td); int ahead = TightLate.Prefetch && recs.Count >= 24 && TightLate.AheadOk() ? 0 : int.MaxValue;
                 for (int i = 0; i < recs.Count; i++)
                 {
+                    if (i >= ahead) { ahead = i + 16; TightLate.AheadRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
                     if (!r.Running) { fastDirty = true; continue; }
                     if (DecoEngine.Enabled && r.EngineSkipFrame == Time.frameCount) continue;

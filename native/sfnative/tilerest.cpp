@@ -75,6 +75,63 @@ extern "C" void __stdcall sf_prefetch_materials(const char* const* object, const
     }
 }
 
+// The decoration loop follows six or seven objects per decoration, each found through the one before, and the engine's worker threads touch the
+// transform arrays every frame, so nearly every step waits for memory (2026-12-23 DD 281 s: 330 us of the 548 us in Transform::SetPosition sat on three loads).
+// Here a batch of decorations is walked one level at a time so that the waits overlap. Hints only: nothing is written.
+// o: 0 Object.m_CachedPtr, 1 Entry.D, 2 Entry.Pivot, 3 Entry.LastFrame, 4 scrDecoration.parallax, 5 count of decoration offsets, 6 count of parallax offsets, then both lists.
+// Engine layout (checked by the managed side): Transform +0x28 hierarchy, +0x30 index; hierarchy +0x18 local TRS (48 bytes each), +0x28 depth, +0x48 changed, +0x50 interest, +0x70 next.
+extern "C" void __stdcall sf_prefetch_decos(const char* const* entry, int n, const int* o, int frame)
+{
+    const char *d[32], *t[32]; if (n > 32) n = 32; const int nd = o[5], np = o[6]; const int *od = o + 7, *op = od + nd;
+    for (int i = 0; i < n; i++) if (entry[i]) { _mm_prefetch(entry[i] + 16, _MM_HINT_T0); _mm_prefetch(entry[i] + 80, _MM_HINT_T0); }
+    for (int i = 0; i < n; i++)
+    {
+        d[i] = t[i] = nullptr; if (!entry[i]) continue; d[i] = P(entry[i], o[1]); if (!d[i]) continue;
+        for (int k = 0; k < nd; k++) _mm_prefetch(d[i] + od[k], _MM_HINT_T0);
+        if (I(entry[i], o[3]) < frame - 1) continue;   // not drawn last frame: the loop will most likely stop at the decoration itself
+        t[i] = P(entry[i], o[2]); if (t[i]) _mm_prefetch(t[i] + o[0], _MM_HINT_T0);
+    }
+    for (int i = 0; i < n; i++) if (t[i])
+    {
+        t[i] = P(t[i], o[0]); const char* p = P(d[i], o[4]); if (p) for (int k = 0; k < np; k++) _mm_prefetch(p + op[k], _MM_HINT_T0);
+        if (t[i]) { _mm_prefetch(t[i] + 0x28, _MM_HINT_T0); _mm_prefetch(t[i] + 0x40, _MM_HINT_T0); }
+    }
+    int at[32];
+    for (int i = 0; i < n; i++) if (t[i]) { at[i] = I(t[i], 0x30); t[i] = P(t[i], 0x28); if (t[i]) { _mm_prefetch(t[i], _MM_HINT_T0); _mm_prefetch(t[i] + 0x40, _MM_HINT_T0); } }
+    for (int i = 0; i < n; i++) if (t[i])
+    {
+        const char *h = t[i], *trs = P(h, 0x18), *changed = P(h, 0x48), *want = P(h, 0x50), *depth = P(h, 0x28), *next = P(h, 0x70); const long long k = at[i];
+        _m_prefetchw(const_cast<char*>(trs + 48 * k)); _m_prefetchw(const_cast<char*>(trs + 48 * k + 40)); _m_prefetchw(const_cast<char*>(changed + 8 * k));
+        _mm_prefetch(want + 8 * k, _MM_HINT_T0); _mm_prefetch(depth + 4 * k, _MM_HINT_T0); _mm_prefetch(next + 4 * k, _MM_HINT_T0);
+    }
+}
+
+// The same for the running decoration animations (DecoAnim): record -> decoration -> the child transform (position) or the sprite renderer (colour) -> engine object -> local TRS.
+// o: 0 Object.m_CachedPtr, 1 Rec.D, 2 Rec.Key, 3 childTransform, 4 spriteRenderer, 5 parallax, 6 count of record offsets, 7 count of decoration offsets, then both lists.
+extern "C" void __stdcall sf_prefetch_recs(const char* const* rec, int n, const int* o)
+{
+    const char *d[32], *t[32]; char what[32]; if (n > 32) n = 32; const int nr = o[6], nd = o[7]; const int *fr = o + 8, *fd = fr + nr;
+    for (int i = 0; i < n; i++) if (rec[i]) for (int k = 0; k < nr; k++) _mm_prefetch(rec[i] + fr[k], _MM_HINT_T0);
+    for (int i = 0; i < n; i++)
+    {
+        d[i] = t[i] = nullptr; what[i] = 0; if (!rec[i]) continue; d[i] = P(rec[i], o[1]); if (!d[i]) continue; const int key = I(rec[i], o[2]);
+        what[i] = key == 1 || key == 2 ? 1 : key == 9 || key == 10 ? 2 : 0; for (int k = 0; k < nd; k++) _mm_prefetch(d[i] + fd[k], _MM_HINT_T0);
+    }
+    for (int i = 0; i < n; i++) if (what[i])
+    {
+        t[i] = P(d[i], what[i] == 1 ? o[3] : o[4]); if (t[i]) _mm_prefetch(t[i] + o[0], _MM_HINT_T0);
+        if (what[i] == 1) { const char* p = P(d[i], o[5]); if (p) _mm_prefetch(p + o[0], _MM_HINT_T0); }
+    }
+    for (int i = 0; i < n; i++) if (t[i])
+    {
+        t[i] = P(t[i], o[0]); if (!t[i]) continue; _mm_prefetch(t[i] + 0x28, _MM_HINT_T0);
+        if (what[i] == 2) { _mm_prefetch(t[i] + 0x138, _MM_HINT_T0); _m_prefetchw(const_cast<char*>(t[i] + 0x1EC)); t[i] = nullptr; }
+    }
+    int at[32];
+    for (int i = 0; i < n; i++) if (t[i]) { at[i] = I(t[i], 0x30); t[i] = P(t[i], 0x28); if (t[i]) _mm_prefetch(t[i], _MM_HINT_T0); }
+    for (int i = 0; i < n; i++) if (t[i]) { const char* trs = P(t[i], 0x18); _mm_prefetch(trs + 48 * static_cast<long long>(at[i]), _MM_HINT_T0); }
+}
+
 // Diagnostic only: how much of a small private buffer survived in the cache since the last call. Returns the average time per line in 1/100 ns.
 // The lines are visited in a random order through pointers, so neither the prefetcher nor out-of-order execution hides a miss.
 extern "C" int __stdcall sf_cache_probe(int lines, unsigned int* slow)

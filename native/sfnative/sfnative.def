@@ -154,3 +154,5 @@ EXPORTS
     sf_mat_seal @151
     sf_mat_drop @152
     sf_mat_status @153
+    sf_prefetch_decos @154
+    sf_prefetch_recs @155
