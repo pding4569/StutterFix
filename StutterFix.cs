@@ -473,6 +473,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 MoveProf.Install(harmony);
 
                 FastMove.Install(harmony);
+                SameSet.Install(harmony);
 
                 if(TagIndex.Enabled)OptimizationModules.Install(TagIndexModule.Instance);
 
@@ -1649,6 +1650,7 @@ AutoTest.Tick();
             FastJson.PrefetchTick();
             JitWarm.Tick();
             AnimPool.Tick();
+            TagIndex.Tick();
             GpuDecoPlayer.Tick();
 
             EffectBudget.Tick(); Tk(2, ref q);

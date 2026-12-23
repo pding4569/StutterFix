@@ -66,10 +66,21 @@ namespace StutterFix
 
         internal static bool ShouldRun(object instance, MethodBase method, object[] args)
         {
-            if (replaying || RecolorSplit.Replaying) return true;   // 색 바꾸기 조각은 이미 나눠진 것이다
+            if (!Holds(instance)) return true;
+            Hold(instance, method, args); return false;
+        }
+        internal static void Hold(object instance, MethodBase method, object[] args)
+        {
+            queue.Add(new Pending { Instance = instance, Method = method, Args = args, Time = UnityEngine.Time.realtimeSinceStartup, Frame = UnityEngine.Time.frameCount });
+            DeferredTotal++;
+        }
+        // 이 효과를 다음 프레임으로 미뤄야 하는가
+        internal static bool Holds(object instance)
+        {
+            if (replaying || RecolorSplit.Replaying) return false;   // 색 바꾸기 조각은 이미 나눠진 것이다
             // 꺼졌는데 밀린 것이 남아 있으면, 새 효과보다 먼저 모두 실행해 순서를 지킨다
-            if (!Enabled) { if (queue.Count > 0 && depth == 0) DrainAll(); return true; }
-            if (InGrace) return true;
+            if (!Enabled) { if (queue.Count > 0 && depth == 0) DrainAll(); return false; }
+            if (InGrace) return false;
 
             if (Time.frameCount != frame)
             {
@@ -78,17 +89,13 @@ namespace StutterFix
                 Drain();
             }
 
-            if (depth > 0) return true;        // 이미 시작한 효과의 내부 호출
+            if (depth > 0) return false;       // 이미 시작한 효과의 내부 호출
             // 화면에만 영향을 주는 효과만 미룬다. 소리(ffxPlaySound 는 오디오 시계로 예약하는데 늦게 부르면 그 시각이 지나 늦게 울린다),
             // 판정·진행(ffxKillPlayer, ffxCheckpoint, ffxSetOffset, ffxSpeed, ffxSetInputEventPlus ...), 프레임 제한 같은 것은
             // 원래 프레임에 그대로 실행한다. 밀린 것보다 먼저 실행되지만, 화면 효과와 서로 값을 주고받지 않는다.
-            if (!Deferrable(instance)) return true;
+            if (!Deferrable(instance)) return false;
             // 앞에 밀린 것이 남아 있으면 순서를 지키려고 새 효과도 그 뒤에 선다
-            if (queue.Count == 0 && usedMs < BudgetMs) return true;
-
-            queue.Add(new Pending { Instance = instance, Method = method, Args = args, Time = UnityEngine.Time.realtimeSinceStartup, Frame = UnityEngine.Time.frameCount });
-            DeferredTotal++;
-            return false;
+            return queue.Count != 0 || usedMs >= BudgetMs;
         }
 
         // 미뤄도 되는 효과 = 화면에만 영향을 주는 효과 (게임 코드로 확인한 이름만. 모르는 효과는 미루지 않는다)

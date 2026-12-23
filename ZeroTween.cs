@@ -176,11 +176,15 @@ namespace StutterFix
         private static void AddTo(long a) { FrameTo++; FrameToMs += (TS() - a) * TickMs; }
         private static void AddDone(long a) { FrameDone++; FrameDoneMs += (TS() - a) * TickMs; }
 
+        // 람다가 g 를 잡으므로 따로 둔다 (한 함수에 있으면 바로 끝내는 길에서도 부를 때마다 담는 객체가 생긴다)
+        private static TweenerCore<float, float, FloatOptions> Slow(DOGetter<float> g, DOSetter<float> s, float end, float dur) { return Remember(DOTween.To(g, s, end, dur), dur, () => g(), end); }
+        private static TweenerCore<Vector2, Vector2, VectorOptions> Slow(DOGetter<Vector2> g, DOSetter<Vector2> s, Vector2 end, float dur) { return Remember(DOTween.To(g, s, end, dur), dur, () => g(), end); }
+        private static TweenerCore<Color, Color, ColorOptions> Slow(DOGetter<Color> g, DOSetter<Color> s, Color end, float dur) { return Remember(DOTween.To(g, s, end, dur), dur, () => g(), end); }
         public static TweenerCore<float, float, FloatOptions> ToF(DOGetter<float> g, DOSetter<float> s, float end, float dur)
         {
             long a = Edition.Dev ? TS() : 0;
             TweenerCore<float, float, FloatOptions> r;
-            if (!UseFast(dur)) r = Remember(DOTween.To(g, s, end, dur), dur, () => g(), end);
+            if (!UseFast(dur)) r = Slow(g, s, end, dur);
             else
             {
                 r = Proxy(ref pF);
@@ -194,7 +198,7 @@ namespace StutterFix
         {
             long a = Edition.Dev ? TS() : 0;
             TweenerCore<Vector2, Vector2, VectorOptions> r;
-            if (!UseFast(dur)) r = Remember(DOTween.To(g, s, end, dur), dur, () => g(), end);
+            if (!UseFast(dur)) r = Slow(g, s, end, dur);
             else
             {
                 r = Proxy(ref pV);
@@ -208,7 +212,7 @@ namespace StutterFix
         {
             long a = Edition.Dev ? TS() : 0;
             TweenerCore<Color, Color, ColorOptions> r;
-            if (!UseFast(dur)) r = Remember(DOTween.To(g, s, end, dur), dur, () => g(), end);
+            if (!UseFast(dur)) r = Slow(g, s, end, dur);
             else
             {
                 r = Proxy(ref pC);

@@ -45,7 +45,7 @@ namespace StutterFix
             if(s.D.eventTweens.TryGetValue((global::TweenType)s.Key,out var previous)
                 && previous?.id is Rec old && old.Running)
                 throw new InvalidOperationException("GPU resume would replace a running CPU record");
-            var r=NewRec(s.D,s.D.eventTweens,s.Key,s.Duration,s.Ease);
+            s.D.eventTweens.TryGetValue((global::TweenType)s.Key,out var oldTween);var r=NewRec(s.D,s.D.eventTweens,s.Key,s.Duration,s.Ease,oldTween);
             r.Pos=s.Position;r.Over=s.Over;r.Period=s.Period;r.Started=true;
             r.Engine=null;r.OwnerHint=null;r.EngineOrder=s.EngineOrder;r.GpuOrder=s.Order;r.GpuOrderObserved=s.OrderObserved;
             r.GpuSource=s.Source;r.GpuStartFrame=s.StartFrame;r.GpuGeneration=s.Generation;

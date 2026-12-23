@@ -204,24 +204,26 @@ namespace StutterFix
 
         // ── 만들기 (FastMove 루프가 원래 블록 순서대로 부른다) ──
         // 원래 코드: 사전에 있으면 Kill(true) (null 이어도 부른다)
-        private static void KillKey(Dictionary<global::TweenType, Tween> d, int key)
+        // 돌려주는 것: 그 칸에 있는 표(없으면 null). 모드 표는 Kill 을 가로챈 Harmony 패치 겹을 거치지 않고 바로 끝낸다(FloorAnim 과 같다)
+        private static Tween KillKey(Dictionary<global::TweenType, Tween> d, int key)
         {
             Tween t;
 #if DEV || AUTOTEST
             UpdateCostProbe.DictionaryRead();
 #endif
-            if (d.TryGetValue((global::TweenType)key, out t)) t.Kill(true);
+            if (!d.TryGetValue((global::TweenType)key, out t)) return null;
+            if ((object)t != null && t.id is Rec) { KillPrefix(t, true); return t; }
+            t.Kill(true);
+            d.TryGetValue((global::TweenType)key, out t);   // 진짜 DOTween 은 끝날 때 게임 콜백이 돈다: 예전처럼 다시 읽는다
+            return t;
         }
-        private static Rec NewRec(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, float dur, Ease ease)
+        private static Rec NewRec(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, float dur, Ease ease, Tween old)
         {
             // 같은 칸에 끝난 표가 있으면 다시 쓴다 (그 칸만 이 표를 가리키고, 방금 끊었다). 없으면 새 꺼진 객체 (active = false)
             // 표 안의 기록(Rec)도 목록에서 빠졌으면 같이 다시 쓴다. 한 판에 수십만 개가 생기던 것이라(곡 중엔 GC 를 멈춰 두어 그대로 쌓였다)
             // 같은 장식·같은 속성을 계속 옮기는 맵에서는 대부분 새로 만들지 않는다.
-            Tween old; Rec oldR = null; Rec r;
-#if DEV || AUTOTEST
-            UpdateCostProbe.DictionaryRead();
-#endif
-            bool reuseProxy = d.TryGetValue((global::TweenType)key, out old) && (object)old != null && (oldR = old.id as Rec) != null && !oldR.Running && (!Edition.Dev || oldR.Shadow == null);
+            Rec oldR = null; Rec r;
+            bool reuseProxy = (object)old != null && (oldR = old.id as Rec) != null && !oldR.Running && (!Edition.Dev || oldR.Shadow == null);
             var engine = DecoEngine.PrepareNew(dec, key, oldR);
             if (reuseProxy && !oldR.InList && ReferenceEquals(oldR.D, dec) && oldR.Key == key)
             {
@@ -247,10 +249,13 @@ namespace StutterFix
             if (!reuseProxy) NewProxies++;
             r.Proxy = reuseProxy ? old : AnimPool.Proxy();   // 리플렉션 생성(하나 약 2us) 대신 생성자 호출기
             r.Proxy.id = r;
+            if (!reuseProxy)   // 다시 쓰는 표는 이미 그 칸에 있다
+            {
 #if DEV || AUTOTEST
-            UpdateCostProbe.DictionaryWrite();
+                UpdateCostProbe.DictionaryWrite();
 #endif
-            d[(global::TweenType)key] = r.Proxy;
+                d[(global::TweenType)key] = r.Proxy;
+            }
             recs.Add(r); r.InList = true; Created++;
             DecoEngine.BindNew(engine, r);
             if (recs.Count > Peak) Peak = recs.Count;
@@ -258,50 +263,48 @@ namespace StutterFix
         }
         internal static void Pos(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, float startAxis, float target, float dur, Ease ease)
         {
-            KillKey(d, key);
+            var old = KillKey(d, key);
             var pp = pivotPosRef(dec);
-            var r = NewRec(dec, d, key, dur, ease);
+            var r = NewRec(dec, d, key, dur, ease, old);
             r.FStart = key == 1 ? pp.x : pp.y;
             r.FEnd = startAxis + target;
             MaybeShadowF(r);
         }
         internal static void Rot(scrDecoration dec, Dictionary<global::TweenType, Tween> d, float target, float dur, Ease ease)
         {
-            KillKey(d, 5);
+            var old = KillKey(d, 5);
             float start = rotRef(dec);
-            var r = NewRec(dec, d, 5, dur, ease);
+            var r = NewRec(dec, d, 5, dur, ease, old);
             r.FStart = start; r.FEnd = target;
             MaybeShadowF(r);
         }
         internal static void Opa(scrDecoration dec, Dictionary<global::TweenType, Tween> d, float target, float dur, Ease ease)
         {
-            KillKey(d, 10);
+            var old = KillKey(d, 10);
             float start = opaRef(dec);
-            var r = NewRec(dec, d, 10, dur, ease);
+            var r = NewRec(dec, d, 10, dur, ease, old);
             r.FStart = start; r.FEnd = target;
             DecoEngine.AlphaEvent(r);
             MaybeShadowF(r);
         }
         internal static void Col(scrDecoration dec, Dictionary<global::TweenType, Tween> d, Color target, float dur, Ease ease)
         {
-            KillKey(d, 9);
+            var old = KillKey(d, 9);
             var start = colRef(dec);
-            var r = NewRec(dec, d, 9, dur, ease);
+            var r = NewRec(dec, d, 9, dur, ease, old);
             r.CStart = start; r.CEnd = target;
             DecoEngine.AlphaEvent(r);
-            if (Sample()) r.Shadow = DOTween.To(() => r.CStart, c => { r.SC = c; r.SStepped = true; }, r.CEnd, r.Dur).SetEase(ease).OnComplete(() => r.SDone = true);
+            if (Sample()) ShadowC(r);
 #if DEV || AUTOTEST
             if (DecoSim.Capturing) DecoSim.Created(r);
 #endif
         }
         internal static void Scale(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, Vector2 target, float dur, Ease ease)
         {
-            KillKey(d, key);
-            var r = NewRec(dec, d, key, dur, ease);
+            var old = KillKey(d, key);
+            var r = NewRec(dec, d, key, dur, ease, old);
             r.VEnd = target;
-            if (Sample())
-                r.Shadow = DOTween.To(() => r.Started ? r.VStart : scaleRef(r.D), v => { r.SV = v; r.SStepped = true; }, r.VEnd, r.Dur).SetEase(ease)
-                    .SetOptions(key == 7 ? AxisConstraint.X : AxisConstraint.Y).OnComplete(() => r.SDone = true);
+            if (Sample()) ShadowV(r);
 #if DEV || AUTOTEST
             if (DecoSim.Capturing) DecoSim.Created(r);
 #endif
@@ -309,30 +312,29 @@ namespace StutterFix
         // 피벗 X/Y (키 3/4): 시작 = 만들 때 pivotOffsetVec 의 그 축, OnUpdate/OnComplete = SetPivotX/Y
         internal static void Piv(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, float target, float dur, Ease ease)
         {
-            KillKey(d, key);
+            var old = KillKey(d, key);
             var po = pivotOffRef(dec);
-            var r = NewRec(dec, d, key, dur, ease);
+            var r = NewRec(dec, d, key, dur, ease, old);
             r.FStart = key == 3 ? po.x : po.y; r.FEnd = target;
             MaybeShadowF(r);
         }
         // 시차 오프셋 X/Y (키 12/13): 시작 = 만들 때 parallaxOffset 의 그 축, OnUpdate/OnComplete = SetParallaxOffsetX/Y
         internal static void ParOff(scrDecoration dec, Dictionary<global::TweenType, Tween> d, int key, float target, float dur, Ease ease)
         {
-            KillKey(d, key);
+            var old = KillKey(d, key);
             var po = parOffRef(dec);
-            var r = NewRec(dec, d, key, dur, ease);
+            var r = NewRec(dec, d, key, dur, ease, old);
             r.FStart = key == 12 ? po.x : po.y; r.FEnd = target;
             MaybeShadowF(r);
         }
         // 시차 배율 (키 11): getter 는 만들 때 담은 값(바뀌지 않음), setter = parallax.multiplier 에 바로 씀, 축 제한 없음, 콜백 없음
         internal static void Par(scrDecoration dec, Dictionary<global::TweenType, Tween> d, Vector2 target, float dur, Ease ease)
         {
-            KillKey(d, 11);
+            var old = KillKey(d, 11);
             var start = parallaxRef(dec).multiplier;   // 원래 코드도 여기서 읽는다 (시차 부품이 없으면 원래도 예외 -> CanAnim 에서 거른다)
-            var r = NewRec(dec, d, 11, dur, ease);
+            var r = NewRec(dec, d, 11, dur, ease, old);
             r.VStart = start; r.VEnd = target;
-            if (Sample())
-                r.Shadow = DOTween.To(() => r.VStart, v => { r.SV = v; r.SStepped = true; }, r.VEnd, r.Dur).SetEase(ease).OnComplete(() => r.SDone = true);
+            if (Sample()) ShadowP(r);
 #if DEV || AUTOTEST
             if (DecoSim.Capturing) DecoSim.Created(r);
 #endif
@@ -343,10 +345,20 @@ namespace StutterFix
         private static bool Sample() { return Edition.Dev && (++sampleCounter & 63) == 0; }
         private static void MaybeShadowF(Rec r)
         {
-            if (Sample()) r.Shadow = DOTween.To(() => r.FStart, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true);
+            if (Sample()) ShadowF(r);
 #if DEV || AUTOTEST
             if (DecoSim.Capturing) DecoSim.Created(r);
 #endif
+        }
+        // 짝 만들기는 따로 뺀다. 람다가 지역 변수를 잡으면 C# 이 그 함수에 들어올 때마다 담는 객체를 만든다(짝을 안 만들어도). 애니메이션마다 하나씩,
+        // 곡 중에는 GC 를 멈춰 두어 그대로 쌓였다.
+        private static void ShadowF(Rec r) { r.Shadow = DOTween.To(() => r.FStart, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); }
+        private static void ShadowC(Rec r) { r.Shadow = DOTween.To(() => r.CStart, c => { r.SC = c; r.SStepped = true; }, r.CEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); }
+        private static void ShadowP(Rec r) { r.Shadow = DOTween.To(() => r.VStart, v => { r.SV = v; r.SStepped = true; }, r.VEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); }
+        private static void ShadowV(Rec r)
+        {
+            r.Shadow = DOTween.To(() => r.Started ? r.VStart : scaleRef(r.D), v => { r.SV = v; r.SStepped = true; }, r.VEnd, r.Dur).SetEase(r.E)
+                .SetOptions(r.Key == 7 ? AxisConstraint.X : AxisConstraint.Y).OnComplete(() => r.SDone = true);
         }
 
         // ── 진행 ──

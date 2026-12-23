@@ -69,7 +69,15 @@ namespace StutterFix
         internal static readonly HashSet<string> FiltersOff = new HashSet<string>();
         internal static long FilterOffs;
         internal static long Skipped, HiddenJudge, BlockedZoom;
-        private static readonly Dictionary<MethodBase, Kind> byMethod = new Dictionary<MethodBase, Kind>();
+        // 효과 클래스 -> 종류. 예전에는 __originalMethod 로 찾았는데, Harmony 가 효과마다 MethodBase.GetMethodFromHandle 을 불렀다(효과가 몰린 프레임에서 0.17ms).
+        // 여기 있는 클래스는 모두 ffxPlusBase 를 바로 잇고 부모의 StartEffect(scrPlanet) 를 부르지 않는다. 다른 모드가 이어 만든 클래스는 부모를 따라 찾는다.
+        private static readonly Dictionary<Type, Kind> byType = new Dictionary<Type, Kind>(), found = new Dictionary<Type, Kind>();
+        private static Kind KindOf(Type t)
+        {
+            Kind k; if (found.TryGetValue(t, out k)) return k;
+            for (var p = t; p != null && !byType.TryGetValue(p, out k); p = p.BaseType) { }
+            return found[t] = k;
+        }
 
         internal static void Install(Harmony h)
         {
@@ -85,8 +93,8 @@ namespace StutterFix
                         var m = t == null ? null : t.GetMethod("StartEffect", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, new[] { typeof(scrPlanet) }, null);   // StartEffect(scrPlanet) (부모의 StartEffect() 도 이걸 부른다)
                         if (m == null) { Lg.I("[연출 끄기] " + k.Ko + ": 효과 함수 없음 (" + cls + ")"); continue; }
                         h.Patch(m, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(EffectPrefix)) { priority = Priority.First });
-                        byMethod[m] = k; n++;
-                        if (k.Deco) { var f = AccessTools.Field(t, "targetTags"); if (f != null) tagField[m] = f; }
+                        byType[t] = k; found.Clear(); n++;
+                        if (k.Deco) { var f = AccessTools.Field(t, "targetTags"); if (f != null) tagField[k] = f; }
                         // 필터는 효과를 통째로 건너뛰지 않고(다른 필터 끄기 등은 그대로), 돈 직후에 꺼 둔 필터만 끈다
                         if (k.Event == "SetFilter") h.Patch(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(FilterPostfix)) { priority = Priority.Last });
                         if (k.Event == "SetFilterAdvanced") h.Patch(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(AdvFilterPostfix)) { priority = Priority.Last });
@@ -135,7 +143,7 @@ namespace StutterFix
             Lg.I("[연출 끄기] 설치 (효과 " + n + "종)");
         }
 
-        private static readonly Dictionary<MethodBase, FieldInfo> tagField = new Dictionary<MethodBase, FieldInfo>();
+        private static readonly Dictionary<Kind, FieldInfo> tagField = new Dictionary<Kind, FieldInfo>();
 
         private static readonly Color PlainTile = new Color32(0xDE, 0xBB, 0x7B, 0xFF);   // 게임 기본 타일 색
         private static bool prepBroken, unhideBroken;
@@ -223,10 +231,11 @@ namespace StutterFix
         }
 
         // 맵 이벤트로 만든 효과만 건너뛴다 (맵 시작 카메라처럼 게임이 이벤트 없이 만든 것은 그대로)
-        public static bool EffectPrefix(ffxPlusBase __instance, MethodBase __originalMethod)
+        public static bool EffectPrefix(ffxPlusBase __instance)
         {
-            Kind k;
-            if (!byMethod.TryGetValue(__originalMethod, out k) || !k.OffNow) return true;
+            if ((object)__instance == null) return true;
+            var k = KindOf(__instance.GetType());
+            if (k == null || !k.OffNow) return true;
             if (__instance == null) return true;
             // 배경 그림 효과는 게임이 이벤트를 연결하지 않고 따로 만든다(scnGame 배경 반복 처리) -> 이벤트가 없어도 건너뛴다.
             // 맵 시작 배경은 SetBackground 가 따로 하므로 이 효과는 전부 맵 중간의 배경 바꾸기다.
@@ -234,7 +243,7 @@ namespace StutterFix
             if (k.Deco)
             {
                 bool hb;
-                try { hb = TouchesHitbox(__instance, __originalMethod); } catch { hb = true; }
+                try { hb = TouchesHitbox(__instance, k); } catch { hb = true; }
                 if (hb) return true;
             }
             Skipped++;
@@ -242,7 +251,7 @@ namespace StutterFix
         }
 
         // 이 장식 효과가 히트박스 장식을 건드리는지 (그러면 플레이가 달라지므로 그대로 돌린다)
-        private static bool TouchesHitbox(ffxPlusBase fx, MethodBase m)
+        private static bool TouchesHitbox(ffxPlusBase fx, Kind m)
         {
             try
             {

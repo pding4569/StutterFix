@@ -89,7 +89,7 @@ namespace StutterFix
             public int GetHashCode(scrDecoration o) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
         }
         private static readonly List<scrDecoration> list = new List<scrDecoration>();
-        internal static void ForgetLevel() { list.Clear(); src = null; if (shape.Targets != null) shape.Targets = null; shape.Sources.Clear(); stamp.Clear(); TagIndex.Forget();
+        internal static void ForgetLevel() { list.Clear(); src = null; if (shape.Targets != null) shape.Targets = null; shape.Sources.Clear(); stamp.Clear(); TagIndex.Forget(); SameSet.Forget();
 #if DEV || AUTOTEST || GPUDECO
             if (GpuDecoPlayer.Product) { GpuDecoPlayer.End("ForgetLevel"); DecoBake.ForgetLevelKeepInitial(); }
             else if (GpuDecoPlayer.Available) DecoBake.ForgetLevel();
@@ -128,7 +128,7 @@ namespace StutterFix
         }
 
         // 다른 모드 코드(효과 나누기 등)가 원래 실행을 막았으면 아무것도 안 한다. 맡으면 false(원래 코드 건너뜀).
-        public static bool Prefix(ffxMoveDecorationsPlus __instance, object[] __args, bool __runOriginal)
+        public static bool Prefix(ffxMoveDecorationsPlus __instance, scrPlanet __0, bool __runOriginal)
         {
 #if DEV || AUTOTEST || GPUDECO
             if (__runOriginal && !bypass && !running && (GpuDecoPlayer.Available && DecoBake.Enabled)) DecoBake.ObserveStart(__instance);
@@ -191,7 +191,7 @@ namespace StutterFix
                 Run(__instance);
 #endif
                 if (Edition.Dev) Heavy(__instance, hv0, "대상 찾기 " + ((hv1 - hv0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms", sample);
-                if (sample) Verify(__instance, __args);
+                if (sample) Verify(__instance, new object[] { __0 });
                 return false;
             }
             catch (Exception ex)
@@ -639,7 +639,19 @@ namespace StutterFix
                     imageDeferred=true;
 #endif
                 }
-                else setSprite(vis, cs, false);
+                else
+                {
+#if AUTOTEST
+                    SameCensus.Sprite(vis, cs);
+#endif
+                    if (SameSet.Sprite(vis, cs))
+                    {
+#if AUTOTEST
+                        SameCensus.SpriteCheck(vis, cs);
+#endif
+                    }
+                    else { setSprite(vis, cs, false); SameSet.Done(vis, cs); }
+                }
 #if AUTOTEST
                 if(DecoBake.GpuImageShadowActive)DecoBake.ObserveGpuImageResult(fx,vis,cs,imageDeferred);
 #endif
@@ -818,7 +830,13 @@ namespace StutterFix
                         if (opa) DecoAnim.Opa(dec, d, tOpa(fx), dur, ease);
                         if (par) DecoAnim.Par(dec, d, parTarget, dur, ease);
                         if (vis) setVisible(dec, visV ? !forceHideRef(dec) : false);
+#if AUTOTEST
+                        if (dep) SameCensus.Depth(dec, depth);
+#endif
                         if (dep) setDepth(dec, depth);
+#if AUTOTEST
+                        if (dep) SameCensus.DepthCheck(dec, depth);
+#endif
                         if (img) ImageBlock(fx, dec);   // 깊이 다음: 이미지·원래 크기·부드럽게·마스크
                         continue;
                     }
@@ -859,7 +877,13 @@ namespace StutterFix
                     if (Probe) pColT += q2 - qs;
                     if (vis) setVisible(dec, visV ? !forceHideRef(dec) : false);
                     if (Probe) { long q3 = SwTs(); pVisT += q3 - q2; q2 = q3; }
+#if AUTOTEST
+                    if (dep) SameCensus.Depth(dec, depth);
+#endif
                     if (dep) setDepth(dec, depth);
+#if AUTOTEST
+                    if (dep) SameCensus.DepthCheck(dec, depth);
+#endif
                     if (img) ImageBlock(fx, dec);   // 깊이 다음: 이미지·원래 크기·부드럽게·마스크
                     if (Probe) pImgT += SwTs() - q2;
                 }

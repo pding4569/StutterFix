@@ -603,6 +603,7 @@ namespace StutterFix
         static void BeforeFastMove(ffxMoveDecorationsPlus __0) => GuardMove(__0);
         static void GuardMove(ffxMoveDecorationsPlus fx)
         {
+            if (scanBound == null && liveOffers == 0 && dirty.Count == 0) return;   // 내놓은 이미지가 없으면 되찾을 것도 없다
             var images = scrDecorationManager.instance?.imageHolder;
             if (fx.imageFilenameUsed && images != null && images.customSprites.TryGetValue(fx.targetImageFilename ?? "", out var sprite)) Ensure(sprite?.texture);
         }

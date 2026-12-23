@@ -232,7 +232,7 @@ namespace StutterFix
                     && f.decManager.GetTaggedDecorations(f.targetTags).Any(d=>gpuLiveOwnedSet.Contains(d)));
                 RequireLive(fx!=null,"no supported owned-target effect for resume fixture");
                 long before=gpuLiveSkippedRecs;
-                bool original=FastMove.Prefix(fx,Array.Empty<object>(),true);
+                bool original=FastMove.Prefix(fx,null,true);
                 RequireLive(!original && gpuLiveActive && gpuLiveSkippedRecs>before,"supported resume effect lost GPU ownership");
                 GpuLog("resume_frame_fixture kind=supported stale_playing=True active=True skipped_added="+(gpuLiveSkippedRecs-before)
                     +" scope=seeded_existing_effect_not_natural_event performance=False");

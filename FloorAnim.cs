@@ -559,9 +559,8 @@ namespace StutterFix
             float v = Calc(isX ? p.x : p.y, to, c.K);
             if (ZeroSample())
             {
-                // 원래 코드로 처리하고 결과를 비교
-                var real = isX ? DOTween.To(() => tt.position.x, x => tt.MoveX(x), to, c.Dur).SetEase(c.Ease).Done()
-                               : DOTween.To(() => tt.position.y, y => tt.MoveY(y), to, c.Dur).SetEase(c.Ease).Done();
+                // 원래 코드로 처리하고 결과를 비교 (람다는 따로 뺀 함수에: 여기 두면 부를 때마다 담는 객체가 생긴다)
+                var real = isX ? PosXPlain(tt, to, c.Dur, c.Ease) : PosYPlain(tt, to, c.Dur, c.Ease);
                 mt[isX ? global::TweenType.PositionX : global::TweenType.PositionY] = real;
                 ZeroCheck(isX ? "위치X" : "위치Y", v, isX ? tt.position.x : tt.position.y);
                 return;
@@ -569,13 +568,16 @@ namespace StutterFix
             tt.position = isX ? new Vector3(v, p.y, p.z) : new Vector3(p.x, v, p.z);
             mt[isX ? global::TweenType.PositionX : global::TweenType.PositionY] = Dead();
         }
+        private static Tween PosXPlain(Transform t, float to, float dur, Ease e) { return DOTween.To(() => t.position.x, x => t.MoveX(x), to, dur).SetEase(e).Done(); }
+        private static Tween PosYPlain(Transform t, float to, float dur, Ease e) { return DOTween.To(() => t.position.y, y => t.MoveY(y), to, dur).SetEase(e).Done(); }
+        private static Tween RotPlain(scrFloor f, Transform t, float to, float dur, Ease e) { return DOTween.To(() => f.tweenRot.z, r => { f.tweenRot.z = r; }, to, dur).SetEase(e).OnUpdate(() => { t.eulerAngles = f.tweenRot; }).Done(); }
         private static void ZeroRot(scrFloor f, Transform tt, Dictionary<global::TweenType, Tween> mt, float to, ref Ctx c)
         {
             ZeroWrites++;
             float v = Calc(f.tweenRot.z, to, c.K);
             if (ZeroSample())
             {
-                var real = DOTween.To(() => f.tweenRot.z, r => { f.tweenRot.z = r; }, to, c.Dur).SetEase(c.Ease).OnUpdate(() => { tt.eulerAngles = f.tweenRot; }).Done();
+                var real = RotPlain(f, tt, to, c.Dur, c.Ease);
                 mt[global::TweenType.Rotation] = real;
                 ZeroCheck("회전", v, f.tweenRot.z);
                 return;
@@ -689,8 +691,12 @@ namespace StutterFix
         private static long sampleCounter;
         private static void MaybeShadow()
         {
-            var r = lastNew; lastNew = null;
-            if (r == null || !Watch || r.Pos != 0f || (++sampleCounter & (Edition.Dev ? 63 : 3)) != 0) return;
+            var n = lastNew; lastNew = null;
+            if (n == null || !Watch || n.Pos != 0f || (++sampleCounter & (Edition.Dev ? 63 : 3)) != 0) return;
+            MakeShadow(n);
+        }
+        private static void MakeShadow(Rec r)   // 따로 둔다: 람다가 r 을 잡아, 한 함수에 있으면 타일 애니메이션마다 담는 객체가 생겼다
+        {
             switch (r.Key)
             {
                 case PX: r.Shadow = DOTween.To(() => r.Started ? r.FStart : r.T.position.x, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;

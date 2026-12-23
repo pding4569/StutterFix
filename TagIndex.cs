@@ -121,6 +121,30 @@ namespace StutterFix
             }
             catch{Forget();}
         }
+        // 곡 중: 앞으로 시작할 효과의 표를 프레임마다 조금씩 미리 만든다. 효과는 대개 한 번만 나와서, 시작할 때 만들면 효과가 몰린 프레임에 한꺼번에 든다
+        // (DD 279~293초 긴 프레임에서 0.3ms). 시작할 때 목록과 버전을 다시 확인하므로 그사이 바뀌면 그때 새로 만든다.
+        internal static bool Ahead=true;internal static long AheadBuilt;
+        private static int aheadAt;private static object aheadOf;
+        private static readonly AccessTools.FieldRef<scrVfxPlus,int> vfxAt=AccessTools.FieldRefAccess<scrVfxPlus,int>("currentVfxIndex");
+        internal static void Tick()
+        {
+            if(!Ahead||!Enabled||table==null||!Hitch.Playing)return;
+            try
+            {
+                var vfx=scrVfxPlus.instance;if((object)vfx==null)return;var all=vfx.effects;if(all==null)return;
+                int now=vfxAt(vfx);if(!ReferenceEquals(aheadOf,plans)||aheadAt<now||aheadAt>now+AheadMax){aheadOf=plans;aheadAt=now;}
+                if(source==null||dictVersion(source)!=version)return;
+                int end=Math.Min(all.Count,Math.Min(now+AheadMax,aheadAt+128));
+                for(int built=0;aheadAt<end&&built<24;aheadAt++)
+                {
+                    var fx=all[aheadAt] as ffxMoveDecorationsPlus;if((object)fx==null||plans.ContainsKey(fx))continue;
+                    var tags=FastMove.TagsForIndex(fx);if(tags==null)continue;
+                    plans.Add(fx,BuildPlan(tags));Compiled++;AheadBuilt++;built++;
+                }
+            }
+            catch{Ahead=false;}
+        }
+        private const int AheadMax=8192;
         internal static bool TryPlan(ffxMoveDecorationsPlus fx,Dictionary<string,List<scrDecoration>> dict,List<string> tags,out Plan plan)
         {
             plan=null;if(!Enabled||table==null||tags==null)return false;

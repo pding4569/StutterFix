@@ -78,6 +78,7 @@ namespace StutterFix
         }
 
         // FastMove.ImageBlock 이 묻는다: 이 장식의 이미지 바꾸기를 미뤄도 되나
+        internal static bool Has(scrVisualDecoration v) { return pending.ContainsKey(v); }
         internal static bool CanDefer(scrVisualDecoration v)
         {
             if (!Enabled || !installed || flushing || (object)ADOBase.controller == null) { No[7]++; return false; }

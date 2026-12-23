@@ -93,8 +93,11 @@ namespace StutterFix
                         {
                             // Post 는 finalizer 로 건다: 효과가 예외를 던져도 반드시 돌아야 효과 나누기의 중첩 수(depth)가 맞는다.
                             // (postfix 였을 때는 예외 한 번이면 depth 가 남아, 다음 재시작까지 모든 효과가 "내부 호출" 로 보였다)
+                            // 게임 것 두 가지(StartEffect(), StartEffect(scrPlanet))는 원래 함수 정보와 인자 배열을 받지 않는다. 받으면 효과마다
+                            // GetMethodFromHandle 과 새 배열이 두 번씩 든다(DD 279~293초 긴 프레임에서 0.33ms). 쓰이는 곳은 효과를 미룰 때뿐이다.
+                            var ps = m.GetParameters(); string pre = LeanPre && m.ReturnType == typeof(void) ? ps.Length == 0 && m.DeclaringType == baseType ? nameof(PreBase) : ps.Length == 1 && ps[0].ParameterType == typeof(scrPlanet) && m.IsVirtual ? nameof(PrePlanet) : nameof(Pre) : nameof(Pre);
                             harmony.Patch(m,
-                                prefix: new HarmonyMethod(typeof(EffectScan), nameof(Pre)),
+                                prefix: new HarmonyMethod(typeof(EffectScan), pre),
                                 finalizer: new HarmonyMethod(typeof(EffectScan), nameof(Post)));
                             count++;
                         }
@@ -153,6 +156,28 @@ namespace StutterFix
             catch (Exception ex) { Lg.I("[타일등장] 읽기 실패: " + ex.Message); }
         }
 
+        private const bool LeanPre = true;
+        private static readonly MethodBase startBase = AccessTools.DeclaredMethod(typeof(ffxPlusBase), "StartEffect", Type.EmptyTypes), startPlanet = AccessTools.DeclaredMethod(typeof(ffxPlusBase), "StartEffect", new[] { typeof(scrPlanet) });
+        private static readonly object[] noArgs = new object[0];
+        public static bool PreBase(ffxPlusBase __instance, out long __state)
+        {
+            __state = Stopwatch.GetTimestamp();
+            if (EffectBudget.Holds(__instance)) { EffectBudget.Hold(__instance, startBase, noArgs); return false; }
+            return Begin(__instance);
+        }
+        // 미룬 효과를 부를 때는 가상 호출이라, 함수 정보는 기본 클래스 것이면 된다(지금 불린 가장 바깥 함수와 같은 곳에 간다)
+        public static bool PrePlanet(ffxPlusBase __instance, scrPlanet __0, out long __state)
+        {
+            __state = Stopwatch.GetTimestamp();
+            if (EffectBudget.Holds(__instance)) { EffectBudget.Hold(__instance, startPlanet, new object[] { __0 }); return false; }
+            return Begin(__instance);
+        }
+        private static bool Begin(object instance)
+        {
+            if (Edition.Dev && EffectBudget.OuterCall && instance is ffxMoveFloorPlus) mfTweens0 = DG.Tweening.DOTween.TotalActiveTweens();
+            EffectBudget.Enter();
+            return true;
+        }
         // false 를 돌려주면 그 효과는 이번 프레임에 시작하지 않고 다음 프레임으로 밀린다.
         public static bool Pre(object __instance, MethodBase __originalMethod, object[] __args, out long __state)
         {
@@ -182,6 +207,9 @@ namespace StutterFix
                 ms, mfStart(m), mfEnd(m), mfGap(m), tiles, ms * 1000.0 / Math.Max(1, tiles), mfDur(m), mfTweens0, after));
         }
 
+#if AUTOTEST
+        internal static double SumMs; internal static long SumN;   // 구간 비교용(dropscan)
+#endif
         public static void Post(object __instance, long __state)
         {
             double ms = (Stopwatch.GetTimestamp() - __state) * 1000.0 / Stopwatch.Frequency;
@@ -189,6 +217,9 @@ namespace StutterFix
             if (Edition.Dev && EffectBudget.OuterCall && ms > 5.0) { var mf = __instance as ffxMoveFloorPlus; if ((object)mf != null) LogMoveFloor(mf, ms); }   // 바깥 호출이 끝난 뒤
             // 실시간 모니터가 "왜 끊겼는지"를 가리려면 플레이어용에서도 프레임마다 효과 시작 시간 합계가 필요하다.
             // 이미 잰 값을 더하기만 하므로 비용은 없다.
+#if AUTOTEST
+            if (EffectBudget.OuterCall) { SumMs += ms; SumN++; }
+#endif
             if (EffectBudget.OuterCall) { FrameEffectMs += ms; FrameN++; var mv = __instance as ffxMoveDecorationsPlus; if ((object)mv != null) { FrameMoveMs += ms; if (durRef(mv) > 0f) FrameAnimMs += ms; } }
 #if AUTOTEST
             if(slowFxArmed && EffectBudget.OuterCall)
