@@ -11,6 +11,8 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
+    <!-- 배포 묶음(pack.sh)은 -c Debug 로 빌드한다. 그대로 두면 "최적화 끔" 표시가 붙어 Mono 가 모드 함수의 인라인을 하지 않는다(2026-12-23). -->
+    <Optimize>true</Optimize>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SfNativePath Condition="'$(SfNativePath)' == ''">native/sfnative.dll</SfNativePath>
     <NoWarn>$(NoWarn);CS0162</NoWarn>  <!-- Edition.Dev 상수로 막힌 코드 경고 -->
@@ -177,6 +179,8 @@
     <Compile Include="TileSim.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="JitWarm.cs" />
+    <Compile Include="FirstUse.cs" />
+    <EmbeddedResource Include="jitlist.txt" LogicalName="StutterFix.jitlist.txt" Condition="Exists('jitlist.txt')" />
     <Compile Include="HarmonyResolve.cs" />
     <Compile Include="ScriptProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="FloorProf.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
@@ -402,6 +406,7 @@
     <Compile Include="FloatSem.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="EngineCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="CamCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
+    <Compile Include="JitLog.cs" />
     <Compile Include="ProfSamp.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="PrepDigest.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="DropScan.cs" Condition="'$(AutoTestBuild)' == '1'" />

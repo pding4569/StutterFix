@@ -1,0 +1,1189 @@
+T ADOFAI.DOTweenExt.MinMaxCurveTween, Assembly-CSharp
+M	ConvertToStartValue		
+M	EvaluateAndApply		
+M	Plus		
+M	Reset		
+M	SetChangeValue		
+T AudioManager, Assembly-CSharp
+M	MakeSource		
+T CameraFilterPack_AAA_SuperComputer, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Atmosphere_Rain, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Atmosphere_Rain_Pro, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blizzard, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Bloom, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_BlurHole, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Blurry, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_DitherOffset, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Dithering2x2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Focus, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_GaussianBlur, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Movie, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Noise, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Radial, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Radial_Fast, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Regular, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Tilt_Shift, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Tilt_Shift_Hole, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Blur_Tilt_Shift_V, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_BrightContrastSaturation, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Chromatic_Aberration, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Contrast, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_GrayScale, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Invert, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Noise, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Sepia, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Color_Switching, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_Adjust_FullColors, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_BleachBypass, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_Brightness, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_DarkColor, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_HUE_Rotate, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Colors_RgbClamp, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Aspiration, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_BlackHole, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Dissipation, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Dream2, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_FishEye, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Flag, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Noise, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_ShockWave, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Twist, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Distortion_Water_Drop, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Drawing_Manga2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Drawing_Manga_Flash, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Drawing_Manga_FlashWhite, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Drawing_Manga_Flash_Color, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_EXTRA_Rotation, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Edge_Edge_filter, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Edge_Neon, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Ascii, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_DarkMatter, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_DigitalMatrix, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_DigitalMatrixDistortion, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Dot_Circle, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Drunk, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_EarthQuake, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Glitch1, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Glitch2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Glitch3, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Grid, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Mirror, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Plasma, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Psycho, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_FX_Screens, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Film_ColorPerfection, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Film_Grain, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Glitch_Mozaic, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Glow_Glow, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Glow_Glow_Color, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Gradients_Therma, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Light_Rainbow, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Light_Water, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Light_Water2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_NightVision_4, Assembly-CSharp-firstpass
+M	ChangeFilters		
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Noise_TV, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Noise_TV_2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Noise_TV_3, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_OldFilm_Cutting2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Pixel_Pixelisation, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Real_VHS, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Sharpen_Sharpen, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Special_Bubble, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_80, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_ARCADE, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_ARCADE_2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Artefact, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_BrokenGlass, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_BrokenGlass2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Chromatical, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Chromatical2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_CompressionFX, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Distorted, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_LED, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Noise, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Old_Movie, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Old_Movie_2, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_PlanetMars, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Tiles, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_VHS, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_VHS_Rewind, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Vcr, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_Vintage, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_WideScreenCircle, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_WideScreenHV, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_WideScreenHorizontal, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_TV_WideScreenVertical, Assembly-CSharp-firstpass
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_VHS_Tracking, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_Aura, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_AuraDistortion, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_Drost, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_Plasma, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_Psycho, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T CameraFilterPack_Vision_Tunnel, Assembly-CSharp-firstpass
+M	OnRenderImage		
+M	Start		
+M	Update		
+M	get_material		
+T DG.Tweening.Core.DOTweenUtils, DOTween
+M	Vector3FromAngle		
+T DG.Tweening.Core.Easing.Bounce, DOTween
+M	EaseIn		
+M	EaseInOut		
+M	EaseOut		
+T DG.Tweening.Core.Easing.EaseManager, DOTween
+M	Evaluate		DG.Tweening.Tween,System.Single,System.Single,System.Single,System.Single
+T DG.Tweening.Core.Easing.Flash, DOTween
+M	EaseIn		
+M	EaseOut		
+M	WeightedEase		
+T DG.Tweening.Core.TweenManager, DOTween
+M	GetTweener	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	GetTweener	UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+T DG.Tweening.Core.TweenerCore`3[[System.Int32, mscorlib],[System.Int32, mscorlib],[DG.Tweening.Plugins.Options.NoOptions, DOTween]], DOTween
+M	.ctor		
+M	ApplyTween		
+M	Reset		
+M	Startup		
+T DG.Tweening.Core.TweenerCore`3[[UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule],[UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule],[DG.Tweening.Plugins.Options.NoOptions, DOTween]], DOTween
+M	.ctor		
+M	ApplyTween		
+M	Reset		
+M	Startup		
+T DG.Tweening.Core.TweenerCore`3[[UnityEngine.Vector2, UnityEngine.CoreModule],[UnityEngine.Vector2, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.VectorOptions, DOTween]], DOTween
+M	SetFrom		UnityEngine.Vector2,System.Boolean,System.Boolean
+T DG.Tweening.Core.TweenerCore`3[[UnityEngine.Vector3, UnityEngine.CoreModule],[UnityEngine.Vector3, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.VectorOptions, DOTween]], DOTween
+M	SetFrom		UnityEngine.Vector3,System.Boolean,System.Boolean
+T DG.Tweening.Core.TweenerCore`3[[UnityEngine.Vector3, UnityEngine.CoreModule],[UnityEngine.Vector3[], UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween]], DOTween
+M	.ctor		
+M	ApplyTween		
+M	Reset		
+M	Startup		
+T DG.Tweening.DOTween, DOTween
+M	ApplyTo	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	ApplyTo	UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	Shake		DG.Tweening.Core.DOGetter`1[UnityEngine.Vector3],DG.Tweening.Core.DOSetter`1[UnityEngine.Vector3],System.Single,System.Single,System.Int32,System.Single,System.Boolean,System.Boolean,DG.Tweening.ShakeRandomnessMode
+T DG.Tweening.Plugins.Core.PluginsManager, DOTween
+M	GetDefaultPlugin	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	GetDefaultPlugin	UnityEngine.Vector3, UnityEngine.CoreModule;UnityEngine.Vector3[], UnityEngine.CoreModule;DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween	
+T DG.Tweening.Plugins.Core.SpecialPluginsUtils, DOTween
+M	SetPunch		
+T DG.Tweening.Plugins.FloatPlugin, DOTween
+M	SetFrom		DG.Tweening.Core.TweenerCore`3[System.Single,System.Single,DG.Tweening.Plugins.Options.FloatOptions],System.Single,System.Boolean,System.Boolean
+T DG.Tweening.Plugins.IntPlugin, DOTween
+M	ConvertToStartValue		
+M	EvaluateAndApply		
+M	Reset		
+M	SetChangeValue		
+T DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween
+M	Reset		
+T DG.Tweening.Plugins.Vector2Plugin, DOTween
+M	SetFrom		DG.Tweening.Core.TweenerCore`3[UnityEngine.Vector2,UnityEngine.Vector2,DG.Tweening.Plugins.Options.VectorOptions],UnityEngine.Vector2,System.Boolean,System.Boolean
+T DG.Tweening.Plugins.Vector3ArrayPlugin, DOTween
+M	ConvertToStartValue		
+M	EvaluateAndApply		
+M	Reset		
+M	SetChangeValue		
+T DG.Tweening.Plugins.Vector3Plugin, DOTween
+M	SetFrom		DG.Tweening.Core.TweenerCore`3[UnityEngine.Vector3,UnityEngine.Vector3,DG.Tweening.Plugins.Options.VectorOptions],UnityEngine.Vector3,System.Boolean,System.Boolean
+T DG.Tweening.TweenExtensions, DOTween
+M	Delay		
+M	Duration		
+M	IsPlaying		
+M	Loops		
+T DG.Tweening.TweenSettingsExtensions, DOTween
+M	From		DG.Tweening.Core.TweenerCore`3[UnityEngine.Vector3,UnityEngine.Vector3,DG.Tweening.Plugins.Options.VectorOptions],System.Single,System.Boolean,System.Boolean
+M	From	UnityEngine.Vector2, UnityEngine.CoreModule;UnityEngine.Vector2, UnityEngine.CoreModule;DG.Tweening.Plugins.Options.VectorOptions, DOTween	
+M	Join		
+M	JoinCallback		
+M	OnUpdate	DG.Tweening.Core.TweenerCore`3[[System.Single, mscorlib],[System.Single, mscorlib],[DG.Tweening.Plugins.Options.FloatOptions, DOTween]], DOTween	
+M	SetEase	DG.Tweening.Core.TweenerCore`3[[UnityEngine.Vector2, UnityEngine.CoreModule],[UnityEngine.Vector2, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.VectorOptions, DOTween]], DOTween	DG.Tweening.Core.TweenerCore`3[UnityEngine.Vector2,UnityEngine.Vector2,DG.Tweening.Plugins.Options.VectorOptions],DG.Tweening.Ease,System.Single,System.Single
+T DG.Tweening.Tweener, DOTween
+M	DOStartupDurationBased	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	DOStartupDurationBased	UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	DOStartupDurationBased	UnityEngine.Vector3, UnityEngine.CoreModule;UnityEngine.Vector3[], UnityEngine.CoreModule;DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween	
+M	DOStartupSpecials	UnityEngine.Vector3, UnityEngine.CoreModule;UnityEngine.Vector3[], UnityEngine.CoreModule;DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween	
+M	DoStartup	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	DoStartup	UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	DoStartup	UnityEngine.Vector3, UnityEngine.CoreModule;UnityEngine.Vector3[], UnityEngine.CoreModule;DG.Tweening.Plugins.Options.Vector3ArrayOptions, DOTween	
+M	Setup	System.Int32, mscorlib;System.Int32, mscorlib;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+M	Setup	UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;UnityEngine.ParticleSystem+MinMaxCurve, UnityEngine.ParticleSystemModule;DG.Tweening.Plugins.Options.NoOptions, DOTween	
+T EndscreenLanterns+<>c__DisplayClass30_1, Assembly-CSharp
+M	<Show>b__1		
+M	<Show>b__2		
+M	<Show>b__4		
+T EndscreenLanterns, Assembly-CSharp
+M	<Show>g__CreateGhostEffect|30_0		
+M	LateUpdate		
+M	Update		
+T ExtensionMethods, Assembly-CSharp
+M	WithZ		UnityEngine.Vector4,System.Single
+T GDMiniJSON.Json+Serializer, Assembly-CSharp-firstpass
+M	SerializeObject		
+M	SerializeOther		
+M	SerializeString		
+T GameServicesEmpty, Assembly-CSharp
+M	get_Initialized		
+T HarmonyLib.HarmonySharedState, 0Harmony
+M	GetPatchedMethods		
+T HarmonyLib.MethodInvoker, 0Harmony
+M	EmitUnboxIfNeeded		
+M	GetHandler		
+T HarmonyLib.PatchProcessor, 0Harmony
+M	GetAllPatchedMethods		
+T MonoMod.Utils.Cil.ILGeneratorProxy[[MonoMod.Utils.Cil.CecilILGenerator, 0Harmony]], MonoMod.Utils.Cil.ILGeneratorProxy
+M	EmitCall		
+T Persistence+<SaveCo>d__486, Assembly-CSharp
+M	MoveNext		
+M	System.Collections.IEnumerator.get_Current		
+T Persistence+PersistenceCoroutineExecuter, Assembly-CSharp
+M	.ctor		
+T Persistence, Assembly-CSharp
+M	IncrementCustomWorldAttempts		
+M	SetCustomWorldAttempts		
+M	get_showXScore		
+T PostEffectsBase, Assembly-CSharp
+M	OnEnable		
+M	Start		
+T RDEditorUtils, Assembly-CSharp
+M	FilterFieldToUnit		
+M	TypeToPropertyType		
+M	UnitMultiplier		
+T RDExtensions, Assembly-CSharp
+M	MoveXY		UnityEngine.Transform,UnityEngine.Vector3
+T RDFile_Default, Assembly-CSharp
+M	InternalWriteAllText		
+T RDInputType_AsyncKeyboard+<>c__DisplayClass14_0, Assembly-CSharp
+M	<CheckAnyKeyState>b__0		
+T RDInputType_AsyncKeyboard, Assembly-CSharp
+M	Action1		
+M	Action2		
+M	CheckAnyKeyState		
+M	Confirm		
+T RDInputType_Joystick, Assembly-CSharp
+M	Action1		
+M	Action2		
+M	Confirm		
+T RDInputType_Mouse, Assembly-CSharp
+M	Action1		
+M	Action2		
+M	Confirm		
+T RDUtils, Assembly-CSharp
+M	ToHex		
+T ScreenScroll, Assembly-CSharp
+M	OnDisable		
+M	OnEnable		
+M	Start		
+M	Update		
+M	get_material		
+T ScreenTile, Assembly-CSharp
+M	OnDisable		
+M	Start		
+M	Update		
+M	get_material		
+T StutterFix.FfxReuse+<>c__79`1[[ffxPlusBase, Assembly-CSharp]], StutterFix
+M	<Arrange>b__79_0		
+T StutterFix.FfxReuse, StutterFix
+M	TrySplitGet	ffxSetHoldsound, Assembly-CSharp	
+T StutterFix.HitMeterFade+<>c__DisplayClass25_0`1[[DG.Tweening.Core.TweenerCore`3[[UnityEngine.Color, UnityEngine.CoreModule],[UnityEngine.Color, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.ColorOptions, DOTween]], DOTween]], StutterFix
+M	.ctor		
+M	<TrackTick>b__0		
+T StutterFix.HitMeterFade, StutterFix
+M	TrackTick	DG.Tweening.Core.TweenerCore`3[[UnityEngine.Color, UnityEngine.CoreModule],[UnityEngine.Color, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.ColorOptions, DOTween]], DOTween	
+T StutterFix.ZeroTween, StutterFix
+M	Remember	DG.Tweening.Core.TweenerCore`3[[System.Single, mscorlib],[System.Single, mscorlib],[DG.Tweening.Plugins.Options.FloatOptions, DOTween]], DOTween	
+M	Remember	DG.Tweening.Core.TweenerCore`3[[UnityEngine.Color, UnityEngine.CoreModule],[UnityEngine.Color, UnityEngine.CoreModule],[DG.Tweening.Plugins.Options.ColorOptions, DOTween]], DOTween	
+T System.Array+InternalEnumerator`1[[HitMargin, Assembly-CSharp]], mscorlib
+M	Dispose		
+M	MoveNext		
+M	get_Current		
+T System.Array, mscorlib
+M	InternalArray__ICollection_CopyTo	System.Int32, mscorlib	
+M	InternalArray__IEnumerable_GetEnumerator	HitMargin, Assembly-CSharp	
+M	InternalArray__get_Item	HitMargin, Assembly-CSharp	
+M	Resize	System.ValueTuple`2[[UnityEngine.AudioSource, UnityEngine.AudioModule],[System.Double, mscorlib]], mscorlib	
+T System.ArraySegment`1[[System.Int32, mscorlib]], mscorlib
+M	.ctor		System.Int32[]
+M	.ctor		System.Int32[],System.Int32,System.Int32
+M	CopyTo		System.Int32[],System.Int32
+M	get_Count		
+T System.Collections.Concurrent.ConcurrentQueue`1+Segment[[StutterFix.HitSoundBatch+Rendered, StutterFix]], mscorlib
+M	.ctor		
+M	TryDequeue		
+T System.Collections.Concurrent.ConcurrentQueue`1[[StutterFix.HitSoundBatch+Rendered, StutterFix]], mscorlib
+M	.ctor		-
+M	GetCount		System.Collections.Concurrent.ConcurrentQueue`1+Segment[StutterFix.HitSoundBatch+Rendered],System.Int32,System.Int32
+M	TryDequeueSlow		
+T System.Collections.Generic.ArraySortHelper`1[[System.Collections.Generic.KeyValuePair`2[[System.Int64, mscorlib],[ffxPlusBase, Assembly-CSharp]], mscorlib]], mscorlib
+M	InsertionSort		
+M	IntroSort		
+M	IntrospectiveSort		
+M	PickPivotAndPartition		
+M	Sort		System.Collections.Generic.KeyValuePair`2[System.Int64,ffxPlusBase][],System.Int32,System.Int32,System.Comparison`1[System.Collections.Generic.KeyValuePair`2[System.Int64,ffxPlusBase]]
+M	Swap		
+M	SwapIfGreater		
+T System.Collections.Generic.CollectionExtensions, mscorlib
+M	GetValueOrDefault	TweenType, Assembly-CSharp;DG.Tweening.Tween, DOTween	System.Collections.Generic.IReadOnlyDictionary`2[TweenType,DG.Tweening.Tween],TweenType,DG.Tweening.Tween
+T System.Collections.Generic.Comparer`1[[Difficulty, Assembly-CSharp]], mscorlib
+M	CreateComparer		
+M	get_Default		
+T System.Collections.Generic.Dictionary`2+Enumerator[[TweenType, Assembly-CSharp],[DG.Tweening.Tween, DOTween]], mscorlib
+M	.ctor		
+T System.Collections.Generic.Dictionary`2+KeyCollection+Enumerator[[Filter, Assembly-CSharp],[UnityEngine.MonoBehaviour, UnityEngine.CoreModule]], mscorlib
+M	.ctor		
+M	MoveNext		
+T System.Collections.Generic.Dictionary`2+KeyCollection+Enumerator[[System.String, mscorlib],[System.Object, mscorlib]], mscorlib
+M	System.Collections.IEnumerator.get_Current		
+T System.Collections.Generic.Dictionary`2+KeyCollection[[Filter, Assembly-CSharp],[UnityEngine.MonoBehaviour, UnityEngine.CoreModule]], mscorlib
+M	.ctor		
+M	GetEnumerator		
+T System.Collections.Generic.Dictionary`2+KeyCollection[[System.String, mscorlib],[System.Object, mscorlib]], mscorlib
+M	System.Collections.IEnumerable.GetEnumerator		
+T System.Collections.Generic.Dictionary`2[[Filter, Assembly-CSharp],[DG.Tweening.Tween, DOTween]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryInsert		
+M	get_Item		
+T System.Collections.Generic.Dictionary`2[[Filter, Assembly-CSharp],[System.Single, mscorlib]], mscorlib
+M	get_Item		
+T System.Collections.Generic.Dictionary`2[[Filter, Assembly-CSharp],[UnityEngine.MonoBehaviour, UnityEngine.CoreModule]], mscorlib
+M	get_Keys		
+T System.Collections.Generic.Dictionary`2[[HitMargin, Assembly-CSharp],[System.Double, mscorlib]], mscorlib
+M	FindEntry		
+M	TryGetValue		
+T System.Collections.Generic.Dictionary`2[[HitMargin, Assembly-CSharp],[System.Int32, mscorlib]], mscorlib
+M	FindEntry		
+M	TryGetValue		
+T System.Collections.Generic.Dictionary`2[[HitSound, Assembly-CSharp],[System.Double, mscorlib]], mscorlib
+M	FindEntry		
+M	TryGetValue		
+T System.Collections.Generic.Dictionary`2[[ObjectDecorationTweenType, Assembly-CSharp],[DG.Tweening.Tween, DOTween]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	TryGetValue		
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[System.Collections.Generic.List`1[[scrDecoration, Assembly-CSharp]], mscorlib],[System.Int32, mscorlib]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[System.Int32, mscorlib],[StutterFix.ObjFloorBatch+Member, StutterFix]], mscorlib
+M	Remove		System.Int32
+T System.Collections.Generic.Dictionary`2[[System.Int32, mscorlib],[UnityEngine.AudioClip, UnityEngine.AudioModule]], mscorlib
+M	.ctor		System.Int32,System.Collections.Generic.IEqualityComparer`1[System.Int32]
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryGetValue		
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[System.Int64, mscorlib],[System.Collections.Generic.List`1[[StutterFix.ObjFloorBatch+Member, StutterFix]], mscorlib]], mscorlib
+M	Resize		System.Int32,System.Boolean
+T System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[System.Int32, mscorlib]], mscorlib
+M	GetEnumerator		
+T System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[System.Object, mscorlib]], mscorlib
+M	System.Collections.IDictionary.get_Item		
+M	System.Collections.IDictionary.get_Keys		
+T System.Collections.Generic.Dictionary`2[[System.ValueTuple`4[[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib],[System.Collections.Generic.HashSet`1[[System.Int32, mscorlib]], System.Core]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryGetValue		
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[TweenType, Assembly-CSharp],[DG.Tweening.Tween, DOTween]], mscorlib
+M	FindEntry		
+M	Resize		System.Int32,System.Boolean
+M	get_Item		
+T System.Collections.Generic.Dictionary`2[[UnityEngine.AudioClip, UnityEngine.AudioModule],[System.Collections.Generic.KeyValuePair`2[[System.Int32, mscorlib],[System.Double, mscorlib]], mscorlib]], mscorlib
+M	.ctor		System.Int32,System.Collections.Generic.IEqualityComparer`1[UnityEngine.AudioClip]
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryGetValue		
+M	TryInsert		
+M	get_Item		
+T System.Collections.Generic.Dictionary`2[[UnityEngine.GameObject, UnityEngine.CoreModule],[System.Int32, mscorlib]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[UnityEngine.Material, UnityEngine.CoreModule],[System.Boolean, mscorlib]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	TryInsert		
+T System.Collections.Generic.Dictionary`2[[scrDecoration, Assembly-CSharp],[System.Int32, mscorlib]], mscorlib
+M	FindEntry		
+M	Initialize		
+M	Resize		System.Int32,System.Boolean
+M	TryInsert		
+T System.Collections.Generic.EnumEqualityComparer`1[[ObjectDecorationTweenType, Assembly-CSharp]], mscorlib
+M	Equals		ObjectDecorationTweenType,ObjectDecorationTweenType
+T System.Collections.Generic.EnumEqualityComparer`1[[TweenType, Assembly-CSharp]], mscorlib
+M	Equals		TweenType,TweenType
+T System.Collections.Generic.GenericComparer`1[[System.Double, mscorlib]], mscorlib
+M	Compare		
+T System.Collections.Generic.GenericComparer`1[[System.String, mscorlib]], mscorlib
+M	Compare		
+T System.Collections.Generic.GenericEqualityComparer`1[[System.ValueTuple`4[[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib]], mscorlib
+M	GetHashCode		System.ValueTuple`4[System.Int32,System.Int32,System.Int32,System.Int32]
+T System.Collections.Generic.HashSet`1+Enumerator[[System.ValueTuple`4[[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib]], System.Core
+M	.ctor		
+M	MoveNext		
+T System.Collections.Generic.HashSet`1[[System.Int32, mscorlib]], System.Core
+M	CopyTo		System.Int32[],System.Int32
+M	CopyTo		System.Int32[],System.Int32,System.Int32
+T System.Collections.Generic.HashSet`1[[System.ValueTuple`4[[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib]], System.Core
+M	AddIfNotPresent		
+M	GetEnumerator		
+M	IncreaseCapacity		
+M	Initialize		
+M	InternalGetHashCode		
+M	SetCapacity		
+T System.Collections.Generic.KeyValuePair`2[[System.Int64, mscorlib],[ffxPlusBase, Assembly-CSharp]], mscorlib
+M	.ctor		
+T System.Collections.Generic.List`1+Enumerator[[CalibrationPreset, Assembly-CSharp]], mscorlib
+M	MoveNextRare		
+T System.Collections.Generic.List`1+Enumerator[[System.Int32, mscorlib]], mscorlib
+M	Dispose		
+T System.Collections.Generic.List`1[[HitMargin, Assembly-CSharp]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	set_Capacity		
+T System.Collections.Generic.List`1[[StutterFix.RecolorDefer+ColorReq, StutterFix]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	set_Capacity		
+T System.Collections.Generic.List`1[[System.Collections.Generic.KeyValuePair`2[[System.Int64, mscorlib],[ffxPlusBase, Assembly-CSharp]], mscorlib]], mscorlib
+M	.ctor		System.Int32
+M	Add		
+M	Sort		System.Comparison`1[System.Collections.Generic.KeyValuePair`2[System.Int64,ffxPlusBase]]
+M	get_Count		
+M	get_Item		
+T System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	set_Capacity		
+T System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib
+M	InsertRange		
+M	Sort		System.Int32,System.Int32,System.Collections.Generic.IComparer`1[System.Int32]
+M	System.Collections.Generic.IEnumerable<T>.GetEnumerator		
+T System.Collections.Generic.List`1[[TweenType, Assembly-CSharp]], mscorlib
+M	get_Item		
+T System.Collections.Generic.List`1[[UnityEngine.UnitySynchronizationContext+WorkRequest, UnityEngine.CoreModule]], mscorlib
+M	CopyTo		UnityEngine.UnitySynchronizationContext+WorkRequest[],System.Int32
+M	EnsureCapacity		
+M	RemoveAt		
+M	get_Item		
+T System.Collections.Generic.List`1[[scrConductor+ExtraTickData, Assembly-CSharp]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	get_Item		
+M	set_Capacity		
+T System.Collections.Generic.List`1[[scrConductor+HitSoundsData, Assembly-CSharp]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	System.Collections.IList.get_Item		
+M	get_Item		
+M	set_Capacity		
+T System.Collections.Generic.List`1[[scrConductor+HoldSoundsData, Assembly-CSharp]], mscorlib
+M	AddWithResize		
+M	EnsureCapacity		
+M	get_Item		
+M	set_Capacity		
+T System.Collections.Generic.PriorityQueue`2[[UnityEngine.AudioSource, UnityEngine.AudioModule],[System.Double, mscorlib]], Assembly-CSharp
+M	Dequeue		
+M	Enqueue		
+M	Grow		
+M	MoveDownDefaultComparer		
+M	MoveUpDefaultComparer		
+M	Peek		
+M	RemoveRootNode		
+T System.Collections.Generic.Queue`1[[System.Single, mscorlib]], mscorlib
+M	MoveNext		
+M	SetCapacity		
+T System.Collections.Generic.Queue`1[[UnityEngine.AudioSource, UnityEngine.AudioModule]], mscorlib
+M	TryDequeue		
+T System.Collections.Generic.SortedDictionary`2+Enumerator[[System.String, mscorlib],[System.Int32, mscorlib]], System
+M	.ctor		
+T System.Collections.Generic.SortedDictionary`2+KeyValuePairComparer[[System.String, mscorlib],[System.Int32, mscorlib]], System
+M	Compare		
+T System.Collections.Generic.SortedDictionary`2[[System.String, mscorlib],[System.Int32, mscorlib]], System
+M	GetEnumerator		
+T System.Collections.Generic.SortedSet`1+Enumerator[[System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib],[System.Int32, mscorlib]], mscorlib]], System
+M	.ctor		System.Collections.Generic.SortedSet`1[System.Collections.Generic.KeyValuePair`2[System.String,System.Int32]],System.Boolean
+M	Initialize		
+M	MoveNext		
+M	get_Current		
+T System.Collections.Generic.SortedSet`1+Node[[System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib],[System.Int32, mscorlib]], mscorlib]], System
+M	get_Is4Node		
+T System.Collections.Generic.SortedSet`1[[System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib],[System.Int32, mscorlib]], mscorlib]], System
+M	AddIfNotPresent		
+M	FindNode		
+M	IsWithinRange		
+M	VersionCheck		
+T System.Collections.Generic.TreeSet`1[[System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib],[System.Int32, mscorlib]], mscorlib]], System
+M	AddIfNotPresent		
+T System.Convert, mscorlib
+M	ToString		System.Int32,System.Int32
+T System.Delegate, mscorlib
+M	op_Equality		
+T System.Diagnostics.StackFrame, mscorlib
+M	.ctor		System.Int32,System.Boolean
+M	GetFileName		
+T System.Diagnostics.StackTrace, mscorlib
+M	init_frames		
+T System.Double, mscorlib
+M	CompareTo		System.Double
+M	Parse		System.String,System.IFormatProvider
+T System.IO.Stream, mscorlib
+M	Write		System.ReadOnlySpan`1[System.Byte]
+T System.Linq.Enumerable+Iterator`1[[Difficulty, Assembly-CSharp]], System.Core
+M	Dispose		
+M	GetEnumerator		
+M	get_Current		
+T System.Linq.Enumerable+SelectArrayIterator`2[[scrMarginTracker, Assembly-CSharp],[Difficulty, Assembly-CSharp]], System.Core
+M	.ctor		
+M	MoveNext		
+T System.Linq.Enumerable, System.Core
+M	Skip	System.String, mscorlib	
+T System.Math, mscorlib
+M	Sign		System.Double
+T System.Number, mscorlib
+M	ParseDouble		
+M	TryFormatUInt64		
+T System.ParseNumbers, mscorlib
+M	IntToString		
+T System.ReadOnlySpan`1[[System.Byte, mscorlib]], mscorlib
+M	CopyTo		
+T System.ReadOnlySpan`1[[System.Single, mscorlib]], mscorlib
+M	GetPinnableReference		
+T System.ReadOnlySpan`1[[UnityEngine.Plane, UnityEngine.CoreModule]], mscorlib
+M	GetPinnableReference		
+T System.Reflection.RuntimeParameterInfo, mscorlib
+M	get_DefaultValue		
+M	get_HasDefaultValue		
+T System.Reflection.RuntimePropertyInfo, mscorlib
+M	GetterAdapterFrame	System.Collections.Generic.HashSet`1[[System.String, mscorlib]], System.Core;System.Int32, mscorlib	
+M	StaticGetterAdapterFrame	HitMarginPerfectTextPreset, Assembly-CSharp	
+T System.Runtime.CompilerServices.ConditionalWeakTable`2+<>c[[UnityEngine.RectTransform, UnityEngine.CoreModule],[StutterFix.HitMeterFade+HandHandle, StutterFix]], mscorlib
+M	<GetOrCreateValue>b__17_0		
+T System.Runtime.CompilerServices.ConditionalWeakTable`2[[System.Object, mscorlib],[StutterFix.HitMeterFade+TickHandles, StutterFix]], mscorlib
+M	RecomputeSize		
+M	Rehash		
+T System.Runtime.InteropServices.Marshal, mscorlib
+M	Copy		System.IntPtr[],System.Int32,System.IntPtr,System.Int32
+M	GetDelegateForFunctionPointer		
+M	ReadInt64		System.IntPtr
+M	WriteInt32		System.IntPtr,System.Int32,System.Int32
+T System.SpanHelpers, 0Harmony
+M	CopyTo	MonoMod.Core.Platforms.Memory.PagedMemoryAllocator+Page, 0Harmony	
+T System.Span`1[[System.Single, mscorlib]], mscorlib
+M	op_Implicit		System.Span`1[System.Single]
+T System.Span`1[[UnityEngine.Plane, UnityEngine.CoreModule]], mscorlib
+M	GetPinnableReference		
+M	op_Equality		
+M	op_Implicit		System.Span`1[UnityEngine.Plane]
+T System.Span`1[[UnityEngine.Vector2, UnityEngine.CoreModule]], mscorlib
+M	GetPinnableReference		
+T System.String, mscorlib
+M	CompareTo		System.String
+M	JoinCore	System.Int32, mscorlib	
+M	PadLeft		System.Int32,System.Char
+M	PadRight		System.Int32,System.Char
+T System.Text.RegularExpressions.Match, System
+M	GroupToStringImpl		
+T System.Text.RegularExpressions.RegexBoyerMoore, System
+M	IsMatch		
+M	MatchPattern		
+T System.Text.RegularExpressions.RegexNode, System
+M	.ctor		System.Int32,System.Text.RegularExpressions.RegexOptions,System.Int32
+T System.Text.RegularExpressions.RegexParser, System
+M	ScanDecimal		
+M	ScanDollar		
+T System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c, mscorlib
+M	<.cctor>b__7_0		
+T System.UInt64, mscorlib
+M	TryFormat		
+T System.ValueTuple`4[[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib
+M	ToString		
+T System.ValueTuple`4[[System.Int32, mscorlib],[System.Single, mscorlib],[System.Int32, mscorlib],[System.Int32, mscorlib]], mscorlib
+M	.ctor		
+M	Equals		System.ValueTuple`4[System.Int32,System.Single,System.Int32,System.Int32]
+T TMPro.TMP_Text, Unity.TextMeshPro
+M	ResizeInternalArray	TMPro.TMP_Text+TextProcessingElement, Unity.TextMeshPro	TMPro.TMP_Text+TextProcessingElement[]&
+T UnityEngine.AudioClip, UnityEngine.AudioModule
+M	Construct_Internal		
+M	Create		System.String,System.Int32,System.Int32,System.Int32,System.Boolean
+M	Create		System.String,System.Int32,System.Int32,System.Int32,System.Boolean,UnityEngine.AudioClip+PCMReaderCallback,UnityEngine.AudioClip+PCMSetPositionCallback
+M	CreateUserSound		
+M	InvokePCMReaderCallback_Internal		
+M	InvokePCMSetPositionCallback_Internal		
+M	SetData		UnityEngine.AudioClip,System.ReadOnlySpan`1[System.Single],System.Int32
+T UnityEngine.AudioSource, UnityEngine.AudioModule
+M	SetScheduledEndTime		
+M	Stop		System.Boolean
+M	get_ignoreListenerPause		
+M	get_ignoreListenerVolume		
+M	get_loop		
+M	get_panStereo		
+M	get_spatialBlend		
+M	get_spatialize		
+M	set_priority		
+T UnityEngine.Camera, UnityEngine.CoreModule
+M	RemoveCommandBufferImpl		
+T UnityEngine.CanvasRenderer, UnityEngine.UIModule
+M	GetAlpha		
+M	GetInheritedAlpha		
+M	get_hasMoved		
+T UnityEngine.Component, UnityEngine.CoreModule
+M	GetComponent		System.String
+T UnityEngine.CustomYieldInstruction, UnityEngine.CoreModule
+M	MoveNext		
+M	get_Current		
+T UnityEngine.Debug, UnityEngine.CoreModule
+M	CallOverridenDebugHandler		
+M	IsLoggingEnabled		
+T UnityEngine.GameObject, UnityEngine.CoreModule
+M	GetComponentsInParent	UnityEngine.UI.Mask, UnityEngine.UI	System.Boolean
+T UnityEngine.GeometryUtility, UnityEngine.CoreModule
+M	CalculateFrustumPlanes		UnityEngine.Camera,UnityEngine.Plane[]
+M	CalculateFrustumPlanes		UnityEngine.Matrix4x4&,System.Span`1[UnityEngine.Plane]
+M	Internal_ExtractPlanes		
+M	Internal_TestPlanesAABB		
+T UnityEngine.Graphics, UnityEngine.CoreModule
+M	Blit2		
+T UnityEngine.LineRenderer, UnityEngine.CoreModule
+M	SetPosition		
+T UnityEngine.Logger, UnityEngine.CoreModule
+M	get_logEnabled		
+M	get_logHandler		
+T UnityEngine.Networking.UnityWebRequest, UnityEngine.UnityWebRequestModule
+M	GetHTTPStatusString		
+M	InternalSetRequestHeader		
+M	SetRequestHeader		
+M	SetTimeoutMsec		
+M	get_error		
+M	get_responseCode		
+M	set_timeout		
+T UnityEngine.Object, UnityEngine.CoreModule
+M	FindObjectsOfType	UnityEngine.AudioReverbZone, UnityEngine.AudioModule	-
+T UnityEngine.ParticleSystem, UnityEngine.ParticleSystemModule
+M	Emit_Internal		
+T UnityEngine.PolygonCollider2D, UnityEngine.Physics2DModule
+M	set_points		
+T UnityEngine.Quaternion, UnityEngine.CoreModule
+M	op_Multiply		UnityEngine.Quaternion,UnityEngine.Vector3
+T UnityEngine.RenderTexture, UnityEngine.CoreModule
+M	GetColorFormat		
+T UnityEngine.Renderer, UnityEngine.CoreModule
+M	set_bounds		
+T UnityEngine.SpriteRenderer, UnityEngine.CoreModule
+M	set_size		
+T UnityEngine.StackTraceUtility, UnityEngine.CoreModule
+M	ExtractFormattedStackTrace		
+M	ExtractStringFromExceptionInternal		
+T UnityEngine.Transform, UnityEngine.CoreModule
+M	SetPositionAndRotation		
+M	get_worldToLocalMatrix		
+T UnityEngine.UI.Graphic, UnityEngine.UI
+M	RegisterDirtyMaterialCallback		
+M	RegisterDirtyVerticesCallback		
+T UnityEngine.UI.LayoutGroup+<DelayedSetDirty>d__57, UnityEngine.UI
+M	MoveNext		
+M	System.Collections.IEnumerator.get_Current		
+T UnityEngine.UI.LayoutGroup, UnityEngine.UI
+M	SetChildAlongAxisWithScale		UnityEngine.RectTransform,System.Int32,System.Single,System.Single,System.Single
+T UnityEngine.UI.LayoutUtility+<>c, UnityEngine.UI
+M	<GetFlexibleWidth>b__5_0		
+M	<GetMinWidth>b__3_0		
+T UnityEngine.UI.LayoutUtility, UnityEngine.UI
+M	GetFlexibleWidth		
+M	GetMinWidth		
+T UnityEngine.UI.MaskableGraphic, UnityEngine.UI
+M	Cull		
+M	RecalculateClipping		
+M	get_rootCanvasRect		
+T UnityEngine.UI.RectMask2D, UnityEngine.UI
+M	get_rootCanvasRect		
+T UnityEngine.UI.Text, UnityEngine.UI
+M	get_flexibleWidth		
+T UnityEngine.UnitySynchronizationContext+WorkRequest, UnityEngine.CoreModule
+M	Invoke		
+T UnityEngine.Vector2, UnityEngine.CoreModule
+M	ToString		System.String,System.IFormatProvider
+T UnityEngine.WaitForSecondsRealtime, UnityEngine.CoreModule
+M	.ctor		
+M	Reset		
+M	get_keepWaiting		
+T VideoBloom, Assembly-CSharp
+M	BloomBlit		
+M	videoBlurGetMaxScaleFor		
+T scrConductor+ExtraTickData, Assembly-CSharp
+M	.ctor		
+T scrConductor+HitSoundsData, Assembly-CSharp
+M	.ctor		
+T scrConductor+HoldSoundsData, Assembly-CSharp
+M	.ctor		
+T scrCountdown, Assembly-CSharp
+M	CancelGo		
+M	ShowGetReady		
+T scrDecorationManager+<>c__33`1[[scrObjectDecoration, Assembly-CSharp]], Assembly-CSharp
+M	<GetTaggedDecorations>b__33_0		
+T scrDecorationManager+<>c__33`1[[scrParticleDecoration, Assembly-CSharp]], Assembly-CSharp
+M	<GetTaggedDecorations>b__33_0		
+T scrDecorationManager+<>c__33`1[[scrTextDecoration, Assembly-CSharp]], Assembly-CSharp
+M	<GetTaggedDecorations>b__33_0		
+T scrLevelMaker, Assembly-CSharp
+M	CalculateFloorAngleLengths		
+T scrMisc, Assembly-CSharp
+M	<GetAdjustedTimeBoundaries>g__MinCappedAngleToTime|30_0		
+M	GetAdjustedTimeBoundaries		
+M	IncludeXPerfect	System.Double, mscorlib	
+M	SelectHitMarginByTimeBoundary		
+T scrPlayer+<>c, Assembly-CSharp
+M	<.ctor>b__90_0		
+T scrPlayerManager, Assembly-CSharp
+M	SetAllPlayerResponsive		
+T scrPressToStart, Assembly-CSharp
+M	HideText		
+T scrUIController+<>c__DisplayClass67_0, Assembly-CSharp
+M	<MinimizeDifficultyContainer>b__0		
+M	<MinimizeDifficultyContainer>b__1		
+M	<MinimizeDifficultyContainer>b__2		
+T scrUIController, Assembly-CSharp
+M	ShowEndscreenLanterns		

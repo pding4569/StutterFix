@@ -488,9 +488,10 @@ namespace StutterFix
         private static AccessTools.FieldRef<List<scrDecoration>, int> versionRef;
         private static bool versionTried;
         // 목록에 중복과 null 이 없는가 (Distinct 를 거쳐도 그대로인 목록). 목록 버전이 그대로면 다시 보지 않는다.
+        internal static void Warm() { if (!versionTried) { versionTried = true; try { versionRef = AccessTools.FieldRefAccess<List<scrDecoration>, int>("_version"); } catch { versionRef = null; } } }
         private static bool Clean(List<scrDecoration> l)
         {
-            if (!versionTried) { versionTried = true; try { versionRef = AccessTools.FieldRefAccess<List<scrDecoration>, int>("_version"); } catch { versionRef = null; } }
+            Warm();
             if (versionRef == null) return false;
             int ver = versionRef(l), at;
             if (cleanAt.TryGetValue(l, out at) && at == ver) return true;

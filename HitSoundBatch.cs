@@ -161,7 +161,8 @@ namespace StutterFix
             {
                 harmony.Patch(AccessTools.Method(typeof(scrConductor), "PlayHitTimes"),
                     prefix: new HarmonyMethod(typeof(HitSoundBatch), nameof(BeforePrepare)) { priority = Priority.First },
-                    postfix: new HarmonyMethod(typeof(HitSoundBatch), nameof(AfterPrepare)) { priority = Priority.First });
+                    postfix: new HarmonyMethod(typeof(HitSoundBatch), nameof(AfterPrepare)) { priority = Priority.First },
+                    transpiler: new HarmonyMethod(typeof(HitSoundBatch), nameof(OneLevelMaker)));
                 harmony.Patch(AccessTools.Method(typeof(scrConductor), "Update"),
                     prefix: new HarmonyMethod(typeof(HitSoundBatch), nameof(BeforeUpdate)) { priority = Priority.First });
                 PatchStop(typeof(AudioManager), "StopAllSounds", nameof(StopPrefix));
@@ -199,8 +200,21 @@ namespace StutterFix
         private static void AudioChanged(bool changed) { Release("audio configuration changed", true, false); }
         // 곡 시작 준비 시간(시험용 기록): 게임 PlayHitTimes 전체, 그중 우리 Capture·첫 PCM 기다림·Pump
         private static long prepStart; internal static double PrepGameMs, PrepCaptureMs, PrepWaitMs, PrepPumpMs;
+        // 게임 PlayHitTimes 는 타일마다 ADOBase.lm 을 열 번쯤 부르고, 그 속성은 매번 Application.isPlaying 과 지금 장면을 엔진에 묻는다(HELLO 한 프레임 11.5ms, 2026-12-23).
+        // 이 함수가 도는 동안 장면도 레벨도 바뀌지 않으므로 시작할 때 한 번 읽은 것을 돌려준다.
+#if AUTOTEST
+        internal static bool HashHits;
+#endif
+        internal static bool LmOnce = true; internal static int LmCalls; private static scrLevelMaker lmNow;
+        public static scrLevelMaker Lm() { var x = lmNow; return (object)x != null ? x : ADOBase.lm; }
+        public static IEnumerable<CodeInstruction> OneLevelMaker(IEnumerable<CodeInstruction> code)
+        {
+            var from = AccessTools.PropertyGetter(typeof(ADOBase), "lm"); var to = AccessTools.Method(typeof(HitSoundBatch), nameof(Lm)); LmCalls = 0;
+            foreach (var c in code) { if (from != null && c.opcode == System.Reflection.Emit.OpCodes.Call && Equals(c.operand, from)) { c.operand = to; LmCalls++; } yield return c; }
+        }
         public static void BeforePrepare(out bool __state)
         {
+            lmNow = null; if (LmOnce) { var lm = ADOBase.lm; if (lm != null) lmNow = lm; }
             prepStart = System.Diagnostics.Stopwatch.GetTimestamp();
             Release("preparing", true, false);
             __state = enabled && Compat.EnsureHitSoundGuard();
@@ -208,11 +222,21 @@ namespace StutterFix
 
         public static void AfterPrepare(scrConductor __instance, bool __state)
         {
+            lmNow = null;
             if (!enabled) return;
             // A newly removed late-loaded Quartz postfix may still exist in THIS
             // invocation's old Harmony wrapper. Take over only on the next preparation.
             if (__state) { reason = "late Quartz detected: takeover deferred until next preparation"; return; }
             PrepGameMs = (System.Diagnostics.Stopwatch.GetTimestamp() - prepStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+#if AUTOTEST
+            if (HashHits) try
+            {   // 시험: 목록의 (곡 기준 시각, 소리, 크기) 지문. lm 한 번 읽기 켬/끔이 같은지
+                ulong h = 14695981039346656037UL; int n = 0; var l = Data(__instance);
+                foreach (var o in l) { foreach (long v in new[] { (long)Math.Round(((double)VoiceTime.GetValue(o) - __instance.dspTimeSong) * 1e8), Convert.ToInt64(VoiceType.GetValue(o)), (long)BitConverter.SingleToInt32Bits((float)VoiceVolume.GetValue(o)) }) h = (h ^ (ulong)v) * 1099511628211UL; n++; }
+                Lg.I(FormattableString.Invariant($"[히트음 목록] lm한번={LmOnce} {PrepGameMs:F2}ms {n}개 지문 {h:x16}"));
+            }
+            catch (Exception e) { Lg.I("[히트음 목록] " + e.Message); }
+#endif
             if (DeferCapture && TryDefer(__instance)) return;
             TakeOver(__instance);
         }
@@ -223,6 +247,8 @@ namespace StutterFix
         internal static bool DeferCapture = true;
         internal static long Deferred, DeferredLate, DeferredCanceled;
         private static scrConductor pendingC; private static IList pendingList; private static int pendingFrame;
+        // 첫 PCM 을 작업 스레드가 만드는 동안 Update 안에서 자며 기다리지 않는다(약 3ms): 커서를 계속 맡아 두고 다음 프레임들에서 확인한다(2026-12-23)
+        private static Session pendingS; private static int pendingLimit; internal static bool SplitWait = true; internal static long SplitWaits, SplitFrames;
         private static bool TryDefer(scrConductor c)
         {
             try
@@ -246,16 +272,21 @@ namespace StutterFix
             var pc = pendingC;
             // 맡은 다음다음 프레임에: 게임은 StartMusicCo 끝과 DesyncFix(다음 프레임)에서 PlayHitTimes 를 두 번 부른다. 다음 프레임에 준비하면 두 번째 호출과 겹치고 버려진다.
             if ((object)pc == null || ((object)c != null && !ReferenceEquals(c, pc)) || Time.frameCount <= pendingFrame + 1) return;
-            var list = pendingList; pendingC = null; pendingList = null;
-            if (pc == null || Data(pc) != list) return;   // 게임이 목록을 새로 만들었으면 게임 커서도 새것
+            var list = pendingList; var s = pendingS;
+            if (s != null && pc != null && Data(pc) == list && !InitialReady(s) && s.Error == null && unchecked(Environment.TickCount - pendingLimit) < 0 && s.Origin > AudioSettings.dspTime + 0.15) { SplitFrames++; return; }
+            pendingC = null; pendingList = null; pendingS = null;
+            if (pc == null || Data(pc) != list) { if (s != null) Release("list replaced while preparing", false); return; }   // 게임이 목록을 새로 만들었으면 게임 커서도 새것
             Cursor(pc) = 0;                               // 준비는 새 목록(커서 0)을 요구한다. 실패하면 0 그대로 = 게임이 원래대로 예약
-            TakeOver(pc);
+            if (s != null) { Finish(pc, s); return; }
+            if (!SplitWait) { TakeOver(pc); return; }
+            s = Begin(pc); if (s == null) return;
+            pendingC = pc; pendingList = list; pendingS = s; pendingLimit = Environment.TickCount + 250; Cursor(pc) = list.Count; SplitWaits++;
         }
         internal static void LateResolve() { if ((object)pendingC != null && Time.frameCount > pendingFrame + 2) { DeferredLate++; ResolvePending(null); } }
         // 맡아 둔 채로 놓을 때(Release): 살아 있는 판이면 남은 히트음을 게임에 돌려주고, 죽음 등(giveBack=false)이면 돌려주지 않는다
         private static void CancelPending(bool restore, bool giveBack)
         {
-            var pc = pendingC; var list = pendingList; pendingC = null; pendingList = null;
+            var pc = pendingC; var list = pendingList; pendingC = null; pendingList = null; pendingS = null;
             if ((object)pc == null) return;
             DeferredCanceled++;
             try
@@ -270,6 +301,22 @@ namespace StutterFix
 
         private static void TakeOver(scrConductor __instance)
         {
+            var s = Begin(__instance); if (s == null) return;
+            // Preparation only. Never wait for PCM in an Update.
+            var deadline = Environment.TickCount + 250;
+            while (!InitialReady(s) && s.Error == null && unchecked(Environment.TickCount - deadline) < 0)
+                Thread.Sleep(1);
+            Finish(__instance, s);
+        }
+        private static void Failed(Session s, Exception ex)
+        {
+            if (s != null && current == null) current = s;
+            Release("capture fallback: " + ex.Message, true);
+            fallbacks++;
+        }
+        private static long beginDone;
+        private static Session Begin(scrConductor __instance)
+        {
             Session s = null;
             try
             {
@@ -282,14 +329,18 @@ namespace StutterFix
                 s.Worker = new Thread(() => Work(s)) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal, Name = "StutterFix hit PCM" };
                 s.Requested = Math.Min(s.Segments - 1, 3);
                 s.Worker.Start();
-                s.Wake.Set();
-                // Preparation only. Never wait for PCM in an Update.
-                var deadline = Environment.TickCount + 250;
-                while (!InitialReady(s) && s.Error == null && unchecked(Environment.TickCount - deadline) < 0)
-                    Thread.Sleep(1);
+                s.Wake.Set(); beginDone = c1;
+                return s;
+            }
+            catch (Exception ex) { Failed(s, ex); return null; }
+        }
+        private static void Finish(scrConductor __instance, Session s)
+        {
+            try
+            {
                 if (s.Error != null || !InitialReady(s))
                     throw new NotSupportedException(s.Error ?? "initial PCM timeout");
-                long c2 = System.Diagnostics.Stopwatch.GetTimestamp(); PrepWaitMs = (c2 - c1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                long c2 = System.Diagnostics.Stopwatch.GetTimestamp(); PrepWaitMs = (c2 - beginDone) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 if (s.Origin < AudioSettings.dspTime + 0.05) throw new NotSupportedException("insufficient initial DSP lead");
                 Pump(s);
                 PrepPumpMs = (System.Diagnostics.Stopwatch.GetTimestamp() - c2) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -300,12 +351,7 @@ namespace StutterFix
                 captures++;
                 reason = "captured";
             }
-            catch (Exception ex)
-            {
-                if (s != null && current == null) current = s;
-                Release("capture fallback: " + ex.Message, true);
-                fallbacks++;
-            }
+            catch (Exception ex) { Failed(s, ex); }
         }
 
         private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
@@ -344,6 +390,7 @@ namespace StutterFix
         internal static bool CaptureFastSame = true;
         internal static long PrepSwitches, PrepSwitchTicks, PrepNewClips, PrepNewTicks;   // 시험용 끄기(sfield): 원래 조회 방식과 결과 대조
         private static long capStart; internal static double PrepHeadMs, PrepLoopMs, PrepVoiceMs;
+        internal static void WarmChecks() { foreach (var name in new[] { "Play", "_Play", "MakeSource" }) PatchInfoCache.Get(AccessTools.Method(typeof(AudioManager), name)); }
         private static Session Capture(scrConductor c)
         {
             capStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -745,7 +792,7 @@ namespace StutterFix
                 pool += g.Sources?.Length ?? 0;
                 formats += (formats.Length == 0 ? "" : ",") + s.Rate + "Hz/" + g.Channels + "ch:next=" + g.Next;
             }
-            return "deferred=" + Deferred + "/late " + DeferredLate + "/canceled " + DeferredCanceled + " hold_none=" + FfxReuse.HitTimesNoHoldRuns + " checked=" + FfxReuse.HitTimesChecked + " wrong=" + FfxReuse.HitTimesWrong + " prep_ms game=" + PrepGameMs.ToString("F1") + " capture=" + PrepCaptureMs.ToString("F1") + " wait=" + PrepWaitMs.ToString("F1") + " pump=" + PrepPumpMs.ToString("F1") + " (head=" + PrepHeadMs.ToString("F1") + " loop=" + PrepLoopMs.ToString("F1") + " voices=" + PrepVoiceMs.ToString("F1") + " switches=" + PrepSwitches + "/" + (PrepSwitchTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms warm=" + WarmHits + "/" + WarmMade + " new=" + PrepNewClips + "/" + (PrepNewTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms) " +
+            return "lm=" + LmCalls + " game=" + PrepGameMs.ToString("F1") + "ms split=" + SplitWaits + "/" + SplitFrames + " deferred=" + Deferred + "/late " + DeferredLate + "/canceled " + DeferredCanceled + " hold_none=" + FfxReuse.HitTimesNoHoldRuns + " checked=" + FfxReuse.HitTimesChecked + " wrong=" + FfxReuse.HitTimesWrong + " prep_ms game=" + PrepGameMs.ToString("F1") + " capture=" + PrepCaptureMs.ToString("F1") + " wait=" + PrepWaitMs.ToString("F1") + " pump=" + PrepPumpMs.ToString("F1") + " (head=" + PrepHeadMs.ToString("F1") + " loop=" + PrepLoopMs.ToString("F1") + " voices=" + PrepVoiceMs.ToString("F1") + " switches=" + PrepSwitches + "/" + (PrepSwitchTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms warm=" + WarmHits + "/" + WarmMade + " new=" + PrepNewClips + "/" + (PrepNewTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms) " +
                 "enabled=" + enabled + " reason=" + reason + " list=" + lastCount + " captures=" + captures +
                 " groups=" + (s?.Formats.Count ?? 0) + " formats=" + formats +
                 " segments=" + (s?.Segments ?? 0) + " rendered=" + (s?.Rendered ?? 0) + " scheduled=" + (s?.Scheduled ?? 0) +

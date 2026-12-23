@@ -237,13 +237,16 @@ namespace StutterFix
 
         // 밀린 효과를 MethodBase.Invoke 로 부르면 호출마다 인자 검사와 리플렉션 경로를 탄다. 효과 종류(StartEffect 수십 개)마다
         // 한 번 IL 로 만든 호출기를 쓴다. 가상 호출(callvirt)이라 Invoke 와 같은 함수에 간다(밀리는 것은 가장 바깥 호출뿐).
+        // StartEffect(scrPlanet) 의 재정의는 가상 호출 하나로 모두 부를 수 있다: 종류마다 호출기를 만들며 곡 중에 0.6~1ms 씩 쓰지 않는다(2026-12-23)
         private static readonly Dictionary<MethodBase, FastInvokeHandler> invokers = new Dictionary<MethodBase, FastInvokeHandler>();
+        private static readonly MethodInfo startEffect = AccessTools.Method(typeof(ffxPlusBase), "StartEffect", new[] { typeof(scrPlanet) });
+        private static readonly FastInvokeHandler start = (inst, args) => { ((ffxPlusBase)inst).StartEffect((scrPlanet)args[0]); return null; };
         private static FastInvokeHandler Invoker(MethodBase m)
         {
             FastInvokeHandler h;
             if (invokers.TryGetValue(m, out h)) return h;
             var mi = m as MethodInfo;
-            try { h = mi != null ? MethodInvoker.GetHandler(mi) : null; } catch { h = null; }
+            try { h = mi == null ? null : startEffect != null && mi.GetBaseDefinition() == startEffect && m.GetParameters().Length == 1 ? start : MethodInvoker.GetHandler(mi); } catch { h = null; }
             if (h == null) h = (inst, args) => m.Invoke(inst, args);
             invokers[m] = h;
             return h;

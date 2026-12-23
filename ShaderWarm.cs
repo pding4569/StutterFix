@@ -144,8 +144,26 @@ namespace StutterFix
             return types;
         }
 
+        // 맵이 쓰는 필터의 함수를 미리 컴파일한다(JitWarm). 일반 필터는 이 맵의 이벤트에 있는 것만(전부는 수십 개라 준비가 길어진다)
+        private static void CompileFilters()
+        {
+            var lvl = ADOBase.customLevel; var data = (object)lvl != null && lvl != null ? lvl.levelData : null; if (data == null || data.levelEvents == null) return;
+            var vfx = scrVfxPlus.instance; var plain = new HashSet<Filter>(); var named = new HashSet<string>();
+            foreach (var ev in data.levelEvents)
+            {
+                if (ev == null) continue;
+                try
+                {
+                    if (ev.eventType == ADOFAI.LevelEventType.SetFilterAdvanced) { string n = ev.GetString("filter"); if (!string.IsNullOrEmpty(n) && named.Add(n)) JitWarm.WarmType(Type.GetType(n + ", Assembly-CSharp-firstpass")); }
+                    else if (ev.eventType == ADOFAI.LevelEventType.SetFilter && (object)vfx != null && vfx != null && vfx.filterToComp != null && ev["filter"] is Filter f && plain.Add(f) && vfx.filterToComp.TryGetValue(f, out var c) && (object)c != null) JitWarm.WarmType(c.GetType());
+                }
+                catch { }
+            }
+        }
+
         private static int WarmFilters()
         {
+            try { CompileFilters(); } catch { }
             var shaders = pendingFilters;
             foreach (var t in FilterTypes())
             {

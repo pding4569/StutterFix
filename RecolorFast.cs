@@ -33,6 +33,7 @@ namespace StutterFix
             fastTargets = targets;
         }
 
+        internal static void WarmChecks() { if (fastTargets != null) foreach (var m in fastTargets) PatchInfoCache.Get(m); }
         private static bool Begin(ffxRecolorFloorPlus e)
         {
             ctx = e; ctxOk = false;

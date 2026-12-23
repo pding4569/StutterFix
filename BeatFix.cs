@@ -108,6 +108,7 @@ namespace StutterFix
         private static int dirtyGen, litGen;
 
         // 다른 모드가 고쳐 쓰는지: scrFloor.OnBeat 에 패치가 있거나, PropagateOnBeat 에 transpiler 나 이 모드 밖의 prefix 가 있으면
+        internal static void WarmChecks() { PatchInfoCache.Get(onBeat); PatchInfoCache.Get(prop); }
         private static bool Foreign()
         {
             try

@@ -214,6 +214,7 @@ namespace StutterFix
                 // 정지 구간이 부르는 것을 자기 스레드(-2)에 대고 모두 한 번씩 불러 둔다. ResumeThread(자기 자신)은 아무 일도 하지 않는다
                 Marshal.WriteInt32(ctx, 0x30, 0x1000B); GetThreadContext((IntPtr)(-2), ctx); ResumeThread((IntPtr)(-2));
                 Marshal.WriteInt64(ctx, 0xF8, Marshal.ReadInt64(ctx, 0x98)); Marshal.ReadInt64(ctx);
+                if (nativeUnwind || ringMode) { RtlCaptureContext(ctx); CaptureNative(ctx, 0); }   // 스택 풀기도 자기 스레드로 한 번(빠져 있어서 12-23 저녁에 한 번 더 교착했다)
                 long warm = 0; Interlocked.Read(ref warm); Interlocked.Increment(ref warm); Array.Clear(ips, 0, Depth); Stopwatch.GetTimestamp();
                 while (run && (ringMode || count < capacity))
                 {

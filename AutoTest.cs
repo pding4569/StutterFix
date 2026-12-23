@@ -2151,6 +2151,7 @@ namespace StutterFix
                 case "jitnames": Log("[jitnames] " + ProfSamp.Names(arg)); return true;
                 case "decosamp": if (arg == "begin") { DecoAnim.SampReset(); DecoAnim.SampOn = true; Log("[decosamp] 시작"); } else { DecoAnim.SampOn = false; Log("[decosamp] " + DecoAnim.SampReport()); } return true;
                 case "profsamp": Log("[profsamp] " + (arg.StartsWith("begin") ? ProfSamp.Begin(arg.Substring(5)) : ProfSamp.End(arg.Contains("frames") ? modDir : null))); return true;
+                case "jitlog": Log("[jitlog] " + JitLog.Run(arg, modDir)); return true;
                 case "dropscan":
                     if (arg != "begin" && arg != "end") throw new ArgumentException("dropscan begin|end");
                     Log("[dropscan] " + (arg == "begin" ? DropScan.Begin() : DropScan.End(modDir))); return true;
@@ -3101,7 +3102,7 @@ namespace StutterFix
                     if (dot <= 0) throw new Exception("sfield <형식>.<필드> <값>");
                     var asm = typeof(AutoTest).Assembly;
                     string tn = sp[0].Substring(0, dot), fn = sp[0].Substring(dot + 1);
-                    var ty = asm.GetType(tn) ?? asm.GetType("StutterFix." + tn);
+                    var ty = asm.GetType(tn) ?? asm.GetType("StutterFix." + tn) ?? typeof(scrFloor).Assembly.GetType(tn);
                     if (ty == null) throw new Exception("형식 없음: " + tn);
                     var sf = ty.GetField(fn, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
                     if (sf == null) throw new Exception("정적 필드 없음: " + sp[0]);

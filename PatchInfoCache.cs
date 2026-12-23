@@ -16,6 +16,9 @@ namespace StutterFix
         private static Dictionary<MethodBase, byte[]> state;
         private static readonly Dictionary<MethodBase, KeyValuePair<byte[], Patches>> cache = new Dictionary<MethodBase, KeyValuePair<byte[], Patches>>();
         internal static long Hits, Misses;
+#if AUTOTEST
+        internal static readonly List<string> InPlay = new List<string>();   // 곡 중에 처음 물은 것(준비 때로 옮길 후보)
+#endif
 
         internal static Patches Get(MethodBase method)
         {
@@ -30,6 +33,9 @@ namespace StutterFix
                 KeyValuePair<byte[], Patches> e;
                 if (cache.TryGetValue(method, out e) && ReferenceEquals(e.Key, bytes)) { Hits++; return e.Value; }
             }
+#if AUTOTEST
+            if (Hitch.Playing) lock (gate) InPlay.Add((method.DeclaringType != null ? method.DeclaringType.Name + "." : "") + method.Name);
+#endif
             var info = Harmony.GetPatchInfo(method);
             lock (gate) { cache[method] = new KeyValuePair<byte[], Patches>(bytes, info); Misses++; }
             return info;

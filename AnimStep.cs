@@ -34,6 +34,7 @@ namespace StutterFix
         private static bool Off(scrDecoration d) { Vector2 w = (d.pivotOffsetVec + d.croppedPivotOffset) / d.trueScaleMultiplier; Vector3 p = d.childTransform.localPosition; return p.x != w.x || p.y != w.y || p.z != 0f; } internal static bool Verify; internal static long Checks, Wrong; internal static string First = "";
 #endif
 
+        internal static void Warm() { if (Enabled) Ready(); }
         private static bool Ready()
         {
             if (state != 0) return state > 0; state = -1;

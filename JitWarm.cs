@@ -97,7 +97,8 @@ namespace StutterFix
             if (StartupEnabled && !startupFinished || PlayEnabled && !idlePlayFinished) PlayPostfix();
         }
 
-        internal static void PlayPostfix()
+        internal static void PlayPostfix() { Compiled(); if (MainThread) FirstUse.Warm(); }
+        static void Compiled()
         {
             if (!MainThread || finishing || !(StartupEnabled && !startupFinished || PlayEnabled)) return;
             finishing = true;
@@ -208,7 +209,65 @@ namespace StutterFix
                     }
                 }
             }
+            var listed = ListWork(); while (listed.MoveNext()) yield return 0;
         }
+        // ---- 곡 중에 실제로 컴파일되던 함수 목록 (jitlist.txt, 2026-12-23) ----
+        // 위의 넓은 훑기는 System·UnityEngine·DOTween 안쪽 제네릭(Dictionary<HitMargin,int> 등)을 놓친다. 첫 타일을 밟는 프레임 13~19ms 의 절반이 그 컴파일이었다.
+        // 목록은 시험용 기록(tools/jitlog, Mono 프로파일러)으로 12개 맵 곡 전체에서 모은 것이다. 찾지 못하는 이름은 건너뛴다(게임이 바뀌어도 해가 없다).
+        internal static bool UseList = true; internal static int ListFound, ListMissing;
+        static string Params(MethodBase m) { var p = m.GetParameters(); var s = new string[p.Length]; for (int i = 0; i < s.Length; i++) s[i] = p[i].ParameterType.ToString(); return string.Join(",", s); }
+        static MethodBase FindListed(MemberInfo[] all, string args, string signature)
+        {
+            Type[] with = null;
+            if (args.Length > 0) { var names = args.Split(';'); with = new Type[names.Length]; for (int i = 0; i < with.Length; i++) if ((with[i] = Type.GetType(names[i])) == null) return null; }
+            MethodBase found = null;
+            foreach (var x in all)
+            {
+                if (!(x is MethodBase m) || m.IsGenericMethodDefinition != (with != null)) continue;
+                if (with != null) { if (m.GetGenericArguments().Length != with.Length) continue; m = ((MethodInfo)m).MakeGenericMethod(with); }
+                if (signature.Length > 0 && Params(m) != (signature == "-" ? "" : signature)) continue;   // "-" = 매개변수 없음
+                if (found != null) return null; found = m;
+            }
+            return found;
+        }
+        static IEnumerator<int> ListWork()
+        {
+            var stream = Mine.GetManifestResourceStream("StutterFix.jitlist.txt"); if (stream == null || !UseList) yield break;
+            using (var reader = new System.IO.StreamReader(stream))
+            {
+                Type type = null; string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (line.Length < 2) continue;
+                    if (line[0] == 'T') { try { type = Type.GetType(line.Substring(2)); } catch { type = null; } yield return 0; continue; }
+                    MethodBase m = null;
+                    if (type != null) try { var p = line.Split('\t'); m = FindListed(type.GetMember(p[1], MemberTypes.Method | MemberTypes.Constructor, All), p[2], p[3]); } catch { }
+                    if (m == null) ListMissing++; else { ListFound++; Compile(m); }
+                    yield return 0;
+                }
+            }
+        }
+        // 이 맵이 쓰는 필터의 함수들(Start·Update·OnRenderImage…): 필터가 처음 켜지는 프레임에 컴파일하지 않게
+        internal static bool UseFilters = true; internal static int FilterTypes, FilterMethods;
+        internal static void WarmType(Type t)
+        {
+            if (!MainThread || !StartupEnabled || !UseFilters || t == null || t.ContainsGenericParameters) return; int before = attempts;
+            for (; t != null && t != typeof(UnityEngine.MonoBehaviour) && t.Assembly != typeof(UnityEngine.Object).Assembly; t = t.BaseType) foreach (var m in Methods(t)) if (Body(m) != null) Compile(m);
+            if (attempts > before) { FilterTypes++; FilterMethods += attempts - before; }
+        }
+#if AUTOTEST
+        static string TypeName(Type t) { return System.Text.RegularExpressions.Regex.Replace(t.AssemblyQualifiedName ?? throw new Exception("이름 없는 형식 " + t), @", Version=[^,\]]+, Culture=[^,\]]+, PublicKeyToken=[^,\]]+", ""); }
+        // 목록의 한 줄로: 형식 \t 이름 \t 제네릭 인자 \t 매개변수(이름이 겹칠 때만). 다시 찾아 같은 함수인지까지 본다
+        internal static string Spell(MethodBase m)
+        {
+            var t = m.DeclaringType ?? throw new Exception("형식 없음 " + m.Name); string type = TypeName(t), args = "";
+            if (m.IsGenericMethod) args = string.Join(";", Array.ConvertAll(m.GetGenericArguments(), TypeName));
+            var back = Type.GetType(type) ?? throw new Exception("형식을 다시 못 찾음 " + type); var all = back.GetMember(m.Name, MemberTypes.Method | MemberTypes.Constructor, All);
+            string sig = ""; var f = FindListed(all, args, sig); if (f == null) { sig = Params(m); if (sig == "") sig = "-"; f = FindListed(all, args, sig); }
+            if (f == null || f.MethodHandle.Value != m.MethodHandle.Value) throw new Exception("다시 못 찾음 " + type + " " + m.Name + " " + sig);
+            return type + "\t" + m.Name + "\t" + args + "\t" + sig;
+        }
+#endif
         static bool WantMod(Type t)
         {
             while (t.DeclaringType != null) t = t.DeclaringType;
