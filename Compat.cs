@@ -142,8 +142,9 @@ namespace StutterFix
         private static float nextXPerfect;
         internal static void WarmQuartzXPerfect()
         {
-            if (!Hitch.Playing) HiddenHit.Recheck();
-            if (xperfectInstalled == null || Hitch.Playing || UnityEngine.Time.realtimeSinceStartup < nextXPerfect) return;
+            if (!Hitch.Calm) return;   // 골인·결과 연출 중에는 하지 않는다 (Harmony 조회 약 2ms)
+            HiddenHit.Recheck();
+            if (xperfectInstalled == null || UnityEngine.Time.realtimeSinceStartup < nextXPerfect) return;
             nextXPerfect = UnityEngine.Time.realtimeSinceStartup + 1f;
             try { xperfectInstalled(); } catch { xperfectInstalled = null; }
         }

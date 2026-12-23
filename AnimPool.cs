@@ -22,8 +22,28 @@ namespace StutterFix
         internal static long Hits, Misses, MissProxy, MissDeco, MissFloor; internal static double FillMs;
         internal static string Status { get { return (Enabled ? "켬" : "끔") + " 꺼내 씀 " + Hits + " 새로 만듦 " + Misses + "(표 " + MissProxy + " 장식 " + MissDeco + " 타일 " + MissFloor + ") | 남음 표 " + proxies + " 장식 " + decos + " 타일 " + floors + " | 채우기 " + FillMs.ToString("F1") + "ms"; } }
 
+        // ── 큰 타일 이동 효과 것만 미리 ──
+        // 타일 1,500개가 넘는 이동 효과는 한 프레임에 기록·표를 수만 개 만든다(Lost Requiem 528.4초: 16 -> 13.5ms 중 할당 몫). 그런 효과가 있는 맵에서만,
+        // 가장 큰 효과가 쓸 만큼만 곡 준비 때 만들어 두고 그런 효과에서만 꺼내 쓴다. 다른 맵·다른 효과는 메모리도 시간도 그대로다.
+        internal static bool Big = true, BigNow;
+        internal const int BigMin = 1500, BigMax = 40000;
+        private static Tween[] bigProxy = new Tween[0]; private static FloorAnim.Rec[] bigFloor = new FloorAnim.Rec[0];
+        private static int bigProxies, bigFloors; internal static long BigHits;
+        internal static void BigPlan(int need)
+        {
+            BigNow = false; if (!Big || Enabled || need <= 0) return;
+            long t0 = Stopwatch.GetTimestamp(); need = Math.Min(need, BigMax);
+            if (bigProxy.Length < need) { Array.Resize(ref bigProxy, need); Array.Resize(ref bigFloor, need); }
+            int made = 0;
+            while (bigProxies < need) { bigProxy[bigProxies++] = FloorAnim.NewProxy(); made++; }
+            while (bigFloors < need) bigFloor[bigFloors++] = new FloorAnim.Rec();
+            if (made > 0) Lg.I("[효과 객체] 큰 타일 이동 효과용 " + need + "개 준비 (" + made + "개 새로, " + ((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency).ToString("F1") + "ms), 지난 판에 꺼내 씀 " + BigHits);
+            BigHits = 0;
+        }
+
         internal static Tween Proxy()
         {
+            if (BigNow && bigProxies > 0) { BigHits++; var b = bigProxy[--bigProxies]; bigProxy[bigProxies] = null; return b; }
             if (!Enabled || proxies == 0) { Misses++; MissProxy++; return FloorAnim.NewProxy(); }
             Hits++; var t = proxy[--proxies]; proxy[proxies] = null; return t;
         }
@@ -34,6 +54,7 @@ namespace StutterFix
         }
         internal static FloorAnim.Rec Floor()
         {
+            if (BigNow && bigFloors > 0) { var b = bigFloor[--bigFloors]; bigFloor[bigFloors] = null; return b; }
             if (!Enabled || floors == 0) { Misses++; MissFloor++; return new FloorAnim.Rec(); }
             Hits++; var r = floor[--floors]; floor[floors] = null; return r;
         }
@@ -66,6 +87,7 @@ namespace StutterFix
         {
             Array.Clear(proxy, 0, proxies); Array.Clear(deco, 0, decos); Array.Clear(floor, 0, floors);
             proxies = decos = floors = 0; filled = false;
+            bigProxy = new Tween[0]; bigFloor = new FloorAnim.Rec[0]; bigProxies = bigFloors = 0; BigNow = false;
         }
     }
 }

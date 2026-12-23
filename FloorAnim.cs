@@ -80,6 +80,8 @@ namespace StutterFix
                 if (startEffect == null || upd == null) { Lg.I("[타일 애니메이션] 게임 코드 모양이 달라 끔"); return; }
                 // 원래 코드의 필드 이름을 먼저 확인 (없으면 위 FieldRef 가 예외)
                 if (startRef == null || tScaleRef == null || opaUsedRef == null) return;
+                var prep = AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(List<scrFloor>), typeof(int), typeof(List<ADOFAI.LevelEvent>), typeof(bool) });
+                if (prep != null) h.Patch(prep, postfix: new HarmonyMethod(typeof(FloorAnim), nameof(PlanPostfix)));
 
                 var kill = AccessTools.Method(typeof(TweenExtensions), "Kill", new[] { typeof(Tween), typeof(bool) });
                 h.Patch(kill, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(KillPrefix)) { priority = Priority.First });
@@ -213,6 +215,28 @@ namespace StutterFix
         }
 
         // 원래 StartEffect 와 같은 순서 (예외도 같은 자리에서 난다)
+        // 곡 준비 끝: 이 맵에서 가장 큰 타일 이동 효과(길이 있는 것)가 새로 만들 기록 수
+        private static readonly AccessTools.FieldRef<ffxMoveFloorPlus, float> oneScaleRef = AccessTools.FieldRefAccess<ffxMoveFloorPlus, float>("targetScale");
+        public static void PlanPostfix()
+        {
+            try
+            {
+                var vfx = scrVfxPlus.instance; if (vfx == null || vfx.effects == null || !AnimPool.Big) return; int need = 0;
+                foreach (var e in vfx.effects)
+                {
+                    var fx = e as ffxMoveFloorPlus; if ((object)fx == null || !(durRef(fx) > 0f)) continue;
+                    int n = Math.Abs(endRef(fx) - startRef(fx)) / (1 + gapRef(fx)) + 1; if (n < AnimPool.BigMin) continue;
+                    var tp = tPosRef(fx); var ts = tScaleRef(fx); int k = 0;
+                    if (posUsedRef(fx)) { if (!float.IsNaN(tp.x)) k++; if (!float.IsNaN(tp.y)) k++; }
+                    if (rotUsedRef(fx)) k++;
+                    if (scaleUsedRef(fx)) { bool one = !float.IsNaN(oneScaleRef(fx)); if (one || !float.IsNaN(ts.x)) k++; if (one || !float.IsNaN(ts.y)) k++; }   // targetScale 은 Start 때 두 축으로 옮겨진다
+                    if (opaUsedRef(fx)) k++;
+                    need = Math.Max(need, n * k);
+                }
+                AnimPool.BigPlan(need);
+            }
+            catch (Exception ex) { AnimPool.Big = false; Lg.I("[효과 객체] 큰 효과 준비 안 함: " + ex.Message); }
+        }
         private static void Run(ffxMoveFloorPlus fx)
         {
             fx.AdjustDurationForHardbake();
@@ -238,6 +262,7 @@ namespace StutterFix
             var floors = lmRef(fx).listFloors;
             int end = endRef(fx), step = 1 + gapRef(fx);
             if (Split && (end - startRef(fx)) / step + 1 > SplitMin) { RunSplit(floors, startRef(fx), end, step, c); return; }
+            AnimPool.BigNow = AnimPool.Big && !c.Zero && (end - startRef(fx)) / step + 1 >= AnimPool.BigMin;
             bool pend = jobs.Count > 0; int ahead = (end - startRef(fx)) / step >= 8 && startRef(fx) >= 0 && TightLate.FloorsOk ? startRef(fx) : int.MaxValue;
             for (int i = startRef(fx); i <= end; i += step)
             {
@@ -249,6 +274,7 @@ namespace StutterFix
                 foreach (scrFloor lf in f.freeroamArea.listFloors)
                     if (lf.isLandable) { if (pend) BeforeAll(lf); TweenFloor(lf, ref c); }
             }
+            AnimPool.BigNow = false;
         }
 
         private struct Ctx

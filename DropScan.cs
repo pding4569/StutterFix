@@ -53,6 +53,7 @@ namespace StutterFix
         internal static string End(string directory)
         {
             if (!active && rows == null) return "시작 안 함";
+            long endUnix = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (Stopwatch.GetTimestamp() - previousStamp) * 1000 / Stopwatch.Frequency;   // 마지막으로 적은 프레임이 끝난 실제 시각 (밖에서 돈 프로그램과 맞춰 볼 때)
             active = false; // 마지막 미완료 구간 및 파일 쓰기 시간은 기록에서 제외한다.
             string path = Path.Combine(directory, "dropscan-frames.csv");
             using (var w = new StreamWriter(path, false, new System.Text.UTF8Encoding(false)))
@@ -68,7 +69,7 @@ namespace StutterFix
                 }
             }
             File.WriteAllText(Path.Combine(directory, "dropscan-meta.json"), "{\"frames\":" + count + ",\"capacity\":" + Capacity +
-                ",\"skipped_frames\":" + skipped + ",\"truncated\":" + (skipped > 0 ? "true" : "false") + "}");
+                ",\"skipped_frames\":" + skipped + ",\"end_unix_ms\":" + endUnix + ",\"truncated\":" + (skipped > 0 ? "true" : "false") + "}");
             var ms = new float[count]; var at = new int[count]; for (int i = 0; i < count; i++) { ms[i] = -(float)((rows[i].End - rows[i].Start) * 1000.0 / Stopwatch.Frequency); at[i] = i; }
             System.Array.Sort(ms, at); string top = ""; for (int i = 0; i < 8 && i < count; i++) top += " " + (-ms[i]).ToString("F1", Inv) + "@" + rows[at[i]].Song.ToString("F2", Inv);
             int o7 = 0, o9 = 0, o12 = 0; for (int i = 0; i < count; i++) { float f = -ms[i]; if (f >= 7) o7++; if (f >= 9) o9++; if (f >= 12) o12++; }

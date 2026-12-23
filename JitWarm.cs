@@ -227,7 +227,7 @@ namespace StutterFix
             return typeof(ffxPlusBase).IsAssignableFrom(t) || n.StartsWith("ffx", StringComparison.Ordinal)
                 || n.StartsWith("scrDecoration", StringComparison.Ordinal) || n.EndsWith("Decoration", StringComparison.Ordinal)
                 || n == "scrFloor" || n == "scrPlanet" || n == "scrConductor" || n == "scrController" || n == "scrVfxPlus"
-                || n == "scnGame" || n == "FloorMesh" || n == "FloorRenderer" || n == "scrHitTextMesh" || n == "scrHitTextManager" || n == "scrCamera"
+                || n == "scnGame" || n == "FloorMesh" || n == "FloorRenderer" || n == "scrHitTextMesh" || n == "scrHitTextManager" || n == "scrCamera" || n == "DetailedResults"
                 || PlayEnabled && Array.IndexOf(HitTypes, n) >= 0
                 || parent != null && (typeof(ffxPlusBase).IsAssignableFrom(parent) || parent.Name == "scrFloor" || parent.Name == "scrPlanet" || parent.Name == "scrController");
         }

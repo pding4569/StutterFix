@@ -89,13 +89,14 @@ namespace StutterFix
             public int GetHashCode(scrDecoration o) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
         }
         private static readonly List<scrDecoration> list = new List<scrDecoration>();
-        internal static void ForgetLevel() { list.Clear(); src = null; if (shape.Targets != null) shape.Targets = null; shape.Sources.Clear(); stamp.Clear(); TagIndex.Forget(); SameSet.Forget();
+        internal static void ForgetLevel() { list.Clear(); src = null; if (shape.Targets != null) shape.Targets = null; shape.Sources.Clear(); stamp.Clear(); TagIndex.Forget(); SameSet.Forget(); spriteFx = null; spriteOf = null;
 #if DEV || AUTOTEST || GPUDECO
             if (GpuDecoPlayer.Product) { GpuDecoPlayer.End("ForgetLevel"); DecoBake.ForgetLevelKeepInitial(); }
             else if (GpuDecoPlayer.Available) DecoBake.ForgetLevel();
 #endif
         }
         private static bool running, bypass;
+        internal static bool Running { get { return running; } }   // 장식 이동 효과 하나를 처리하는 중
 #if AUTOTEST
         internal static bool GpuOriginalTrace;
         private static bool gpuOriginalTraceLogged;
@@ -607,7 +608,23 @@ namespace StutterFix
         }
 #if AUTOTEST || GPUDECO
         internal static void RunGpuImageBlock(ffxMoveDecorationsPlus fx,scrDecoration d)=>ImageBlock(fx,d);
+        // 이미 미뤄 둔 장식의 이미지만 바꿔 둔다 (ImageBlock 이 하는 것과 같은 조건·같은 이미지). 이미지 말고 다른 것도 바꾸는 효과면 false
+        internal static bool DeferGpuImage(ffxMoveDecorationsPlus fx,scrVisualDecoration d)
+        {
+            if (!imgUsed(fx) || sizeUsed(fx) || smoothUsed(fx) || maskTypeUsed(fx) || maskTargetUsed(fx) || maskDepthUsed(fx) || maskFrontUsed(fx) || maskBackUsed(fx) || !LazySprite.CanDefer(d)) return false;
+            LazySprite.Defer(d, EffectSprite(fx)); return true;
+        }
 #endif
+        // 이 효과가 넣을 이미지. 한 효과의 대상은 모두 같은 이름이므로 효과마다 한 번만 찾는다(이름이 길어 찾기가 비싸다)
+        private static ffxMoveDecorationsPlus spriteFx; private static long spriteRun; private static TextureManager.CustomSprite spriteOf;
+        internal static TextureManager.CustomSprite EffectSprite(ffxMoveDecorationsPlus fx)
+        {
+            if (running && ReferenceEquals(spriteFx, fx) && spriteRun == Effects) return spriteOf;
+            TextureManager.CustomSprite cs;
+            if (!spritesRef(imageHolderRef(scrDecorationManager.instance)).TryGetValue(tImg(fx) ?? string.Empty, out cs)) cs = null;   // GetValueOrDefault(키, null)
+            spriteFx = fx; spriteRun = Effects; spriteOf = cs;
+            return cs;
+        }
         private static void ImageBlock(ffxMoveDecorationsPlus fx, scrDecoration dec)
         {
             bool isVisual = dec is scrVisualDecoration, isParticle = dec is scrParticleDecoration;
@@ -622,10 +639,7 @@ namespace StutterFix
             var vis = (scrVisualDecoration)dec;
             if (imgUsed(fx))
             {
-                var sprites = spritesRef(imageHolderRef(scrDecorationManager.instance));
-                TextureManager.CustomSprite cs;
-                string key = tImg(fx) ?? string.Empty;
-                if (!sprites.TryGetValue(key, out cs)) cs = null;   // GetValueOrDefault(키, null)
+                var cs = EffectSprite(fx);
                 // 투명한 장식은 이미지 바꾸기를 보일 때까지 미룬다(LazySprite). 이 효과가 크기·부드럽게·마스크까지 바꾸면 원래대로.
                 bool others = sizeUsed(fx) || smoothUsed(fx) || maskTypeUsed(fx) || maskTargetUsed(fx) || maskDepthUsed(fx) || maskFrontUsed(fx) || maskBackUsed(fx);
                 if (others) LazySprite.No[0]++;

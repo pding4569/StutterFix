@@ -121,7 +121,7 @@ namespace StutterFix
         internal static void Tick()
         {
             var c = Main.Config; bool on = c != null && c.BarCut && !c.TwoScale && !Resilience.SafeMode && !Resilience.Off("BarCut") && !failed; Enabled = on && ready;
-            if (!on || ready && wanted.Count == 0 || Hitch.Playing || Time.realtimeSinceStartup < nextTry || !SfNative.BarReady) return; nextTry = Time.realtimeSinceStartup + 0.05f; if (!scrCamera.instance) return;
+            if (!on || ready && wanted.Count == 0 || !Hitch.Calm || Time.realtimeSinceStartup < nextTry || !SfNative.BarReady) return; nextTry = Time.realtimeSinceStartup + 0.05f; if (!scrCamera.instance) return;
             try
             {
                 if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) { failed = true; return; } if (harmony == null) { harmony = new Harmony(Id); For(typeof(BarCut)); foreach (var r in Reaches) if (r.Bar) Want(AccessTools.TypeByName(r.Type)); }

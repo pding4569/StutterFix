@@ -607,7 +607,13 @@ namespace StutterFix
             var images = scrDecorationManager.instance?.imageHolder;
             if (fx.imageFilenameUsed && images != null && images.customSprites.TryGetValue(fx.targetImageFilename ?? "", out var sprite)) Ensure(sprite?.texture);
         }
-        static void BeforeDeferred(TextureManager.CustomSprite __1) => Ensure(__1?.texture);
+        // 효과 하나가 장식 수천 개에 같은 이미지를 미룬다. 효과가 도는 동안에는 내보내기·훑기가 끼어들 수 없으므로 같은 이미지는 한 번이면 된다
+        static TextureManager.CustomSprite deferredLast; static long deferredRun = -1;
+        static void BeforeDeferred(TextureManager.CustomSprite __1)
+        {
+            if (FastMove.Running && deferredRun == FastMove.Effects && ReferenceEquals(deferredLast, __1)) return;
+            deferredLast = __1; deferredRun = FastMove.Effects; Ensure(__1?.texture);
+        }
         static void BeforeDispose(object __instance)
         {
             if (quitting) return;

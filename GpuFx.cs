@@ -148,6 +148,11 @@ namespace StutterFix
         internal static string GpuFxCommand(string arg)
         {
             arg = (arg ?? "").Trim();
+            if (arg.StartsWith("img"))
+            {
+                if (arg == "img on" || arg == "img off") GpuImageLean = arg == "img on"; else if (arg == "img verify") { GpuImageVerify = true; GpuImageQuick = GpuImageChecks = GpuImageBad = 0; } else if (arg == "img verify off") GpuImageVerify = false;
+                return "이미지 " + (GpuImageLean ? "켬" : "끔") + " 다시 미룸 " + GpuImageQuick + " 대조 " + GpuImageChecks + " 다름 " + GpuImageBad + " 나눔 " + string.Join(",", GpuImageWhy);
+            }
             if (arg == "on") { GpuFx = true; GpuFxPrepare(); } else if (arg == "off") GpuFx = false; else if (arg == "verify") GpuFxVerify = true; else if (arg == "verify off") GpuFxVerify = false; else if (arg == "settle") GpuFxSettle = true; else if (arg == "settle off") GpuFxSettle = false; else if (arg == "skip off") GpuFxSkip = false; else if (arg == "skip on") GpuFxSkip = true;
             else if (arg == "reset") { GpuFxCalls = GpuFxTargets = GpuFxMoved = fxChecks = fxCheckTargets = fxCheckMoved = fxBad = fxBig = fxSettled = fxUnsettled = 0; fxUnsettledWhy = ""; fxFirst = ""; } else if (arg != "") throw new ArgumentException("gpufx [on|off|verify|verify off|settle|settle off|skip on|skip off|reset]");
             return (GpuFx ? "켬" : "끔") + " 준비 " + ReferenceEquals(fxMapOf, gpuLiveMasterToSliceItem) + " 장식 " + gpuLiveMasterToSliceItem.Length + " " + GpuFxWhy + ", 묶음 " + GpuFxCalls + " 장식 " + GpuFxTargets + " 옮긴 칸 " + GpuFxMoved

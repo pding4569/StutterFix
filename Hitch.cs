@@ -311,6 +311,8 @@ BlendProbe.Report();
         // 곡이 끝난 뒤 3초: 결과 화면·다시 하기 전환 프레임에 모드의 한 번짜리 일(업데이트 확인, 겹침 기록)을 얹지 않는다.
         // PLUM MEGAMIX 곡 끝 41·30ms 프레임에 Updater.Check(웹 요청)와 LogSharedPatches 첫 호출이 게임 결과 화면과 겹쳤다.
         internal static float StoppedAt = -100f;
+        // 곡이 막 끝난 순간(골인·결과 연출, 죽는 연출)이 아닌, 잠깐 멈춰도 안 보이는 때: 일시정지, 편집 화면, 또는 곡이 끝나고 3초 뒤.
+        internal static bool Calm { get { return !wasPlaying && (StoppedByPause || Settled || ADOBase.isLevelEditor && ADOBase.editor != null && !ADOBase.editor.playMode); } }
         internal static bool Settled { get { return !wasPlaying && Time.realtimeSinceStartup - StoppedAt > 3f; } }   // 실시간 모니터가 곡 단위 통계를 낼 때 쓴다
 
         internal static void Report()

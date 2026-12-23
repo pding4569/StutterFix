@@ -207,7 +207,7 @@ namespace StutterFix
 #if AUTOTEST
             StopGpuImageVertexDiagnostic(false);
 #endif
-            gpuImageRefreshPose=false;
+            gpuImageRefreshPose=false;gpuImageChecked=null;gpuImageCheckedFx=null;
             gpuImageCollapseAddresses=null;gpuImageCollapseAddressOwner=null;gpuImageCollapseRegisteredTextures=null;gpuImageCollapseVariants=null;
             gpuImageEligible=Array.Empty<bool>();gpuImageAffected=Array.Empty<bool>();gpuImageWake.Clear();gpuImagePendingScratch.Clear();gpuImagePlannedTargets.Clear();
         }
@@ -246,6 +246,15 @@ namespace StutterFix
         static void PreflightGpuImageTarget(ffxMoveDecorationsPlus fx,scrDecoration d,int master)
         {
             if(!fx.imageFilenameUsed)return;
+            // 효과마다 같은 확인(사건·이미지)은 한 번만. 대상마다 다른 것은 "이 장식이 준비 때 정한 대상인가" 뿐이다.
+            // Arche 258.0초(이미지 바꾸기 효과 하나에 장식 수천 개)에서 대상마다 1.2ms 를 다시 확인했다.
+            if(gpuImageChecked!=null&&ReferenceEquals(gpuImageCheckedFx,fx)&&gpuImageCheckedRun==FastMove.Effects)
+            {
+                int target=gpuLiveOwnedIndices[master];
+                RequireLive(GpuImageActor(target)&&gpuImageChecked.Contains(target),"unprepared GPU image target");
+                return;
+            }
+            gpuImageChecked=null;
             RequireLive(gpuImageCandidate&&gpuImageOwn&&ImageOnlyEvent(fx)&&GpuImageActor(gpuLiveOwnedIndices[master]),"unprepared GPU image target");
             RequireLive(gpuImageSourceMap.TryGetValue(fx.GetInstanceID(),out int slot)
                 &&gpuImageTimeline.HeaderMatches(slot,FastMove.GpuImageSelector(fx),1)
@@ -255,11 +264,40 @@ namespace StutterFix
             {
                 RequireLive(GpuDecoImageVariant.Capture(FastMove.GpuImageSelector(fx)).Status==GpuDecoImageVariant.Kind.Missing,
                     "missing image became available after preparation");
+                RememberGpuImageCheck(fx,true);
                 return;
             }
             RequireLive(FastMove.TryGpuImageSprite(FastMove.GpuImageSelector(fx),out var source)&&ReferenceEquals(source,v.Source)
                 &&source!=null&&source.sprite&&source.sprite.GetInstanceID()==v.SpriteId&&source.sprite.texture&&source.sprite.texture.GetInstanceID()==v.TextureId,
                 "image asset changed after preparation");
+            RememberGpuImageCheck(fx,false);
+        }
+        static HashSet<int> gpuImageChecked;static ffxMoveDecorationsPlus gpuImageCheckedFx;static long gpuImageCheckedRun;static bool gpuImageCheckedMissing;
+        internal static long GpuImageQuick;internal static bool GpuImageLean=true;
+#if AUTOTEST
+        internal static readonly long[] GpuImageWhy=new long[12];   // 대상, 투명, 이미 미룸, 투명한데 못 미룬 이유 1~6(InvisibleSkip.SpriteLazyWhy)
+        internal static bool GpuImageVerify;internal static long GpuImageChecks,GpuImageBad;
+#endif
+        static void RememberGpuImageCheck(ffxMoveDecorationsPlus fx,bool missing)
+        {
+            if(!GpuImageLean)return;
+            gpuImageChecked=gpuImagePlannedTargets[fx.GetInstanceID()];gpuImageCheckedFx=fx;gpuImageCheckedRun=FastMove.Effects;gpuImageCheckedMissing=missing;
+        }
+        // 투명한 채로 이미지 바꾸기를 이미 미뤄 둔 장식: 미뤄 둔 이미지만 새것으로 바꾼다. 원래 길은 값 16개를 계산해 장식에 넣고 색·보임을 다시 맞춘 뒤
+        // 똑같이 미룬다. 그 값들은 미룬 이미지를 넣기 바로 전(GpuImageSpriteWillFlush, FlushGpuImagesBeforeVisible)에 다시 맞춘다.
+        static bool DeferGpuImageAgain(ffxMoveDecorationsPlus fx,scrVisualDecoration d,int master)
+        {
+            if(gpuImageChecked==null||!ReferenceEquals(gpuImageCheckedFx,fx)||gpuImageCheckedRun!=FastMove.Effects)return false;
+#if AUTOTEST
+            GpuImageWhy[0]++;bool z=EvalMasterSlotCurrent(master*16+10)*EvalMasterSlotCurrent(master*16+11)<=0f;if(z)GpuImageWhy[1]++;if(LazySprite.Has(d))GpuImageWhy[2]++;if(z&&!LazySprite.CanDefer(d))GpuImageWhy[2+InvisibleSkip.SpriteLazyWhy(d)]++;
+#endif
+            if(!(EvalMasterSlotCurrent(master*16+10)*EvalMasterSlotCurrent(master*16+11)<=0f)||!FastMove.DeferGpuImage(fx,d))return false;
+            g1ImageExpectedEmpty[master]=gpuImageCheckedMissing;gpuImageSetters++;gpuImageWake.Defer(master);GpuImageQuick++;
+#if AUTOTEST
+            // 원래 길: 값을 맞추고(Sync) 미룰 수 있으면 미룬다. 맞춘 뒤에도 미룰 수 있어야 같은 결과다
+            if(GpuImageVerify){SyncGpuImageFields(master,d);GpuImageChecks++;if(!LazySprite.CanDefer(d)||!LazySprite.GpuPeekPending(d,out var want)||!ReferenceEquals(want,FastMove.EffectSprite(fx))||!gpuImagePending.Contains(master))GpuImageBad++;}
+#endif
+            return true;
         }
         static void SyncGpuImageFields(int master,scrVisualDecoration d)
         {
@@ -356,7 +394,7 @@ namespace StutterFix
 #if AUTOTEST
             StopGpuImageVertexDiagnostic(false);
 #endif
-            gpuImageWake.Clear();gpuImageSetters=gpuImageUploads=gpuImageFlushes=gpuImageRestores=gpuImagePoseUpdates=gpuImageAlphaChecks=gpuImageAlphaDirty=0;
+            gpuImageChecked=null;gpuImageWake.Clear();gpuImageSetters=gpuImageUploads=gpuImageFlushes=gpuImageRestores=gpuImagePoseUpdates=gpuImageAlphaChecks=gpuImageAlphaDirty=0;
             if(!gpuImageCandidate||!gpuImageOwn)return;
             for(int m=0;m<gpuLiveOwnedIndices.Length;m++)
             {
@@ -373,6 +411,7 @@ namespace StutterFix
         {
             if(!gpuImageCandidate||!gpuLiveActive||!fx.imageFilenameUsed||!gpuLiveMasterByDeco.TryGetValue(decoration,out int master)||GpuCpuFallback(master))return;
             var d=(scrVisualDecoration)decoration;int stage=0;
+            if(GpuImageLean&&DeferGpuImageAgain(fx,d,master))return;
             try
             {
                 SyncGpuImageFields(master,d);
