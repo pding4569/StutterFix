@@ -115,6 +115,7 @@ namespace StutterFix
         // 원래: scaleVec = scale; shape.scale = scale; this.scale = scale; particleTransform.localScale = one * camScaleMultiplier; (에디터면 충돌체·기즈모)
         // 같은 순서로 하되, 엔진에 넣을 두 값이 이 장식에 마지막으로 넣은 값과 비트까지 같으면 그 엔진 호출만 건너뛴다.
         // 두 값을 쓰는 곳은 게임 전체에서 SetScale·Update(shape.scale, ParticleFix 가 같은 기억으로 추적)·ResetParticle·SetSprite(기억을 지움)뿐이다.
+        internal static bool ScaleOn { get { return SkipScale && Active && (SkipScaleEditor || !ADOBase.isLevelEditor); } }   // LateBatch 가 크기를 대신 넣어도 되는 때
         internal static bool SkipScale = true;
         // 편집기 재생(2026-12-22): 전에는 편집기면 원래 코드로 돌렸다. shape.scale 쓰기 하나가 파티클 작업이 끝나길 기다려
         // HELLO 35초에서 프레임당 약 190us 였고, 그때마다 기억이 지워져 Update 의 건너뛰기도 함께 무력했다.

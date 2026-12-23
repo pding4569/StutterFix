@@ -54,7 +54,7 @@ namespace StutterFix
         // 장식을 도는 동안 바뀌지 않는 값은 한 바퀴에 한 번만 구한다(카메라를 바꾸는 코드는 이 고리 안에 없다)
         private static bool haveZoom, haveTurn, haveRect, havePoint, havePlanet; private static float zoom, turn; private static Rect rect; private static Vector2 pointAt, point, planetAt; private static scrPlanet planet; private static Camera view; private static scrController ctl;
         // 네이티브 묶음(LateBatch)이 다음 프레임부터 알아볼 것: 방금 처리한 장식의 종류와, 변환이 아닌 부분을 무엇으로 만들었는지
-        internal static int LastKind; internal static Vector2 LastScale; internal static string LastKey;
+        internal static int LastKind; internal static Vector2 LastScale; internal static object LastKey; internal static long LastAt, LastBox;   // 4: 행성 모양(LastAt: 상자 크기를 읽는 변환의 엔진 주소, LastBox: 그 크기)
         internal static bool General { get { return Enabled && compatible && !bad && EngineRead.LocalOk; } }
         internal static long Screen(out float zoomNow, out float turnNow, out Rect rectNow, out float tile) { zoomNow = Zoom(); turnNow = Turn(); if (!haveRect) { rect = view.pixelRect; haveRect = true; } rectNow = rect; tile = ctl.tileSize; return EngineRead.Ptr(view); }
         internal static void Begin() { haveZoom = haveTurn = haveRect = havePoint = havePlanet = false; ctl = ADOBase.controller; view = ctl.camy.camobj; }
@@ -103,7 +103,7 @@ namespace StutterFix
             if (movePos && moveRot) { pivot.SetPositionAndRotation(np, Quaternion.Euler(0f, 0f, angle)); wrote = true; }
             else if (movePos) { pivot.position = np; wrote = true; }
             else if (moveRot) { pivot.rotation = Quaternion.Euler(0f, 0f, angle); wrote = true; }
-            if (kind == 3) { if (!ParticleFix.TryApplyScale((scrParticleDecoration)d, d.scaleVec, camScale, ref m.Particle)) ((scrParticleDecoration)d).SetScale(d.scaleVec); else LastKind = 3; }
+            if (kind == 3) { if (!ParticleFix.TryApplyScale((scrParticleDecoration)d, d.scaleVec, camScale, ref m.Particle)) ((scrParticleDecoration)d).SetScale(d.scaleVec); else { LastKind = 3; LastKey = m.Particle; } }
             else if (!(have && s0 == m.s0 && s1 == m.s1 && *(long*)(f + 8) == m.ns0 && *(int*)(f + 10) == m.ns1)) { pivot.localScale = ns; wrote = true; }
             if (wrote)
             {
@@ -116,6 +116,7 @@ namespace StutterFix
             {
                 var o = (scrObjectDecoration)d; Collider(ref m, o); if (wrote) ObjFloorBatch.Touch(d);
                 if (o.objectType == ObjectDecorationType.Floor) { var key = ((FloorMeshRenderer)o.floor.floorRenderer).floorMesh.cacheKey; if (key == null || ReferenceEquals(m.Key, key) && m.ColEpoch == ColliderEpoch) { LastKind = 2; LastKey = key; } }
+                else if (o.objectType == ObjectDecorationType.Planet && m.ColEpoch == -1) { LastAt = EngineRead.Ptr(o.planetRenderer.transform); if (LastAt != 0) { LastKind = 4; LastKey = o.planetRenderer; LastBox = m.cs0; } }
             }
         }
 

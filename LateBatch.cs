@@ -15,7 +15,8 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_late_decos(long* list, Slot* slot, int n, int* o, Frame* f, int* rest);
         // late.cpp 의 Slot, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Slot { internal long Deco; internal int Mark, Angle; internal float X, Y, Z, W, SizeX, SizeY, CamX, CamY; internal long Key; internal int Epoch, Full; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind; }
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Pad; }
+        internal static bool Sizes = true;   // 카메라를 따라 크기가 바뀌는 파티클과 행성 모양까지
         internal static bool Enabled = true, General = true;   // General: 화면에 묶인 이미지·글자·파티클·타일 모양까지
         private static Slot[] slots = Array.Empty<Slot>(); internal static int[] Rest = Array.Empty<int>(); private static int[] at; private static int state, mark; private static long type;   // state: 0 모름, 1 됨, -1 안 됨
         internal static long Frames, Done, Left; internal static string Why = "";
@@ -25,7 +26,7 @@ namespace StutterFix
             state = -1;
             try
             {
-                if (sizeof(Slot) != 64 || sizeof(Frame) != 144) throw new InvalidOperationException("자료 크기");
+                if (sizeof(Slot) != 64 || sizeof(Frame) != 160) throw new InvalidOperationException("자료 크기");
                 if (!SfNative.Ready || !SfNative.LateReady || !EngineRead.Ok || !TightLate.AheadOk()) throw new InvalidOperationException("준비 안 됨");
                 int code = sf_late_init(EngineRead.Module); if (code != 0) throw new InvalidOperationException("엔진 코드 " + code);
                 Func<Type, string, Type, int> f = (t, name, kind) =>
@@ -40,7 +41,9 @@ namespace StutterFix
                     f(d, "textureScaleMultiplier", two), f(d, "parallaxOffset", two), f(d, "startRot", n), f(p, "inited", b), f(p, "isDecoration", b), f(p, "decoration", any), f(p, "cachedTransform", any), f(p, "cameraTransform", any), f(p, "clampToScreen", b), f(p, "dontAlterX", b),
                     f(p, "dontAlterY", b), f(p, "startPosition", two), f(p, "posCamAtStart", typeof(Vector3)), f(p, "multiplier_x", n), f(p, "multiplier_y", n), f(p, "endPosition", two),
                     f(p, "screenRelativePos", two), f(typeof(scrTextDecoration), "text", any), f(typeof(UnityEngine.UI.Graphic), "m_Color", typeof(Color)) + 12, f(typeof(scrObjectDecoration), "objectType", typeof(int)), f(typeof(scrObjectDecoration), "floor", any), f(typeof(scrFloor), "opacity", n), f(typeof(scrFloor), "floorRenderer", any),
-                    f(typeof(FloorMeshRenderer), "floorMesh", any), f(typeof(FloorMesh), "cacheKey", any), f(typeof(scrObjectDecoration), "bordersScaleMultiplier", two) };
+                    f(typeof(FloorMeshRenderer), "floorMesh", any), f(typeof(FloorMesh), "cacheKey", any), f(typeof(scrObjectDecoration), "bordersScaleMultiplier", two),
+                    f(typeof(scrObjectDecoration), "planetRenderer", any), f(typeof(scrParticleDecoration), "particleSystem", any), f(typeof(scrParticleDecoration), "particleTransform", any), f(typeof(scrParticleDecoration), "gizmoTransform", any),
+                    f(typeof(ParticleFix.State), "Ps", any), f(typeof(ParticleFix.State), "Pt", any), f(typeof(ParticleFix.State), "Local", typeof(Vector3)), f(typeof(ParticleFix.State), "HasLocal", b), f(typeof(ParticleFix.State), "Gizmo", typeof(Vector3)), f(typeof(ParticleFix.State), "HasEditor", b) };
                 textType = Table(typeof(scrTextDecoration)); objectType = Table(typeof(scrObjectDecoration)); particleType = Table(typeof(scrParticleDecoration)); lookType = Table(typeof(FloorMeshRenderer)); wide = Rounding();
                 var deco = new List<int> { 0 }; deco.AddRange(o.GetRange(1, 18)); var par = o.GetRange(19, 13); par.Add(o[27] + 7); par.Add(o[28] + 11); par.Add(o[31] + 7); TightLate.Thin(deco); TightLate.Thin(par);
                 o.Add(deco.Count); o.Add(par.Count); o.AddRange(deco); o.AddRange(par); at = o.ToArray(); state = 1; Lg.I("[장식 한 번에] 준비됨"); return true;
@@ -75,7 +78,7 @@ namespace StutterFix
                 for (int i = from; i < size; i++) slots[i] = new Slot { X = zero.x, Y = zero.y, Z = zero.z, W = zero.w };   // 각도 0 의 답으로 채워 둔다
             }
             mark = gpu ? version << 2 : 0; var f = new Frame { Type = type, Camera = TileRest.Address(camera), Parent = *(long*)(t + 0x28), ParentIndex = *(int*)(t + 0x30), Detached = DecoDetach.DetachActive ? 1 : 0, Mark = mark, Mask = (int)MaskingType.Mask, X = cam.x, Y = cam.y };
-            f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.Epoch = LateLean.ColliderEpoch;
+            f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.PlanetKind = Sizes ? (int)ObjectDecorationType.Planet : -1; f.Sizes = Sizes && ParticleFix.ScaleOn ? 1 : 0; f.Editor = ADOBase.isLevelEditor ? 1 : 0; f.Epoch = LateLean.ColliderEpoch;
             if (General && wide >= 0 && LateLean.General) { f.General = 1; f.View = LateLean.Screen(out f.Zoom, out f.Turn, out Rect r0, out f.Tile); f.RectX = r0.x; f.RectY = r0.y; f.RectW = r0.width; f.RectH = r0.height; if (f.View == 0) f.General = 0; }
             int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r);
             if (left < 0) return -1; for (int i = 0; i < f.Touched; i++) ObjFloorBatch.Touch(list[Rest[count - 1 - i]]); Frames++; Done += f.Done; Left += left;
@@ -87,7 +90,7 @@ namespace StutterFix
         internal static int Handled;
         private static readonly AccessTools.FieldRef<List<scrDecoration>, scrDecoration[]> items = AccessTools.FieldRefAccess<List<scrDecoration>, scrDecoration[]>("_items");
         // 이 자리에 지금 어떤 장식이 있는지: 다음 프레임부터 네이티브가 알아본다. own: GPU 가 맡음, skip: 네이티브가 손대면 안 됨
-        internal static void Note(int i, scrDecoration d, bool own, bool skip) { ref var s = ref slots[i]; s.Deco = TileRest.Address(d); s.Mark = mark | (own ? 1 : 0) | (skip ? 2 : 0); s.Full = 0; if (LateLean.LastKind >= 2) { s.Full = 1; s.SizeX = d.scaleVec.x; s.SizeY = d.scaleVec.y; s.CamX = LateLean.LastScale.x; s.CamY = LateLean.LastScale.y; s.Key = LateLean.LastKey == null ? 0 : TileRest.Address(LateLean.LastKey); s.Epoch = LateLean.ColliderEpoch; } }
+        internal static void Note(int i, scrDecoration d, bool own, bool skip) { ref var s = ref slots[i]; s.Deco = TileRest.Address(d); s.Mark = mark | (own ? 1 : 0) | (skip ? 2 : 0); s.Full = 0; if (LateLean.LastKind >= 2) { s.Full = 1; s.SizeX = d.scaleVec.x; s.SizeY = d.scaleVec.y; s.CamX = LateLean.LastScale.x; s.CamY = LateLean.LastScale.y; s.Key = LateLean.LastKey == null ? 0 : TileRest.Address(LateLean.LastKey); s.Epoch = LateLean.ColliderEpoch; if (LateLean.LastKind == 4) { s.Full = 2; long box = LateLean.LastBox, at = LateLean.LastAt; s.SizeX = *(float*)&at; s.SizeY = *((float*)&at + 1); s.CamX = *(float*)&box; s.CamY = *((float*)&box + 1); } } }
         internal static void Forget() { for (int i = 0; i < slots.Length; i++) slots[i].Deco = 0; }
         internal static string State() { return "한 번에 " + (Enabled ? "켬" : "끔") + " " + state + Why + (Frames > 0 ? FormattableString.Invariant($" 프레임당 {(double)Done / Frames:F0}개, 남김 {(double)Left / Frames:F1}개") : ""); }
 #if DEV || AUTOTEST
