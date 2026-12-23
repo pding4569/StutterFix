@@ -519,6 +519,7 @@
     <Compile Include="LateLean.cs" />
     <Compile Include="LateBatch.cs" />
     <Compile Include="TileGlow.cs" />
+    <Compile Include="AnimStep.cs" />
     <Compile Include="LateCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="UpdateFixture.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BootConfig.cs" />

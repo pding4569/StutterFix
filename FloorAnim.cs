@@ -721,6 +721,9 @@ namespace StutterFix
             if (TileSim.Capturing) TileSim.Stepped(r);
 #endif
         }
+#if DEV || AUTOTEST
+        internal static void Plain(int from, int count, float td) { for (int i = from; i < count; i++) { var r = recs[i]; if (r.Running) Step(r, td); } }   // (AnimStep 대조)
+#endif
         private static void Complete(Rec r)
         {
             if (!r.Running) return;
@@ -824,9 +827,14 @@ namespace StutterFix
             AddElapsed();
             if (!(td < 1E-06f && td > -1E-06f))
             {
-                int ahead = recs.Count >= 24 && TightLate.FloorsOk ? 0 : int.MaxValue;
+                bool whole = !Edition.Dev;
+#if DEV || AUTOTEST
+                whole = whole && !TileSim.Capturing;
+#endif
+                whole = whole && AnimStep.BeginTiles(recs, td); int hold = 0, ahead = !whole && recs.Count >= 24 && TightLate.FloorsOk ? 0 : int.MaxValue;
                 for (int i = 0; i < recs.Count; i++)
                 {
+                    if (whole && i >= hold) { i = AnimStep.Tiles(recs, i); if (i >= recs.Count) break; hold = i + AnimStep.Run; }
                     if (i >= ahead) { ahead = i + 16; TightLate.AheadFloorRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
                     if (!r.Running) continue;
@@ -834,6 +842,7 @@ namespace StutterFix
                     try { Step(r, td); }
                     catch (Exception ex) { r.Running = false; Error(ex); }
                 }
+                if (whole) Steps += AnimStep.EndTiles();
             }
             if (!Edition.Dev) Compact();
             LastFrameMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -891,7 +900,7 @@ namespace StutterFix
             for (int i = 0; i < recs.Count; i++)
             {
                 var r = recs[i];
-                if (r.Running || (Edition.Dev && r.Shadow != null)) recs[w++] = r;
+                if (r.Running || (Edition.Dev && r.Shadow != null)) { if (w != i) recs[w] = r; w++; }
                 else r.InList = false;
             }
             if (w < recs.Count) recs.RemoveRange(w, recs.Count - w);

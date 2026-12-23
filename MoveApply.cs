@@ -275,6 +275,13 @@ namespace StutterFix
         }
         internal static bool VerifyLate;   // (자동 시험 late-verify 파일) 개발자용 LateUpdate 결과 대조를 자동 시험 빌드에서도
 
+        // 이 프레임에 SkipForLate·DeferTransform·SetPosition 의 마무리가 모두 "LateUpdate 에 맡김" 으로 가는가(장식마다 보는 조건은 AnimStep 이 본다)
+        internal static bool Defers { get { return DeferRotScale && LateSkip && Enabled && Patched && depth == 0 && Hitch.Playing && !SceneReset.Resetting && managerLateFrame == UnityEngine.Time.frameCount - 1 && DecoEngine.Replaying == null; } }
+        internal static void Deferred(scrDecoration d) { lateSkipped.Add(d); LateSkips++; }   // 같은 장식이 두 번 들어가도 마무리는 같은 결과다
+#if DEV || AUTOTEST
+        internal static int LateCount { get { return lateSkippedSet.Count; } }
+        internal static bool WillLate(scrDecoration d) { return lateSkippedSet.Contains(d); }
+#endif
         internal static bool SkipForLate(scrDecoration d)
         {
             if (!LateSkip || !Enabled || (object)d == null || !Hitch.Playing || SceneReset.Resetting) return false;

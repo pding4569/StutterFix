@@ -470,6 +470,17 @@ namespace StutterFix
         }
         // Alpha-boundary lane: original arithmetic and setter/lazy semantics.
         // Color records remain in recs; EngineSkipFrame prevents a second Step.
+#if DEV || AUTOTEST
+        // (AnimStep 대조) 앞에서부터 count 개를 네이티브 없이
+        internal static void Plain(int from, int count, float td)
+        {
+            for (int i = from; i < count; i++)
+            {
+                var r = recs[i]; if (!r.Running) continue; var n = r.Key == 1 && i + 1 < recs.Count ? recs[i + 1] : null;
+                if (n != null && n.Key == 2 && n.Running && ReferenceEquals(n.D, r.D)) { StepPair(r, n, td); i++; } else Step(r, td);
+            }
+        }
+#endif
         internal static bool EngineReplayStep(Rec r, float td)
         {
             Steps++;
@@ -714,9 +725,20 @@ namespace StutterFix
                 else
                 {
                 if (batchCount != 0) BatchRestoreAll();
-                PrepareNative(td); int ahead = TightLate.Prefetch && recs.Count >= 24 && TightLate.AheadOk() ? 0 : int.MaxValue;
+                PrepareNative(td); bool whole = !Edition.Dev && !Prof && !DecoEngine.Enabled && !GroupEnabled && !NativeMotion.Enabled && !PosFast.Enabled && PairXY && (object)setPos != null && PairAllowed();
+#if DEV || AUTOTEST
+                whole = whole && !DecoSim.Capturing && !UpdateCostProbe.InWindow;
+#endif
+#if AUTOTEST
+                whole = whole && AblateMask == 0 && !sampFrame;
+#endif
+                whole = whole && AnimStep.BeginDecos(recs, td); int hold = 0, ahead = !whole && TightLate.Prefetch && recs.Count >= 24 && TightLate.AheadOk() ? 0 : int.MaxValue;
                 for (int i = 0; i < recs.Count; i++)
                 {
+                    if (whole && i >= hold) { i = AnimStep.Decos(recs, i); if (i >= recs.Count) break; hold = i + AnimStep.Run; }
+#if DEV || AUTOTEST
+                    if (whole) AnimStep.Left(recs[i]);
+#endif
                     if (i >= ahead) { ahead = i + 16; TightLate.AheadRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
                     if (!r.Running) { fastDirty = true; continue; }
@@ -765,6 +787,7 @@ namespace StutterFix
                     if (sampFrame) { int sk = r.Key >= 0 && r.Key < 14 ? r.Key : 15; sampTicks[sk] += System.Diagnostics.Stopwatch.GetTimestamp() - ss0; sampCalls[sk]++; }
 #endif
                 }
+                if (whole) { AnimStep.EndDecos(recs, out int done, out int pairs, out bool dirty); Steps += done; PairSteps += pairs; if (dirty) fastDirty = true; }
                 }
             }
             BatchShadowEnd();
@@ -837,7 +860,7 @@ namespace StutterFix
             {
                 var r = records[i];
                 if (r.BatchSlot >= 0 || r.Engine != null) continue; // resident ownership is not a recs entry
-                if (r.Running || (Edition.Dev && r.Shadow != null)) records[w++] = r;
+                if (r.Running || (Edition.Dev && r.Shadow != null)) { if (w != i) records[w] = r; w++; }
                 else { BatchShadowCancel(r); r.InList = false; }
             }
             if (w < records.Count) records.RemoveRange(w, records.Count - w);

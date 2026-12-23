@@ -45,6 +45,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] private static extern void sf_shape_end(IntPtr ctx, ulong* fine);
         // 형태 칸을 줄 단위로(그림을 푸는 동안 줄이 캐시에 있을 때). 2026-12-21
         internal static bool TileReady;   // 타일 쉬기(TileRest.cs)
+        internal static bool StepReady;  // 애니메이션 한 번에(AnimStep.cs)
         internal static bool LateReady;  // 장식 위치 한 번에(LateBatch.cs)
         internal static bool BehReady;   // 할 일 없는 스크립트 쉬기(ScriptRest.cs)
         internal static bool DecoPrefetchReady;   // 장식 위치 미리 당기기(TightLate.cs)
@@ -117,6 +118,7 @@ namespace StutterFix
                 FrameGenReady = GetProcAddress(mod, "sf_framegen_setup") != IntPtr.Zero;
                 TwoScaleReady = GetProcAddress(mod, "sf_ts_event") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_config") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_status") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_prepare_texture") != IntPtr.Zero;
                 DecoPrefetchReady = GetProcAddress(mod, "sf_prefetch_decos") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_recs") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floors") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floorrecs") != IntPtr.Zero;
+                StepReady = GetProcAddress(mod, "sf_step_init") != IntPtr.Zero && GetProcAddress(mod, "sf_step_tiles") != IntPtr.Zero;
                 LateReady = GetProcAddress(mod, "sf_late_init") != IntPtr.Zero && GetProcAddress(mod, "sf_late_decos") != IntPtr.Zero;
                 BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;
                 TileReady = GetProcAddress(mod, "sf_tile_poll") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_materials") != IntPtr.Zero;

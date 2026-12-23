@@ -175,3 +175,7 @@ EXPORTS
     sf_glow_apply @172
     sf_glow_peek @173
     sf_glow_why @174
+    sf_step_init @175
+    sf_step_ask @176
+    sf_step_decos @177
+    sf_step_tiles @178

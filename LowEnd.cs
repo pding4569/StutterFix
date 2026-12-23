@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using HarmonyLib;
@@ -95,11 +96,25 @@ namespace StutterFix
 
         public static bool TrackerPrefix()
         {
-            if (!NoFft) return true;
+            if (!NoFft || asking) return true;
+            if (lazyFft) { FftSkipped++; return false; }   // 읽는 자리(VolumeNow)가 필요할 때 부른다
             if (Time.frameCount - scanFrame >= 30) { scanFrame = Time.frameCount; if (!volumeSeen) volumeSeen = AnyVolumeFloor(); }
             if (volumeSeen) { FftRun++; return true; }
             FftSkipped++;
             return false;
+        }
+        // 맵에 Volume 타일이 있어도(DD) 화면에 있을 때만 값이 쓰인다: 읽는 자리를 바꿔, 그 프레임에 처음 읽는 타일이 한 번 계산하게 한다
+        private static bool lazyFft, asking; private static int volumeFrame = -1; private static Action<scrVolumeTrackerFloat> track;
+        public static float VolumeNow(scrVolumeTrackerFloat t)
+        {
+            if (NoFft && volumeFrame != Time.frameCount) { volumeFrame = Time.frameCount; FftRun++; asking = true; try { track(t); } finally { asking = false; } }
+            return t.output;
+        }
+        public static IEnumerable<CodeInstruction> VolumeTranspiler(IEnumerable<CodeInstruction> code)
+        {
+            var from = AccessTools.Field(typeof(scrVolumeTrackerFloat), "output"); int n = 0;
+            foreach (var c in code) { if (c.opcode == System.Reflection.Emit.OpCodes.Ldfld && Equals(c.operand, from)) { c.opcode = System.Reflection.Emit.OpCodes.Call; c.operand = AccessTools.Method(typeof(LowEnd), nameof(VolumeNow)); n++; } yield return c; }
+            lazyFft = n == 1; if (n != 1) Lg.I("[저사양] 음악 반응 값을 읽는 자리 " + n + "곳: 타일을 훑는 방식으로");
         }
         public static void ColorFloorPrefix(TrackColorType __0) { if (__0 == TrackColorType.Volume) volumeSeen = true; }
         internal static void SongStarted() { volumeSeen = false; scanFrame = -1000; EnsureSharpen(); }   // 맵마다 새로 본다
@@ -337,7 +352,7 @@ namespace StutterFix
         }
         internal static long SharpenFrames;
 
-        internal static void ForgetInstall() { installed = false; }
+        internal static void ForgetInstall() { installed = lazyFft = false; }
         internal static void Install(Harmony h)
         {
             if (installed) return;
@@ -345,7 +360,12 @@ namespace StutterFix
             try
             {
                 var tu = AccessTools.Method(typeof(scrVolumeTrackerFloat), "Update");
-                if (tu != null) h.Patch(tu, prefix: new HarmonyMethod(typeof(LowEnd), nameof(TrackerPrefix)));
+                if (tu != null)
+                {
+                    h.Patch(tu, prefix: new HarmonyMethod(typeof(LowEnd), nameof(TrackerPrefix)));
+                    track = (Action<scrVolumeTrackerFloat>)Delegate.CreateDelegate(typeof(Action<scrVolumeTrackerFloat>), tu); var fu = AccessTools.DeclaredMethod(typeof(scrFloor), "Update");
+                    if (fu != null) h.Patch(fu, transpiler: new HarmonyMethod(typeof(LowEnd), nameof(VolumeTranspiler)));
+                }
                 foreach (var m in typeof(scrFloor).GetMethods(AccessTools.all))
                     if (m.Name == "ColorFloor" && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType == typeof(TrackColorType))
                         h.Patch(m, prefix: new HarmonyMethod(typeof(LowEnd), nameof(ColorFloorPrefix)));

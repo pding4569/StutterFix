@@ -93,6 +93,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
         internal static bool Ours(int i, scrDecoration d) { return i < slots.Length && slots[i].Deco == TileRest.Address(d) && (slots[i].Mark & 3) == 0 && (slots[i].Mark & ~3) == mark; }
         internal static void Reset() { Frames = Done = Left = 0; }
+        internal static void SetClamped(scrDecoration d, bool v) { clampRef(d.parallax) = v; }
         internal static bool Clamped(scrDecoration d) { return d.parallax && clampRef(d.parallax); }
         internal static int LastLeft; private static readonly AccessTools.FieldRef<scrVisualDecoration, bool> meshOn = AccessTools.FieldRefAccess<scrVisualDecoration, bool>("meshRendererEnabled");
         private static readonly AccessTools.FieldRef<scrParallax, bool> clampRef = AccessTools.FieldRefAccess<scrParallax, bool>("clampToScreen"), keepX = AccessTools.FieldRefAccess<scrParallax, bool>("dontAlterX"), keepY = AccessTools.FieldRefAccess<scrParallax, bool>("dontAlterY");

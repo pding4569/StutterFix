@@ -74,6 +74,7 @@ namespace StutterFix
         int currentDraws;
         static readonly int TintId = Shader.PropertyToID("_InstanceTint");
 
+        internal static bool Busy => session != null;
         internal static bool Owns(scrDecoration d) => session != null && !session.stopping
             && (object)d != null && session.owned.ContainsKey(d);
         internal static bool SkipLate(scrDecoration d)

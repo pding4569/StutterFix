@@ -65,6 +65,18 @@ namespace StutterFix
         }
         internal static void Uninstall() { Enabled = compatible = verify = false; compatibility = "off"; }
         private static bool No(int reason) { fallback[reason]++; return false; }
+        // AnimStep(네이티브)이 TrySet 과 같은 일을 해도 되는 프레임인가. 장식마다 보는 조건은 네이티브가 직접 본다
+        internal static bool Direct
+        {
+            get
+            {
+                if (!Enabled || !compatible || failed || !InvisibleSkip.Enabled || !Dormancy.Enabled || Precheck.Active != 0) return false;
+#if DEV || AUTOTEST
+                if (HiddenDecoSynergy.ColorOn || HiddenDecoSynergy.TransformOn || DecoGpu.Busy || LiveDecoRenderer.Active) return false;
+#endif
+                return true;
+            }
+        }
         internal static bool TryColor(scrDecoration d, Color value) => TrySet(d, value, 0f, false);
         internal static bool TryOpacity(scrDecoration d, float value) => TrySet(d, default(Color), value, true);
         private static bool TrySet(scrDecoration d, Color c, float o, bool onlyOpacity)
