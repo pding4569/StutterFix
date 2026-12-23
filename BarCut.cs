@@ -164,7 +164,7 @@ namespace StutterFix
         private static void Make(scrCamera game)
         {
             planned = true; bars = 0; atMain = atBack = 0; var all = FilterRest.cams; var c = all[0]; if (c.Turn != made || backOk && all[1].Turn != made || stillOk && all[2].Turn != made) kept = false;   // 그사이 다른 곳이 목록을 읽었으면 '지난번과 같다'를 믿을 수 없다
-            bool looked = FilterRest.Look(c, game.camobj); made = c.Turn; if (!looked) { kept = false; return; } if ((c.A0 & c.B0 | c.A1 & c.B1) == 0) { kept = false; Lap(0); return; }   // 켜진 띠가 없으면 여기서 끝
+            bool looked = FilterRest.Look(c, game.camobj); made = c.Turn; if (!looked) { kept = backOk = stillOk = false; return; } if ((c.A0 & c.B0 | c.A1 & c.B1) == 0) { kept = backOk = stillOk = false; Lap(0); return; }   // 켜진 띠가 없으면 여기서 끝
             var b = game.BGcam; var s = game.Bgcamstatic; int key = (b && b.isActiveAndEnabled ? 1 : 0) | (s && s.isActiveAndEnabled ? 2 : 0) | Screen.width << 2 | Screen.height << 16; if (key != keptKey) { kept = false; keptKey = key; }
             if (kept && c.Same && (Frames & 15) != 0 && (!backOk || FilterRest.Look(all[1], game.BGcam) && all[1].Same) && (!stillOk || FilterRest.Look(all[2], game.Bgcamstatic) && all[2].Same))
             { bars = keptBars; atMain = keptMain; atBack = keptBack; if (atMain != 0) { Cuts++; saved += 1 - Area(atMain); } Lap(0); return; }   // 필터 값이 하나도 안 바뀌었으면 지난 답 그대로(그림 크기는 네이티브가 매번 맞춰 본다)

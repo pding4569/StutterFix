@@ -1410,6 +1410,8 @@ namespace StutterFix
                 case "freefps":
                     FreeFpsProbe.Command(arg); return true;
 #endif
+                case "filtersame": Log("[필터 같음] " + FilterSame.Run(arg.Trim())); return true;
+                case "filterdump": Log("[필터 저장] " + FilterDump.Run(arg.Trim())); return true;
                 case "filterorder": Log("[필터 순서] " + FilterOrderProbe.Run()); return true;
                 case "filterstate":
                 {

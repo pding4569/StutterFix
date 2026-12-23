@@ -16,8 +16,8 @@ namespace StutterFix
     internal static unsafe class FilterRest
     {
         internal delegate bool Test(float[] v);
-        internal sealed class Rule { internal string Type; internal bool One, Heavy; internal string[] Fields; internal Test Neutral; }
-        internal sealed class Info { internal bool Filter, One, Asked; internal BarCut.Reach Reach; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
+        internal sealed class Rule { internal string Type; internal bool One, Heavy; internal string[] Fields; internal float[] Example; internal Test Neutral; }
+        internal sealed class Info { internal bool Filter, One, Asked; internal BarCut.Reach Reach; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, Vector2>[] V; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
         internal sealed class Cam { internal int Turn; internal bool Raw, Fast, Same, Kept, Slow;   // Slow: 대조용(늘 원래 길로 처음부터)
             internal long GoAt; internal long[] List, Managed; internal byte[] Pick; internal int[] Word, First, Last; internal ulong On0, On1, Diff0, Diff1, Stale0, Stale1, R0, R1; internal readonly float[] InX = new float[128], InY = new float[128], OutX = new float[128], OutY = new float[128];   // Diff: 이번에 바뀐 필터, Stale: BarCut 이 마지막으로 계산한 뒤 바뀐 필터, R: 규칙이 있는 필터
             internal bool KeptEnabled; internal float Pw, Ph; internal int Iw, Ih; internal ulong A0, A1, B0, B1; internal Camera Camera; internal GameObject Go; internal int Count; internal MonoBehaviour[] Mb = new MonoBehaviour[0]; internal Info[] Info = new Info[0]; internal ulong E0, E1, N0, N1; internal int[] Plan; }
@@ -25,9 +25,11 @@ namespace StutterFix
         // 검은 띠: 어두워지는 정도 = 1 - smoothstep((Size - 가운데에서의 거리) / Smooth). 화면에서 가장 먼 픽셀까지 1 이면 원본 그대로
         private static bool Bars(float size, float smooth, float far) => smooth >= 0 && size < 1e6f && size - far >= smooth * 1.0001f + 2e-5f;
         private const float Corner = 0.70711f;   // 셰이더는 한 축 거리도 (d,d) 의 길이로 재서 √2 배다: 가장자리 0.5 가 0.7071
+        private static bool Once(float[] v) => v[0] > 0.10000f && v[0] < 0.29999f && Mathf.Round(v[0] / 0.2f) == 1 && v[1] >= 1e-3f && Fin(v[1]) && Near(v[2]) && Near(v[3]);
+        private static bool Still(float[] v) => Math.Abs(v[0]) <= 0.001f && Math.Abs(v[1]) <= 0.001f && v[2] >= 2 && v[2] <= 16;
         private static bool Fin(float x) => x > -1e6f && x < 1e6f;
         private static bool Near(float x) => x >= -1 && x <= 1;               // (uv-c)*1+c 의 반올림이 한 픽셀의 1/512 보다 훨씬 작은 범위
-        private static Rule R(string type, bool one, string fields, Test t, bool heavy = false) => new Rule { Type = "CameraFilterPack" + type, One = one, Heavy = heavy, Fields = fields.Split(','), Neutral = t };
+        private static Rule R(string type, bool one, string fields, Test t, bool heavy = false, params float[] example) => new Rule { Example = example, Type = "CameraFilterPack" + type, One = one, Heavy = heavy, Fields = fields.Split(','), Neutral = t };
         private static readonly Rule[] Rules =
         {
             R("_TV_WideScreenHorizontal", true, "Size,Smooth", v => Bars(v[0], v[1], Corner)), R("_TV_WideScreenVertical", true, "Size,Smooth", v => Bars(v[0], v[1], Corner)),
@@ -43,12 +45,22 @@ namespace StutterFix
             R("_Distortion_Twist", false, "Distortion,Size,CenterX,CenterY", v => v[0] == 0 && (v[1] >= 1e-3f || v[1] <= -1e-3f) && Fin(v[1]) && Near(v[2]) && Near(v[3])), R("_FX_Screens", false, "Tiles,PosX,PosY,Speed", v => v[0] == 0 && v[1] == 0 && v[2] == 0 && Fin(v[3])),
             R("_Distortion_FishEye", true, "Distortion", v => v[0] == 0.5f), R("Legacy_Distortion_FishEye", true, "Distortion", v => v[0] == 0.5f), R("_EXTRA_Rotation", false, "Rotation,PositionX,PositionY", v => v[0] == 0 && v[1] == 0.5f && v[2] == 0.5f),
             R("_Blur_Radial", false, "Intensity,MovX,MovY", v => v[0] == 0 && Near(v[1]) && Near(v[2]), true), R("_Blur_Radial_Fast", false, "Intensity,MovX,MovY", v => v[0] == 0 && Near(v[1]) && Near(v[2]), true),
-            R("_Blur_Movie", false, "Radius,Factor,FastFilter", v => v[0] == 0 && v[1] >= 0 && Fin(v[1]) && v[2] == 1, true), R("Legacy_Blur_GaussianBlur", true, "Size", v => v[0] == 0, true), R("Legacy_Blur_Blurry", true, "Amount,FastFilter", v => v[0] == 0 && v[1] == 1, true),
+            // 거리 0: 같은 텍셀을 Level 번 더해 Level 로 나눈다. 0.001 픽셀까지는 표본 자리가 반올림(1/256 텍셀)으로 텍셀 한가운데에 붙는다
+            R("_Blur_DitherOffset", false, "Distance.x,Distance.y,Level", Still, true, 0, 0, 16), R("_Blur_Dithering2x2", false, "Distance.x,Distance.y,Level", Still, true, 0, 0, 4), R("_Blur_Noise", false, "Distance.x,Distance.y,Level", Still, true, 0, 0, 2),
+            // 게임이 _Size 를 0.2 단위로 반올림해 넘기고 셰이더는 0.2 씩 _Size 까지 돈다: 0.2 면 제자리 한 번 읽어 0.2*5=1 로 나눔(맵 제작기 기본값 0.10001 이 여기다)
+            R("Legacy_Blur_Focus", true, "_Size,_Eyes,CenterX,CenterY", Once, true, 0.10001f, 2, 0, 0), R("_Blur_Focus", true, "_Size,_Eyes,CenterX,CenterY", Once, true, 0.10001f, 2, 0, 0),
+            // 한 자리만 읽는 17번의 평균(두 묶음 모두), 흩어짐 0
+            R("Legacy_Pixelisation_OilPaint", true, "Value", v => v[0] == 0, true, 0),
+            R("_FX_EarthQuake", true, "X,Y,Speed", v => v[0] == 0 && v[1] == 0 && Fin(v[2]), false, 0, 0, 15), R("_Colors_Brightness", true, "_Brightness", v => v[0] == 1, false, 1), R("_Color_Switching", true, "Color", v => v[0] == 0, false, 0),
+            R("_Colors_Adjust_FullColors", true, "Red_R,Red_G,Red_B,Red_Constant,Green_R,Green_G,Green_B,Green_Constant,Blue_R,Blue_G,Blue_B,Blue_Constant", v => v[0] == 100 && v[1] == 0 && v[2] == 0 && v[3] == 0 && v[4] == 0 && v[5] == 100 && v[6] == 0 && v[7] == 0 && v[8] == 0 && v[9] == 0 && v[10] == 100 && v[11] == 0, false, 100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 100, 0),
+            R("_TV_BrokenGlass", true, "Broken_Small,Broken_Medium,Broken_High,Broken_Big,LightReflect", v => v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0 && Fin(v[4]), false, 0, 0, 0, 0, 0.002f),
+            R("_TV_BrokenGlass2", true, "Bullet_1,Bullet_2,Bullet_3,Bullet_4,Bullet_5,Bullet_6,Bullet_7,Bullet_8,Bullet_9,Bullet_10,Bullet_11,Bullet_12", v => { for (int k = 0; k < 12; k++) if (v[k] != 0) return false; return true; }, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            R("_Blur_Movie", false, "Radius,Factor,FastFilter", v => v[0] >= 0 && v[0] <= 0.02f && v[1] >= 0 && Fin(v[1]) && v[2] == 1, true), R("Legacy_Blur_GaussianBlur", true, "Size", v => v[0] == 0, true), R("Legacy_Blur_Blurry", true, "Amount,FastFilter", v => v[0] == 0 && v[1] == 1, true),
             R("Legacy_Light_Water2", false, "Intensity,Speed,Speed_X,Speed_Y", v => v[0] == 0 && Fin(v[1]) && Fin(v[2]) && Fin(v[3])), R("_Light_Water2", false, "Intensity,Speed,Speed_X,Speed_Y", v => v[0] == 0 && Fin(v[1]) && Fin(v[2]) && Fin(v[3])),
             R("_Glow_Glow", true, "Intensity,FastFilter,Precision", v => v[0] == 0 && v[1] > 1 && v[2] > 1e-3f, true), R("_Glow_Glow_Color", true, "Intensity,FastFilter,Precision", v => v[0] == 0 && v[1] > 1 && v[2] > 1e-3f, true),
             R("_Film_Grain", false, "Value", v => v[0] == 0), R("Legacy_Film_Grain", false, "Value", v => v[0] == 0), R("_Drawing_Manga_FlashWhite", false, "Intensity,Speed,Size,PosX,PosY", v => v[0] == 0 && Fin(v[1]) && Fin(v[2]) && Fin(v[3]) && Fin(v[4])),
             R("_Sharpen_Sharpen", false, "Value2,Value", v => v[0] == 0 && Fin(v[1])), R("Legacy_Sharpen_Sharpen", false, "Value2,Value", v => v[0] == 0 && Fin(v[1])),
-            new Rule { Type = "VideoBloom", Fields = new[] { "MasterAmount", "MediumAmount", "LargeAmount" }, Neutral = v => v[0] == 0 || v[1] == 0 && v[2] == 0 },   // 게임 코드가 이때 그냥 복사한다
+            new Rule { Type = "VideoBloom", Example = new float[0], Fields = new[] { "MasterAmount", "MediumAmount", "LargeAmount" }, Neutral = v => v[0] == 0 || v[1] == 0 && v[2] == 0 },   // 게임 코드가 이때 그냥 복사한다
         };
         // 모든 패스가 알파에 1 을 쓰고 원본 알파를 읽지 않는 필터(셰이더 기계어를 훑어 뽑음, shaderlab/alphaclass.py). 여기 없으면 알파를 읽는다고 본다
         private const string OneNew = "AAA_SuperComputer AAA_SuperHexagon AAA_WaterDrop Alien_Vision Antialiasing_FXAA Atmosphere_Snow_8bits Blizzard Blur_BlurHole Blur_Blurry Blur_Focus Blur_GaussianBlur Blur_Tilt_Shift Blur_Tilt_Shift_Hole Blur_Tilt_Shift_V Color_BrightContrastSaturation Color_Contrast Color_GrayScale Color_Sepia Color_Switching Colors_Adjust_FullColors Colors_Brightness Colors_DarkColor Colors_NewPosterize Distortion_Aspiration Distortion_Dissipation Distortion_FishEye Drawing_BluePrint Drawing_Comics Drawing_Crosshatch Drawing_Curve Drawing_EnhancedComics Drawing_Lines Drawing_Manga3 Drawing_Paper Drawing_Paper2 Drawing_Paper3 Edge_Golden Edge_Sigmoid Edge_Sobel EyesVision_1 EyesVision_2 FX_8bits FX_8bits_gb FX_Ascii FX_EarthQuake FX_Funk FX_Glitch2 FX_Hexagon_Black FX_Hypno FX_InverChromiLum FX_Mirror FX_Spot FX_ZebraColor Film_ColorPerfection Glow_Glow Glow_Glow_Color Light_Rainbow Light_Rainbow2 NightVisionFX Oculus_NightVision3 OldFilm_Cutting1 OldFilm_Cutting2 Pixel_Pixelisation Pixelisation_Dot Real_VHS Retro_Loading Special_Bubble TV_50 TV_80 TV_ARCADE TV_ARCADE_2 TV_ARCADE_3 TV_ARCADE_Fast TV_BrokenGlass TV_BrokenGlass2 TV_Chromatical TV_Chromatical2 TV_CompressionFX TV_Distorted TV_LED TV_Old TV_Old_Movie TV_PlanetMars TV_Rgb TV_Tiles TV_VHS_Rewind TV_Vcr TV_Video3D TV_Vintage TV_WideScreenCircle TV_WideScreenHV TV_WideScreenHorizontal TV_WideScreenVertical VHS_Tracking Vision_Aura Vision_AuraDistortion Vision_Crystal Vision_Drost Vision_Plasma Vision_Psycho Vision_Rainbow Vision_Tunnel Vision_Warp Vision_Warp2";
@@ -56,7 +68,7 @@ namespace StutterFix
 
         internal static bool Enabled; private static bool installed, failed, window; private static string why = "";
         private static readonly Dictionary<Type, Info> infos = new Dictionary<Type, Info>(); private static readonly Dictionary<string, Rule> rules = new Dictionary<string, Rule>(); private static readonly HashSet<string> ones = new HashSet<string>();
-        internal static Cam[] cams = { new Cam(), new Cam(), new Cam() }; private static readonly List<MonoBehaviour> scan = new List<MonoBehaviour>(); private static readonly float[] v = new float[8];
+        internal static Cam[] cams = { new Cam(), new Cam(), new Cam() }; private static readonly List<MonoBehaviour> scan = new List<MonoBehaviour>(); private static readonly float[] v = new float[16];
         private static MonoBehaviour[] resting = new MonoBehaviour[16]; private static int count;
         internal static bool Force;   // 시험: 멈춘 장면에서도 돌게
         internal static long Frames, Rested, KeptForAlpha, Plans, Ticks; internal static bool Timing;
@@ -140,7 +152,7 @@ namespace StutterFix
         private static bool Neutral(MonoBehaviour m, Info i)
         {
             if (i.Shader != null && i.Shader(m) is null) return false;   // 아직 시작 전: 게임도 그냥 복사한다
-            for (int k = 0; k < i.F.Length; k++) v[k] = i.F[k] != null ? i.F[k](m) : i.I[k](m); return i.Rule.Neutral(v);
+            for (int k = 0; k < i.F.Length; k++) v[k] = i.F[k] != null ? i.F[k](m) : i.I[k] != null ? i.I[k](m) : i.Rule.Fields[k].EndsWith(".x") ? i.V[k](m).x : i.V[k](m).y; return i.Rule.Neutral(v);
         }
         private static void Sleep(MonoBehaviour m, Info i)
         {
@@ -164,7 +176,7 @@ namespace StutterFix
             var word = new List<int>(); c.First = new int[c.Mb.Length + 1]; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             for (int k = 0; k < c.Mb.Length; k++)
             {
-                c.First[k] = word.Count; var i = c.Info[k]; var t = c.Mb[k].GetType(); var names = new HashSet<string>(); if (i.Rule != null) foreach (var n in i.Rule.Fields) names.Add(n); if (i.Reach != null) foreach (var n in i.Reach.Fields) names.Add(n.Split('.')[0]); if (names.Count > 0) names.Add("SCShader");
+                c.First[k] = word.Count; var i = c.Info[k]; var t = c.Mb[k].GetType(); var names = new HashSet<string>(); if (i.Rule != null) foreach (var n in i.Rule.Fields) names.Add(n.Split('.')[0]); if (i.Reach != null) foreach (var n in i.Reach.Fields) names.Add(n.Split('.')[0]); if (names.Count > 0) names.Add("SCShader");
                 foreach (var n in names)
                 {
                     var f = t.GetField(n, all); if (f == null) { if (n == "SCShader") continue; return false; } int o = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(f); byte* at = (byte*)c.Managed[k] + o; var v = f.GetValue(c.Mb[k]); var ft = f.FieldType;
@@ -179,14 +191,14 @@ namespace StutterFix
             if (infos.TryGetValue(t, out var i)) return i; i = new Info(); infos[t] = i; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             for (var b = t; b != null && b != typeof(MonoBehaviour); b = b.BaseType) if (b.GetMethod("OnRenderImage", all | BindingFlags.DeclaredOnly, null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null) != null) { i.Filter = true; break; }
             if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.Reach = BarCut.For(t); i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
-            var f = new AccessTools.FieldRef<object, float>[r.Fields.Length]; var n = new AccessTools.FieldRef<object, int>[r.Fields.Length];
-            for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = AccessTools.FieldRefAccess<object, float>(x); else if (x.FieldType == typeof(int)) n[k] = AccessTools.FieldRefAccess<object, int>(x); else return i; }
+            var f = new AccessTools.FieldRef<object, float>[r.Fields.Length]; var n = new AccessTools.FieldRef<object, int>[r.Fields.Length]; var p = new AccessTools.FieldRef<object, Vector2>[r.Fields.Length];
+            for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k].Split('.')[0], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = AccessTools.FieldRefAccess<object, float>(x); else if (x.FieldType == typeof(int)) n[k] = AccessTools.FieldRefAccess<object, int>(x); else if (x.FieldType == typeof(Vector2)) p[k] = AccessTools.FieldRefAccess<object, Vector2>(x); else return i; }
             if (t.Name != "VideoBloom")
             {
-                var time = t.GetField("TimeX", all); var mat = t.GetField("SCMaterial", all); var sh = t.GetField("SCShader", all); if (time?.FieldType != typeof(float) || mat?.FieldType != typeof(Material) || sh?.FieldType != typeof(Shader)) return i;
-                i.Time = AccessTools.FieldRefAccess<object, float>(time); i.Mat = AccessTools.FieldRefAccess<object, Material>(mat); i.Shader = AccessTools.FieldRefAccess<object, Shader>(sh); if (r.One) i.One = true;
+                var time = t.GetField("TimeX", all); var mat = t.GetField("SCMaterial", all); var sh = t.GetField("SCShader", all); if (time != null && time.FieldType != typeof(float) || mat?.FieldType != typeof(Material) || sh?.FieldType != typeof(Shader)) return i;
+                if (time != null) i.Time = AccessTools.FieldRefAccess<object, float>(time); i.Mat = AccessTools.FieldRefAccess<object, Material>(mat); i.Shader = AccessTools.FieldRefAccess<object, Shader>(sh); if (r.One) i.One = true;
             }
-            i.F = f; i.I = n; i.Rule = r; return i;
+            i.F = f; i.I = n; i.V = p; i.Rule = r; return i;
         }
         // 어느 필터를 쉬게 할지. 원래 사슬과 줄인 사슬의 알파를 나란히 따라가(0 장면 그대로, 1 전부 1, 그 밖 이름표) 알파를 읽는 필터 앞과 맨 끝에서 다르면 알파에 1 을 쓰는 필터 하나를 깨워 둔다
         private static int[] Plan(Cam c)
@@ -244,7 +256,12 @@ namespace StutterFix
                             bool key = Array.IndexOf(r.Fields, f.Name) >= 0; float x = key && rng.NextDouble() < 0.75 ? snap[rng.Next(snap.Length)] : (float)(rng.NextDouble() * 3 - 0.5);
                             if (f.FieldType == typeof(float)) f.SetValue(m, x); else if (f.FieldType == typeof(int)) f.SetValue(m, rng.Next(1, 9)); else if (f.FieldType == typeof(Color)) f.SetValue(m, new Color((float)rng.NextDouble(), (float)rng.NextDouble(), (float)rng.NextDouble(), 1));
                         }
-                        if (!Neutral(m, info)) continue; info.Time(m) = (float)(rng.NextDouble() * 99); draw.Invoke(m, args); var got = Pixels(dst); n++;
+                        if (r.Example.Length > 0) for (int k = 0; k < r.Fields.Length; k++)
+                            {
+                                var part = r.Fields[k].Split('.'); var f = t.GetField(part[0], all); float x = r.Example[k]; if (f.FieldType == typeof(int)) f.SetValue(m, r.Fields[k] == "Level" ? rng.Next(2, 17) : (int)x); else if (f.FieldType == typeof(float)) f.SetValue(m, x);
+                                else { var p = (Vector2)f.GetValue(m); float s = n < 3 ? 0 : (float)(rng.NextDouble() * 0.002 - 0.001); if (part[1] == "x") p.x = s; else p.y = s; f.SetValue(m, p); }
+                            }
+                        if (!Neutral(m, info)) continue; if (info.Time != null) info.Time(m) = (float)(rng.NextDouble() * 99); draw.Invoke(m, args); var got = Pixels(dst); n++;
                         for (int i = 0; i < got.Length; i++) { int d = Math.Abs(got[i] - ((i & 3) == 3 && r.One ? 255 : want[i])); if (d == 0) continue; if ((i & 3) == 3) alpha++; else color++; if (d > most) most = d; }
                     }
                 }
