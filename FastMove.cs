@@ -765,6 +765,9 @@ namespace StutterFix
 #if DEV || AUTOTEST
                 bool packetMode=GpuDecoPlayer.Available && DecoBake.BeginGpuPacket(fx,targets);
 #endif
+#if DEV || AUTOTEST || GPUDECO
+                bool gpuTry = GpuDecoPlayer.Active && !img; int gpuMiss = 0;
+#endif
                 for (int i = 0; i < targets.Count; i++)
                 {
                     var dec = targets[i];
@@ -776,6 +779,12 @@ namespace StutterFix
                         if(packetTaken>0){i+=packetTaken-1;continue;}
                     }
 #endif
+                    if (gpuTry && i > 0)
+                    {
+                        // 첫 장식이 원래 길로 끝나 효과가 준비됐으면, 이어지는 장식들은 네이티브가 한 번에
+                        int taken = DecoBake.GpuFxRun(fx, targets, i, anim ? usedCount : 0); if (taken < 4 && ++gpuMiss > 64) gpuTry = false;
+                        if (taken > 0) { i += taken - 1; continue; }
+                    }
                     if (GpuDecoPlayer.Available && DecoBake.SkipGpuOrAdopt(fx, dec, anim ? usedCount : 0))
                     {
                         // Placement has no tween; preserve this event's metadata side effect.

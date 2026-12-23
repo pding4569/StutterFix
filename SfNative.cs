@@ -97,7 +97,7 @@ namespace StutterFix
         internal static bool FrameGenReady;
         internal static bool TwoScaleReady;
         internal static bool CutReady;
-        internal static bool BlurReady, BarReady, PollReady;
+        internal static bool BlurReady, BarReady, PollReady, FxReady;
         internal static IntPtr PresentEvent(IntPtr swapChain) { if (!Ready || !PresentReady) return IntPtr.Zero; sf_set_swapchain(swapChain); return sf_present_event_ptr(); }
         internal static int PresentCount { get { return Ready && PresentReady ? sf_present_count() : 0; } }
         internal static int PresentFails { get { return Ready && PresentReady ? sf_present_fail_count() : 0; } }
@@ -118,6 +118,7 @@ namespace StutterFix
                 FrameGenReady = GetProcAddress(mod, "sf_framegen_setup") != IntPtr.Zero;
                 TwoScaleReady = GetProcAddress(mod, "sf_ts_event") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_config") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_status") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_prepare_texture") != IntPtr.Zero;
                 DecoPrefetchReady = GetProcAddress(mod, "sf_prefetch_decos") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_recs") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floors") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floorrecs") != IntPtr.Zero;
+                FxReady = GetProcAddress(mod, "sf_fx_map") != IntPtr.Zero && GetProcAddress(mod, "sf_fx_set") != IntPtr.Zero;
                 StepReady = GetProcAddress(mod, "sf_step_init") != IntPtr.Zero && GetProcAddress(mod, "sf_step_tiles") != IntPtr.Zero;
                 LateReady = GetProcAddress(mod, "sf_late_init") != IntPtr.Zero && GetProcAddress(mod, "sf_late_decos") != IntPtr.Zero;
                 BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;

@@ -62,8 +62,10 @@ namespace StutterFix
             }
             File.WriteAllText(Path.Combine(directory, "dropscan-meta.json"), "{\"frames\":" + count + ",\"capacity\":" + Capacity +
                 ",\"skipped_frames\":" + skipped + ",\"truncated\":" + (skipped > 0 ? "true" : "false") + "}");
+            var ms = new float[count]; var at = new int[count]; for (int i = 0; i < count; i++) { ms[i] = -(float)((rows[i].End - rows[i].Start) * 1000.0 / Stopwatch.Frequency); at[i] = i; }
+            System.Array.Sort(ms, at); string top = ""; for (int i = 0; i < 8 && i < count; i++) top += " " + (-ms[i]).ToString("F1", Inv) + "@" + rows[at[i]].Song.ToString("F2", Inv);
             rows = null;
-            return "저장 " + path + " / " + count + "프레임, 상한 초과 누락 " + skipped;
+            return "가장 긴 프레임(ms@곡 초):" + top + " | 저장 " + path + " / " + count + "프레임, 상한 초과 누락 " + skipped;
         }
     }
 }

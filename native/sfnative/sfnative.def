@@ -179,3 +179,5 @@ EXPORTS
     sf_step_ask @176
     sf_step_decos @177
     sf_step_tiles @178
+    sf_fx_map @179
+    sf_fx_set @180

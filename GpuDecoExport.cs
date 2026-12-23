@@ -245,6 +245,44 @@ namespace StutterFix
                 if (b < DirtyBlockMin) DirtyBlockMin = b;
                 if (b > DirtyBlockMax) DirtyBlockMax = b;
             }
+            // GpuFx(네이티브가 한 번에 쓰기)에 넘기는 배열들과 돌려받기
+            internal bool FxNoAnchors=>Gpu!=null && Gpu.HasNativeLiveKernel;
+            internal unsafe void FxView(ref FxSlice v)
+            {
+                v.Channels=(LiveChannel*)Data(Channels);v.Anchors=FxNoAnchors?null:(Anchor*)Data(FallbackAnchors);v.Dirty=(byte*)Data(DirtyBlocks);v.First=(int*)Data(dirtyFirst);v.End=(int*)Data(dirtyEnd);
+                v.Alpha=(byte*)Data(alphaDirty);v.Blocks=DirtyBlocks.Length;v.Alphas=alphaDirty.Length;v.Count=0;v.Min=DirtyBlockMin;v.Max=DirtyBlockMax;
+                v.Track=gpuZeroAlpha || gpuRenderMergePrepared || gpuCollapsePrepare?1:0;
+            }
+            // 보임 상태를 다시 적용하는 일(ApplyAlpha)이 채널에서 읽는 것은 '완전히 투명한가' 하나다. 그대로면 다시 적용할 것이 없다
+            internal bool FxCanSkip=>active && Independent && !gpuRenderMergeOn;
+#if AUTOTEST
+            internal bool FxPending(int item)=>alphaDirty[item];
+            // ApplyAlpha 를 부르면 무엇이든 바뀌는가(바뀌면 이유)
+            internal string FxUnsettled(int item)
+            {
+                var r=Renderers[item];if(!r && SpareRows==null)return null;
+                if(gpuCollapseOn)
+                {
+                    if(gpuCollapseMapCpu!=null && gpuCollapseSlotOfItem!=null && gpuCollapseIncluded[item])
+                    {
+                        bool show=!G1DrawHidden(gpuLiveSlices[0].MasterItems[item]);
+                        if(gpuItemSlots!=null && gpuItemSlots.TryGetValue(item,out var slots)){int now=gpuItemDepthNow[item];foreach(int s in slots)if(gpuCollapseMapCpu[s]!=(show && gpuSlotDepth[s]==now?((uint)item|(gpuSlotBits!=null?gpuSlotBits[s]:0u)):uint.MaxValue))return "칸";}
+                        else{int slot=gpuCollapseSlotOfItem[item];if(slot>=0 && gpuCollapseMapCpu[slot]!=(show?((uint)item|(gpuSlotBits!=null?gpuSlotBits[slot]:0u)):uint.MaxValue))return "칸";}
+                    }
+                    if(gpuSpanOfItem!=null && (uint)item<(uint)gpuSpanOfItem.Length && gpuSpanOfItem[item]>=0 && gpuItemHiddenState[item]!=HiddenAlpha(item))return "구간";
+                    if(gpuCollapseIncluded!=null && !gpuCollapseIncluded[item] && !DrawCollapseTextureFallback(item) && !MergeHidden(item))return "밖";
+                }
+                bool wanted=active && !G1DrawHidden(MasterItems[item]) && !gpuRenderMergeOn && (!gpuCollapseOn || DrawCollapseTextureFallback(item)) && (!Independent || !GpuCpuFallback(MasterItems[item])) && (!gpuZeroAlpha || !Independent || !HiddenAlpha(item)) && !DynExcludedZero(item);
+                if(!r)return !wanted || !gpuCollapseOn?null:"없는 렌더러";
+                return r.enabled==wanted?null:"켜짐";
+            }
+#endif
+            internal void FxDone(in FxSlice v,int[] pending)
+            {
+                DirtyBlockMin=v.Min;DirtyBlockMax=v.Max;if(v.Count==0)return;
+                if(pendingAlpha.Capacity<pendingAlpha.Count+v.Count)pendingAlpha.Capacity=Math.Max(pendingAlpha.Capacity*2,pendingAlpha.Count+v.Count);
+                pendingAlpha.AddRange(new ArraySegment<int>(pending,0,v.Count));
+            }
             // One item always fits in one 256-channel block. Preserve the exact
             // sparse-write interval and alpha queue order, without widening it.
             internal void MarkEffectDirty(int item, int mask)
@@ -302,6 +340,12 @@ namespace StutterFix
                     DirtyBlocks=(bool[])DirtyBlocks.Clone(),dirtyFirst=(int[])dirtyFirst.Clone(),dirtyEnd=(int[])dirtyEnd.Clone(),
                     alphaDirty=(bool[])alphaDirty.Clone(),DirtyBlockMin=DirtyBlockMin,DirtyBlockMax=DirtyBlockMax};
                 s.pendingAlpha.AddRange(pendingAlpha);return s;
+            }
+            internal void EffectWholeLoad(GpuLiveSlice s)   // GpuFx 대조: 이미 있는 복제본에 다시 담는다
+            {
+                Array.Copy(s.Channels,Channels,Channels.Length);Array.Copy(s.FallbackAnchors,FallbackAnchors,FallbackAnchors.Length);Array.Copy(s.DirtyBlocks,DirtyBlocks,DirtyBlocks.Length);
+                Array.Copy(s.dirtyFirst,dirtyFirst,dirtyFirst.Length);Array.Copy(s.dirtyEnd,dirtyEnd,dirtyEnd.Length);Array.Copy(s.alphaDirty,alphaDirty,alphaDirty.Length);
+                DirtyBlockMin=s.DirtyBlockMin;DirtyBlockMax=s.DirtyBlockMax;pendingAlpha.Clear();pendingAlpha.AddRange(s.pendingAlpha);
             }
             internal void EffectOverlay(EffectCopy s)
             {
@@ -2051,7 +2095,7 @@ namespace StutterFix
             RequireLive(FindGpuLiveSlice(BakeTime)>=0,"time outside prepared scope; originals retained");
             try
             {
-            ClassifyGpuActivationOwnership();ActMark("소유분류");
+            ClassifyGpuActivationOwnership();GpuFxPrepare();ActMark("소유분류");
             CaptureG1DrawState();
 #if DEV || AUTOTEST
             ClassifyPacketTargetGuards();ActMark("패킷분류");

@@ -12,6 +12,7 @@ namespace StutterFix
         static long gpuCreationSerial;
         internal static int GpuCpuUpdateFrame=-1;
         internal static long NextGpuCreationOrder()=>++gpuCreationSerial;
+        internal static long GpuCreationOrder{get=>gpuCreationSerial;set=>gpuCreationSerial=value;}   // GpuFx: 한 번에 매긴 순서만큼 넘긴다
 #if !DEV && !AUTOTEST
         internal static void ClearGpuRecordMetadata() => GpuDecoRecordStore.Clear();
 #endif
