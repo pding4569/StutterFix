@@ -54,7 +54,7 @@ namespace StutterFix
                 // 옛 방식(V15 기능 꺼짐)의 타일링 갱신: 바꿀 텍스처 목록이 있을 때만 스프라이트를 읽는다(매 프레임 불리므로 그때만 먼저 적용)
                 var tiling = AccessTools.Method(typeof(scrDecorationManager), "UpdateDecorationTilingLateUpdate", Type.EmptyTypes);
                 keysField = AccessTools.Field(typeof(scrDecorationManager), "textureKeysToUpdate");
-                if (tiling != null && keysField != null) { h.Patch(tiling, prefix: new HarmonyMethod(typeof(LazySprite), nameof(TilingPrefix)) { priority = Priority.First }); n++; }
+                if (tiling != null && keysField != null && keysField.FieldType == typeof(System.Collections.Generic.HashSet<string>)) { keysRef = AccessTools.FieldRefAccess<scrDecorationManager, System.Collections.Generic.HashSet<string>>(keysField); h.Patch(tiling, prefix: new HarmonyMethod(typeof(LazySprite), nameof(TilingPrefix)) { priority = Priority.First }); n++; }
                 foreach (var name in new[] { "ScaleSprite", "ShowEmptyDecorations", "UpdateBordersSizes", "UpdateHitboxSizes" })
                     foreach (var m in typeof(scrDecorationManager).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                         if (m.Name == name && !m.IsAbstract && m.GetMethodBody() != null) { h.Patch(m, prefix: all); n++; }
@@ -67,14 +67,13 @@ namespace StutterFix
         public static void OnePrefix(scrVisualDecoration __instance) { if (!flushing && pending.Count > 0) Flush(__instance); }
         public static void AllPrefix() { if (!flushing && pending.Count > 0) FlushAll(); }
         private static FieldInfo keysField;
-        private static PropertyInfo countProp;
+        private static AccessTools.FieldRef<scrDecorationManager, System.Collections.Generic.HashSet<string>> keysRef;
         public static void TilingPrefix(scrDecorationManager __instance)
         {
             if (flushing || pending.Count == 0) return;
-            var keys = keysField.GetValue(__instance);
+            var keys = keysRef(__instance);
             if (keys == null) return;   // 원래 함수도 목록이 없으면 아무것도 못 한다(예외)
-            if (countProp == null) countProp = keys.GetType().GetProperty("Count");
-            if (countProp == null || (int)countProp.GetValue(keys, null) > 0) FlushAll();
+            if (keys.Count > 0) FlushAll();
         }
 
         // FastMove.ImageBlock 이 묻는다: 이 장식의 이미지 바꾸기를 미뤄도 되나

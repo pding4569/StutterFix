@@ -50,7 +50,7 @@ namespace StutterFix
         // PLUM MEGAMIX 40초: GUILayoutUtility.Begin 4.5%(할당이 비싼 구간), 다른 맵 0.2~0.4%.
         internal static bool GuiGate = true; internal static long GatedFrames;
         static bool gateHooked, gated; static int gateFrame = -1;
-        static UnityEngine.MonoBehaviour ummUi; static System.Reflection.FieldInfo fPopups, fWindows; static System.Reflection.PropertyInfo pWinOpened, pPopOpened; static bool gateBroken;
+        static UnityEngine.MonoBehaviour ummUi; static System.Reflection.FieldInfo fPopups, fWindows; static AccessTools.FieldRef<object> popups, windows; static System.Reflection.PropertyInfo pWinOpened, pPopOpened; static bool gateBroken;
         internal static void InstallGuiGate()
         {
             if (gateHooked) return;
@@ -62,6 +62,7 @@ namespace StutterFix
                 fWindows = winT != null ? AccessTools.Field(winT, "mList") : null;
                 pWinOpened = winT != null ? AccessTools.Property(winT, "Opened") : null; pPopOpened = popT != null ? AccessTools.Property(popT, "Opened") : null;
                 if (fPopups == null || fWindows == null || pWinOpened == null || pPopOpened == null) { Lg.I("[GUI 준비 건너뛰기] UMM 구조가 달라 끔"); return; }
+                popups = AccessTools.StaticFieldRefAccess<object>(fPopups); windows = AccessTools.StaticFieldRefAccess<object>(fWindows);
                 UnityEngine.Camera.onPreCull += GatePreCull; gateHooked = true;
             }
             catch (Exception e) { Lg.I("[GUI 준비 건너뛰기] 설치 실패: " + e.Message); }
@@ -93,7 +94,7 @@ namespace StutterFix
                 if (!ummUi) { ummUi = UnityModManagerNet.UnityModManager.UI.Instance; if (!ummUi) return; }
                 var ctl = scrController.instance;
                 bool want = GuiGate && Hitch.Playing && ctl && !ctl.paused && !FixedGui() && !UnityModManagerNet.UnityModManager.UI.Instance.Opened
-                    && !AnyOpen(fPopups.GetValue(null) as System.Collections.IList, pPopOpened) && !AnyOpen(fWindows.GetValue(null) as System.Collections.IList, pWinOpened);
+                    && !AnyOpen(popups() as System.Collections.IList, pPopOpened) && !AnyOpen(windows() as System.Collections.IList, pWinOpened);
                 SetGated(want); if (gated) { GatedFrames++; ScriptRest.UmmGui(ummUi, true); }
             }
             catch (Exception e) { gateBroken = true; SetGated(false); Lg.I("[GUI 준비 건너뛰기] 오류로 끔: " + e.Message); }

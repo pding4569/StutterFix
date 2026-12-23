@@ -35,6 +35,15 @@ namespace StutterFix
                 }
             return bad;
         }
+        // 곡 중에 메인 스레드가 디스크를 건드리는 곳을 전부 적는다(tools/iolog)
+        [DllImport("iolog", CallingConvention = CallingConvention.Cdecl)] private static extern int io_begin();
+        [DllImport("iolog", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)] private static extern int io_end([MarshalAs(UnmanagedType.LPWStr)] string path);
+        internal static string Files(string arg, string dir)
+        {
+            if (arg == "begin") return LoadLibraryW(@"E:\StutterFixWork\wt-v14prod\tools\iolog\iolog.dll") == IntPtr.Zero ? "DLL 없음 " + Marshal.GetLastWin32Error() : "시작, 바꾼 자리 " + io_begin();
+            if (arg == "end") return "파일 접근 " + io_end(Path.Combine(dir, "iolog.tsv")) + "번 | " + LogFile.Status;
+            throw new ArgumentException("iolog begin|end");
+        }
         internal static string Run(string arg, string dir)
         {
             if (arg == "begin")

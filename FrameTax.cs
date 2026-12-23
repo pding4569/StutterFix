@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
+using MonsterLove.StateMachine;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -14,6 +17,11 @@ namespace StutterFix
     //   AsyncInputManager.OnGUI 의 배치(Layout) 단계: 디버그 글자를 정해진 사각형에 그릴 뿐이라 GUILayout 을 쓰지 않는다.
     //   PlanetSprite.LateUpdate: 행성마다(장식 행성 포함, HELLO 24개 43us) 재질의 _Frame 을 이름으로 찾아 넣는다. 꺼진 렌더러는 넣지 않고(켜지면 그 프레임의
     //     LateUpdate 가 넣는다), 켜진 것은 번호로 넣는다. 넣는 값은 같다.
+    //     행성 셰이더(ADOFAI/Frames)의 픽셀 코드 네 개는 모두 floor(_Frame) 만 쓴다(DXBC 확인). 11장짜리를 초당 12장 넘기므로 정수 부분이 그대로인 동안은
+    //     넣지 않는다(2026-12-23, 12개 구간 평균 13us -> 약 3us). 재질이 바뀌면 바로 넣고, 다른 셰이더면 원래대로 매 프레임.
+    //   키 검사(RDInputType_Keyboard.CountSpecialInput)의 ADOBase.sceneName.StartsWith("scnTaroMenu"): 활성 장면이 그대로면 답도 같다(약 10us, 글자 할당도 없어짐).
+    //     키를 읽는 코드는 그대로다. 로딩 장면이 활성일 때는 게임이 다른 장면 이름을 보므로 그때는 기억하지 않는다.
+    //   scrController.GetDestinationState: 리플렉션으로 읽던 필드를 바로 읽는다(약 2us).
     // 일시정지, 설정 창이 열려 있을 때, 곡 밖에서는 전부 원래대로 매 프레임 돈다.
     internal static class FrameTax
     {
@@ -47,10 +55,18 @@ namespace StutterFix
             catch (Exception e) { Lg.I("[고정 비용] 마우스: " + e.Message); }
             try { harmony.Patch(AccessTools.DeclaredMethod(typeof(PlanetSprite), "LateUpdate"), prefix: new HarmonyMethod(typeof(FrameTax), nameof(PlanetBefore))); }
             catch (Exception e) { Lg.I("[고정 비용] 행성: " + e.Message); }
+            try { harmony.Patch(AccessTools.DeclaredMethod(typeof(RDInputType_Keyboard), "CountSpecialInput"), transpiler: new HarmonyMethod(typeof(FrameTax), nameof(SceneOnce))); if (sceneSites != 1) Lg.I("[고정 비용] 키 검사 모양이 다름: " + sceneSites); }
+            catch (Exception e) { Lg.I("[고정 비용] 키 검사: " + e.Message); }
+            try
+            {
+                destination = AccessTools.FieldRefAccess<StateEngine, StateMapping>("destinationState"); var get = AccessTools.DeclaredMethod(typeof(scrController), "GetDestinationState");
+                if (get != null && get.IsStatic && get.ReturnType == typeof(States)) harmony.Patch(get, prefix: new HarmonyMethod(typeof(FrameTax), nameof(StateBefore)));
+            }
+            catch (Exception e) { Lg.I("[고정 비용] 상태 읽기: " + e.Message); }
         }
-        internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.UnpatchAll(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = false; }
+        internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.UnpatchAll(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
-        internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
+        internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planetSame=" + PlanetSame + " wrong=" + Wrong + "/" + Checked + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 
         // FindFirstObjectByType 은 모든 스크립트를 훑어 DD 에서 80~95ms 다(곡 첫머리). 게임이 가진 참조를 읽는다
         private static readonly FieldInfo inputField = AccessTools.Field(typeof(AsyncInputManager), "_instance");
@@ -78,9 +94,58 @@ namespace StutterFix
         }
         private static void RewiredAfter(bool __state) { if (!__state || !Enabled || joysticks == null || !wasPlaying) return; try { noPads = joysticks() == 0; } catch { noPads = false; joysticks = null; } }
         private static readonly int frameId = Shader.PropertyToID("_Frame"); internal static long PlanetOff, PlanetOn;
+        internal static bool PlanetStep = true, SceneCache = true, StateRead = true;   // 시험에서 따로 끄고 켠다
+        internal static long PlanetSame, Wrong, Checked; internal static bool Verify;
+        private sealed class Shown { internal int Material, Frame; internal bool Floors; }
+        private static readonly Dictionary<PlanetSprite, Shown> shown = new Dictionary<PlanetSprite, Shown>();
+        // 정수 부분만 쓰는 셰이더에서 정수 부분과 재질이 그대로면 넣을 필요가 없다. 0: 원래대로
+        private static bool SameFrame(PlanetSprite planet, SpriteRenderer r, float value)
+        {
+            if (!PlanetStep || !EngineRead.MoreOk) return false; int id = EngineRead.MaterialId(EngineRead.Ptr(r)); if (id == 0) return false;
+            if (!shown.TryGetValue(planet, out var s)) { if (shown.Count > 4096) shown.Clear(); shown[planet] = s = new Shown(); }
+            int f = (int)value;   // 0 이상 11 미만이라 버림 = 내림
+            if (s.Material == id && s.Floors && s.Frame == f) { PlanetSame++; if (Verify) Check(r, f); return true; }
+            var m = r.material; id = EngineRead.MaterialId(EngineRead.Ptr(r));   // .material 이 처음이면 사본을 만들어 번호가 바뀐다
+            if (s.Material != id) { s.Material = id; var sh = m.shader; s.Floors = sh && sh.name == "ADOFAI/Frames"; }
+            m.SetFloat(frameId, value); s.Frame = f; return true;
+        }
+        private static void Check(SpriteRenderer r, int f) { Checked++; var m = r.sharedMaterial; if (!m || m.shader.name != "ADOFAI/Frames" || Mathf.FloorToInt(m.GetFloat(frameId)) != f) { if (Wrong++ < 5) Lg.I("[고정 비용] 행성 그림 번호 다름: " + (m ? m.GetFloat(frameId) : -1f) + " / " + f); } }
+
+        private static int sceneSites; private static UnityEngine.SceneManagement.Scene seen; private static bool known, taro;
+        private static IEnumerable<CodeInstruction> SceneOnce(IEnumerable<CodeInstruction> code)
+        {
+            var l = new List<CodeInstruction>(code); var name = AccessTools.PropertyGetter(typeof(ADOBase), "sceneName"); var starts = AccessTools.Method(typeof(string), "StartsWith", new[] { typeof(string) }); sceneSites = 0;
+            for (int i = 0; i + 2 < l.Count; i++)
+                if (l[i].Calls(name) && l[i + 1].opcode == OpCodes.Ldstr && (string)l[i + 1].operand == "scnTaroMenu" && l[i + 2].Calls(starts))
+                { l[i].operand = AccessTools.Method(typeof(FrameTax), nameof(TaroMenu)); l[i + 1].opcode = OpCodes.Nop; l[i + 1].operand = null; l[i + 2].opcode = OpCodes.Nop; l[i + 2].operand = null; sceneSites++; }
+            return l;
+        }
+        private static bool TaroMenu()
+        {
+            if (!SceneCache || !Enabled) return ADOBase.sceneName.StartsWith("scnTaroMenu");
+            var now = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (known && now == seen) { if (Verify) { Checked++; if (taro != ADOBase.sceneName.StartsWith("scnTaroMenu")) Wrong++; } return taro; }
+            bool answer = ADOBase.sceneName.StartsWith("scnTaroMenu"); known = now.IsValid() && now.name != "scnLoading"; seen = now; taro = answer; return answer;
+        }
+        private static AccessTools.FieldRef<StateEngine, StateMapping> destination;
+        private static bool StateBefore(StateEngine stateMachine, ref States __result)
+        {
+            if (!StateRead || !Enabled) return true; var map = destination(stateMachine); if (map == null || map.state == null) return true;
+            __result = (States)(object)map.state; return false;
+        }
+
         private static bool PlanetBefore(PlanetSprite __instance)
         {
             var r = __instance.meshRenderer; if (!Enabled || !Hitch.Playing || (object)r == null) return true;
+            if (PlanetStep && EngineRead.MoreOk)
+            {
+                long p = EngineRead.Ptr(r); if (p == 0) return true;   // 지워진 것: 원래 함수가 원래대로 예외
+                if (EngineRead.RendererOk(p))
+                {
+                    if (!EngineRead.RendererEnabled(p)) { PlanetOff++; return false; } PlanetOn++;
+                    float v = Time.unscaledTime * 12f % 11f; if (SameFrame(__instance, r, v)) return false; r.material.SetFloat(frameId, v); return false;
+                }
+            }
             if (r.enabled) { PlanetOn++; r.material.SetFloat(frameId, Time.unscaledTime * 12f % 11f); } else PlanetOff++;
             return false;
         }

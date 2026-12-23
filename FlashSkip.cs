@@ -103,6 +103,7 @@ namespace StutterFix
             findFrame = Time.frameCount;
         }
 
+        private static readonly int colorId = Shader.PropertyToID("_Color");
         private static void PreCull(Camera c)
         {
             if (!Enabled) return;
@@ -116,7 +117,7 @@ namespace StutterFix
                 if (!r) { if (fc - findFrame > 60) Find(); return; }
                 // 재질은 게임이 .material 로 만든 사본(scrFlash.Start, 효과 FlashSetup): sharedMaterial 이 그 사본이다
                 var m = r.sharedMaterial; mat[i] = m;
-                bool clear = m && m.HasProperty("_Color") && m.color.a <= 0f;
+                bool clear = m && m.HasProperty(colorId) && m.color.a <= 0f;
                 if (clear != off[i]) { r.forceRenderingOff = clear; off[i] = clear; }
                 if (clear) Skipped++; else Drawn++;
             }

@@ -31,6 +31,7 @@ namespace StutterFix
         internal static long Guarded;
 
         private static FieldInfo isUpdateLoopField;
+        private static AccessTools.FieldRef<bool> loop, despawn;   // 효과가 있든 없든 매 프레임 읽고 쓴다: 리플렉션(평균 5us) 대신 바로
         private static bool ready;
 
         internal static void Install(Harmony harmony)
@@ -42,6 +43,7 @@ namespace StutterFix
 
                 isUpdateLoopField = AccessTools.Field(tweenManager, "isUpdateLoop");
                 if (isUpdateLoopField == null) { Lg.E("isUpdateLoop 없음"); return; }
+                loop = AccessTools.StaticFieldRefAccess<bool>(isUpdateLoopField);
 
                 var vfx = AccessTools.TypeByName("scrVfxPlus");
                 if (vfx == null) { Lg.E("scrVfxPlus 없음"); return; }
@@ -75,8 +77,8 @@ namespace StutterFix
             if (!ready || !Enabled) return false;
             try
             {
-                if ((bool)isUpdateLoopField.GetValue(null)) return false;   // 이미 켜져 있으면 건드리지 않는다
-                isUpdateLoopField.SetValue(null, true);
+                if (loop()) return false;   // 이미 켜져 있으면 건드리지 않는다
+                loop() = true;
                 Guarded++;
                 return true;
             }
@@ -86,12 +88,12 @@ namespace StutterFix
         internal static void End(bool entered)
         {
             if (!entered) return;
-            try { isUpdateLoopField.SetValue(null, false); }
+            try { loop() = false; }
             catch { }
             try
             {
                 if (!despawnFlagLooked) { despawnFlagLooked = true; despawnFlagField = AccessTools.Field(AccessTools.TypeByName("DG.Tweening.Core.TweenManager"), "_despawnAllCalledFromUpdateLoopCallback"); }
-                if (despawnFlagField != null && (bool)despawnFlagField.GetValue(null)) despawnFlagField.SetValue(null, false);
+                if (despawnFlagField != null) { if (despawn == null) despawn = AccessTools.StaticFieldRefAccess<bool>(despawnFlagField); if (despawn()) despawn() = false; }
             }
             catch { }
         }

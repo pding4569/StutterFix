@@ -180,6 +180,7 @@
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="JitWarm.cs" />
     <Compile Include="FirstUse.cs" />
+    <Compile Include="LogFile.cs" />
     <EmbeddedResource Include="jitlist.txt" LogicalName="StutterFix.jitlist.txt" Condition="Exists('jitlist.txt')" />
     <Compile Include="HarmonyResolve.cs" />
     <Compile Include="ScriptProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

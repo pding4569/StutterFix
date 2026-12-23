@@ -2151,6 +2151,7 @@ namespace StutterFix
                 case "jitnames": Log("[jitnames] " + ProfSamp.Names(arg)); return true;
                 case "decosamp": if (arg == "begin") { DecoAnim.SampReset(); DecoAnim.SampOn = true; Log("[decosamp] 시작"); } else { DecoAnim.SampOn = false; Log("[decosamp] " + DecoAnim.SampReport()); } return true;
                 case "profsamp": Log("[profsamp] " + (arg.StartsWith("begin") ? ProfSamp.Begin(arg.Substring(5)) : ProfSamp.End(arg.Contains("frames") ? modDir : null))); return true;
+                case "iolog": Log("[iolog] " + JitLog.Files(arg, modDir)); return true;
                 case "jitlog": Log("[jitlog] " + JitLog.Run(arg, modDir)); return true;
                 case "dropscan":
                     if (arg != "begin" && arg != "end") throw new ArgumentException("dropscan begin|end");

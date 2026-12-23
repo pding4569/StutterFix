@@ -34,7 +34,7 @@ namespace StutterFix
         internal static void Uninstall() { Application.quitting -= Flush; Flush(); }
 
         internal static void Later() { pending = true; }
-        internal static void Tick() { if (pending && !Hitch.Playing) Flush(); }
+        internal static void Tick() { if (pending && Hitch.Calm) Flush(); }   // 골인 프레임에 저장하지 않게 연출이 끝난 뒤에(4개 맵에서 1~2.4ms)
         internal static void Flush()
         {
             if (!pending) return; pending = false;
