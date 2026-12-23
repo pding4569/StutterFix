@@ -32,13 +32,13 @@ char* module_;
 enum { PTR, R_KEY, R_DUR, R_POS, R_STARTED, R_RUNNING, R_STEPPED, R_EASE, R_OVER, R_PERIOD, R_FS, R_FC, R_FL, R_VS, R_VC, R_VL, COMMON };
 enum { R_DECO = COMMON, R_CS, R_CC, R_CL, D_HITBOX, D_MASKING, D_SHOWN, D_SHADE, D_STICK, D_PLACE, D_SHIFT, D_CROP, D_ANGLE, D_COLOR, D_OPACITY, D_SIZE, D_FACTOR, D_IMAGE, D_PARALLAX, D_CHILD, D_PLACING, D_SPRITE,
     P_CLAMP, P_REL, D_LINES };
-enum { R_TILE = COMMON, R_MOVER, T_TURN, T_OPACITY, T_LINES };
+enum { R_TILE = COMMON, R_MOVER, R_TCS, R_TCC, R_TCL, T_TURN, T_OPACITY, T_LOOK, T_AREA, L_MAT, L_COLOR, L_PLAIN };   // L_: the tile's renderer
 enum { X = 1, Y = 2, TURN = 5, SCALE_X = 7, SCALE_Y = 8, COLOR = 9, OPACITY = 10 };   // DecoAnim.Rec.Key
-enum { TILE_X, TILE_Y, TILE_TURN, TILE_SCALE_X, TILE_SCALE_Y, TILE_OPACITY };         // FloorAnim.Rec.Key
+enum { TILE_X, TILE_Y, TILE_TURN, TILE_SCALE_X, TILE_SCALE_Y, TILE_OPACITY, TILE_COLOR };         // FloorAnim.Rec.Key
 struct Ask { int ease; float to, dur, over, period, value; };
-struct Frame { u64 visual; float td; int linear, wide, mask, camera, cameraAspect, dirty, touched, pairs, steps, ahead, stop, run; };   // run: how many records from the stop on are better left to the managed code in one go
+struct Frame { u64 visual, mesh; float td; int linear, wide, mask, camera, cameraAspect, dirty, touched, pairs, steps, ahead, stop, run, paint, key; };   // run: how many records from the stop on are better left to the managed code in one go
 
-static_assert(sizeof(Ask) == 24 && sizeof(Frame) == 64, "AnimStep.cs");
+static_assert(sizeof(Ask) == 24 && sizeof(Frame) == 80, "AnimStep.cs");
 inline char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
 inline unsigned char B(const char* p, int o) { return *reinterpret_cast<const unsigned char*>(p + o); }
@@ -196,8 +196,12 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
 }
 
 // Tiles
-extern "C" int __stdcall sf_step_tiles(char* const* item, int from, int n, const int* o, const Ask* asks, Frame* f)
+int glow_paint(char* const* look, const float (*color)[4], int n, int ptr, int material, int cached, int unselected, int key);   // tileglow.cpp
+
+// touched: records whose tile was painted
+extern "C" int __stdcall sf_step_tiles(char* const* item, int from, int n, const int* o, const Ask* asks, Frame* f, int* touched)
 {
+    alignas(16) float color[32][4]; char* paint[32]; int paints = 0;   // colours are stored together; nothing in between reads them, and none is left when the managed code goes on
     enum { BLOCK = 32 }; if (!module_) return from;
     const int base = o[0], nr = o[base]; const int *linesR = o + base + 1, *linesT = linesR + nr + 1; const int nt = linesR[nr]; o++;
     const float td = f->td; const int wide = f->wide; Easing easing = { asks, -1 }; int i = from;
@@ -211,11 +215,22 @@ extern "C" int __stdcall sf_step_tiles(char* const* item, int from, int n, const
             for (int j = 0; j < m; j++) if (item[i + j]) for (int l = 0; l < nr; l++) Hint(item[i + j] + linesR[l]);
             for (int j = 0; j < m; j++) if (item[i + j]) { const char *q = P(item[i + j], o[R_MOVER]), *tile = P(item[i + j], o[R_TILE]); if (tile) for (int l = 0; l < nt; l++) Own(tile + linesT[l]); if (!q || q == was) continue; was = t[k++] = q; Hint(q + o[PTR]); }
             for (int j = 0; j < k; j++) { t[j] = P(t[j], o[PTR]); if (t[j]) { Hint(t[j] + 8); Hint(t[j] + 0x38); } }
-            Trees(t, k);
+            Trees(t, k); k = 0;
+            for (int j = 0; j < m; j++) if (item[i + j] && I(item[i + j], o[R_KEY]) == TILE_COLOR) { const char* tile = P(item[i + j], o[R_TILE]); const char* look = tile ? P(tile, o[T_LOOK]) : nullptr; if (!look) continue; t[k++] = look; Hint(look); Own(look + o[L_MAT]); Own(look + o[L_COLOR]); Own(look + o[L_COLOR] + 15); Own(look + o[L_PLAIN]); Own(look + o[L_PLAIN] + 15); }
+            for (int j = 0; j < k; j++) if (const char* x = P(t[j], o[L_MAT])) Hint(x + o[PTR]);
         }
         char* r = item[i]; if (!B(r, o[R_RUNNING])) { f->dirty = 1; continue; }
         if (!B(r, o[R_STARTED])) { f->stop = 1; break; }
         const float dur = F(r, o[R_DUR]), to = F(r, o[R_POS]) + td; if (!(to < dur)) { f->stop = 2; break; }
+        if (I(r, o[R_KEY]) == TILE_COLOR)
+        {
+            const char* tile = P(r, o[R_TILE]); char* look = tile && f->paint ? P(tile, o[T_LOOK]) : nullptr; const char* object = look && *reinterpret_cast<const u64*>(look) == f->mesh ? P(look, o[L_MAT]) : nullptr;
+            if (!object || !P(object, o[PTR]) || P(tile, o[T_AREA])) { f->stop = 3; break; }
+            float a; if (!easing.Value(r, o, to, dur, f->linear, &a)) { f->stop = 4; break; }
+            float* c = color[paints]; for (int k = 0; k < 4; k++) c[k] = Mix(F(r, o[R_TCS] + 4 * k), F(r, o[R_TCC] + 4 * k), a, wide); if (c[0] != c[0] || c[1] != c[1] || c[2] != c[2] || c[3] != c[3]) { f->stop = 5; break; }
+            W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; f->steps++; memcpy(r + o[R_TCL], c, 16); touched[f->touched++] = i; paint[paints++] = look;
+            if (paints == 32) { glow_paint(paint, color, paints, o[PTR], o[L_MAT], o[L_COLOR], o[L_PLAIN], f->key); paints = 0; } continue;
+        }
         const int key = I(r, o[R_KEY]); char *mover = P(r, o[R_MOVER]), *tile = P(r, o[R_TILE]); char* t = mover ? P(mover, o[PTR]) : nullptr; float e;
         if (!tile || (key != TILE_OPACITY && !t) || key < 0 || key > TILE_OPACITY) { f->stop = 3; break; } if (!easing.Value(r, o, to, dur, f->linear, &e)) { f->stop = 4; break; }
         W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; f->steps++;
@@ -232,6 +247,7 @@ extern "C" int __stdcall sf_step_tiles(char* const* item, int from, int n, const
         }
         float p[3]; getPosition(t, p); p[key == TILE_X ? 0 : 1] = v; setPosition(t, p);
     }
+    if (paints) glow_paint(paint, color, paints, o[PTR], o[L_MAT], o[L_COLOR], o[L_PLAIN], f->key);
     f->run = 1; if (i < n) for (int j = i + 1; j < f->ahead; j++, f->run++) { const char* r = item[j]; if (!B(r, o[R_RUNNING]) || (B(r, o[R_STARTED]) && F(r, o[R_POS]) + td < F(r, o[R_DUR]))) break; }   // many start or end together
     return i;
 }

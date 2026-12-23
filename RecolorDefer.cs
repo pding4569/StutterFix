@@ -317,7 +317,7 @@ namespace StutterFix
             if (t == null) return;
             float elapsed = Time.time - r.Time;
             if (!last || !(r.Dur > 0f) || elapsed >= r.Dur) t.Kill(true);
-            else if (elapsed > 0f) t.Goto(elapsed, true);
+            else if (elapsed > 0f && !FloorAnim.Seek(t, elapsed)) t.Goto(elapsed, true);
         }
 
         internal static void Shutdown() { Enabled = false; FlushAll(); order.Clear(); drainAt = 0; depth = 0; unsupportedNow = false; }

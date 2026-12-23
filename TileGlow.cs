@@ -24,6 +24,9 @@ namespace StutterFix
         private static Action<scrFloor> update;
 
         internal static bool Usable { get { return Enabled && code == 0; } }
+#if DEV || AUTOTEST
+        internal static void Peek(Material m, int* o) { sf_glow_peek(*(long*)(TileRest.Address(m) + off[0]), scrFloor.ShaderProperty_Color, o); }
+#endif
 
         internal static void Install(int[] tile)
         {

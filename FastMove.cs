@@ -70,7 +70,8 @@ namespace StutterFix
         // 알파 3.4 에서 새로 생긴 "자른 이미지의 피벗 오프셋". 이 모드는 직접 처리하지 않으므로 쓰는 효과는 원래 코드로 돌린다.
         // 옛 게임에는 필드가 없어 참조 접근자를 쓰지 않고, 있으면 읽는다.
         private static readonly FieldInfo cropField = AccessTools.Field(typeof(ffxMoveDecorationsPlus), "cropPivotOffsetUsed");
-        private static bool CropUsed(ffxMoveDecorationsPlus fx) { return cropField != null && (bool)cropField.GetValue(fx); }
+        private static readonly AccessTools.FieldRef<ffxMoveDecorationsPlus, bool> cropRef = cropField != null && cropField.FieldType == typeof(bool) ? AccessTools.FieldRefAccess<ffxMoveDecorationsPlus, bool>(cropField) : null;   // 효과마다 두 번 읽어 리플렉션이 DD 에서 프레임당 14us 였다
+        private static bool CropUsed(ffxMoveDecorationsPlus fx) { return cropRef != null && cropRef(fx); }
 
         private static readonly AccessTools.FieldRef<scrDecoration, Dictionary<global::TweenType, Tween>> tweensRef = AccessTools.FieldRefAccess<scrDecoration, Dictionary<global::TweenType, Tween>>("eventTweens");
         private static readonly AccessTools.FieldRef<scrDecoration, Vector2> startPosRef = AccessTools.FieldRefAccess<scrDecoration, Vector2>("startPos");

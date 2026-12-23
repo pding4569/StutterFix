@@ -74,6 +74,40 @@ int Index(const char* sheet, int key)   // FindPropertyIndex(key, 2)
     for (long long i = from; i < to; i++) if (names[i] == key) { hint = i; return static_cast<int>(i); }
     return -1;
 }
+enum { STEP = 32 };
+struct Shades { Shade s[4]; int n; };
+inline bool Quiet() { const char* sys = P(module_, LISTENERS); return !module_[DISPATCHING] && sys && I(sys, 0xB8) <= 0; }
+// What a store will read, one level after the other for all of them
+void Near(char* const* mat, int m, int key)
+{
+    const char* walk[STEP]; const char* data[STEP];
+    for (int i = 0; i < m; i++) if (mat[i]) { Hint(mat[i] + 0x78); Hint(mat[i] + 0xD9); Hint(mat[i] + 0xE0); }
+    for (int i = 0; i < m; i++) { walk[i] = data[i] = nullptr; if (!mat[i]) continue; walk[i] = P(mat[i], 0x78); Hint(walk[i] + 8); data[i] = P(mat[i], 0xE0); if (data[i]) { Hint(data[i]); Hint(data[i] + 0x70); Hint(data[i] + 0xB0); Hint(data[i] + 0xE0); Hint(data[i] + 0x120); Hint(data[i] + 0x178); } }
+    for (int i = 0; i < m; i++) { if (walk[i]) { walk[i] = P(walk[i], 8); Hint(walk[i]); } if (data[i]) { Hint(P(data[i], 0x70)); Hint(P(data[i], 0x90)); Hint(P(data[i], 0xB0)); } }
+    for (int level = 0; level < 5; level++) for (int i = 0; i < m; i++) if (walk[i]) { if (walk[i][0x19]) { walk[i] = nullptr; continue; } walk[i] = P(walk[i], I(walk[i], 0x1C) < key ? 0x10 : 0); Hint(walk[i]); }
+}
+// false: went through the engine's own function
+inline bool Put(char* mat, const float* c, int key, bool plain, Shades& shades)
+{
+    char* s = P(mat, 0xE0); char* node = nullptr; int index = -1; const Shade* sh = nullptr; bool same = true;   // read here: an earlier store may have given the material another block
+    if (plain && s && (s[0x178] & 1))
+    {
+        const int id = I(mat, 0x28); for (int k = 0; k < shades.n && k < 4; k++) if (shades.s[k].id == id) sh = &shades.s[k];
+        if (!sh) { Shade& x = shades.s[shades.n++ & 3]; Look(x, mat, key); sh = &x; } if (!sh->shader) sh = nullptr; else same = P(s, 0x10) == sh->shader && (P(s, 0x160) || sh->quiet);
+    }
+    if (plain && s && same && I(s, 0xC) == 1 && (index = Index(s + 0x60, key)) >= 0 && (node = Node(mat, key)) != nullptr)
+    {
+        const unsigned char* d = reinterpret_cast<const unsigned char*>(P(s, 0x90)) + 8ll * index; const int place = (*reinterpret_cast<const int*>(d) & 0xFFFFFFF) + I(s, 0x120);
+        if (place >= 0)
+        {
+            alignas(16) float room[4]; const float* v = c; if (d[6] & 1) v = reinterpret_cast<ToActive>(module_ + TO_ACTIVE)(room, c);
+            memcpy(node + 0x20, c, 16); mat[0xD9] = 1; memcpy(P(s, 0xB0) + place, v, 16);
+            if (sh) { mat[0xD8] = 1; if (sh->listed) *reinterpret_cast<int*>(s + 0x178) |= 4; } return true;
+        }
+    }
+    why_[!plain ? (module_[DISPATCHING] ? 0 : 1) : !s ? 2 : I(s, 0xC) != 1 ? 3 : !same ? 4 : index < 0 ? 5 : !node ? 6 : 7]++;
+    reinterpret_cast<SetColor>(module_ + SET_COLOR)(mat, key, c); return false;
+}
 }
 
 // 0 = ready; otherwise 1 + index of the first engine function that differs, or 100 when neither way of rounding gives the managed results
@@ -128,41 +162,28 @@ extern "C" int __stdcall sf_glow_gather(const char* const* tile, const char* con
 // amount[i]: how far tile[who[i]] is between its two colours. Returns how many went through the engine's own function; done[i] = 0 for a tile that was not touched.
 extern "C" int __stdcall sf_glow_apply(char* const* tile, const int* who, char* const* object, const float* amount, int n, const int* off, int key, unsigned char* done)
 {
-    enum { STEP = 32 }; int slow = 0; const SetColor engine = reinterpret_cast<SetColor>(module_ + SET_COLOR); const ToActive active = reinterpret_cast<ToActive>(module_ + TO_ACTIVE);
-    const char* sys = P(module_, LISTENERS); const bool plain = !module_[DISPATCHING] && sys && I(sys, 0xB8) <= 0;
-    Shade shade[4]; int shades = 0;
+    int slow = 0; const bool plain = Quiet(); Shades shades; shades.n = 0;
     for (int from = 0; from < n; from += STEP)
     {
-        const int m = n - from < STEP ? n - from : STEP; char* mat[STEP]; const char* walk[STEP]; char* data[STEP];
-        for (int i = 0; i < m; i++) { mat[i] = P(object[from + i], off[PTR]); if (mat[i]) { Hint(mat[i] + 0x78); Hint(mat[i] + 0xD9); Hint(mat[i] + 0xE0); } }
-        for (int i = 0; i < m; i++) { walk[i] = data[i] = nullptr; if (!mat[i]) continue; walk[i] = P(mat[i], 0x78); Hint(walk[i] + 8); data[i] = P(mat[i], 0xE0); if (data[i]) { Hint(data[i]); Hint(data[i] + 0x70); Hint(data[i] + 0xB0); Hint(data[i] + 0xE0); Hint(data[i] + 0x120); Hint(data[i] + 0x178); } }
-        for (int i = 0; i < m; i++) { if (walk[i]) { walk[i] = P(walk[i], 8); Hint(walk[i]); } if (data[i]) { Hint(P(data[i], 0x70)); Hint(P(data[i], 0x90)); Hint(P(data[i], 0xB0)); } }
-        for (int level = 0; level < 5; level++) for (int i = 0; i < m; i++) if (walk[i]) { if (walk[i][0x19]) { walk[i] = nullptr; continue; } walk[i] = P(walk[i], I(walk[i], 0x1C) < key ? 0x10 : 0); Hint(walk[i]); }
+        const int m = n - from < STEP ? n - from : STEP; char* mat[STEP];
+        for (int i = 0; i < m; i++) mat[i] = P(object[from + i], off[PTR]);
+        Near(mat, m, key);
         for (int i = 0; i < m; i++)
         {
             done[from + i] = 0; char* t = tile[who[from + i]]; char* look = P(t, off[T_LOOK]); const float a = amount[from + i]; if (!mat[i] || a != a) continue;
             alignas(16) float c[4]; Blend(reinterpret_cast<const float*>(t + off[T_FROM]), reinterpret_cast<const float*>(t + off[T_TO]), a, c, wide_); if (c[0] != c[0] || c[1] != c[1] || c[2] != c[2] || c[3] != c[3]) continue;
-            char* s = data[i]; char* node = nullptr; int index = -1; done[from + i] = 1;
-            const Shade* sh = nullptr; bool same = true;
-            if (plain && s && (s[0x178] & 1))
-            {
-                const int id = I(mat[i], 0x28); for (int k = 0; k < shades && k < 4; k++) if (shade[k].id == id) sh = &shade[k];
-                if (!sh) { Shade& x = shade[shades++ & 3]; Look(x, mat[i], key); sh = &x; } if (!sh->shader) sh = nullptr; else same = P(s, 0x10) == sh->shader && (P(s, 0x160) || sh->quiet);
-            }
-            if (plain && s && same && I(s, 0xC) == 1 && (index = Index(s + 0x60, key)) >= 0 && (node = Node(mat[i], key)) != nullptr)
-            {
-                const unsigned char* d = reinterpret_cast<const unsigned char*>(P(s, 0x90)) + 8ll * index; const int place = (*reinterpret_cast<const int*>(d) & 0xFFFFFFF) + I(s, 0x120);
-                if (place >= 0)
-                {
-                    alignas(16) float room[4]; const float* v = c; if (d[6] & 1) v = active(room, c);
-                    memcpy(node + 0x20, c, 16); mat[i][0xD9] = 1; memcpy(P(s, 0xB0) + place, v, 16); memcpy(look + off[R_COLOR], c, 16);
-                    if (sh) { mat[i][0xD8] = 1; if (sh->listed) *reinterpret_cast<int*>(s + 0x178) |= 4; } continue;
-                }
-            }
-            why_[!plain ? (module_[DISPATCHING] ? 0 : 1) : !s ? 2 : I(s, 0xC) != 1 ? 3 : !same ? 4 : index < 0 ? 5 : !node ? 6 : 7]++;
-            engine(mat[i], key, c); memcpy(look + off[R_COLOR], c, 16); slow++;
+            done[from + i] = 1; if (!Put(mat[i], c, key, plain, shades)) slow++; memcpy(look + off[R_COLOR], c, 16);
         }
     }
+    return slow;
+}
+
+// scrFloor.SetColor for up to 32 mesh tiles (animstep.cpp): look = tile renderers with a living material, color = 16-byte aligned. ptr, mat, cached, plain: field offsets
+int glow_paint(char* const* look, const float (*color)[4], int n, int ptr, int material, int cached, int unselected, int key)
+{
+    char* mat[STEP]; if (n > STEP) return -1; for (int i = 0; i < n; i++) mat[i] = P(P(look[i], material), ptr);
+    Near(mat, n, key); int slow = 0; const bool plain = Quiet(); Shades shades; shades.n = 0;
+    for (int i = 0; i < n; i++) { if (!Put(mat[i], color[i], key, plain, shades)) slow++; memcpy(look[i] + cached, color[i], 16); memcpy(look[i] + unselected, color[i], 16); }
     return slow;
 }
 

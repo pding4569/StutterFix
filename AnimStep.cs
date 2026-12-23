@@ -18,10 +18,10 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_init(long module);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_ask(long* items, int n, int* o, float td, int linear, Ask* asks, int most);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_decos(long* items, int from, int n, int* o, Ask* asks, Frame* f, int* touched);
-        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_tiles(long* items, int from, int n, int* o, Ask* asks, Frame* f);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_tiles(long* items, int from, int n, int* o, Ask* asks, Frame* f, int* touched);
         // animstep.cpp 의 Ask, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Ask { internal int Ease; internal float To, Dur, Over, Period, Value; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Visual; internal float Td; internal int Linear, Wide, Mask, Camera, CameraAspect, Dirty, Touched, Pairs, Steps, Ahead, Stop, Run; }
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Visual, Mesh; internal float Td; internal int Linear, Wide, Mask, Camera, CameraAspect, Dirty, Touched, Pairs, Steps, Ahead, Stop, Run, Paint, Key; }
         internal static bool Enabled = true;
         internal static string Why = "";
         private static int state, wide;   // state: 0 모름, 1 됨, -1 안 됨. wide: 1 이면 Mono 가 이어지는 float 계산의 가운데를 반올림하지 않는다
@@ -41,7 +41,7 @@ namespace StutterFix
             {
                 if (!SfNative.Ready || !SfNative.StepReady || !EngineRead.Ok) { Why = "준비 안 됨"; state = SfNative.Ready && EngineRead.Ok ? -1 : 0; return false; }
                 int code = sf_step_init(EngineRead.Module); if (code != 0) throw new InvalidOperationException("엔진 코드 " + code);
-                if (sizeof(Ask) != 24 || sizeof(Frame) != 64) throw new InvalidOperationException("자료 크기");
+                if (sizeof(Ask) != 24 || sizeof(Frame) != 80) throw new InvalidOperationException("자료 크기");
                 wide = Rounding(); if (wide < 0) throw new InvalidOperationException("반올림이 예상과 다름");
                 Func<Type, string, Type, int> f = (t, name, kind) =>
                 {
@@ -58,10 +58,12 @@ namespace StutterFix
                     f(d, "rotAngle", n), f(d, "color", col), f(d, "opacity", n), f(d, "scaleVec", two), f(d, "scaleMultiplier", n), f(d, "textureScaleMultiplier", two), f(d, "parallax", any), f(d, "childTransform", any), f(d, "placementType", i4), f(typeof(scrVisualDecoration), "spriteRenderer", any) });
                 var rec = new List<int>(a.GetRange(1, own - 1)); rec.Add(a[own - 1] + 12); var deco = new List<int> { 0 }; deco.AddRange(a.GetRange(own, a.Count - own)); deco.Add(a[own + 3] + 12); deco.Add(a[own + 9] + 12);
                 a.Add(f(p, "clampToScreen", b)); a.Add(f(p, "screenRelativePos", two)); decoAt = Pack(a, rec, deco);
-                var c = common(typeof(FloorAnim.Rec), typeof(Vector3)); c.Add(f(typeof(FloorAnim.Rec), "F", any)); c.Add(f(typeof(FloorAnim.Rec), "T", any)); rec = new List<int>(c.GetRange(1, c.Count - 1));
-                c.Add(f(typeof(scrFloor), "tweenRot", typeof(Vector3))); c.Add(f(typeof(scrFloor), "opacity", n)); tileAt = Pack(c, rec, c.GetRange(c.Count - 2, 2));
+                var c = common(typeof(FloorAnim.Rec), typeof(Vector3)); c.Add(f(typeof(FloorAnim.Rec), "F", any)); c.Add(f(typeof(FloorAnim.Rec), "T", any)); foreach (var x in new[] { "CStart", "CChange", "CLast" }) c.Add(f(typeof(FloorAnim.Rec), x, col)); rec = new List<int>(c.GetRange(1, c.Count - 1));
+                c.Add(f(typeof(scrFloor), "tweenRot", typeof(Vector3))); c.Add(f(typeof(scrFloor), "opacity", n)); c.Add(f(typeof(scrFloor), "floorRenderer", any)); c.Add(f(typeof(scrFloor), "freeroamArea", any)); var tile = c.GetRange(c.Count - 4, 4);
+                c.Add(f(typeof(FloorRenderer), "material", any)); c.Add(f(typeof(FloorRenderer), "cachedColor", col)); c.Add(f(typeof(FloorRenderer), "deselectedColor", col)); tileAt = Pack(c, rec, tile);
                 decoItems = AccessTools.FieldRefAccess<List<DecoAnim.Rec>, DecoAnim.Rec[]>("_items"); tileItems = AccessTools.FieldRefAccess<List<FloorAnim.Rec>, FloorAnim.Rec[]>("_items");
                 frame.Visual = *(long*)TileRest.Address(System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(scrVisualDecoration)));
+                frame.Mesh = *(long*)TileRest.Address(System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FloorMeshRenderer))); frame.Key = scrFloor.ShaderProperty_Color;
                 frame.Linear = (int)Ease.Linear; frame.Wide = wide; frame.Mask = (int)MaskingType.Mask; frame.Camera = (int)DecPlacementType.Camera; frame.CameraAspect = (int)DecPlacementType.CameraAspect;
                 state = 1; Lg.I("[애니메이션 한 번에] 준비됨");
             }
@@ -142,7 +144,8 @@ namespace StutterFix
         }
         internal static bool BeginTiles(List<FloorAnim.Rec> recs, float td)
         {
-            if (!Enabled || recs.Count < 12 || !Ready()) return false; Prepare(TileRest.Address(tileItems(recs)) + 0x20, recs.Count, tileAt, td); return true;
+            if (!Enabled || recs.Count < 12 || !Ready()) return false; if (touched.Length < recs.Count) touched = new int[recs.Count * 2];
+            Prepare(TileRest.Address(tileItems(recs)) + 0x20, recs.Count, tileAt, td); frame.Paint = TileGlow.Usable && !TileRest.ColorForeign ? 1 : 0; return true;
         }
         internal static int Tiles(List<FloorAnim.Rec> recs, int from)
         {
@@ -153,9 +156,13 @@ namespace StutterFix
         }
         private static int Go(List<FloorAnim.Rec> recs, int from, int n = int.MaxValue)
         {
-            int at; fixed (Ask* q = asks) fixed (int* o = tileAt) fixed (Frame* f = &frame) at = sf_step_tiles((long*)(TileRest.Address(tileItems(recs)) + 0x20), from, Math.Min(n, recs.Count), o, q, f); if (at < recs.Count) Stopped(); return at;
+            int at; fixed (Ask* q = asks) fixed (int* o = tileAt) fixed (Frame* f = &frame) fixed (int* t = touched) at = sf_step_tiles((long*)(TileRest.Address(tileItems(recs)) + 0x20), from, Math.Min(n, recs.Count), o, q, f, t); if (at < recs.Count) Stopped(); return at;
         }
-        internal static int EndTiles() { Steps += frame.Steps; return frame.Steps; }
+        internal static int EndTiles(List<FloorAnim.Rec> recs)
+        {
+            if (frame.Touched > 0 && (ObjFloorBatch.Grouped || TrackFloorBatch.Enabled)) for (int i = 0; i < frame.Touched; i++) ObjFloorBatch.PropTouch(recs[touched[i]].F.floorRenderer);   // 게임의 색 쓰기 뒤에 붙어 있던 알림
+            Steps += frame.Steps; return frame.Steps;
+        }
 
 #if DEV || AUTOTEST
         // 대조: 첫 구간을 네이티브로 돌린 결과를 적고, 되돌린 뒤 같은 구간을 원래 코드로 돌려 비트까지 비교한다(남는 것은 원래 코드의 결과)
@@ -192,26 +199,29 @@ namespace StutterFix
             var seen = new HashSet<scrDecoration>(); for (int i = had; i < frame.Touched; i++) seen.Add(recs[touched[i]].D); foreach (var d in seen) if (!MoveApply.WillLate(d)) Say("미룸 빠짐", 0, 0, 1);
             if (before == 0 && MoveApply.LateCount != seen.Count) Say("미룸 수", 1, seen.Count, MoveApply.LateCount); Checks += at - from; return at;
         }
-        private struct TileKept { internal float Pos, Last, Opacity; internal bool Stepped; internal Vector3 Now, Turn, P, S; internal Quaternion Q; }
+        private struct TileKept { internal float Pos, Last, Opacity; internal bool Stepped; internal Vector3 Now, Turn, P, S; internal Quaternion Q; internal Color Last4, Mat, Cached, Plain; }
         private static void Look(FloorAnim.Rec r, List<int> l)
         {
             l.Add(r.Running ? 1 : 0); Put(l, r.Pos); l.Add(r.Stepped ? 1 : 0); Put(l, r.FLast); Put(l, r.VLast.x); Put(l, r.VLast.y); Put(l, r.VLast.z); var t = r.F ? r.F.tweenRot : default(Vector3); Put(l, t.x); Put(l, t.y); Put(l, t.z); Put(l, r.F ? r.F.opacity : 0f);
+            Put(l, r.CLast); var look = r.F ? r.F.floorRenderer : null; Put(l, look ? look.cachedColor : default(Color)); Put(l, look ? look.deselectedColor : default(Color));
+            int* m = stackalloc int[12]; for (int k = 0; k < 8; k++) m[k] = 0; if (look && look.material && TileGlow.Usable) TileGlow.Peek(look.material, m); for (int k = 0; k < 8; k++) l.Add(m[k]);
             float* f = r.T ? (float*)EngineRead.Trs(r.T) : null; for (int k = 0; k < 12; k++) if (k != 3 && k != 11) Put(l, f == null ? 0f : f[k]);
         }
         private static int Compare(List<FloorAnim.Rec> recs, int from)
         {
             int n = Math.Min(recs.Count, from + 400); var keep = new TileKept[n];
             for (int i = from; i < n; i++)
-            { var r = recs[i]; var k = new TileKept { Pos = r.Pos, Last = r.FLast, Stepped = r.Stepped, Now = r.VLast }; if (r.F) { k.Turn = r.F.tweenRot; k.Opacity = r.F.opacity; } if (r.T) { k.P = r.T.localPosition; k.Q = r.T.localRotation; k.S = r.T.localScale; } keep[i] = k; }
+            { var r = recs[i]; var k = new TileKept { Pos = r.Pos, Last = r.FLast, Stepped = r.Stepped, Now = r.VLast }; k.Last4 = r.CLast; if (r.F) { k.Turn = r.F.tweenRot; k.Opacity = r.F.opacity; var y = r.F.floorRenderer; if (y && y.material) { k.Mat = y.color; k.Cached = y.cachedColor; k.Plain = y.deselectedColor; } } if (r.T) { k.P = r.T.localPosition; k.Q = r.T.localRotation; k.S = r.T.localScale; } keep[i] = k; }
             int at = Go(recs, from, n); var a = new List<int>(); var b = new List<int>(); for (int i = from; i < at; i++) Look(recs[i], a);
-            for (int i = from; i < at; i++) { var r = recs[i]; var k = keep[i]; r.Pos = k.Pos; r.FLast = k.Last; r.Stepped = k.Stepped; r.VLast = k.Now; if (r.F) { r.F.tweenRot = k.Turn; r.F.opacity = k.Opacity; } if (r.T) { r.T.localPosition = k.P; r.T.localRotation = k.Q; r.T.localScale = k.S; } }
+            for (int i = from; i < at; i++) { var r = recs[i]; var k = keep[i]; r.Pos = k.Pos; r.FLast = k.Last; r.Stepped = k.Stepped; r.VLast = k.Now; r.CLast = k.Last4; if (r.F) { r.F.tweenRot = k.Turn; r.F.opacity = k.Opacity; var y = r.F.floorRenderer; if (y && y.material) { y.color = k.Mat; y.cachedColor = k.Cached; y.deselectedColor = k.Plain; } } if (r.T) { r.T.localPosition = k.P; r.T.localRotation = k.Q; r.T.localScale = k.S; } }
             FloorAnim.Plain(from, at, frame.Td); for (int i = from; i < at; i++) Look(recs[i], b); int size = a.Count / Math.Max(1, at - from);
             for (int k = 0; k < a.Count; k++) if (a[k] != b[k]) Say("타일 " + recs[from + k / size].Key, k % size, a[k], b[k]); Checks += at - from; return at;
         }
         internal static string Command(string arg)
         {
+            if (arg == "twin" || arg == "twin off") FloorAnim.Twin = arg == "twin"; else if (arg == "colors on" || arg == "colors off") FloorAnim.Colors = arg == "colors on";
             if (arg == "on" || arg == "off") Enabled = arg == "on"; else if (arg == "verify") Verify = true; else if (arg == "verify off") Verify = false;
-            string s = "켬 " + Enabled + " 상태 " + state + " " + Why + " wide " + wide + ", 묶음 " + Frames + ", 기록 " + Steps + ", 이징 " + Asks + ", 돌아옴 " + Back + " (" + string.Join(" ", Stops) + "), 음악 반응 계산 " + LowEnd.FftRun + "/건너뜀 " + LowEnd.FftSkipped + ", 대조 " + Checks + " 다름 " + Wrong + First;
+            string s = "색 " + (FloorAnim.Colors ? "켬" : "끔") + " " + FloorAnim.ColorTweens + "개, 진짜 DOTween 과 나란히 " + FloorAnim.VerifyN + "개 " + FloorAnim.VerifySteps + "번 다름 " + FloorAnim.VerifyMismatch + FloorAnim.First + ", 타일 [" + FloorAnim.Kinds() + "], 켬 " + Enabled + " 상태 " + state + " " + Why + " wide " + wide + ", 묶음 " + Frames + ", 기록 " + Steps + ", 이징 " + Asks + ", 돌아옴 " + Back + " (" + string.Join(" ", Stops) + "), 음악 반응 계산 " + LowEnd.FftRun + "/건너뜀 " + LowEnd.FftSkipped + ", 대조 " + Checks + " 다름 " + Wrong + First;
             if (arg == "volume") { int n = 0; float first = -1, last = -1; string near = ""; var c = scrConductor.instance; foreach (var x in scrLevelMaker.instance.listFloors) if (x && AccessTools.FieldRefAccess<scrFloor, TrackColorType>(x, "specialColorType") == TrackColorType.Volume) { n++; if (first < 0) first = (float)x.entryTime; last = (float)x.entryTime; if (Math.Abs(x.entryTime - c.songposition_minusi) < 3 && near.Length < 90) near += " " + x.seqID + (x.floorRenderer.renderer.isVisible ? "보임" : "") + x.floorRenderer.color; } s = "Volume 타일 " + n + "개, " + first.ToString("F1") + "~" + last.ToString("F1") + "초, 값 " + scrVfxPlus.instance.vTrackerFloat.output + ", 가까운 타일" + near + "; " + s; }
             if (arg == "left") { var l = new List<KeyValuePair<string, int>>(left); l.Sort((x, y) => y.Value - x.Value); s += " | 남긴 것(묶음당)"; for (int i = 0; i < l.Count && i < 14; i++) s += " | " + l[i].Key + " " + (l[i].Value / (float)Math.Max(1, Frames)).ToString("F1"); s += " 짝 " + pairs; }
             if (arg == "reset") { left.Clear(); pairs = 0; Frames = Steps = Back = Asks = Checks = Wrong = 0; First = ""; Array.Clear(Stops, 0, Stops.Length); } return s;

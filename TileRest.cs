@@ -240,9 +240,10 @@ namespace StutterFix
             count = 0; foreach (var r in fresh) r.Fresh = -1; fresh.Clear(); recs.Clear(); Array.Clear(work, 0, work.Length); Array.Clear(owner, 0, owner.Length);
         }
         // 새 맵을 열기 전: 지난 맵의 타일을 붙잡지 않는다. 다른 모드가 타일의 Update 에 붙어 있으면 이 맵에서는 맡지 않는다
+        internal static bool ColorForeign { get { return swapForeign; } }
         internal static void NewLevel()
         {
-            if (harmony == null) return; Release(); foreign = swapForeign = false;
+            FloorAnim.CheckColors(); if (harmony == null) return; Release(); foreign = swapForeign = false;
             foreach (var m in new MethodBase[] { AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), AccessTools.Method(typeof(Material), "SetColor", new[] { typeof(int), typeof(Color) }) })
             { var info = m == null ? null : Harmony.GetPatchInfo(m); if (info == null) continue; foreach (var id in info.Owners) if (id != Main.Entry.Info.Id && !Foreign.Ours(id)) swapForeign = true; }
             foreach (var name in new[] { "Update", "LateUpdate" })

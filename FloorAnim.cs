@@ -37,7 +37,7 @@ namespace StutterFix
         internal static string First = "";
         private static readonly long[] whyNot = new long[4];
 
-        private const int PX = 0, PY = 1, ROT = 2, SX = 3, SY = 4, OPA = 5;
+        private const int PX = 0, PY = 1, ROT = 2, SX = 3, SY = 4, OPA = 5, COL = 6;
 
         internal sealed class Rec
         {
@@ -45,7 +45,7 @@ namespace StutterFix
             public float Dur, Pos; public bool Started, Running = true, Stepped, InList;
             public Ease E; public float Over, Period;
             public float FStart, FEnd, FChange, FLast;
-            public Vector3 VStart, VEnd, VChange, VLast;
+            public Vector3 VStart, VEnd, VChange, VLast; public Color CStart, CEnd, CChange, CLast, SC;
             // 개발자용 짝 (진짜 DOTween)
             public Tween Shadow; public float SF; public Vector3 SV; public bool SDone, SStepped;
         }
@@ -105,6 +105,8 @@ namespace StutterFix
                     postfix: new HarmonyMethod(typeof(FloorAnim), nameof(UpdatePostfix)) { priority = Priority.Last });
                 // 다른 모드(효과 지우기 등)·효과 나누기가 먼저 막으면 아무것도 안 한다 (__runOriginal)
                 h.Patch(startEffect, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(StartPrefix)) { priority = Priority.Last });
+                var paint = AccessTools.DeclaredMethod(typeof(scrFloor), "TweenColor", new[] { typeof(Color), typeof(float), typeof(Ease), typeof(float) });
+                if (paint != null) h.Patch(paint, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(ColorPrefix)) { priority = Priority.Last });
                 Installed = true;
                 // 첫 효과에서 JIT 와 생성자 호출기 만들기(약 6ms)가 곡 중에 일어나지 않게 미리 한다
                 try
@@ -127,6 +129,51 @@ namespace StutterFix
 
         internal static bool Active { get { return Enabled && Installed; } }
         internal static bool AfterSongOk = true;   // 시험용 끄기(sfield)
+
+        // 짝(진짜 DOTween)을 붙여 볼 때: 개발자용이거나 시험에서 켰을 때
+#if DEV || AUTOTEST
+        internal static bool Twin;
+#else
+        internal const bool Twin = false;
+#endif
+        private static bool Watch { get { return Edition.Dev || Twin; } }
+
+        // ── 색 (scrFloor.TweenColor) ──
+        // 원래: 지금 색에서 목표 색까지 DOTween.To(값만 바꿈).OnUpdate(SetColor(값)).SetEase.SetDelay. 끝내기(Kill(true))와 되감기(Goto)도 OnUpdate 를 부른다.
+        // HELLO 125초: 색 애니메이션이 프레임의 10%(DOTween 진행 110us + SetColor 120us). 위치·회전과 같은 표에 넣어 한 번에 진행한다.
+        internal static bool Colors = true; internal static long ColorTweens; private static bool colorsYield;
+        private static Ease easeWas = Ease.Unset; private static float overWas, periodWas, overDefault, periodDefault;
+        public static bool ColorPrefix(scrFloor __instance, Color color, float duration, Ease ease, float delay, ref Tween __result, bool __runOriginal)
+        {
+            if (!__runOriginal) return false;
+            if (!Colors || colorsYield || !Active || !(Hitch.Playing || (AfterSongOk && Hitch.AfterSong)) || delay != 0f || !(duration >= 0f) || EffectBudget.InCatchUp) return true;
+#if DEV || AUTOTEST
+            if (TileSim.Capturing) return true;
+#endif
+            var look = __instance.floorRenderer as FloorMeshRenderer; if (!look) return true;
+            if (ease != easeWas || overDefault != DOTween.defaultEaseOvershootOrAmplitude || periodDefault != DOTween.defaultEasePeriod)
+            { ZeroTween.EaseParams(ease, out overWas, out periodWas); easeWas = ease; overDefault = DOTween.defaultEaseOvershootOrAmplitude; periodDefault = DOTween.defaultEasePeriod; }
+            var c = new Ctx { Dur = duration, Ease = duration > 0f ? ease : Ease.INTERNAL_Zero /* DOTween 도 길이 0 이면 시작할 때 이렇게 바꾼다: 값 = 목표 */, Over = overWas, Period = periodWas }; var mt = __instance.moveTweens; Color now = look.color; Tween old; mt.TryGetValue(global::TweenType.Color, out old);
+            var r = New(__instance, null, mt, COL, global::TweenType.Color, old, ref c); r.CStart = now; r.CEnd = color; MaybeShadow(); ColorTweens++; __result = r.Proxy; return false;
+        }
+        // RecolorDefer 의 t.Goto(지난 시간, true). 진짜 DOTween 이면 false
+        internal static bool Seek(Tween t, float to)
+        {
+            var r = (object)t == null ? null : t.id as Rec; if (r == null) return false; if (!r.Running) return true;
+            if (!r.Started) Startup(r); r.Pos = to; r.Stepped = true;
+            try { Apply(r, to); } catch (Exception ex) { Error(ex); }
+            if (r.Shadow != null && r.Shadow.active) r.Shadow.Goto(to, true); return true;
+        }
+        // 새 맵: 다른 모드가 타일 색 함수를 고쳤으면 맡지 않는다
+        internal static void CheckColors()
+        {
+            colorsYield = false;
+            foreach (var n in new[] { "TweenColor", "SetColor" })
+            {
+                var m = AccessTools.DeclaredMethod(typeof(scrFloor), n); var info = m == null ? null : Harmony.GetPatchInfo(m); if (info == null) continue;
+                foreach (var id in info.Owners) if (id != Main.Entry.Info.Id && !Foreign.Ours(id) && Foreign.Yield("타일 색 애니메이션", m, id)) colorsYield = true;
+            }
+        }
 
         // ── 효과 시작 ──
         public static bool StartPrefix(ffxMoveFloorPlus __instance, bool __runOriginal)
@@ -599,7 +646,7 @@ namespace StutterFix
         {
             // 같은 칸의 끝난 표를 다시 쓴다 (방금 Kill(true) 로 끝냈거나 이미 끝난 것). 기록이 목록에서 빠졌으면 기록도 다시 쓴다.
             Rec oldR = (object)old == null ? null : old.id as Rec; Rec r;
-            bool reuseProxy = oldR != null && !oldR.Running && (!Edition.Dev || oldR.Shadow == null);
+            bool reuseProxy = oldR != null && !oldR.Running && (!Watch || oldR.Shadow == null);
             if (reuseProxy && !oldR.InList && ReferenceEquals(oldR.F, f) && oldR.Key == key)
             {
                 r = oldR; Reused++;
@@ -643,13 +690,14 @@ namespace StutterFix
         private static void MaybeShadow()
         {
             var r = lastNew; lastNew = null;
-            if (r == null || !Edition.Dev || r.Pos != 0f || (++sampleCounter & 63) != 0) return;
+            if (r == null || !Watch || r.Pos != 0f || (++sampleCounter & (Edition.Dev ? 63 : 3)) != 0) return;
             switch (r.Key)
             {
                 case PX: r.Shadow = DOTween.To(() => r.Started ? r.FStart : r.T.position.x, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;
                 case PY: r.Shadow = DOTween.To(() => r.Started ? r.FStart : r.T.position.y, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;
                 case ROT: r.Shadow = DOTween.To(() => r.Started ? r.FStart : r.F.tweenRot.z, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;
                 case OPA: r.Shadow = DOTween.To(() => r.Started ? r.FStart : r.F.opacity, v => { r.SF = v; r.SStepped = true; }, r.FEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;
+                case COL: r.Shadow = DOTween.To(() => r.CStart, v => { r.SC = v; r.SStepped = true; }, r.CEnd, r.Dur).SetEase(r.E).OnComplete(() => r.SDone = true); break;
                 case SX: case SY:
                     r.Shadow = DOTween.To(() => r.Started ? r.VStart : r.T.localScale, v => { r.SV = v; r.SStepped = true; }, r.VEnd, r.Dur).SetEase(r.E)
                         .SetOptions(r.Key == SX ? AxisConstraint.X : AxisConstraint.Y).OnComplete(() => r.SDone = true);
@@ -667,6 +715,7 @@ namespace StutterFix
                 case PY: r.FStart = r.T.position.y; break;
                 case ROT: r.FStart = r.F.tweenRot.z; break;
                 case OPA: r.FStart = r.F.opacity; break;
+                case COL: r.CChange = r.CEnd - r.CStart; return;   // 시작 색은 만들 때의 색
                 case SX: case SY:
                     r.VStart = r.T.localScale; r.VChange = r.VEnd - r.VStart;
 #if DEV || AUTOTEST
@@ -695,6 +744,7 @@ namespace StutterFix
                 case PY: { float v = r.FStart + r.FChange * e; r.FLast = v; var p = r.T.position; r.T.position = new Vector3(p.x, v, p.z); break; }
                 case ROT: { float v = r.FStart + r.FChange * e; r.FLast = v; r.F.tweenRot.z = v; r.T.eulerAngles = r.F.tweenRot; break; }
                 case OPA: { float v = r.FStart + r.FChange * e; r.FLast = v; r.F.opacity = v; break; }
+                case COL: { var c = r.CStart; c.r += r.CChange.r * e; c.g += r.CChange.g * e; c.b += r.CChange.b * e; c.a += r.CChange.a * e; r.CLast = c; r.F.SetColor(c); break; }
                 case SX: { var s = r.T.localScale; s.x = r.VStart.x + r.VChange.x * e; r.VLast = s; r.T.localScale = s; break; }
                 case SY: { var s = r.T.localScale; s.y = r.VStart.y + r.VChange.y * e; r.VLast = s; r.T.localScale = s; break; }
             }
@@ -703,7 +753,7 @@ namespace StutterFix
         internal static string Kinds()
         {
             var n = new Dictionary<string, int>(); int off = 0, inactive = 0;
-            foreach (var r in recs) { if (!r.Running) { off++; continue; } if (r.F && !r.F.gameObject.activeInHierarchy) inactive++; string s = (r.Key == PX ? "X" : r.Key == PY ? "Y" : r.Key == ROT ? "회전" : r.Key == OPA ? "투명도" : r.Key == SX ? "크기X" : "크기Y") + "/" + r.E; n.TryGetValue(s, out int c); n[s] = c + 1; }
+            foreach (var r in recs) { if (!r.Running) { off++; continue; } if (r.F && !r.F.gameObject.activeInHierarchy) inactive++; string s = (r.Key == PX ? "X" : r.Key == PY ? "Y" : r.Key == ROT ? "회전" : r.Key == OPA ? "투명도" : r.Key == SX ? "크기X" : r.Key == COL ? "색" : "크기Y") + "/" + r.E; n.TryGetValue(s, out int c); n[s] = c + 1; }
             string t = "타일 기록 " + recs.Count + " 멈춤 " + off + " 꺼진 타일 " + inactive; foreach (var x in n) t += " | " + x.Key + " " + x.Value; return t;
         }
 #endif
@@ -736,7 +786,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (TileSim.Capturing) TileSim.Completed(r);
 #endif
-            if (Edition.Dev && r.Shadow != null && r.Shadow.active) { try { r.Shadow.Complete(true); } catch { } }
+            if (r.Shadow != null && r.Shadow.active) { try { r.Shadow.Complete(true); } catch { } }
         }
 
         public static bool KillPrefix(Tween t, bool complete)
@@ -842,9 +892,9 @@ namespace StutterFix
                     try { Step(r, td); }
                     catch (Exception ex) { r.Running = false; Error(ex); }
                 }
-                if (whole) Steps += AnimStep.EndTiles();
+                if (whole) Steps += AnimStep.EndTiles(recs);
             }
-            if (!Edition.Dev) Compact();
+            if (!Watch) Compact();
             LastFrameMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             UpdateMs += LastFrameMs;
 #if DEV || AUTOTEST
@@ -871,7 +921,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (FrameCompare.Paused) return;
 #endif
-            if (!Edition.Dev || recs.Count == 0) return;
+            if (!Watch || recs.Count == 0) return;
             for (int i = 0; i < recs.Count; i++)
             {
                 var r = recs[i];
@@ -883,6 +933,7 @@ namespace StutterFix
                     if (r.Stepped != r.SStepped) diff = "진행한 프레임이 다름 (모드 " + r.Stepped + ", DOTween " + r.SStepped + ")";
                     else if (r.Key == SX) { if (B(r.VLast.x) != B(r.SV.x)) diff = "크기X " + r.VLast.x.ToString("R") + " / " + r.SV.x.ToString("R"); }
                     else if (r.Key == SY) { if (B(r.VLast.y) != B(r.SV.y)) diff = "크기Y " + r.VLast.y.ToString("R") + " / " + r.SV.y.ToString("R"); }
+                    else if (r.Key == COL) { if (B(r.CLast.r) != B(r.SC.r) || B(r.CLast.g) != B(r.SC.g) || B(r.CLast.b) != B(r.SC.b) || B(r.CLast.a) != B(r.SC.a)) diff = "색 " + r.CLast.ToString("R") + " / " + r.SC.ToString("R"); }
                     else if (B(r.FLast) != B(r.SF)) diff = "키 " + r.Key + " " + r.FLast.ToString("R") + " / " + r.SF.ToString("R");
                     if (diff == null && (!r.Running) != r.SDone) diff = "끝난 프레임이 다름 (모드 " + (!r.Running) + ", DOTween " + r.SDone + ")";
                     if (diff != null) { VerifyMismatch++; if (First.Length < 600) First += " [" + diff + ", 위치 " + r.Pos.ToString("R") + "/" + r.Dur.ToString("R") + "]"; }
@@ -900,7 +951,7 @@ namespace StutterFix
             for (int i = 0; i < recs.Count; i++)
             {
                 var r = recs[i];
-                if (r.Running || (Edition.Dev && r.Shadow != null)) { if (w != i) recs[w] = r; w++; }
+                if (r.Running || r.Shadow != null) { if (w != i) recs[w] = r; w++; }
                 else r.InList = false;
             }
             if (w < recs.Count) recs.RemoveRange(w, recs.Count - w);
