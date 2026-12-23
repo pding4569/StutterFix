@@ -59,6 +59,7 @@ namespace StutterFix
             AsyncGPUReadback.Request((n & 1) == 0 ? a : b, 0, 0, 1, 0, 1, 0, 1).WaitForCompletion();
             return sw.Elapsed.TotalMilliseconds;
         }
+        private static int Rounds; private static double FirstMsPerMpx;
         private static double GpuBench(out int w, out int h)
         {
             w = Mathf.Max(640, Screen.width); h = Mathf.Max(360, Screen.height);
@@ -69,11 +70,15 @@ namespace StutterFix
             {
                 a.Create(); b.Create();
                 BlitMs(a, b, 4);   // 준비
-                double best = double.MaxValue;
-                for (int r = 0; r < 3; r++)   // 세 번 재서 가장 빠른 것 (다른 일에 끼인 것 빼기)
+                // 가장 빠른 것을 쓴다. 예전에는 세 번(모두 20ms 쯤)만 재서, 쉬느라 클럭을 낮춘 그래픽 카드가 속도를 올리기 전에 끝났다
+                // (같은 PC 에서 31·30·11점, 바르게는 100점 근처. 2026-12-24). 클럭이 올라 더 빨라지지 않을 때까지, 길어도 1초.
+                double best = double.MaxValue; int still = 0; Rounds = 0; FirstMsPerMpx = 0; var sw = Stopwatch.StartNew();
+                while (Rounds < 3 || (sw.ElapsedMilliseconds < 1000 && (sw.ElapsedMilliseconds < 300 || still < 8)))
                 {
-                    double t5 = BlitMs(a, b, 5), t45 = BlitMs(a, b, 45);
-                    best = Math.Min(best, Math.Max(0.001, (t45 - t5) / 40.0));
+                    double t5 = BlitMs(a, b, 5), t45 = BlitMs(a, b, 45), one = Math.Max(0.001, (t45 - t5) / 40.0);
+                    if (Rounds++ == 0) FirstMsPerMpx = one / (w * (double)h / 1e6);
+                    still = one < best * 0.95 ? 0 : still + 1;
+                    best = Math.Min(best, one);
                 }
                 return best / (w * (double)h / 1e6);   // 100만 픽셀당 복사 한 번 ms
             }
@@ -114,9 +119,9 @@ namespace StutterFix
                 VramLow = !Integrated && SystemInfo.graphicsMemorySize > 0 && SystemInfo.graphicsMemorySize < 3000;
                 RamLow = RamMB > 0 && RamMB < 12000;
                 HasResult = true;
-                Lg.I(string.Format("[PC 맞춤] 측정 {0}ms: CPU {1} ({2:F0}, 1ms 에 {3:F0}) | GPU {4}{5} ({6:F0}, {7}x{8} 복사 100만 픽셀당 {9:F4}ms) | RAM {10}MB, 코어 {11}, 주사율 {12}Hz -> {13}",
+                Lg.I(string.Format("[PC 맞춤] 측정 {0}ms: CPU {1} ({2:F0}, 1ms 에 {3:F0}) | GPU {4}{5} ({6:F0}, {7}x{8} 복사 100만 픽셀당 {9:F4}ms, 처음 {14:F4}ms, {15}번) | RAM {10}MB, 코어 {11}, 주사율 {12}Hz -> {13}",
                     sw.ElapsedMilliseconds, CpuName, CpuScore, cpu, GpuName, Integrated ? " (내장 그래픽)" : "", GpuScore, w, h, gpu, RamMB, Cores, Refresh,
-                    (CpuWeak || GpuWeak || RamLow) ? ("약한 쪽: " + (CpuWeak ? "CPU " : "") + (GpuWeak ? "GPU " : "") + (RamLow ? "RAM" : "")) : "충분함"));
+                    (CpuWeak || GpuWeak || RamLow) ? ("약한 쪽: " + (CpuWeak ? "CPU " : "") + (GpuWeak ? "GPU " : "") + (RamLow ? "RAM" : "")) : "충분함", FirstMsPerMpx, Rounds));
             }
             catch (Exception ex) { HasResult = false; Lg.I("[PC 맞춤] 측정 실패: " + ex.Message); }
         }
@@ -143,7 +148,7 @@ namespace StutterFix
                 add("LowPriority", SettingsWindow.T("게임 우선순위 높음", "High game priority"), () => c.LowPriority, v => c.LowPriority = (bool)v, true);
                 add("LowNoThrottle", SettingsWindow.T("절전 제한 끄기", "No power throttling"), () => c.LowNoThrottle, v => c.LowNoThrottle = (bool)v, true);
                 add("LowNoFft", SettingsWindow.T("음악 반응 계산 끄기(필요 없을 때)", "Skip music FFT when unused"), () => c.LowNoFft, v => c.LowNoFft = (bool)v, true);
-                add("LowPauseParticles", SettingsWindow.T("화면 밖 파티클 멈추기", "Pause offscreen particles"), () => c.LowPauseParticles, v => c.LowPauseParticles = (bool)v, true);
+                // 화면 밖 파티클 멈추기는 추천하지 않는다: eLadia 에서 화면 안 파티클까지 멈춰 검은 효과가 사라졌다(2.8.2 에서 기본값을 끔). 직접 켤 수는 있다.
             }
             if (RamLow || VramLow) add("LowCompressImages", SettingsWindow.T("장식 이미지 압축", "Compress decoration images"), () => c.LowCompressImages, v => c.LowCompressImages = (bool)v, true);
             // 같은 키는 한 번만
