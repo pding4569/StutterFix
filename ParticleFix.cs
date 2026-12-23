@@ -34,6 +34,7 @@ namespace StutterFix
         }
         private static readonly ConditionalWeakTable<scrParticleDecoration, State> states = new ConditionalWeakTable<scrParticleDecoration, State>();
         private static readonly AccessTools.FieldRef<scrParticleDecoration, ParticleSystem> psRef = AccessTools.FieldRefAccess<scrParticleDecoration, ParticleSystem>("particleSystem");
+        internal static State StateOf(scrParticleDecoration d) { return states.GetOrCreateValue(d); }
         private static State cur;
         private static readonly List<WeakReference> culled = new List<WeakReference>();
 

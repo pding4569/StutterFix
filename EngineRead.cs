@@ -110,6 +110,10 @@ namespace StutterFix
         }
         internal static bool RendererEnabled(long r) { return *(byte*)(r + 0x1BC) != 0; }
         internal static bool ForceOff(long r) { return *(byte*)(r + 0x138) != 0; }
+        // SpriteRenderer.color 의 알파: SpriteRenderer_Get_Custom_PropColor 가 [R+0x1EC] 의 16바이트를 그대로 돌려준다
+        static bool spriteTried, spriteOk; static readonly byte[] SpriteGetColor = { 0x0F,0x10,0x91,0xEC,0x01,0x00,0x00,0x0F,0x28,0xC2,0xF3,0x0F,0x11,0x12,0x0F,0x28,0xCA,0x0F,0xC6,0xC2,0x55,0x0F,0xC6,0xCA,0xAA,0x0F,0xC6,0xD2,0xFF,0xF3,0x0F,0x11,0x52,0x0C,0xF3,0x0F,0x11,0x42,0x04,0xF3,0x0F,0x11,0x4A,0x08,0xC3 };
+        internal static bool SpriteOk { get { if (!spriteTried) { spriteTried = true; spriteOk = Ok && Match(0x6B1B0, SpriteGetColor); } return spriteOk; } }
+        internal static float SpriteAlpha(long r) { return *(float*)(r + 0x1F8); }
         internal static int SortOrder(long r) { return *(short*)(r + 0x1B4); }
         internal static int SortLayerRaw(long r) { return *(short*)(r + 0x1B6); }
         // 1 = 켜짐, 0 = 꺼짐, -1 = 아직 계산 안 됨(원래 API 로)

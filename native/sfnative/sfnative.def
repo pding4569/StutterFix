@@ -156,3 +156,17 @@ EXPORTS
     sf_mat_status @153
     sf_prefetch_decos @154
     sf_prefetch_recs @155
+    sf_prefetch_floors @156
+    sf_prefetch_floorrecs @157
+    sf_beh_init @158
+    sf_beh_off @159
+    sf_beh_on @160
+    sf_beh_places @161
+    sf_beh_blend @162
+    sf_beh_particle @163
+    sf_beh_hold @164
+    sf_beh_hold_size @165
+    sf_beh_hold_start @166
+    sf_beh_on_after @167
+    sf_late_init @168
+    sf_late_decos @169

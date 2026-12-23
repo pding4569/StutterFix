@@ -9,7 +9,7 @@ namespace StutterFix
     // 다른 곳이 UpdateColor 를 직접 부르면 기록을 무효로 한다. verify 는 건너뛸 자리에서 원본을 돌려 재질 값이 안 바뀌는지 본다.
     internal static class HoldFix
     {
-        private sealed class Rec
+        internal sealed class Rec
         {
             internal bool Valid;
             internal scrFloor Head, Tail;
@@ -36,13 +36,15 @@ namespace StutterFix
         internal static void Install(Harmony h)
         {
             h.Patch(AccessTools.Method(typeof(scrHoldRenderer), "Update"),
-                prefix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePrefix)), postfix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePostfix)));
+                prefix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePostfix)));
             h.Patch(AccessTools.Method(typeof(scrHoldRenderer), "UpdateColor", new[] { typeof(Color), typeof(float) }),
                 postfix: new HarmonyMethod(typeof(HoldFix), nameof(ColorPostfix)));
             h.Patch(AccessTools.Method(typeof(scrLevelMaker), "DrawHolds"), postfix: new HarmonyMethod(typeof(HoldFix), nameof(ClearPostfix)));
         }
 
-        public static void ClearPostfix() { recs.Clear(); }
+        public static void ClearPostfix() { recs.Clear(); ScriptRest.DropHolds(); }
+        internal static Rec Of(scrHoldRenderer h) { if (!recs.TryGetValue(h, out var r)) recs[h] = r = new Rec(); return r; }
+        internal static bool Checking { get { return verify; } }
 
         // 시험용: 건너뛸 자리에서 원본을 돌려 재질 값이 안 바뀌는지 본다
         internal static void Command(string arg)
@@ -92,6 +94,7 @@ namespace StutterFix
         public static bool UpdatePrefix(scrHoldRenderer __instance, out int __state)
         {
             __state = 0;   // 0: 건드리지 않음, 1: 끝난 뒤 기록, 2: 대조
+            if (ReferenceEquals(__instance, ScriptRest.Leader)) ScriptRest.HoldPass();   // 나머지 긴 타일을 원래 차례에 한 번에
             if (!Enabled) return true;
             Calls++;
             var h = __instance;
@@ -129,6 +132,7 @@ namespace StutterFix
             if (recs.TryGetValue(__instance, out var r)) r.Valid = false;
         }
 
+        internal static string Shot(scrHoldRenderer h) { var f = new float[FloatNames.Length]; Capture(h, f, out var s, out var e, out var c); return string.Join(" ", System.Array.ConvertAll(f, x => x.ToString("R"))) + s.ToString("R") + e.ToString("R") + c.ToString("R"); }
         private static void Capture(scrHoldRenderer h, float[] floats, out Vector4 start, out Vector4 end, out Color fill)
         {
             var m = h.m_meshRenderer.sharedMaterial;

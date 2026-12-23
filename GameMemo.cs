@@ -74,7 +74,7 @@ namespace StutterFix
         static void SetGated(bool on)
         {
             if (gated == on) return;
-            try { if (ummUi) ummUi.useGUILayout = !on; gated = on; } catch { gated = false; }
+            try { if (ummUi) { ummUi.useGUILayout = !on; ScriptRest.UmmGui(ummUi, on); } gated = on; } catch { gated = false; }
         }
         static bool AnyOpen(System.Collections.IList list, System.Reflection.PropertyInfo opened)
         {
@@ -82,6 +82,8 @@ namespace StutterFix
             for (int i = 0; i < list.Count; i++) { var o = list[i]; if (o != null && (bool)opened.GetValue(o)) return true; }
             return false;
         }
+        // UMM 의 OnGUI 는 창이 닫혀 있어도 다른 모드의 OnFixedGUI 를 부른다. 그런 모드가 하나라도 있으면 손대지 않는다
+        static bool FixedGui() { var l = UnityModManagerNet.UnityModManager.modEntries; for (int i = 0; i < l.Count; i++) if (l[i].OnFixedGUI != null && l[i].Active) return true; return false; }
         static void GatePreCull(UnityEngine.Camera c)
         {
             int fc = UnityEngine.Time.frameCount; if (fc == gateFrame) return; gateFrame = fc;
@@ -90,10 +92,9 @@ namespace StutterFix
             {
                 if (!ummUi) { ummUi = UnityModManagerNet.UnityModManager.UI.Instance; if (!ummUi) return; }
                 var ctl = scrController.instance;
-                bool want = GuiGate && Hitch.Playing && ctl && !ctl.paused && !UnityModManagerNet.UnityModManager.UI.Instance.Opened
+                bool want = GuiGate && Hitch.Playing && ctl && !ctl.paused && !FixedGui() && !UnityModManagerNet.UnityModManager.UI.Instance.Opened
                     && !AnyOpen(fPopups.GetValue(null) as System.Collections.IList, pPopOpened) && !AnyOpen(fWindows.GetValue(null) as System.Collections.IList, pWinOpened);
-                SetGated(want);
-                if (gated) GatedFrames++;
+                SetGated(want); if (gated) { GatedFrames++; ScriptRest.UmmGui(ummUi, true); }
             }
             catch (Exception e) { gateBroken = true; SetGated(false); Lg.I("[GUI 준비 건너뛰기] 오류로 끔: " + e.Message); }
         }

@@ -132,6 +132,47 @@ extern "C" void __stdcall sf_prefetch_recs(const char* const* rec, int n, const 
     for (int i = 0; i < n; i++) if (t[i]) { const char* trs = P(t[i], 0x18); _mm_prefetch(trs + 48 * static_cast<long long>(at[i]), _MM_HINT_T0); }
 }
 
+// Tiles one effect is about to move (FloorAnim.Run): tile -> transform, renderer, table of tweens -> engine transform, entries -> transform arrays, tweens -> records.
+// o: 0 Object.m_CachedPtr, 1 thisTransform, 2 floorRenderer, 3 moveTweens, 4 Dictionary._buckets, 5 _entries, 6 _count, 7 Tween.id, 8 count of tile offsets, 9 record offsets, then the lists. place: 0 = opacity only.
+static void Arrays(const char** t, int n)   // t: engine transforms whose +0x28 line is on its way
+{
+    int at[32];
+    for (int i = 0; i < n; i++) if (t[i]) { at[i] = I(t[i], 0x30); t[i] = P(t[i], 0x28); if (t[i]) { _mm_prefetch(t[i], _MM_HINT_T0); _mm_prefetch(t[i] + 0x40, _MM_HINT_T0); } }
+    for (int i = 0; i < n; i++) if (t[i])
+    {
+        const char *h = t[i], *trs = P(h, 0x18); const long long k = at[i]; _m_prefetchw(const_cast<char*>(trs + 48 * k)); _m_prefetchw(const_cast<char*>(trs + 48 * k + 40)); _m_prefetchw(const_cast<char*>(P(h, 0x48) + 8 * k));
+        _mm_prefetch(P(h, 0x20) + 4 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x50) + 8 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x28) + 4 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x70) + 4 * k, _MM_HINT_T0);
+    }
+}
+extern "C" void __stdcall sf_prefetch_floors(const char* const* floor, int n, const int* o, int place)
+{
+    const char *d[32], *e[32], *t[32], *w[192]; int many = 0; if (n > 32) n = 32; const int nf = o[8], nr = o[9]; const int *ff = o + 10, *fr = ff + nf;
+    for (int i = 0; i < n; i++) if (floor[i]) for (int k = 0; k < nf; k++) _mm_prefetch(floor[i] + ff[k], _MM_HINT_T0);
+    for (int i = 0; i < n; i++)
+    {
+        d[i] = t[i] = nullptr; if (!floor[i]) continue; d[i] = P(floor[i], o[3]); if (d[i]) { _mm_prefetch(d[i] + 16, _MM_HINT_T0); _mm_prefetch(d[i] + 72, _MM_HINT_T0); }
+        const char* r = P(floor[i], o[2]); if (r) _mm_prefetch(r + o[0], _MM_HINT_T0); if (place) { t[i] = P(floor[i], o[1]); if (t[i]) _mm_prefetch(t[i] + o[0], _MM_HINT_T0); }
+    }
+    for (int i = 0; i < n; i++)
+    {
+        if (t[i]) { t[i] = P(t[i], o[0]); if (t[i]) { _mm_prefetch(t[i] + 0x28, _MM_HINT_T0); _mm_prefetch(t[i] + 0x40, _MM_HINT_T0); } }
+        e[i] = nullptr; if (!d[i]) continue; int c = I(d[i], o[6]); if (!c) continue; if (c > 10) c = 10; const char* b = P(d[i], o[4]); e[i] = P(d[i], o[5]); if (b) _mm_prefetch(b + 0x20, _MM_HINT_T0);
+        if (e[i]) for (int at = 0x18; at < 0x20 + 24 * c; at += 64) _mm_prefetch(e[i] + at, _MM_HINT_T0);
+    }
+    Arrays(t, n);
+    for (int i = 0; i < n; i++) if (e[i]) { int c = I(d[i], o[6]); if (c > 10) c = 10; for (int k = 0; k < c && many < 192; k++) { const char* v = P(e[i] + 0x20 + 24 * k, 16); if (v) { w[many++] = v; _mm_prefetch(v, _MM_HINT_T0); _mm_prefetch(v + o[7], _MM_HINT_T0); } } }
+    for (int i = 0; i < many; i++) { const char* r = P(w[i], o[7]); if (r) for (int k = 0; k < nr; k++) _mm_prefetch(r + fr[k], _MM_HINT_T0); }
+}
+// Running tile animations (FloorAnim.Step). o: 0 Object.m_CachedPtr, 1 Rec.T, 2 Rec.F, 3 count of record offsets, 4 tile offsets, then the lists.
+extern "C" void __stdcall sf_prefetch_floorrecs(const char* const* rec, int n, const int* o)
+{
+    const char* t[32]; if (n > 32) n = 32; const int nr = o[3], nf = o[4]; const int *fr = o + 5, *ff = fr + nr;
+    for (int i = 0; i < n; i++) if (rec[i]) for (int k = 0; k < nr; k++) _mm_prefetch(rec[i] + fr[k], _MM_HINT_T0);
+    for (int i = 0; i < n; i++) { t[i] = nullptr; if (!rec[i]) continue; t[i] = P(rec[i], o[1]); if (t[i]) _mm_prefetch(t[i] + o[0], _MM_HINT_T0); const char* f = P(rec[i], o[2]); if (f) for (int k = 0; k < nf; k++) _mm_prefetch(f + ff[k], _MM_HINT_T0); }
+    for (int i = 0; i < n; i++) if (t[i]) { t[i] = P(t[i], o[0]); if (t[i]) { _mm_prefetch(t[i] + 0x28, _MM_HINT_T0); _mm_prefetch(t[i] + 0x40, _MM_HINT_T0); } }
+    Arrays(t, n);
+}
+
 // Diagnostic only: how much of a small private buffer survived in the cache since the last call. Returns the average time per line in 1/100 ns.
 // The lines are visited in a random order through pointers, so neither the prefetcher nor out-of-order execution hides a miss.
 extern "C" int __stdcall sf_cache_probe(int lines, unsigned int* slow)

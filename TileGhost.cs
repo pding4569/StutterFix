@@ -31,10 +31,10 @@ namespace StutterFix
             internal bool TV, GV;           // 게임이 알고 있는 보임
             internal bool Tile, Glow;       // 지금 우리가 숨김
             internal int PendT, PendG;      // 되돌린 프레임: 유니티의 "보임" 알림이 한 번 더 온다(0 = 없음)
-            internal bool Dirty, TileOk, GlowOk; internal int I;
+            internal bool Dirty, TileOk, GlowOk; internal int I, N;   // I: live 의 자리, N: dim 의 자리
         }
         private static readonly Dictionary<scrFloor, E> map = new Dictionary<scrFloor, E>(FfxReuse.RefEq<scrFloor>.I);
-        private static readonly List<E> live = new List<E>(), dirty = new List<E>();
+        private static readonly List<E> live = new List<E>(), dirty = new List<E>(), dim = new List<E>();   // dim: 지금 숨긴 발광
         private static readonly Dictionary<Material, bool> spriteDefault = new Dictionary<Material, bool>(FfxReuse.RefEq<Material>.I);
         private static Harmony harmony; private static bool active, ourCall, failed, held; private static int lastFrame = -1, playFrames, scanAt = -1, scanDeco = -1;
         private static Action<scrFloor> tileGone; private static Action<ToggleVisible> glowGone; private static int idAlpha;
@@ -141,6 +141,7 @@ namespace StutterFix
         private static void Glow(E e, bool hide)
         {
             if (e.Glow == hide) return; e.Glow = hide; GlowsHidden += hide ? 1 : -1;
+            if (hide) { e.N = dim.Count; dim.Add(e); } else { int z = dim.Count - 1; if (e.N < z) { dim[e.N] = dim[z]; dim[e.N].N = e.N; } dim.RemoveAt(z); }
             if (hide) { e.PendG = 0; if (GlowsHidden > GlowsMax) GlowsMax = GlowsHidden; } else { e.PendG = Time.frameCount; Shows++; }
             if (e.G) e.G.forceRenderingOff = hide;
         }
@@ -179,11 +180,12 @@ namespace StutterFix
                 if (!held) Tile(e, e.TV && e.PendT == 0 && TileZero(e));
             }
             dirty.Clear();
-            for (int i = live.Count - 1; i >= 0; i--)
+            // 숨긴 발광의 색은 매 프레임(엔진 함수를 거치지 않고 읽는다), 나머지 검사는 8프레임에 한 번씩 돌아가며
+            bool direct = EngineRead.SpriteOk;
+            for (int i = dim.Count - 1; i >= 0; i--) { var e = dim[i]; long p = EngineRead.Ptr(e.G); if (p == 0 || (direct ? EngineRead.SpriteAlpha(p) : e.G.color.a) != 0f) Glow(e, false); }
+            for (int i = live.Count - 1 - ((live.Count - 1 - fc) & 7); i >= 0; i -= 8)
             {
-                var e = live[i];
-                if (e.Glow && (!e.G || e.G.color.a != 0f)) Glow(e, false);
-                if (((i ^ fc) & 7) != 0) continue;
+                if (i >= live.Count) continue; var e = live[i];
                 if (!e.F || !e.R) { Remove(e); continue; }
                 // 되돌린 뒤 유니티가 "보임"을 보내지 않음 = 그사이 화면을 나감
                 if (e.PendT != 0 && fc > e.PendT + 1) { e.PendT = 0; if (!e.R.isVisible) TileLeft(e); }
@@ -230,7 +232,7 @@ namespace StutterFix
                     try { Tile(e, false); Glow(e, false); e.PendT = e.PendG = 0; if (t) TileLeft(e); if (g) GlowLeft(e); } catch { }
                 }
             }
-            finally { ourCall = active = held = false; foreach (var e in live) e.I = -1; live.Clear(); map.Clear(); dirty.Clear(); TilesHidden = GlowsHidden = 0; playFrames = 0; scanAt = scanDeco = -1; }
+            finally { ourCall = active = held = false; foreach (var e in live) e.I = -1; live.Clear(); map.Clear(); dirty.Clear(); dim.Clear(); TilesHidden = GlowsHidden = 0; playFrames = 0; scanAt = scanDeco = -1; }
         }
         internal static string State() { return FormattableString.Invariant($"켬={Enabled} 도는 중={active} 목록={live.Count} 숨긴 타일={TilesHidden}(최대 {TilesMax}) 숨긴 발광={GlowsHidden}(최대 {GlowsMax}) 되돌림={Shows} 나감={Leaves} 막은 알림={Blocked}"); }
 #if DEV || AUTOTEST

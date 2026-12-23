@@ -17,6 +17,7 @@ namespace StutterFix
         internal static bool Fast = true;
         internal static long FastTiles, FastBack;
         private static ffxRecolorFloorPlus ctx;   // 지금 값을 읽어 둔 효과. 효과를 드나들 때 지운다(길이가 실행 때마다 바뀔 수 있다)
+        private static int cStep, cAhead;   // 메모리 미리 당기기: 다음에 당길 타일 번호
         private static bool ctxOk, cStyle, cTex, cScale, cType, cColor1, cColor2, cDur, cPulse, cLen, cGlow;
         private static List<scrFloor> cFloors; private static List<global::TweenType> cKinds;
         private static TrackStyle cStyleVal; private static Texture2D cTexVal; private static float cScaleVal, cDurVal, cLenVal, cGlowVal, cPitch, cLength, cTime;
@@ -50,7 +51,7 @@ namespace StutterFix
             cGlow = e.usedGlowMult; cGlowVal = e.glowMult; cLength = e.duration; cEase = e.ease;
             cPitch = e.cond.song.pitch; cTime = Time.time;
             e.enabled = false;   // 원래는 타일마다
-            SlowOf = e; Slow.Clear();
+            SlowOf = e; Slow.Clear(); cStep = 1 + e.gapLength; cAhead = cStep > 0 && e.start >= 0 && (e.end - e.start) / cStep >= 8 && TightLate.FloorsOk ? e.start : int.MaxValue;
             return ctxOk = true;
         }
 
@@ -77,6 +78,7 @@ namespace StutterFix
         private static bool Fill(ffxRecolorFloorPlus e, int i)
         {
             if (!(ReferenceEquals(ctx, e) ? ctxOk : Begin(e))) return false;
+            if (i >= cAhead) { cAhead = i + 16 * cStep; TightLate.AheadPaint(cFloors, i, e.end, cStep); }
             var f = cFloors[i];
             if (ReferenceEquals(f, null) || !TileCull.IsCulledAt(i, f) || f.freeroamArea != null || f.freeroamGenerated || !(f.floorRenderer is FloorMeshRenderer)) { FastBack++; return false; }
             var type = cType ? cTypeVal : f.specialColorType;

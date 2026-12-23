@@ -27,7 +27,8 @@ namespace StutterFix
             internal int Epoch = -1;
             internal bool ParentOK, Rejected;
             // 직전에 엔진에 쓴 값(입력). 같으면 설정자를 건너뛴다(같은 값을 다시 써도 엔진 상태는 같고, 다음 렌더 갱신만 헛일이다).
-            internal bool Has;
+            internal bool Has, GpuOwn; internal int GpuVer;   // GPU 가 맡은 장식인지: 소유 목록 번호가 그대로면 다시 찾지 않는다
+            internal int Near = -100;        // 마지막으로 어느 빠른 길이든 자리를 갱신한 프레임(미리 당기기가 고르는 데만 씀)
             internal int LastFrame = -100;   // 마지막으로 빠른 길에서 처리한 Unity 프레임 (건너뛴 프레임이 있으면 직전 값을 믿지 않는다)
             internal Vector3 LastPos, LastScale;
             internal Quaternion LastRot;
@@ -116,7 +117,7 @@ namespace StutterFix
 #if DEV || AUTOTEST || GPUDECO
             ClearGpuList();
 #endif
-            engineDeferred.Clear();
+            engineDeferred.Clear(); LateBatch.Forget();
             ownerCamera = null; parentTransform = cameraTransform = null; preparedEpoch = -1;
             completedFrame = -1; Invalidate();
         }
@@ -199,7 +200,7 @@ namespace StutterFix
 #endif
             if (slots.Length < count) Array.Resize(ref slots, Math.Max(count, slots.Length * 2 + 64));
             bool ahead = Prefetch && count >= 32 && AheadOk();
-            LateLean.Begin();
+            LateLean.Begin(); FrameNow = Time.frameCount;
             long t = Stopwatch.GetTimestamp();
             lastProcessed = 0;
 #if DEV || AUTOTEST || GPUDECO
@@ -207,8 +208,22 @@ namespace StutterFix
 #endif
             try
             {
-                for (int i = 0; i < count; i++)
+                // 보통 이미지 장식은 네이티브가 한 번에(LateBatch). 남긴 자리만 아래에서 하나씩 한다
+                bool gpuOn = false, batch = !DirectDeco.Active && !DecoEngine.Enabled && !SkipSame;
+#if DEV || AUTOTEST || GPUDECO
+                batch &= !useGpuList; gpuOn = GpuDecoPlayer.Available && DecoBake.GpuLateOn;
+#endif
+#if DEV || AUTOTEST
+                batch &= !LiveDecoRenderer.Active && !DecoGpu.Active;
+#endif
+                int left = batch ? LateBatch.Run(list, count, parent, camera, cam, parentOK, gpuOn, OwnedVersion) : -1; var rest = LateBatch.Rest;
+                if (left >= 0) { lastProcessed += LateBatch.Handled; processed += LateBatch.Handled; ahead = false; }
+#if DEV || AUTOTEST
+                if (left >= 0 && Verify) CompareBatch(list, count, left);
+#endif
+                for (int k = 0, stop = left >= 0 ? left : count; k < stop; k++)
                 {
+                    int i = left >= 0 ? rest[k] : k;
                     if (ahead && (i & 15) == 0) Ahead(i, Math.Min(16, count - i));
 #if DEV || AUTOTEST || GPUDECO
                     var d = useGpuList ? gpuList.Items[i] : list[i];
@@ -227,12 +242,24 @@ namespace StutterFix
                     }
                     Dormancy.Cursor = i;
                     if (Process(e, d, parent, parentOK, camera, cam)) { lastProcessed++; processed++; }
+                    if (left >= 0 && e != null) LateBatch.Note(i, d, gpuOn && e.GpuVer == OwnedVersion && e.GpuOwn, e.Rejected || e.Engine != null);
                 }
             }
             finally { Dormancy.Cursor = -1; loopTicks += Stopwatch.GetTimestamp() - t; frames++; }
             completedOwner = mgr; completedFrame = Time.frameCount;
             return empty;
         }
+#if DEV || AUTOTEST || GPUDECO
+        private static int OwnedVersion { get { return DecoBake.GpuOwnedVersion; } }
+#else
+        private const int OwnedVersion = 0;
+#endif
+#if DEV || AUTOTEST || GPUDECO
+        private static bool GpuOwned(Entry e, scrDecoration d)
+        {
+            if (e == null) return DecoBake.SkipGpuLate(d); if (e.GpuVer != DecoBake.GpuOwnedVersion) { e.GpuVer = DecoBake.GpuOwnedVersion; e.GpuOwn = DecoBake.SkipGpuLate(d); } return e.GpuOwn;
+        }
+#endif
         private static bool Process(Entry e, scrDecoration d, Transform parent, bool parentOK, Transform camera, Vector3 cam)
         {
             // 직통 렌더러가 맡은 장식: 논리 값만 읽고(GPU 가 위치를 계산) Transform 은 쓰지 않는다.
@@ -244,7 +271,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (DecoGpu.SkipLate(d)) { if (e != null) e.Has = false; return true; }
 #endif
-            if (GpuDecoPlayer.Available && DecoBake.SkipGpuLate(d)) { if (e != null) e.Has = false; return true; }
+            if (GpuDecoPlayer.Available && DecoBake.GpuLateOn && GpuOwned(e, d)) { if (e != null) e.Has = false; return true; }
 #endif
             int reason = Eligible(e, parent, parentOK, camera);
             if (reason == 3 && e.Engine != null && Eligible(e, parent, parentOK, camera, true) == 0)
@@ -270,7 +297,7 @@ namespace StutterFix
                 if (d != null) MoveApply.LogicMaybe(d, true);
                 return false;
             }
-            int fc = Time.frameCount;
+            int fc = FrameNow; e.Near = fc;
             if (e.LastFrame != fc - 1 && e.LastFrame != fc) e.Has = false;   // 지난 프레임을 건너뛰었다(숨김·잠듦·원래 경로 등): 처음부터 다시 쓴다
             e.LastFrame = fc;
             bool engine = e.Engine != null;
@@ -299,13 +326,25 @@ namespace StutterFix
                 var s = typeof(scrDecoration); var p = typeof(scrParallax);
                 var deco = new List<int> { 0 }; foreach (var name in new[] { "hitbox", "rendererEnabled", "rendererColor", "followPlanet", "stickToFloor", "lockRotation", "lockScale", "parallax", "pivotTrans", "pivotPosVec", "rotAngle", "scaleVec", "scaleMultiplier", "textureScaleMultiplier", "parallaxOffset", "startRot" }) deco.Add(at(s, name)); deco.Add(at(typeof(scrVisualDecoration), "meshRendererEnabled"));
                 var par = new List<int>(); foreach (var name in new[] { "inited", "isDecoration", "decoration", "cachedTransform", "cameraTransform", "clampToScreen", "dontAlterX", "dontAlterY", "startPosition", "posCamAtStart", "multiplier_x", "multiplier_y", "endPosition" }) par.Add(at(p, name));
-                Thin(deco); Thin(par); var o = new List<int> { at(typeof(UnityEngine.Object), "m_CachedPtr"), at(typeof(Entry), "D"), at(typeof(Entry), "Pivot"), at(typeof(Entry), "LastFrame"), at(s, "parallax"), deco.Count, par.Count }; o.AddRange(deco); o.AddRange(par);
+                Thin(deco); Thin(par); var o = new List<int> { at(typeof(UnityEngine.Object), "m_CachedPtr"), at(typeof(Entry), "D"), at(typeof(Entry), "Pivot"), at(typeof(Entry), "Near"), at(s, "parallax"), deco.Count, par.Count }; o.AddRange(deco); o.AddRange(par);
                 var probe = new Entry(); var array = new[] { null, probe }; if (*(long*)(TileRest.Address(array) + 0x28) != TileRest.Address(probe)) return false;   // 배열 자료는 0x20 부터
                 aheadAt = o.ToArray();
                 // 도는 애니메이션(DecoAnim): 기록 -> 장식 -> 자식 변환(위치) 또는 스프라이트 렌더러(색)
                 var rec = new List<int> { 0 }; foreach (var name in new[] { "Engine", "EngineSkipFrame", "D", "Key", "Dur", "Pos", "Started", "Running", "E", "FStart", "FLast", "CStart", "CLast", "VStart", "VLast" }) rec.Add(at(typeof(DecoAnim.Rec), name));
                 var body = new List<int> { 0 }; foreach (var name in new[] { "hitbox", "rendererEnabled", "rendererColor", "parallax", "childTransform", "pivotPosVec", "pivotOffsetVec", "croppedPivotOffset", "rotAngle", "scaleVec", "scaleMultiplier", "color", "opacity" }) body.Add(at(s, name)); body.Add(at(typeof(scrVisualDecoration), "spriteRenderer"));
                 Thin(rec); Thin(body); var q = new List<int> { o[0], at(typeof(DecoAnim.Rec), "D"), at(typeof(DecoAnim.Rec), "Key"), at(s, "childTransform"), at(typeof(scrVisualDecoration), "spriteRenderer"), at(s, "parallax"), rec.Count, body.Count }; q.AddRange(rec); q.AddRange(body);
+                // 효과 하나가 바꿀 타일들(FloorAnim, RecolorFast): 타일 -> 변환·그리개·트윈 표 -> 항목 -> 트윈 -> 그 뒤의 기록
+                var table = typeof(Dictionary<global::TweenType, DG.Tweening.Tween>);
+                bool shape = true; var one = FloorAnim.NewProxy(); var try1 = new Dictionary<global::TweenType, DG.Tweening.Tween> { { (global::TweenType)3, one }, { (global::TweenType)9, one } }; long body1 = TileRest.Address(AccessTools.Field(table, "_entries").GetValue(try1)) + 0x20;
+                if (*(int*)(body1 + 8) != 3 || *(int*)(body1 + 24 + 8) != 9 || *(long*)(body1 + 16) != TileRest.Address(one) || *(long*)(body1 + 40) != TileRest.Address(one) || *(int*)(TileRest.Address(try1) + at(table, "_count")) != 2) shape = false;
+                var fr = new List<int> { 0 }; foreach (var name in new[] { "F", "T", "Key", "Dur", "Pos", "Running", "E", "Over", "FStart", "FLast", "VStart", "VChange", "VLast" }) fr.Add(at(typeof(FloorAnim.Rec), name)); Thin(fr);
+                var tile = new List<int>(); foreach (var name in new[] { "thisTransform", "floorRenderer", "moveTweens", "startPos", "startRot", "tweenRot", "opacity", "dontChangeMySprite", "freeroamArea" }) tile.Add(at(typeof(scrFloor), name)); Thin(tile);
+                var g = new List<int> { o[0], at(typeof(scrFloor), "thisTransform"), at(typeof(scrFloor), "floorRenderer"), at(typeof(scrFloor), "moveTweens"), at(table, "_buckets"), at(table, "_entries"), at(table, "_count"), at(typeof(DG.Tweening.Tween), "id"), tile.Count, fr.Count }; g.AddRange(tile); g.AddRange(fr);
+                // 타일 색 효과(RecolorFast)는 같은 함수를 다른 칸 목록으로 쓴다. 첫 줄은 객체 머리(미룬 일 표가 객체 해시를 쓴다)
+                var paint = new List<int> { 0 }; foreach (var name in new[] { "floorRenderer", "moveTweens", "freeroamArea", "freeroamGenerated", "styleNum", "specialColorType", "specialColorTypeStart", "specialColor1", "specialColor2", "specialAnimDuration", "specialColorPulse", "specialPulseLength", "specialTimeOffset", "seqID" }) paint.Add(at(typeof(scrFloor), name)); Thin(paint);
+                var gp = g.GetRange(0, 10); gp[8] = paint.Count; gp.AddRange(paint); gp.AddRange(fr);
+                var few = new List<int> { at(typeof(scrFloor), "tweenRot"), at(typeof(scrFloor), "opacity") }; Thin(few); var u = new List<int> { o[0], at(typeof(FloorAnim.Rec), "T"), at(typeof(FloorAnim.Rec), "F"), fr.Count, few.Count }; u.AddRange(fr); u.AddRange(few);
+                if (shape) { floorAt = g.ToArray(); paintAt = gp.ToArray(); floorRecAt = u.ToArray(); floorRecItems = AccessTools.FieldRefAccess<List<FloorAnim.Rec>, FloorAnim.Rec[]>("_items"); }
                 recAt = q.ToArray(); recItems = AccessTools.FieldRefAccess<List<DecoAnim.Rec>, DecoAnim.Rec[]>("_items");
                 aheadState = 1; Lg.I("[tightlate] 미리 당기기: 장식 " + string.Join(",", deco) + " | 시차 " + string.Join(",", par) + " | 기록 " + string.Join(",", rec) + " | 몸 " + string.Join(",", body)); return true;
             }
@@ -314,9 +353,34 @@ namespace StutterFix
         [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_prefetch_recs(long* rec, int n, int* o);
         private static int[] recAt; private static AccessTools.FieldRef<List<DecoAnim.Rec>, DecoAnim.Rec[]> recItems;
         internal static unsafe void AheadRecs(List<DecoAnim.Rec> l, int from, int n) { fixed (int* o = recAt) sf_prefetch_recs((long*)(TileRest.Address(recItems(l)) + 0x20) + from, n, o); }
+#if DEV || AUTOTEST
+        // 효과 하나의 처리 시간을 당기기 켬/끔으로 나눠 센다. 짝수째·홀수째를 번갈아 켜고 두 번 돌리면 같은 효과끼리 비교된다. 종류: 0 장식 이동, 1 타일 이동, 2 타일 색
+        internal static int FxMode; private static readonly long[] fxTicks = new long[6], fxCount = new long[6]; private static readonly int[] fxTurn = new int[3]; internal static bool Fx = true;
+        internal static long FxBegin(int kind) { int n = fxTurn[kind]++; Fx = FxMode == 0 || (FxMode == 2 && (n & 1) == 0) || (FxMode == 3 && (n & 1) == 1); return Stopwatch.GetTimestamp(); }
+        internal static void FxEnd(int kind, long from) { int k = kind * 2 + (Fx ? 0 : 1); fxTicks[k] += Stopwatch.GetTimestamp() - from; fxCount[k]++; Fx = FxMode != 1; }
+        private static string FxReport() { var s = "fx " + FxMode; for (int k = 0; k < 3; k++) s += string.Format(" | {0} on {1} {2:F0}us off {3} {4:F0}us", k == 0 ? "deco" : k == 1 ? "tile" : "color", fxCount[k * 2], fxTicks[k * 2] * 1e6 / Stopwatch.Frequency, fxCount[k * 2 + 1], fxTicks[k * 2 + 1] * 1e6 / Stopwatch.Frequency); return s; }
+#else
+        internal const bool Fx = true;
+#endif
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_prefetch_floors(long* floor, int n, int* o, int place);
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_prefetch_floorrecs(long* rec, int n, int* o);
+        private static int[] floorAt, floorRecAt, paintAt; private static AccessTools.FieldRef<List<FloorAnim.Rec>, FloorAnim.Rec[]> floorRecItems;
+        internal static bool FloorsOk { get { return Fx && Prefetch && AheadOk() && floorAt != null; } }
+        internal static unsafe void AheadFloors(List<scrFloor> l, int from, int end, int step, bool place)
+        {
+            long* p = stackalloc long[16]; int n = 0; for (int i = from; i <= end && n < 16 && i < l.Count; i += step) p[n++] = TileRest.Address(l[i]);
+            fixed (int* o = floorAt) sf_prefetch_floors(p, n, o, place ? 1 : 0);
+        }
+        internal static unsafe void AheadPaint(List<scrFloor> l, int from, int end, int step)
+        {
+            long* p = stackalloc long[16]; int n = 0; for (int i = from; i <= end && n < 16 && i < l.Count; i += step) p[n++] = TileRest.Address(l[i]);
+            fixed (int* o = paintAt) sf_prefetch_floors(p, n, o, 0);
+        }
+        internal static unsafe void AheadFloorRecs(List<FloorAnim.Rec> l, int from, int n) { fixed (int* o = floorRecAt) sf_prefetch_floorrecs((long*)(TileRest.Address(floorRecItems(l)) + 0x20) + from, n, o); }
         // 64바이트 줄 하나에 한 번만: 앞 자리에서 40바이트 안쪽이면 뺀다(객체 시작이 줄 시작과 맞지 않으므로 조금 겹치게)
-        private static void Thin(List<int> l) { l.Sort(); int last = -100; for (int i = 0; i < l.Count;) if (l[i] - last < 40) l.RemoveAt(i); else last = l[i++]; }
-        private static unsafe void Ahead(int from, int n) { fixed (int* o = aheadAt) sf_prefetch_decos((long*)(TileRest.Address(slots) + 0x20) + from, n, o, Time.frameCount); }
+        internal static void Thin(List<int> l) { l.Sort(); int last = -100; for (int i = 0; i < l.Count;) if (l[i] - last < 40) l.RemoveAt(i); else last = l[i++]; }
+        private static unsafe void Ahead(int from, int n) { fixed (int* o = aheadAt) sf_prefetch_decos((long*)(TileRest.Address(slots) + 0x20) + from, n, o, FrameNow); }
+        internal static int FrameNow;   // 이 훑기의 Time.frameCount (장식마다 엔진에 묻지 않게)
 
         private static int Eligible(Entry e, Transform parent, bool parentOK, Transform camera, bool allowHidden = false)
         {
@@ -521,10 +585,25 @@ namespace StutterFix
                 + " scaleVec=" + a.Scale.ToString("R") + "/" + b.Scale.ToString("R");
             Lg.I("[tightlate] mismatch=" + mismatches + " decoration=" + e.D.name + "; fallback for this decoration; first=" + first);
         }
+        // 네이티브가 한 번에 놓은 장식 가운데 몇 개를 골라, 원래 UpdatePosition 을 바로 이어 불러도 엔진이 가진 48바이트(자리·회전·크기)와 시차 값이 그대로인지 본다
+        private static uint pickBatch = 1; private static long batchChecks, batchWrong; private static string batchFirst = "";
+        private static unsafe void CompareBatch(List<scrDecoration> list, int count, int left)
+        {
+            for (int q = 0; q < 24; q++)
+            {
+                pickBatch = unchecked(pickBatch * 1664525u + 1013904223u); int i = (int)((pickBatch >> 8) % (uint)count); var d = list[i]; if ((object)d == null || !LateBatch.Ours(i, d) || Array.BinarySearch(LateBatch.Rest, 0, left, i) >= 0) continue;
+                var pivot = d.pivotTrans; var p = d.parallax; int* a = stackalloc int[12]; int* f = (int*)EngineRead.Trs(pivot); if (f == null) continue; for (int k = 0; k < 12; k++) a[k] = f[k];
+                var s0 = start(p); var c0 = p.posCamAtStart; var e0 = end(p); d.UpdatePosition(); f = (int*)EngineRead.Trs(pivot); string w = ""; for (int k = 0; k < 12; k++) if (k != 3 && k != 11 && a[k] != f[k]) w += " " + k + ":" + a[k].ToString("x8") + "/" + f[k].ToString("x8");
+                if (!Bit(s0, start(p)) || !Bit(c0, p.posCamAtStart) || !Bit(e0, end(p))) w += " 시차"; batchChecks++; if (w.Length == 0) continue;
+                batchWrong++; if (batchFirst.Length == 0) batchFirst = d.name + w; if (records.TryGetValue(d, out var e)) e.Rejected = true; LateBatch.Note(i, d, false, true);
+            }
+        }
         internal static string Command(string arg)
         {
+            if (arg.StartsWith("batch")) { if (arg == "batch on") LateBatch.Enabled = true; if (arg == "batch off") LateBatch.Enabled = false; string r = LateBatch.State() + ", 대조 " + batchChecks + " 다름 " + batchWrong + " " + batchFirst; if (arg == "batch reset") { LateBatch.Reset(); batchChecks = batchWrong = 0; batchFirst = ""; } return r; }
             if (arg == "prefetch on" || arg == "prefetch off") { Prefetch = arg == "prefetch on"; return "prefetch " + Prefetch + " 자리 " + aheadState + "; " + State(); }
             if (arg == "verify") { Verify = true; return "verify on (1/64); " + State(); }
+            if (arg.StartsWith("fx")) { string r = FxReport(); if (arg == "fx on") FxMode = 0; else if (arg == "fx off") FxMode = 1; else if (arg == "fx even") FxMode = 2; else if (arg == "fx odd") FxMode = 3; Array.Clear(fxTicks, 0, fxTicks.Length); Array.Clear(fxCount, 0, fxCount.Length); Array.Clear(fxTurn, 0, fxTurn.Length); return r; }
             if (arg == "verify off") { Verify = false; return "verify off; " + State(); }
             if (arg == "bench") return Bench();
             return State();

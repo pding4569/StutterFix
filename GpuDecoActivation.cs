@@ -27,7 +27,7 @@ namespace StutterFix
             TightLate.ClearGpuList();
             nativeUninitSeen=0;
             gpuLiveCpuFallback=new bool[gpuLiveOwnedIndices.Length];gpuLiveCpuFallbackCount=0;
-            gpuLiveOwnedSet.Clear();gpuLiveOwnedVisuals.Clear();
+            gpuLiveOwnedSet.Clear();gpuLiveOwnedVisuals.Clear();GpuOwnedVersion++;
 #if AUTOTEST
             int whyDead=0,whyNative=0,whyMismatch=0,whyDur0=0,whyEase=0;var whyKeys=new Dictionary<string,int>();var whyEases=new Dictionary<int,int>();
 #endif
@@ -62,7 +62,7 @@ namespace StutterFix
                 gpuLiveCpuFallback[m]=fallback;
                 if(!fallback && adoption!=null)gpuNativeAdoptions.Add(m,adoption);
                 if(fallback)gpuLiveCpuFallbackCount++;
-                else if(d){gpuLiveOwnedSet.Add(d);gpuLiveOwnedVisuals.Add(d);}
+                else if(d){gpuLiveOwnedSet.Add(d);gpuLiveOwnedVisuals.Add(d);GpuOwnedVersion++;}
             }
 #if AUTOTEST
             // Publish rejection details before renderer/sort validation can roll

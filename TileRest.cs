@@ -196,7 +196,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             CacheProbe.Here("update");
 #endif
-            if (!Enabled) return;
+            if (!Enabled) return; ScriptRest.Pass();
             try
             {
                 lastPass = Time.frameCount; Run(0, update);

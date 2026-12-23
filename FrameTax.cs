@@ -52,6 +52,9 @@ namespace StutterFix
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
         internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 
+        // FindFirstObjectByType 은 모든 스크립트를 훑어 DD 에서 80~95ms 다(곡 첫머리). 게임이 가진 참조를 읽는다
+        private static readonly FieldInfo inputField = AccessTools.Field(typeof(AsyncInputManager), "_instance");
+        internal static AsyncInputManager InputManager { get { return inputField == null ? null : inputField.GetValue(null) as AsyncInputManager; } }
         // 곡이 시작될 때 한 번: Rewired 를 직접 쓰는 다른 모드가 있으면 그 모드는 키보드도 물을 수 있으므로 손대지 않는다
         private static void Started()
         {
@@ -61,7 +64,7 @@ namespace StutterFix
                 string n = a.GetName().Name; if (a.IsDynamic || n == "Assembly-CSharp" || n.StartsWith("Rewired")) continue;
                 foreach (var r in a.GetReferencedAssemblies()) if (r.Name == "Rewired_Core") { if (!foreign) Lg.I("[고정 비용] " + n + " 이 Rewired 를 써서 Rewired 는 원래대로"); foreign = true; }
             }
-            if (!gui) { gui = UnityEngine.Object.FindFirstObjectByType<AsyncInputManager>(); if (gui) gui.useGUILayout = false; }
+            if (!gui) { gui = InputManager; if (gui) gui.useGUILayout = false; }
         }
         private static bool Active()
         {

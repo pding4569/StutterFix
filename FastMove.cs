@@ -178,8 +178,14 @@ namespace StutterFix
                 if (sample) { hidBefore.Clear(); foreach (var dec in src) hidBefore.Add(InvisibleSkip.IsHidden(dec)); }
 #if DEV || AUTOTEST || GPUDECO
                 if (GpuDecoPlayer.Available) DecoBake.BeginGpuSource(__instance);
+#if DEV || AUTOTEST
+                long fx0 = TightLate.FxBegin(0);
+#endif
                 try { Run(__instance); }
                 finally { if (GpuDecoPlayer.Available) DecoBake.EndGpuSource(); }
+#if DEV || AUTOTEST
+                TightLate.FxEnd(0, fx0);
+#endif
 #else
                 Run(__instance);
 #endif

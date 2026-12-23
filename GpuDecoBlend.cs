@@ -15,12 +15,12 @@ namespace StutterFix
         };
         static readonly AccessTools.FieldRef<scrVisualDecoration, DecorationBlendMode> blendField = AccessTools.FieldRefAccess<scrVisualDecoration, DecorationBlendMode>("blendMode");
         internal const string GrabShader = "Hidden/BlendModes/SpritesDefault/Grab";   // 실제 장식 재질(그리기마다 화면 복사)
+        static readonly int[] known = new int[64];
         internal static int Id(scrVisualDecoration d)
         {
             if (!d) return 0;
-            string name = blendField(d).ToString();
-            if (name == "None") return 0;
-            return ids.TryGetValue(name, out int id) ? id : -1;
+            int value = (int)blendField(d); if ((uint)value < (uint)known.Length && known[value] != 0) return known[value] - 2;   // 열거형을 매번 글자로 바꾸지 않는다
+            string name = blendField(d).ToString(); int id; if (name == "None") id = 0; else if (!ids.TryGetValue(name, out id)) id = -1; if ((uint)value < (uint)known.Length) known[value] = id + 2; return id;
         }
         // 반복(tile)은 장식 필드(repeatX)가 아니라 재질에 실제로 들어간 값을 쓴다. 최신 게임은 스프라이트 재질에 RepeatX 를 넣지 않는다
         // (SetTile 은 옛 v1.5 호환일 때만 재질 값을 바꾼다). 장식 필드를 쓰면 원래 그리기에 없는 반복이 생겼다(7777 사슬).

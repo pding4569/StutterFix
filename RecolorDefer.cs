@@ -102,11 +102,20 @@ namespace StutterFix
         public static void EnterPrefix(ffxRecolorFloorPlus __instance)
         {
             if (depth < unsStack.Length) unsStack[depth] = unsupportedNow;
+#if DEV || AUTOTEST
+            if (depth == 0) fx0 = TightLate.FxBegin(2);
+#endif
             depth++; ctx = null;
             unsupportedNow = __instance != null && usedTypeRef(__instance) && !Supported(typeRef(__instance));
         }
+#if DEV || AUTOTEST
+        private static long fx0;
+#endif
         public static void ExitFinalizer()
         {
+#if DEV || AUTOTEST
+            if (depth == 1) TightLate.FxEnd(2, fx0);
+#endif
             if (depth > 0) depth--; ctx = null;
             unsupportedNow = depth > 0 && depth < unsStack.Length && unsStack[depth];   // 들어오기 전 값 (맨 바깥이면 false)
         }

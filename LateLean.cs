@@ -74,7 +74,7 @@ namespace StutterFix
             var p = d.parallax; var pivot = d.pivotTrans;
             if ((object)p == null || (object)pivot == null || !inited(p) || !isDeco(p) || !ReferenceEquals(p.decoration, d) || !ReferenceEquals(cached(p), pivot) || !ReferenceEquals(p.cameraTransform, camera)
                 || !TightLate.ParentFine(e, pivot, parent) || ((!visual || look) && !d.GetVisible())) { e.Lean.Has = false; return false; }
-            Apply(ref e.Lean, d, p, pivot, cam, kind); Done++;
+            Apply(ref e.Lean, d, p, pivot, cam, kind); Done++; e.Near = TightLate.FrameNow;
             if (d.hitbox != 0) d.UpdateHitboxState();   // LogicUpdate 의 마지막 단계
 #if DEV || AUTOTEST
             if (Verify) { pick = unchecked(pick * 1664525u + 1013904223u); if (pick >> 28 == 0) Compare(e, d, kind); }   // 장식 수와 맞물려 늘 같은 장식만 고르지 않게 무작위로 뽑는다

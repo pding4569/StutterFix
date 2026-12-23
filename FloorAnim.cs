@@ -143,7 +143,13 @@ namespace StutterFix
             var lm = lmRef(__instance); if (lm == null || lm.listFloors == null) { whyNot[2]++; Fallbacks++; return true; }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             pHead = pPos = pRot = pScale = pOpa = pKillN = pRunning = pNewObj = 0; long tiles0 = Tiles, made0 = Created;
+#if DEV || AUTOTEST
+            long fx0 = TightLate.FxBegin(1);
+#endif
             Run(__instance);
+#if DEV || AUTOTEST
+            TightLate.FxEnd(1, fx0);
+#endif
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             StartMs += ms;
 #if DEV || AUTOTEST
@@ -185,9 +191,10 @@ namespace StutterFix
             var floors = lmRef(fx).listFloors;
             int end = endRef(fx), step = 1 + gapRef(fx);
             if (Split && (end - startRef(fx)) / step + 1 > SplitMin) { RunSplit(floors, startRef(fx), end, step, c); return; }
-            bool pend = jobs.Count > 0;
+            bool pend = jobs.Count > 0; int ahead = (end - startRef(fx)) / step >= 8 && startRef(fx) >= 0 && TightLate.FloorsOk ? startRef(fx) : int.MaxValue;
             for (int i = startRef(fx); i <= end; i += step)
             {
+                if (i >= ahead) { ahead = i + 16 * step; TightLate.AheadFloors(floors, i, end, step, !c.OpaOnly); }
                 scrFloor f = floors[i];
                 if (pend) BeforeAll(f);
                 TweenFloor(f, ref c);
@@ -809,8 +816,10 @@ namespace StutterFix
             AddElapsed();
             if (!(td < 1E-06f && td > -1E-06f))
             {
+                int ahead = recs.Count >= 24 && TightLate.FloorsOk ? 0 : int.MaxValue;
                 for (int i = 0; i < recs.Count; i++)
                 {
+                    if (i >= ahead) { ahead = i + 16; TightLate.AheadFloorRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
                     if (!r.Running) continue;
                     Steps++;

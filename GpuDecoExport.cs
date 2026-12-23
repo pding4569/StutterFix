@@ -510,6 +510,8 @@ namespace StutterFix
         internal static bool GpuLiveActive => gpuLiveActive;
         internal static int GpuLateOwnershipEpoch { get; private set; }
         internal static int GpuLiveOwned => gpuLiveActive ? gpuLiveOwnedSet.Count : 0;
+        internal static int GpuOwnedVersion = 1;   // gpuLiveOwnedSet 이 바뀔 때마다 1씩. TightLate 가 장식마다 답을 기억하는 데 쓴다
+        internal static bool GpuLateOn => gpuLiveActive;
         internal static bool SkipGpuLate(scrDecoration d) => gpuLiveActive && gpuLiveOwnedSet.Contains(d);
         internal static bool GpuLiveOwns(scrVisualDecoration d) => gpuLiveActive && gpuLiveOwnedVisuals.Contains(d);
 
@@ -1401,7 +1403,7 @@ namespace StutterFix
                 var ownedIndices = new List<int>();
                 var ownedRenderers = new List<SpriteRenderer>();
                 var baselineToMaster = new Dictionary<int, int>();
-                gpuLiveOwnedSet.Clear();
+                gpuLiveOwnedSet.Clear(); GpuOwnedVersion++;
                 gpuLiveOwnedVisuals.Clear();
                 gpuLiveMasterByDeco.Clear();
                 var masterDepths = new List<int[]>();
@@ -1413,7 +1415,7 @@ namespace StutterFix
                     baselineToMaster[row.Item] = masterIdx;
                     ownedIndices.Add(row.Item);
                     ownedRenderers.Add(vd.spriteRenderer);
-                    gpuLiveOwnedSet.Add(vd);
+                    gpuLiveOwnedSet.Add(vd); GpuOwnedVersion++;
                     gpuLiveOwnedVisuals.Add(vd);
                     gpuLiveMasterByDeco[vd] = masterIdx;
                     masterDepths.Add(g1DepthSets.TryGetValue(vd, out var depthSet) && depthSet.Count > 1 ? depthSet.OrderBy(x => x).ToArray() : null);
@@ -2336,7 +2338,7 @@ namespace StutterFix
             gpuLiveManager = null;
             gpuLiveBaseline = null;
             gpuLiveBundleKey = null;
-            gpuLiveOwnedSet.Clear();
+            gpuLiveOwnedSet.Clear(); GpuOwnedVersion++;
             gpuLiveOwnedVisuals.Clear();
             gpuLiveMasterByDeco.Clear();
             gpuLiveCpuFallback=Array.Empty<bool>();gpuLiveCpuFallbackCount=0;

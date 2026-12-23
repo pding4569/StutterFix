@@ -1256,6 +1256,7 @@ namespace StutterFix
                     }
                 case "cacheprobe": Log("[캐시 탐침] " + CacheProbe.Command(arg)); return true;
                 case "hiddenhit": if (arg == "on") HiddenHit.Enabled = true; else if (arg == "off") HiddenHit.Enabled = false; Log("[판정 글자] " + HiddenHit.Enabled + " " + HiddenHit.State); return true;
+                case "scriptrest": Log("[스크립트 쉬기] " + ScriptRest.Command(arg)); return true;
                 case "tilerest": Log("[타일 쉬기] " + TileRest.Command(arg)); return true;
                 case "frametax": Log("[고정 비용] " + FrameTax.State()); return true;
                 case "flashskip": { var a0 = arg.Trim(); if (a0 == "on" || a0 == "off") FlashSkip.SetEnabled(a0 == "on"); Log("[flashskip] " + FlashSkip.State()); return true; }

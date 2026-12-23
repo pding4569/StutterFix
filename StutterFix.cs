@@ -1233,7 +1233,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
-            Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(TileRest.Shutdown);
+            Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown);
             Try(TrackFloorBatch.Shutdown);
             Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
@@ -1589,7 +1589,7 @@ Try(RenderCallbackScan.Shutdown);
 
         {
             EditorPanelLazy.Tick();
-            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); TileRest.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
+            DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); TileRest.Tick(); ScriptRest.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick();
 
 
@@ -2309,7 +2309,7 @@ BlendProbe.Tick();
 #endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
-            FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
+            FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
             TileGhost.SetEnabled(E("TileGhost", Config.TileGhost));
@@ -2804,6 +2804,7 @@ BlendProbe.Tick();
         public bool TileGhost = true;        // 안 보이는 타일(투명도 0)과 꺼진 발광(알파 0)의 그리기 빼기(2026-12-22). 화면은 그대로
         public bool TrackFloorBatch = false;  // 트랙 타일과 topGlow를 원래 순서로 묶기. 게임 안 threshold 0 검증 전 기본 끔.
         public bool HiddenHit = true;   // Quartz 가 숨기는 판정 글자는 만들지 않는다. HiddenHit.cs
+        public bool ScriptRest = true;   // 할 일이 없는 스크립트(섞기 효과, 파티클 장식, 옛 GUI)를 엔진이 매 프레임 부르지 않게. ScriptRest.cs
         public bool TileRest = true;   // 보이는 타일의 Update/LateUpdate 를 엔진 대신 모드가, 할 일이 있는 타일만 부른다. TileRest.cs
         public bool FrameTax = true;   // 곡 중 매 프레임 고정 비용(조이스틱 없을 때 Rewired, 가만히 있는 마우스의 UI 검사) 줄이기. FrameTax.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
