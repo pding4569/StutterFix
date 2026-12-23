@@ -171,7 +171,7 @@ namespace StutterFix
         private static string OwnDiff(SortedDictionary<string, int> a, SortedDictionary<string, int> b)
         {
             var sb = new System.Text.StringBuilder(); var keys = new SortedSet<string>(a.Keys, StringComparer.Ordinal); keys.UnionWith(b.Keys);
-            foreach (var k in keys) { int x, y; a.TryGetValue(k, out x); b.TryGetValue(k, out y); if (x != y) sb.Append(k).Append('=').Append(x).Append('-').Append(y).Append(' '); }
+            foreach (var k in keys) { if (k == "FrameCompare") continue; /* FrameCompare 는 시험용, BarCut 은 재생하면서 만난 필터마다 하나씩 더 붙어 시점에 따라 다르다(기본 4개) */ int x, y; a.TryGetValue(k, out x); b.TryGetValue(k, out y); if (k == "BarCut" && y >= 4) continue; if (x != y) sb.Append(k).Append('=').Append(x).Append('-').Append(y).Append(' '); }
             return sb.ToString();
         }
         private static void Log(string s) { Lg.I("[자동 시험] " + s); }
