@@ -27,9 +27,18 @@ namespace StutterFix
 
         // 재질에 색을 쓸 때 엔진은 속성 트리를 따라 내려가며 메모리를 네 번 이어서 기다린다(Exit 80us). 여러 타일의 같은 단계를 한꺼번에 당겨 와 기다림을 겹친다. 읽기만 하는 힌트라 결과와 무관하다
         internal static bool Prefetch = true; private static bool prefetchOk; private static long[] mats = new long[256], rends = new long[256]; internal static long Fetched;
+
+        // 재질에 처음 쓸 때마다 엔진은 재질 자료를 통째로 새로 할당해 복사한다(지난 프레임을 그리는 쪽이 옛것을 잡고 있어서. 타일 하나 4.5us, PLUM 566초 프레임당 0.54ms).
+        // 엔진이 만든 자료 몇 벌을 번갈아 쓰면 복사가 필요 없다. 엔진의 복사와 결과가 같은 이유와 조건은 native/sfnative/matswap.cpp 머리말에.
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_mat_init(long module);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_mat_ready(long* material, int* slot, int n, int cached, int check);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_mat_seal(long* material, int* slot, int n, int cached);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_mat_drop(int slot);
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_mat_status(long* o);
+        internal static bool Swapping = true; private static int swapCode = -1; private static bool swapForeign; private static int[] slots = new int[256]; private static Rec[] owner = new Rec[256]; private static bool window; private static readonly List<int> later = new List<int>();
         private static readonly byte[] SetColorCode = { 0x89,0x54,0x24,0x10,0x53,0x56,0x41,0x56,0x48,0x81,0xEC,0x80,0x00,0x00,0x00,0x48,0x8B,0x41,0x78,0x48,0x8B,0xF1,0x8B,0xDA,0x4D,0x8B,0xF0,0x48,0x8B,0xD0,0x48,0x8B,0x48,0x08,0x80,0x79,0x19,0x00,0x75,0x17,0x39,0x59,0x1C,0x7D,0x06,0x48,0x8B,0x49,0x10,0xEB,0x06,0x48,0x8B,0xD1,0x48,0x8B,0x09,0x80,0x79,0x19,0x00,0x74,0xE9,0x80,0x7A,0x19,0x00 };
         internal static bool Enabled; internal static long Calls, LateCalls, Polled, Adopted; private static int most;
-        private sealed class Rec { internal scrFloor F; internal long Go; internal int At = -1, Fresh = -1, Frame; internal bool Seen; internal Material Mat; internal FloorRenderer Look; internal int LookAt; }
+        private sealed class Rec { internal scrFloor F; internal long Go; internal int At = -1, Fresh = -1, Frame; internal bool Seen; internal Material Mat; internal FloorRenderer Look; internal int LookAt; internal int Slot; internal bool Mesh; }
         private static readonly Dictionary<scrFloor, Rec> recs = new Dictionary<scrFloor, Rec>(FfxReuse.RefEq<scrFloor>.I);
         private static Rec[] list = new Rec[256]; private static long[] addr = new long[256]; private static int[] hit = new int[256]; private static int count;
         private static readonly List<Rec> fresh = new List<Rec>(); private static Rec[] work = new Rec[256];
@@ -66,7 +75,7 @@ namespace StutterFix
                     if (f.FieldType != want) throw new InvalidOperationException("형식 " + name + " " + f.FieldType.Name); off[i++] = UnsafeUtility.GetFieldOffset(f);
                 }
                 if ((int)TrackColorType.Single != 0 || (int)TrackColorType.Stripes != 1 || (int)FloorIcon.AnimatedSnail != 19 || (int)FloorIcon.AnimatedDoubleRabbit != 22) throw new InvalidOperationException("열거 값");
-                update = Open("Update"); late = Open("LateUpdate"); SelfTest(); prefetchOk = EngineRead.MatchAt(0x609700, SetColorCode);
+                update = Open("Update"); late = Open("LateUpdate"); SelfTest(); prefetchOk = EngineRead.MatchAt(0x609700, SetColorCode); swapCode = sf_mat_init(EngineRead.Module);
                 harmony = new Harmony("StutterFix.tilerest"); var swap = new HarmonyMethod(typeof(TileRest), nameof(Swap)); int all = 0;
                 foreach (var m in new[] { AccessTools.DeclaredMethod(t, "Start"), AccessTools.DeclaredMethod(t, "OnBecameVisible"), AccessTools.DeclaredMethod(t, "OnBecameInvisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameVisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameInvisible") })
                 { swapped = 0; harmony.Patch(m, transpiler: swap); if (swapped == 0) throw new InvalidOperationException("켜고 끄는 곳 없음 " + m.Name); all += swapped; }
@@ -119,7 +128,8 @@ namespace StutterFix
             if (count == list.Length) { int n = count * 2; Array.Resize(ref list, n); Array.Resize(ref addr, n); hit = new int[n]; work = new Rec[n]; }
             r.At = count; list[count] = r; addr[count++] = Address(r.F); if (count > most) most = count;
         }
-        private static void Take(Rec r) { int i = r.At, last = --count; if (i != last) { list[i] = list[last]; addr[i] = addr[last]; list[i].At = i; } list[last] = null; r.At = -1; }
+        private static void Let(Rec r) { int s = r.Slot; if (s == 0) return; r.Slot = 0; if (window) later.Add(s); else sf_mat_drop(s); }
+        private static void Take(Rec r) { Let(r); int i = r.At, last = --count; if (i != last) { list[i] = list[last]; addr[i] = addr[last]; list[i].At = i; } list[last] = null; r.At = -1; }
         private static void Unfresh(Rec r) { int i = r.Fresh, last = fresh.Count - 1; if (i != last) { fresh[i] = fresh[last]; fresh[i].Fresh = i; } fresh.RemoveAt(last); r.Fresh = -1; }
 
         // 객체가 꺼져 있으면 엔진도 부르지 않는다
@@ -139,24 +149,47 @@ namespace StutterFix
         }
         private static void Run(int which, Action<scrFloor> call)
         {
-            int n = Collect(which); if (n == 0) return; var w = work; if (which == 0 && n >= 4 && Prefetch && prefetchOk) Fetch(w, n);
+            int n = Collect(which); if (n == 0) return; var w = work; int k = which == 0 && (n >= 4 && Prefetch && prefetchOk || CanSwap) ? Fetch(w, n) : 0;
+            if (k > 0 && CanSwap)
+            {
+#if DEV || AUTOTEST
+                var before = Verify ? Seen(k) : null;
+#endif
+                fixed (long* m = mats) fixed (int* s = slots) sf_mat_ready(m, s, k, off[0], Checking); for (int i = 0; i < k; i++) if (slots[i] > 0) owner[i].Slot = slots[i]; window = true;
+#if DEV || AUTOTEST
+                if (before != null) { var now = Seen(k); for (int i = 0; i < k; i++) { if (before[i] == null) continue; Checks++; if (now[i] == before[i]) continue; Wrong++; if (Wrong < 6) Lg.I("[타일 쉬기] 자료 바꿈 다름: " + owner[i].F.seqID + " " + before[i] + " -> " + now[i]); } }
+#endif
+            }
             for (int i = 0; i < n; i++)
             {
                 var r = w[i]; w[i] = null; if (r.At < 0 || EngineRead.Ptr(r.F) == 0 || !Active(r)) continue;
                 try { call(r.F); } catch (Exception e) { Debug.LogException(e, r.F); }   // 엔진도 기록하고 다음 스크립트로 넘어간다
                 if (which == 0) Calls++; else LateCalls++;
             }
+            if (window)
+            {
+                window = false; fixed (long* m = mats) fixed (int* s = slots) sf_mat_seal(m, s, k, off[0]);
+                foreach (var s in later) sf_mat_drop(s); later.Clear();
+            }
         }
-        private static void Fetch(Rec[] w, int n)
+        private static bool CanSwap { get { return Swapping && swapCode == 0 && !swapForeign; } }
+#if DEV || AUTOTEST
+        private static int Checking { get { return Verify ? 1 : 0; } }
+#else
+        private const int Checking = 0;
+#endif
+        // 이 단계에서 게임이 재질에 쓰는 것이 _Color 하나뿐인 타일만 번갈아 쓴다: 메시 타일이고 움직이는 아이콘(그림도 바꿈)이 아닌 것
+        private static bool OnlyColor(Rec r) { var icon = r.F.floorIcon; return r.Mesh && (icon < FloorIcon.AnimatedSnail || icon > FloorIcon.AnimatedDoubleRabbit); }
+        private static int Fetch(Rec[] w, int n)
         {
-            if (mats.Length < n) { mats = new long[w.Length]; rends = new long[w.Length]; } int k = 0, now = Time.frameCount;
+            if (mats.Length < n) { mats = new long[w.Length]; rends = new long[w.Length]; slots = new int[w.Length]; owner = new Rec[w.Length]; } int k = 0, now = Time.frameCount;
             for (int i = 0; i < n; i++)
             {
                 var r = w[i];
-                if ((object)r.Mat == null || now - r.LookAt > 120) { r.LookAt = now + (k & 31); r.Look = r.F.floorRenderer; r.Mat = (object)r.Look == null ? null : r.Look.material; if ((object)r.Mat == null) continue; }
-                mats[k] = Address(r.Mat); rends[k++] = Address(r.Look);
+                if ((object)r.Mat == null || now - r.LookAt > 120) { r.LookAt = now + (k & 31); r.Look = r.F.floorRenderer; r.Mesh = r.Look is FloorMeshRenderer; r.Mat = (object)r.Look == null ? null : r.Look.material; if ((object)r.Mat == null) continue; }
+                bool only = OnlyColor(r); if (!only) Let(r); owner[k] = r; slots[k] = only ? r.Slot : -1; mats[k] = Address(r.Mat); rends[k++] = Address(r.Look);
             }
-            fixed (long* m = mats) fixed (long* o = rends) sf_prefetch_materials(m, o, k, off[0], 0x78, scrFloor.ShaderProperty_Color); Fetched += k;
+            if (Prefetch && prefetchOk) { fixed (long* m = mats) fixed (long* o = rends) sf_prefetch_materials(m, o, k, off[0], 0x78, scrFloor.ShaderProperty_Color); Fetched += k; } return k;
         }
         private static void UpdatePass()
         {
@@ -201,13 +234,15 @@ namespace StutterFix
         // 맡은 타일을 모두 엔진에 돌려준다
         private static void Release()
         {
-            for (int i = 0; i < count; i++) { var r = list[i]; list[i] = null; r.At = -1; try { if (r.F != null) r.F.enabled = true; } catch { } }
-            count = 0; foreach (var r in fresh) r.Fresh = -1; fresh.Clear(); recs.Clear(); Array.Clear(work, 0, work.Length);
+            for (int i = 0; i < count; i++) { var r = list[i]; list[i] = null; r.At = -1; Let(r); try { if (r.F != null) r.F.enabled = true; } catch { } }
+            count = 0; foreach (var r in fresh) r.Fresh = -1; fresh.Clear(); recs.Clear(); Array.Clear(work, 0, work.Length); Array.Clear(owner, 0, owner.Length);
         }
         // 새 맵을 열기 전: 지난 맵의 타일을 붙잡지 않는다. 다른 모드가 타일의 Update 에 붙어 있으면 이 맵에서는 맡지 않는다
         internal static void NewLevel()
         {
-            if (harmony == null) return; Release(); foreign = false;
+            if (harmony == null) return; Release(); foreign = swapForeign = false;
+            foreach (var m in new MethodBase[] { AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), AccessTools.Method(typeof(Material), "SetColor", new[] { typeof(int), typeof(Color) }) })
+            { var info = m == null ? null : Harmony.GetPatchInfo(m); if (info == null) continue; foreach (var id in info.Owners) if (id != Main.Entry.Info.Id && !Foreign.Ours(id)) swapForeign = true; }
             foreach (var name in new[] { "Update", "LateUpdate" })
             {
                 var m = AccessTools.DeclaredMethod(typeof(scrFloor), name); var info = Harmony.GetPatchInfo(m); if (info == null) continue;
@@ -244,9 +279,12 @@ namespace StutterFix
             root.subSystemList = subs;
         }
 
-        internal static string State() { return "켬 " + Enabled + " 다른 모드 " + foreign + " | 맡은 타일 " + count + " (가장 많을 때 " + most + ") 새 타일 " + fresh.Count + " 기억 " + recs.Count + " | 훑음 " + Polled + " Update 부름 " + Calls + " LateUpdate 부름 " + LateCalls + " 넘겨받음 " + Adopted + " 당겨 옴 " + Fetched + (prefetchOk ? "" : "(엔진이 달라 안 함)") + (why == "" ? "" : " | " + why); }
+        internal static string State() { return "켬 " + Enabled + " 다른 모드 " + foreign + " | 맡은 타일 " + count + " (가장 많을 때 " + most + ") 새 타일 " + fresh.Count + " 기억 " + recs.Count + " | 훑음 " + Polled + " Update 부름 " + Calls + " LateUpdate 부름 " + LateCalls + " 넘겨받음 " + Adopted + " 당겨 옴 " + Fetched + (prefetchOk ? "" : "(엔진이 달라 안 함)") + SwapState() + (why == "" ? "" : " | " + why); }
+
+        private static string SwapState() { if (swapCode != 0) return " | 자료 번갈아 쓰기 안 함 " + swapCode; long* o = stackalloc long[8]; sf_mat_status(o); return " | 자료 바꿈 " + o[0] + " 바로 씀 " + o[1] + " 엔진 복사 " + o[2] + " 거절 " + o[3] + " 맡김 " + o[4] + " 놓침 " + o[5] + " 재질 " + o[6] + " 값 " + o[7] + "바이트" + (swapForeign ? " (다른 모드가 색 쓰기를 고침)" : ""); }
 
 #if DEV || AUTOTEST
+        private static string[] Seen(int k) { var a = new string[k]; for (int i = Time.frameCount % Math.Max(1, k / 3); i < k; i += Math.Max(1, k / 3)) a[i] = Shot(owner[i].F); return a; }   // 프레임당 서너 개만: 다 하면 느려져서 그리는 쪽이 따라잡고, 바꿀 일이 없어진다
         // 대조: 쉬게 둔 타일 몇 개를 뽑아 원래 함수 두 개를 불러 보고, 보이는 상태가 하나라도 바뀌는지 센다(안 바뀌어야 건너뛴 것이 옳다)
         internal static bool Verify; internal static long Checks, Wrong; private static uint pick = 7; private static readonly HashSet<Rec> busy = new HashSet<Rec>(); private static string first = "";
         private static string Shot(scrFloor f)
@@ -270,7 +308,7 @@ namespace StutterFix
         }
         internal static string Command(string a)
         {
-            if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
+            if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "swap on") Swapping = true; else if (a == "swap off") { Swapping = false; for (int i = 0; i < count; i++) Let(list[i]); } else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
             return State() + " | 대조 " + Checks + " 다름 " + Wrong + " " + first;
         }
 #endif

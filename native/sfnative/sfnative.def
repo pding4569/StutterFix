@@ -149,3 +149,8 @@ EXPORTS
     sf_bar_size @146
     sf_bar_status @147
     sf_filter_poll @148
+    sf_mat_init @149
+    sf_mat_ready @150
+    sf_mat_seal @151
+    sf_mat_drop @152
+    sf_mat_status @153

@@ -45,25 +45,43 @@ typedef void(STDMETHODCALLTYPE* FScissor)(ID3D11DeviceContext*,UINT,const D3D11_
 // 꺼져 있을 때도 여덟 장면에 한 번은 쓰이는 그림을 살펴 알파 표를 만들어 둔다: 갑자기 무거워지는 장면에서 바로 자른다.
 static ID3D11Query* fence; static bool fenceSet, warmOnly; static int gate=-1, hot, streak, judge, delays, tries; static uint64_t gateTurn, banUntil; static double savedAverage;   // cfgMode: 0 끔, 1 GPU 가 밀릴 때만, 2 늘(시험)
 static int64_t lastEnd; static float laps[64];
-static int probe; static double onLap, offLap, banLap; static uint64_t judgedAt, turnedOn;   // 켠 채로 잰 간격과, 바로 이어 잠깐 끄고 잰 간격을 견준다
-static void GateReset() { fenceSet=false; gate=-1; hot=streak=judge=delays=tries=probe=0; gateTurn=banUntil=0; savedAverage=0; lastEnd=0; judgedAt=0; }
+static int probe, again; static uint64_t breakAt; static double offNow;   // 켬 48 -> 끔 28 -> 켬 28 을 이어서 잰다
+static double onLap, offLap, banLap; static uint64_t judgedAt, turnedOn;   // 켠 채로 잰 간격과, 바로 이어 잠깐 끄고 잰 간격을 견준다
+// 쉬는 동안의 비용(2026-12-23 Timeline 100초, 그리기 650번): 사건 0.6%, 장면마다 표시 0.7%, 여덟 장면에 한 번 살핌 1.6%.
+// 살펴도 새 그림이 없으면 간격을 64장면까지 늘리고(새 그림이 나오거나 GPU 가 밀리기 시작하면 바로), 표시는 네 장면에 한 번만 남기고 센다
+static int calm=8; static uint64_t lastWarm; static size_t warmSeen; static bool fenceEver;
+struct GateNote { uint64_t turn; char what; float on, off; int tables, streak; }; static GateNote gateNotes[64]; static uint32_t gateCount;   // 진단: 켜고 끈 판정의 숫자(장면 간격 us)
+static void GateSay(char what,double on,double off,int tables) { GateNote& g=gateNotes[gateCount++%64]; g={gateTurn,what,static_cast<float>(on*qpcUs),static_cast<float>(off*qpcUs),tables,streak}; }
+static void GateReset() { fenceSet=fenceEver=false; calm=8; lastWarm=0; warmSeen=0; gate=-1; hot=streak=judge=delays=tries=probe=again=0; breakAt=0; gateTurn=banUntil=0; savedAverage=0; lastEnd=0; judgedAt=0; }
 static volatile LONG cfgOmit=0;   // 상한 시험(화면이 틀린다): 1 마스크, 2 24바이트 묶음, 4 28바이트 묶음을 아예 안 그림
 static volatile LONG cfgBatch=1, cfgFlutter=0;   // 시험: 일곱 장면마다 그대로 -> 살핌 -> 자름을 돌아가며
-static int Gate(bool always) { gateTurn++; if(cfgFlutter) return static_cast<int>(gateTurn/7%3); if(always || cfgMode==2) return 2; if(!context || !fenceSet) return 1; return hot?(probe?0:2):gateTurn%8==0?1:0; }   // 0 손대지 않음, 1 그림만 살핌, 2 자름
+static int Gate(bool always) { gateTurn++; if(cfgFlutter) return static_cast<int>(gateTurn/7%3); if(always || cfgMode==2) return 2; if(!context || !fenceEver) return 1; if(hot) return probe?0:2; if(gateTurn-lastWarm<static_cast<uint64_t>(streak>=8?8:calm)) return 0; lastWarm=gateTurn; return 1; }   // 0 손대지 않음, 1 그림만 살핌, 2 자름
 static double Middle(int n) { float t[64]; for(int k=0;k<n;k++) t[k]=laps[(gateTurn-static_cast<uint64_t>(k))%64]; std::nth_element(t,t+n/2,t+n); return t[n/2]; }
 static void Fence(bool building)
 {
     if(cfgMode!=1 || !context || !device) return; LARGE_INTEGER t; QueryPerformanceCounter(&t); laps[gateTurn%64]=lastEnd?static_cast<float>(t.QuadPart-lastEnd):0; lastEnd=t.QuadPart;
     if(!fence) { D3D11_QUERY_DESC d={D3D11_QUERY_EVENT,0}; if(FAILED(device->CreateQuery(&d,&fence))) { fence=nullptr; return; } }
-    BOOL done=FALSE; const bool behind=fenceSet && context->GetData(fence,&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_FALSE; context->End(fence); fenceSet=true;
-    if(behind) cs_stat.behind++; streak=behind?std::min(24,streak+2):std::max(0,streak-1);
+    fenceEver=true; const bool sparse=!hot; if(sparse && gateTurn%4>=2) { fenceSet=false; return; }
+    BOOL done=FALSE; const bool behind=fenceSet && context->GetData(fence,&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_FALSE; if(sparse && gateTurn%4==1) fenceSet=false; else { context->End(fence); fenceSet=true; if(sparse) return; }
+    if(behind) cs_stat.behind++; streak=behind?std::min(24,streak+(sparse?8:2)):std::max(0,streak-(sparse?4:1));
+    // 재생을 시작하거나 다시 하면 한참 멈췄다가 무거운 첫 장면들이 이어진다. 그 앞뒤를 견주면 틀리므로 처음부터 다시 잰다(2026-12-23: 여기서 잘못 꺼져 HELLO 54초가 350 대신 267 FPS 였다)
+    if(laps[gateTurn%64]*qpcUs>50000) { breakAt=gateTurn; banUntil=0; tries=delays=probe=again=0; if(hot) { judge=300; judgedAt=gateTurn; } }
     if(!hot && gateTurn<banUntil && gateTurn%32==0 && streak>=24 && Middle(48)>banLap*1.15) { banUntil=0; tries=0; }   // 가벼운 구간에서 되돌린 뒤 무거운 구간이 오면 기다리지 않는다
-    if(!hot) { if(streak>=24 && gateTurn>=banUntil) { hot=300; judge=300; delays=probe=0; judgedAt=0; offLap=Middle(20); turnedOn=gateTurn; } return; }
+    if(!hot) { if(streak>=24 && gateTurn>=banUntil) { hot=300; judge=300; delays=probe=0; judgedAt=0; offLap=Middle(20); turnedOn=gateTurn; GateSay('+',0,offLap,building); } return; }
     // 곡 내용이 계속 바뀌므로 켜기 전과 견주면 틀린다. 끈 장면 28개를 바로 붙여 재고, 1.5% 넘게 빨라지지 않았으면 끈다(GPU 가 밀려 있어도)
-    if(probe) { if(--probe==0) { if(onLap>Middle(20)*0.985) { hot=streak=0; banLap=Middle(20); banUntil=gateTurn+(1500ull<<std::min(tries,5)); tries++; cs_stat.rejected++; } else { tries=delays=0; judge=2000; judgedAt=gateTurn; } } return; }
-    if(judge>60 && judge<1400 && gateTurn%64==0 && judgedAt && Middle(48)>onLap*1.2) judge=2;   // 구간이 바뀌어 눈에 띄게 느려졌으면 바로 다시 잰다
+    // 장면이 점점 가벼워지거나 무거워지는 중이면 앞만 재서는 속는다. 끈 뒤에 다시 켜서도 재고, 끈 값이 두 켠 값 사이에 있으면 판단을 미룬다
+    if(probe) { if(--probe==0) { offNow=Middle(20); again=28; } return; }
+    if(again)
+    {
+        if(--again) return; const double after=Middle(20), low=std::min(onLap,after), high=std::max(onLap,after), on=(onLap+after)/2;
+        if(high>low*1.05 && offNow>low*0.985 && offNow<high*1.015 && delays<20) { GateSay('?',onLap,offNow,building); judge=150; delays++; judgedAt=gateTurn; onLap=after; return; }
+        if(on>offNow*0.985) { hot=streak=0; banLap=offNow; banUntil=gateTurn+(1500ull<<std::min(tries,5)); tries++; cs_stat.rejected++; GateSay('X',on,offNow,building); }
+        else { GateSay('O',on,offNow,building); tries=delays=0; judge=on<offNow*0.92?2000:700; judgedAt=gateTurn; onLap=after; }   // 겨우 이긴 판정은 곧 뒤집힐 수 있어 일찍 다시 잰다(다시 재는 값은 28장면 x 이득 8% 이하)
+        return;
+    }
+    if(judge>60 && judge<1400 && gateTurn%64==0 && judgedAt && gateTurn-judgedAt>300 && gateTurn-breakAt>200 && Middle(48)>onLap*1.2) judge=2;   // 구간이 바뀌어 눈에 띄게 느려졌으면 바로 다시 잰다
     if(judge>2 && !judgedAt && gateTurn-turnedOn>=120 && gateTurn%32==0 && Middle(48)>offLap*1.03) judge=2;   // 켜기 직전보다 뚜렷이 느리면 표가 덜 됐어도 바로 끈 것과 견준다
-    if(streak>=24) hot=300; else if(!behind && savedAverage<3.0*cW*cH) hot--;
+    if(streak>=24) hot=300; else if(!behind && savedAverage<3.0*cW*cH && --hot==0) GateSay('-',Middle(20),0,building);
     if(judge && --judge==60 && building && delays<20) { judge=120; delays++; }   // 표가 다 되기 전에는 재지 않는다
     if(judge==1) { judge=0; onLap=Middle(48); probe=28; }
 }
@@ -565,7 +583,7 @@ static void Begin(void* data)
 }
 static void End()
 {
-    if(!cActive) { Fence(!waiting.empty()); return; } Restore(); if(!warmOnly) savedAverage=savedAverage*0.95+0.05*static_cast<double>(cs_stat.pixels-pixelsAt); DumpEnd(); StepEnd(); TwinEnd(); LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); GridTick(); ShapeTick(); if(!warmOnly) TaskFill(nullptr); Fence(!waiting.empty()); cs_stat.hot=static_cast<uint32_t>(hot); QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs; cs_stat.pictures=static_cast<uint32_t>(pictures.size()); cs_stat.waiting=static_cast<uint32_t>(waiting.size());
+    if(!cActive) { Fence(!waiting.empty()); return; } Restore(); if(!warmOnly) savedAverage=savedAverage*0.95+0.05*static_cast<double>(cs_stat.pixels-pixelsAt); DumpEnd(); StepEnd(); TwinEnd(); LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); GridTick(); ShapeTick(); if(!warmOnly) TaskFill(nullptr); else { calm=pictures.size()!=warmSeen || !waiting.empty()?8:std::min(64,calm*2); warmSeen=pictures.size(); } Fence(!waiting.empty()); cs_stat.hot=static_cast<uint32_t>(hot); QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs; cs_stat.pictures=static_cast<uint32_t>(pictures.size()); cs_stat.waiting=static_cast<uint32_t>(waiting.size());
     AcquireSRWLockExclusive(&statLock); published=cs_stat; ReleaseSRWLockExclusive(&statLock);
 }
 // 방금 그린 그리기의 셰이더를 "알파 0 이면 (0,0,0,0)"인 것으로 기억한다. C# 이 아는 셰이더로 작은 그림에 그린 직후에만 부른다
@@ -599,6 +617,7 @@ int __stdcall sf_cut_notes(int on,char* out,int size)
     cfgNotes=on; if(!out || size<200) return 0; int at=0; for(auto& x:knownPs) at+=sprintf_s(out+at,size-at,"ps %p kind %d\n",static_cast<void*>(x.shader),x.kind); for(auto& x:knownVs) at+=sprintf_s(out+at,size-at,"vs %p kind %d\n",static_cast<void*>(x.shader),x.kind);
     if(cfgBase==3 && cW) for(UINT i=0;i<kBase;i++) at+=sprintf_s(out+at,size-at,"hidden %u/%u of %u count %llu %.2f%%\n",i,kBase,baseLast,static_cast<unsigned long long>(baseCount[i]),baseCount[i]?100.0-100.0*static_cast<double>(baseSum[i])/static_cast<double>(baseCount[i])/(static_cast<double>(cW)*cH):0.0);
     if(cfgBase==3 && cW && baseMapped) for(int y=0;y<36;y++) { char row[65]; const double full=static_cast<double>(cW)*cH/(64*36)*static_cast<double>(baseMapped); for(int x=0;x<64;x++) { const double v=1-baseMap[y*64+x]/full; row[x]=v>0.995?'#':v>0.9?'+':v>0.5?'-':v>0.1?'.':' '; } row[64]=0; at+=sprintf_s(out+at,size-at,"hidden map %02d |%s|\n",y,row); }
+    for(uint32_t i=gateCount>64?gateCount-64:0;i<gateCount;i++) { const GateNote& g=gateNotes[i%64]; at+=sprintf_s(out+at,size-at,"gate %llu %c on %.0f off %.0f us tables %d streak %d\n",static_cast<unsigned long long>(g.turn),g.what,g.on,g.off,g.tables,g.streak); }
     for(int i=0;i<5;i++) at+=sprintf_s(out+at,size-at,"lap %d count %llu avg %.0f clk\n",i,lapCount[i],lapCount[i]?static_cast<double>(lapSum[i])/static_cast<double>(lapCount[i]):0.0);
     at+=sprintf_s(out+at,size-at,"position error max %.4f px\nplanned %llu reused %llu ahead %llu missed %llu unready %llu wild %llu new %llu\nslip <.5 %llu <2 %llu <8 %llu <48 %llu more %llu | miss unset %llu version %llu gap %llu err %llu far %llu other %llu\n",errMax,static_cast<unsigned long long>(planned),static_cast<unsigned long long>(reused),static_cast<unsigned long long>(ahead),static_cast<unsigned long long>(late),static_cast<unsigned long long>(unready),static_cast<unsigned long long>(wild),static_cast<unsigned long long>(fresh),tally[0],tally[1],tally[2],tally[3],tally[4],tally[5],tally[6],tally[7],tally[8],tally[9],tally[10]); memset(tally,0,sizeof(tally)); errMax=0; planned=reused=ahead=late=unready=wild=fresh=0;
     for(size_t i=0;i<notes.size() && at<size-160;i++) { auto& x=notes[i]; at+=sprintf_s(out+at,size-at,"%llu ps %p vs %p kind %d n %u stride %u bits %u\n",static_cast<unsigned long long>(x.count),x.k.ps,x.k.vs,x.k.kind,x.k.n,x.k.stride,x.k.bits); } if(rawAt && at+rawAt+2<size) at+=sprintf_s(out+at,size-at,"%s",rawNote); return at;

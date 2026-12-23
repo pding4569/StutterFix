@@ -60,6 +60,7 @@ namespace StutterFix
             long h = *(long*)(p + 0x28); if (h == 0 || *(long*)h != 0) return null; return (float*)(*(long*)(h + 0x18) + (long)*(uint*)(p + 0x30) * 48);
         }
 
+        internal static long Module { get { return Ok ? mod : 0; } }
         internal static bool MatchAt(int rva, byte[] b) { return Match(rva, b); }
         static bool Match(int rva, byte[] b) { byte* p = (byte*)(mod + rva); for (int i = 0; i < b.Length; i++) if (p[i] != b[i]) return false; return true; }
         static void Init()
