@@ -731,6 +731,16 @@ namespace StutterFix
                 case "beatfix":
                     BeatFix.Enabled = arg != "off"; Log("박자 알림 건너뛰기 " + (BeatFix.Enabled ? "켬" : "끔")); return true;
                 case "tilecullmin": TileCull.MinFloors = int.Parse(arg.Trim()); Log("화면 밖 타일 최소 타일 수 " + TileCull.MinFloors); return true;
+                case "imgstore":   // imgstore [trim <MB>|clear]: 이미지 저장 공간 (시험용 폴더에서만 쓴다)
+                    if (arg.StartsWith("trim ")) AssetDiskCache.Trim(long.Parse(arg.Substring(5)) << 20); else if (arg == "clear") AssetDiskCache.Trim(0);
+                    Log("이미지 저장 공간 " + (PersistentBlobCache.Folder(System.IO.Path.GetFullPath(AssetDiskCache.Root))?.Total() ?? -1) / 1048576 + "MB, 지우는 중 " + AssetDiskCache.Busy + ", " + AssetDiskCache.Root + " " + AssetDiskCache.Note); return true;
+                case "resetdefaults":   // "모두 권장값으로" 를 누른 뒤 새 설정과 다른 항목을 적는다
+                    {
+                        SettingsWindow.Instance.ResetDefaults(); var fr = new Settings(); int same = 0; var off = new List<string>(); var kept = new List<string>();
+                        foreach (var f in typeof(Settings).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                        { if (Equals(f.GetValue(fr), f.GetValue(Main.Config))) same++; else (SettingsWindow.KeptOnReset(f.Name) ? kept : off).Add(f.Name + "=" + f.GetValue(Main.Config)); }
+                        Log("권장값으로: 같음 " + same + ", 틀림 " + off.Count + " " + string.Join(", ", off) + " | 사용자 것이라 둠: " + string.Join(", ", kept)); return true;
+                    }
                 case "tilecull":
                     TileCull.ForceOff = arg == "off"; Log("화면 밖 타일 " + (TileCull.ForceOff ? "끔" : "켬")); return true;
                 case "wrapempty":

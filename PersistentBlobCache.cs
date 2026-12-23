@@ -157,6 +157,20 @@ namespace StutterFix
             if(n<0){if(n==-2)list?.Remove(key);return false;}
             data=buffer+Header;length=(int)n;return true;
         }
+        /// <summary>오래된 것부터 지워 limit 이하로 줄인다(0 = 모두). 이 캐시의 이름(16진수 64자리 .sfc)만 지운다. 파일마다 잠그므로 도중에 맵을 열어도 기다리지 않는다.</summary>
+        internal long Trim(long limit,Func<bool> stop)
+        {
+            FileInfo[] files;try{files=new DirectoryInfo(root).GetFiles("*.sfc");}catch{return 0;}
+            Array.Sort(files,(a,b)=>a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+            long total=0,freed=0;foreach(var f in files)if(Valid(Path.GetFileNameWithoutExtension(f.Name)))total+=f.Length;
+            foreach(var f in files)
+            {
+                if(total<=limit||stop())break;
+                string name=Path.GetFileNameWithoutExtension(f.Name);if(!Valid(name))continue;
+                lock(writer)try{long length=f.Length;f.Delete();total-=length;freed+=length;if(known>=0)known-=length;KnownFolder()?.Remove(name);}catch{}
+            }
+            return freed;
+        }
         internal bool Write(string key,byte[] bytes)=>bytes!=null&&Write(key,bytes,bytes.Length);
         internal bool Write(string key,byte[] bytes,int count)   // 앞 count 바이트만
         {

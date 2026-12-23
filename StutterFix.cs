@@ -1340,7 +1340,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(Updater.Shutdown);
 
-            Try(() => AssetDiskCache.Store=null);
+            Try(() => { AssetDiskCache.Stopping=true; AssetDiskCache.Store=null; });
 
             Try(ScreenEffects.Shutdown);
 
@@ -2075,8 +2075,8 @@ BlendProbe.Tick();
 
             DecoAnim.FastCompact=Config.DecoFastCompact;
 
-            // VRAM 압축(BC7)을 켜면 맵 하나의 결과가 1~3GB 라 3GB 로는 서로 밀어낸다(12-11: PLUM·DD 뒤 Windflower·HELLO 캐시 0장) -> 최소 8GB
-            AssetDiskCache.Configure(Config.AssetDiskCache,(Config.ImageFitBc7||Config.ImageBc7All)?Math.Max(Config.AssetDiskCacheMB,16384):Config.AssetDiskCacheMB,Config.AssetDiskCachePath);
+            // 맵 하나의 결과가 1~3GB 라 3GB 로는 서로 밀어낸다(12-11: PLUM·DD 뒤 Windflower·HELLO 캐시 0장). 크기는 설정 창에서 고른다(4·8·16GB)
+            AssetDiskCache.Configure(Config.AssetDiskCache,Math.Max(1,Config.ImageCacheGB)*1024,Config.AssetDiskCachePath);
 
             MoveApply.EpsilonSkip=effective("MoveEpsilon",Config.MoveEpsilon);
 
@@ -2787,6 +2787,7 @@ BlendProbe.Tick();
 
         public bool AssetDiskCache = true;  // 기본 켬(내장 드라이브 C: 의 LocalAppData). 두 번째 열기부터 Windflower 11.8 -> 9.7초, HELLO 12.9 -> 11.6초. 첫 열기는 +0.1~1.2초(쓰기). 빈 공간이 모자라면 저절로 꺼진다
 
+        public int ImageCacheGB = 16;   // 이미지 저장 공간 최대 크기(설정 창: 4·8·16). 예전 AssetDiskCacheMB 는 압축이 켜져 있으면 무시되고 늘 16GB 였다
         public int AssetDiskCacheMB = 3072;   // 무거운 맵 하나(Windflower)가 1.6GB. 512MB 는 계속 밀어내서 적중 40%였다
 
         public string AssetDiskCachePath = "";

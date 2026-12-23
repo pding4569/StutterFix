@@ -198,7 +198,7 @@ namespace StutterFix
         private GUIStyle sCrumb, sPageTitle, sRowTitle, sDetail, sTabHover, sSectionLabel, sWindowGlass, sKey;
         private GUIStyle sBodyText, sSecondary, sDimMid, sGroup, sRow, sRail, sRailOn, sH2, sHero, sTileValue, sMono, sMonoAccent, sRight, sTile, sRailSel, sRightMid, sSmallRight, sValueRight, sWell, sWellThin, sPillWell, sPillOn, sDock;
         private Texture2D tKnobLight, tKnobGray, tKnobDark, tGlow;
-        private GUIStyle sWindow, sShadow, sTitle, sSub, sH1, sLead, sBody, sDim, sSmall, sTag, sCard, sCardDark, sNav, sNavOn, sNavText,
+        private GUIStyle sWindow, sShadow, sTitle, sSub, sH1, sLead, sBody, sDim, sLineText, sSmall, sTag, sCard, sCardDark, sNav, sNavOn, sNavText,
             sPrimary, sClose, sTab, sTabOn, sStat, sStatDark, sStatLabel, sStatLabelDark, sScroll, sThumb,
             sSegKnob, sSegText, sSegOnText, sSliderValue, sChip, sChipOn;
         private GUIStyle sInput;   // 이름 입력 칸(칩과 같은 옅은 면, 포커스 때 한 단계 밝게)
@@ -1111,7 +1111,7 @@ namespace StutterFix
         private void KeyRow(int id, string label, KeyCode key, int mods)
         {
             GUILayout.BeginHorizontal();
-            P(label, sDim, GUILayout.Height(34));
+            GUILayout.Label(label, sLineText, GUILayout.Height(34));
             GUILayout.FlexibleSpace();
             bool on = capturing == id;
             string text = on ? T("키를 누르세요… (Esc 취소)", "Press a key… (Esc to cancel)") : Hotkey.Name(key, mods);
@@ -1666,7 +1666,7 @@ namespace StutterFix
             {
                 GUILayout.Space(10);
                 GUILayout.BeginHorizontal();
-                P(T("자동이 줄이기로 기억한 맵 ", "Levels remembered by Auto: ") + remembered + T("개", ""), sDim, GUILayout.Height(34));
+                GUILayout.Label(T("자동이 줄이기로 기억한 맵 ", "Levels remembered by Auto: ") + remembered + T("개", ""), sLineText, GUILayout.Height(34));
                 GUILayout.FlexibleSpace();
                 if (Btn(T("기억 지우기", "Forget"), sChip, GUILayout.Height(34), GUILayout.ExpandWidth(false))) VramGuard.Forget();
                 GUILayout.EndHorizontal();
@@ -1674,10 +1674,40 @@ namespace StutterFix
             GUILayout.EndVertical();
             GUILayout.Space(12);
 
+            // 이미지 저장 공간 (디스크 캐시): 얼마나 쓰는지 보이고, 크기를 정하고, 비울 수 있게
+            GUILayout.BeginVertical(sCard);
+            GUILayout.Label(T("이미지 저장 공간", "Image storage"), sBody);
+            GUILayout.Space(4);
+            P(T("한 번 연 맵의 이미지를 디스크에 저장해 두고 다음부터 빨리 엽니다. 정한 크기를 넘으면 오래된 것부터 지웁니다. 비워도 맵은 그대로이고, 다음에 그 맵을 열 때만 더 오래 걸립니다.",
+                "Stores the images of levels you have opened so they open faster next time. The oldest are deleted when the limit is reached. Clearing it does not touch your levels; the next open just takes longer."), sDim);
+            GUILayout.Space(10);
+            int store = !c.AssetDiskCache ? 0 : c.ImageCacheGB <= 4 ? 1 : c.ImageCacheGB <= 8 ? 2 : 3;
+            if (Segment("imgstore", ref store, new[] { T("끔", "Off"), "4 GB", "8 GB", "16 GB" }))
+            {
+                c.AssetDiskCache = store > 0;
+                if (store > 0) c.ImageCacheGB = store == 1 ? 4 : store == 2 ? 8 : 16;
+                ch = true;
+            }
+            GUILayout.Space(10);
+            GUILayout.BeginHorizontal();
+            long storeUsed = AssetDiskCache.Used();
+            GUILayout.Label((storeUsed < 0 ? T("사용량을 알 수 없음", "Usage unknown") : T("사용 중 ", "Using ") + (storeUsed / 1073741824.0).ToString("F1") + " GB") + (AssetDiskCache.Note.Length > 0 ? "  ·  " + AssetDiskCache.Note : ""), sLineText, GUILayout.Height(34));
+            GUILayout.FlexibleSpace();
+            bool sure = Time.realtimeSinceStartup < storeSure;
+            if (Btn(AssetDiskCache.Busy ? T("지우는 중", "Clearing") : sure ? T("한 번 더 누르면 비움", "Click again to clear") : T("비우기", "Clear"), sChip, GUILayout.Height(34), GUILayout.ExpandWidth(false)) && !AssetDiskCache.Busy)
+            {
+                if (sure) { storeSure = 0; AssetDiskCache.Trim(0); } else storeSure = Time.realtimeSinceStartup + 4f;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label(AssetDiskCache.Root.Replace('/', '\\'), sSmall);
+            GUILayout.EndVertical();
+            GUILayout.Space(12);
+
             if (ch) Save();
             InfoCard(new[] { T("마지막 맵 불러오기", "Last level load"), LoadSummary() });
         }
 
+        private float storeSure;   // 비우기: 4초 안에 한 번 더 눌러야 지운다
         private string fxLutEdit, fxLutSaved, fxShareMsg;
         private string fxSlotName = "", fxSlotMsg;
         private bool fxOnlyOn;   // 켜짐 갈래: 켜진 효과의 줄만 그린다
@@ -2657,7 +2687,9 @@ namespace StutterFix
         private static string LoadSummary()
         {
             if (ImagePrefetch.Last == "아직 안 함") return T("아직 맵을 불러오지 않았습니다", "No level loaded yet");
-            return ImagePrefetch.Last;
+            return T("이미지 ", "") + ImagePrefetch.LastImages + T("장", " images") + "  ·  " + ImagePrefetch.LastSeconds.ToString("F1") + T("초", " s")
+                + (ImagePrefetch.LastStored > 0 ? "  ·  " + T("저장해 둔 이미지 사용", "from storage") : "")
+                + (ImagePrefetch.LastShrunk > 0 ? "  ·  " + T("줄인 이미지 ", "") + ImagePrefetch.LastShrunk + T("장", " downscaled") : "");
         }
 
         // ── 부품 ───────────────────────────────────────────────────────
@@ -3000,26 +3032,20 @@ namespace StutterFix
             try { Main.Config.Save(Main.Entry); } catch { }
         }
 
-        private void ResetDefaults()
+        // "모두 권장값으로": 고치는 기능과 시험 기능을 새로 설치했을 때의 값으로 되돌린다. 값을 여기에 따로 적지 않는다 -
+        // 예전에는 손으로 적은 목록이 낡아, 권장값이라면서 디스크 캐시를 끄고(맵을 열 때마다 이미지를 새로 압축) 나중에 생긴 기능은 그대로 두었다(2026-12-24 발견).
+        // 아래로 시작하는 이름은 사용자가 고른 것(모양·언어·단축키·화면 효과·저사양·프레임 늘리기·끈 효과·파일 위치)이거나 기억한 값이라 건드리지 않는다.
+        private static readonly string[] keepOnReset = { "Fx", "FrameGen", "Ov", "Cm", "Show", "Alert", "HitchAlerts", "Language", "Window", "Low", "NoFx", "EffectsOff", "FiltersOff",
+            "HideJudge", "NoPlayZoom", "GameScreenButton", "CheckUpdates", "VerboseLog", "TwoScale", "RunLod", "Exp", "FlipModel", "LegacyGfxJobs", "GpuDecoMaps", "ImageMaxSide", "ImageAutoVer", "ImageCacheGB",
+            "AssetDiskCachePath", "MapProfilesPath", "VramCaps", "Tune", "LastEditorLevel", "ReopenLevel", "CrashStreak", "DefaultsGen", "ArcheGpuResearch" };
+        internal static bool KeptOnReset(string field) => Array.Exists(keepOnReset, k => field.StartsWith(k, StringComparison.Ordinal));
+        internal void ResetDefaults()
         {
             MapProfiles.DiscardLayer();
-            var c = Main.Config;
-            c.GcDynamicBudget = false;
-            c.MoveEpsilon = false;
-            c.NativeMotion = false;
-            c.NativeMotionArena = false;
-            c.NativeMotionPinArena = false;
-            c.FrameQueueDelay = false;
-            c.TagIndex = c.TagIndexNativePlans = false;
-            c.ParticleCatchup = false;
-            c.MapProfilesEnabled = false;
-            c.HitchHeatmap = false;
-            c.ThreadSchedulingMode = 0;c.ThreadPerformanceCores = c.ThreadAvoidLogicalZero = c.ThreadRenderScheduling = false;
+            var c = Main.Config; var fresh = new Settings();
+            foreach (var f in typeof(Settings).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                if (!f.IsInitOnly && !KeptOnReset(f.Name)) f.SetValue(c, f.GetValue(fresh));
             c.FrameGenConstantRing = false;
-            c.AsyncUploadBudget = false;
-            c.JsonStringPool = false;
-            c.AssetDiskCache = false;
-            c.GcPause = c.EffectSplit = c.RecolorSplit = c.RecolorDefer = c.TweenGuard = c.SkipSameText = c.FilterIdentity = c.FilterTypeCache = c.MeshWarm = c.SoundWarm = c.JitWarm = c.ShaderWarm = c.FastBlend = c.SkipInvisible = c.LazyHidden = c.ZeroTween = c.InstantDirect = c.SkipSame = c.FastLoop = c.Precheck = c.DecoAnim = c.FloorAnim = c.MoveFinish = c.DormantSkip = c.ImagePrefetch = c.SkipAssetUnload = c.SkipIdleParticles = c.LeakFix = c.LoadCache = true;
             if (!c.LegacyGfxJobs) { c.LegacyGfxJobs = true; BootConfig.Apply(true, c.FlipModel == 1); }
             Save();
         }
@@ -3126,6 +3152,8 @@ namespace StutterFix
             sBody = Label(15, Ink, FontStyle.Normal); sBody.wordWrap = true;
             sBodyText = Label(14, Ink, FontStyle.Normal); sBodyText.wordWrap = true;
             sDim = Label(13, Text2, FontStyle.Normal); sDim.wordWrap = true;
+            // 단추와 나란히 놓는 한 줄 글자. 줄바꿈이 켜진 sDim 을 쓰면 옆의 빈칸(FlexibleSpace)에 밀려 좁게 접히고 34 높이에서 아랫줄이 잘렸다("Open / close" 만 보임)
+            sLineText = Label(13, Text2, FontStyle.Normal); sLineText.wordWrap = false; sLineText.alignment = TextAnchor.MiddleLeft;
             sDimMid = Label(14, Text2, FontStyle.Normal); sDimMid.alignment = TextAnchor.MiddleLeft;
             sSmall = Label(12, Text3, FontStyle.Normal);
             sTag = Label(12, Text3, FontStyle.Normal); sTag.padding = new RectOffset(0, 0, 3, 0);

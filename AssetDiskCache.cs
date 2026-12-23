@@ -12,20 +12,22 @@ namespace StutterFix
         internal static long DxtHits,DxtWrites,JsonHits,JsonWrites;
         internal static void Configure(bool enabled,int megabytes,string directory)
         {
-            Store=null;if(!enabled)return;
+            Store=null;Note="";
+            // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
+            if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
+            Root=directory;usedAt=-1;
+            if(!enabled)return;
             try
             {
                 if(Codec.Length==0)using(var stream=typeof(AssetDiskCache).Assembly.GetManifestResourceStream("StutterFix.sfnative.dll"))
                     Codec=NativeHash.Sha256(stream).ToUpperInvariant();   // 캐시 이름에 들어가므로 예전과 같은 대문자
-                // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
-                if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
                 // 폴더를 못 만들거나 못 쓰면(권한, 백신, 끊긴 연결) 모든 조회가 조용히 '캐시 없음' 이 되어 맵을 열 때마다 새로 압축한다.
                 // 그때는 모드 폴더에 두고, 그것도 안 되면 캐시 없이 돈다. 어느 쪽이든 로그에 남긴다.
                 if(!Usable(directory,out string why))
                 {
                     string other=Path.Combine(Main.Entry.Path,"asset-cache");
-                    if(!Usable(other,out string why2)){Lg.I("[캐시] 폴더를 쓸 수 없음: "+directory+" ("+why+"), "+other+" ("+why2+"). 디스크 캐시 없이 돈다(맵을 열 때마다 이미지를 새로 압축)");return;}
-                    Lg.I("[캐시] 폴더를 쓸 수 없어 모드 폴더로: "+directory+" ("+why+") -> "+other);directory=other;
+                    if(!Usable(other,out string why2)){Lg.I("[캐시] 폴더를 쓸 수 없음: "+directory+" ("+why+"), "+other+" ("+why2+"). 디스크 캐시 없이 돈다(맵을 열 때마다 이미지를 새로 압축)");Note=SettingsWindow.T("폴더를 쓸 수 없어 저장하지 않는 중","Not storing: the folder cannot be used");return;}
+                    if(!told){told=true;Lg.I("[캐시] 폴더를 쓸 수 없어 모드 폴더로: "+directory+" ("+why+") -> "+other);}directory=Root=other;
                 }
                 long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;
                 // 드라이브의 10%(4~20GB)는 남긴다: 기본 위치가 윈도우 드라이브라, 4GB 만 남기면 거의 찬 PC 를 우리가 채워 버린다. 이미 쓰고 있는 캐시는 남은 공간에 더해 센다(예전에는 캐시가 클수록 '공간 부족'으로 꺼졌다).
@@ -38,13 +40,34 @@ namespace StutterFix
                         long used=PersistentBlobCache.Folder(Path.GetFullPath(directory))?.Total()??0;   // 폴더 목록은 여기서 한 번 읽어 맵을 열 때도 쓴다(설정을 바꿀 때마다 2만 개를 다시 세던 것도 없앰)
                         long leave=Math.Max(4L<<30,Math.Min(20L<<30,drive.TotalSize/10));
                         long allowed=drive.AvailableFreeSpace+used-leave;
-                        if(allowed<(512L<<20)){Lg.I("[캐시] 남은 공간 부족("+(drive.AvailableFreeSpace>>20)+"MB): 디스크 캐시 쓰지 않음");return;}
+                        if(allowed<(512L<<20)){Lg.I("[캐시] 남은 공간 부족("+(drive.AvailableFreeSpace>>20)+"MB): 디스크 캐시 쓰지 않음");Note=SettingsWindow.T("디스크에 남은 공간이 적어 저장하지 않는 중","Not storing: little disk space left");return;}
                         if(allowed<quota){Lg.I("[캐시] 남은 공간에 맞춰 상한 "+(quota>>20)+" -> "+(allowed>>20)+"MB");quota=allowed;}
                     }
                 }catch{}
                 Store=new PersistentBlobCache(directory,quota);
+                if((PersistentBlobCache.Folder(Store.Root)?.Total()??0)>quota)Trim(quota);   // 최대 크기를 줄였거나 디스크가 찼다
             }
             catch(Exception ex){try{Lg.I("[캐시] 사용할 수 없어 기존 방식: "+ex.Message);}catch{}}
+        }
+        private static bool told;internal static string Root="",Note="";internal static volatile bool Busy,Stopping;private static double usedAt=-1;private static long used;
+        /// <summary>설정 창에 보일 사용량(바이트, 모르면 -1). 목록은 이미 메모리에 있고 1초에 한 번만 더한다.</summary>
+        internal static long Used()
+        {
+            double now=Time.realtimeSinceStartupAsDouble;if(usedAt>=0&&now-usedAt<1)return used;usedAt=now;
+            try{used=PersistentBlobCache.Folder(Path.GetFullPath(Root))?.Total()??-1;}catch{used=-1;}
+            return used;
+        }
+        /// <summary>오래된 것부터 지워 limit 이하로(0 = 비우기). 파일 수천 개라 뒤 스레드에서.</summary>
+        internal static void Trim(long limit)
+        {
+            if(Busy||Root.Length==0)return;Busy=true;
+            var store=Store??new PersistentBlobCache(Root,1L<<30);
+            new System.Threading.Thread(()=>
+            {
+                try{long freed=store.Trim(limit,()=>Stopping);Lg.I("[캐시] 이미지 저장 공간 정리: "+(freed>>20)+"MB 지움 (남길 크기 "+(limit>>20)+"MB)");}
+                catch(Exception ex){Lg.I("[캐시] 정리 실패: "+ex.Message);}
+                finally{Busy=false;}
+            }){IsBackground=true,Name="StutterFix 캐시 정리",Priority=System.Threading.ThreadPriority.BelowNormal}.Start();
         }
         private static readonly System.Collections.Generic.Dictionary<string,string> usable=new System.Collections.Generic.Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);   // 폴더 -> 못 쓰는 까닭("" = 됨)
         /// <summary>실제로 만들고 쓰고 지워 본다. 설정을 바꿀 때마다 불리므로 폴더마다 실행 중 한 번만.</summary>
