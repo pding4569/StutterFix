@@ -158,6 +158,7 @@
     <Compile Include="FfxTrack.cs" />
     <Compile Include="FfxKeep.cs" />
     <Compile Include="MoveDecoPreDecode.cs" />
+    <Compile Include="GameShape.cs" />
     <Compile Include="MeshWarm.cs" />
     <Compile Include="DecoDiag.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="SoundWarm.cs" />

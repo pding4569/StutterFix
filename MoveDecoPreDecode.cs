@@ -12,8 +12,6 @@ namespace StutterFix
 {
     internal static class MoveDecoPreDecode
     {
-        // Decode and its value conversions were checked against this game assembly.
-        private static readonly Guid GameModule = new Guid("fb63caec-cafd-4f16-b465-a2f54fd038b5");
         private static readonly char[] TagSeparator = { ' ' };
         private static readonly string[] NoTag = { "NO TAG" };
         private static AccessTools.FieldRef<Dictionary<string, object>, int> dataVersion;
@@ -24,9 +22,9 @@ namespace StutterFix
 
         internal static void Install(Harmony harmony)
         {
-            if (typeof(ffxMoveDecorationsPlus).Module.ModuleVersionId != GameModule)
+            if (!GameShape.Decode)   // Decode 와 값 읽기 함수가 확인한 코드와 같은지
             {
-                Lg.I("[Load G] 지원하는 게임 모듈과 달라 미리 계산을 끔");
+                Lg.I("[Load G] 게임 코드가 달라 미리 계산을 끔");
                 return;
             }
             dataVersion = GetVersion<object>();

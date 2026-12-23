@@ -101,7 +101,11 @@ namespace StutterFix
 
             Lg.I("This game is modded (StutterFix " + modEntry.Info.Version + ")");
 
-            WindowGhost.MainThread = Environment.CurrentManagedThreadId; EnginePatch.HashAhead();
+            WindowGhost.MainThread = Environment.CurrentManagedThreadId; EnginePatch.HashAhead(); GameShape.Say = Lg.I;
+#if AUTOTEST
+            GameShape.Force = System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "gameshape-force.txt"));
+#endif
+
             Config = UnityModManager.ModSettings.Load<Settings>(modEntry); SettingsStore.Install();
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
             int genAtLoad = Config.DefaultsGen;   // 2.8.x 줄은 세대 번호를 1~3 으로 따로 썼다(아래 12세대)

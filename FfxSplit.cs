@@ -17,7 +17,6 @@ namespace StutterFix
         // 한 오브젝트에 많이 붙을수록 AddComponent 하나가 비싸진다(16개 3.3us, 64개 4.5us, 256개 10us). 128/50 -> 32/32 (2026-12-21, 16/16 은 거의 같음)
         internal static int SplitThreshold = 32;
         internal static int SplitCapacity = 32;
-        private static readonly Guid SplitGame = new Guid("fb63caec-cafd-4f16-b465-a2f54fd038b5");
         private static bool splitReady, splitPass;
         private static Harmony splitHarmony;
         private static int splitAdded, splitCreated;
@@ -76,7 +75,7 @@ namespace StutterFix
 
         private static void InstallSplit(Harmony h, HarmonyMethod queryPatch)
         {
-            if (typeof(scnGame).Module.ModuleVersionId != SplitGame) return;
+            if (!GameShape.Split) { Lg.I("[효과 나눠 붙이기] 게임 코드가 달라 끔"); return; }
             h.Hook(AccessTools.Method(typeof(scnCLS), "MoveToFloorAtPosition"), transpiler: queryPatch);
             var floorPatch = new HarmonyMethod(typeof(FfxReuse), nameof(SplitFloorTranspiler));
             h.Hook(AccessTools.Method(typeof(ffxPlusBase), nameof(ffxPlusBase.Awake)), transpiler: floorPatch,
@@ -113,7 +112,7 @@ namespace StutterFix
 
         private static bool PatchSplitPassCall(CodeInstruction ins, MethodInfo mi, bool cleanup, MethodBase method)
         {
-            if (typeof(scnGame).Module.ModuleVersionId != SplitGame ||
+            if (!GameShape.Split ||
                 (ins.opcode != OpCodes.Call && ins.opcode != OpCodes.Callvirt)) return false;
             if (cleanup && mi.IsGenericMethod && mi.GetGenericArguments()[0] == typeof(ffxPlusBase))
             {

@@ -734,6 +734,8 @@ namespace StutterFix
                 case "imgstore":   // imgstore [trim <MB>|clear]: 이미지 저장 공간 (시험용 폴더에서만 쓴다)
                     if (arg.StartsWith("trim ")) AssetDiskCache.Trim(long.Parse(arg.Substring(5)) << 20); else if (arg == "clear") AssetDiskCache.Trim(0);
                     Log("이미지 저장 공간 " + (PersistentBlobCache.Folder(System.IO.Path.GetFullPath(AssetDiskCache.Root))?.Total() ?? -1) / 1048576 + "MB, 지우는 중 " + AssetDiskCache.Busy + ", " + AssetDiskCache.Root + " " + AssetDiskCache.Note); return true;
+                case "gameshape":   // 게임 코드 확인 값(tools/gameshape 의 값과 같아야 한다)
+                    { var gm = typeof(scnGame).Module; Log("[게임 버전] 판 " + gm.ModuleVersionId + " 확인한 판 " + GameShape.Known(gm) + " 강제 " + GameShape.Force + " | 상태 " + GameShape.State + " | " + GameShape.DecodeHash(gm).ToString("X16") + " " + GameShape.SplitHash(gm).ToString("X16") + " " + GameShape.MoveStartHash(gm).ToString("X16")); return true; }
                 case "resetdefaults":   // "모두 권장값으로" 를 누른 뒤 새 설정과 다른 항목을 적는다
                     {
                         SettingsWindow.Instance.ResetDefaults(); var fr = new Settings(); int same = 0; var off = new List<string>(); var kept = new List<string>();

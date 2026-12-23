@@ -118,7 +118,7 @@ namespace StutterFix
             sb.AppendLine("Stutter Fix 문제 보고");
             sb.AppendLine("만든 시각: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             try { sb.AppendLine("모드: v" + Main.Entry.Info.Version + " (" + Edition.Name + ")"); } catch { }
-            sb.AppendLine("게임: " + Application.version + " / Unity " + Application.unityVersion);
+            sb.AppendLine("게임: " + Application.version + " r" + Releases.releaseNumber + (GameShape.Known(typeof(scnGame).Module) ? "" : " (처음 보는 판: " + GameShape.State + ")") + " / Unity " + Application.unityVersion);
             sb.AppendLine();
 
             sb.AppendLine("── 컴퓨터 ──");

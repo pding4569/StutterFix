@@ -148,7 +148,7 @@ namespace StutterFix
         internal static bool KeepMoveFloor = true;
         private static bool IdleStart(Type t, MethodInfo m)
         {
-            return KeepMoveFloor && t == typeof(ffxMoveFloorPlus) && m.Name == "Start" && typeof(scnGame).Module.ModuleVersionId == SplitGame;
+            return KeepMoveFloor && t == typeof(ffxMoveFloorPlus) && m.Name == "Start" && GameShape.MoveStart;
         }
 
 #if AUTOTEST
