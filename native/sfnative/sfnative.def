@@ -170,3 +170,8 @@ EXPORTS
     sf_beh_on_after @167
     sf_late_init @168
     sf_late_decos @169
+    sf_glow_init @170
+    sf_glow_gather @171
+    sf_glow_apply @172
+    sf_glow_peek @173
+    sf_glow_why @174

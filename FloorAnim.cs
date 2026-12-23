@@ -699,6 +699,14 @@ namespace StutterFix
                 case SY: { var s = r.T.localScale; s.y = r.VStart.y + r.VChange.y * e; r.VLast = s; r.T.localScale = s; break; }
             }
         }
+#if DEV || AUTOTEST
+        internal static string Kinds()
+        {
+            var n = new Dictionary<string, int>(); int off = 0, inactive = 0;
+            foreach (var r in recs) { if (!r.Running) { off++; continue; } if (r.F && !r.F.gameObject.activeInHierarchy) inactive++; string s = (r.Key == PX ? "X" : r.Key == PY ? "Y" : r.Key == ROT ? "회전" : r.Key == OPA ? "투명도" : r.Key == SX ? "크기X" : "크기Y") + "/" + r.E; n.TryGetValue(s, out int c); n[s] = c + 1; }
+            string t = "타일 기록 " + recs.Count + " 멈춤 " + off + " 꺼진 타일 " + inactive; foreach (var x in n) t += " | " + x.Key + " " + x.Value; return t;
+        }
+#endif
         private static void Step(Rec r, float td)
         {
             if (!r.Started) Startup(r);

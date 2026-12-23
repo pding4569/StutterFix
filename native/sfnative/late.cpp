@@ -4,11 +4,14 @@
 // overlap, the formula is the same sequence of single-precision operations, and the values are stored by the engine's own functions (SetGlobalT,
 // SetGlobalR, SetLocalS), exactly the ones Transform.position / rotation / localScale end up in. The two things around them are done per batch:
 // the wait for transform jobs (a hierarchy with a pending one takes the ordinary way in) and the note in the engine's change queue.
-// Masks (drawn as sprites) are placed by the same formula. A decoration that is anything but the plain case is left alone and its place in the list is returned; the managed code handles it as before.
+// Masks (drawn as sprites) are placed by the same formula, and so are decorations that follow the camera's turn, zoom or place on the screen, visible texts, particles and
+// tile shapes; the part of particles and tile shapes that is not a transform is left as the managed code put it, as long as what it was made from is unchanged.
+// A decoration that is anything but the plain case is left alone and its place in the list is returned; the managed code handles it as before.
 // Main thread only. The engine's code is checked with hashes before the first use.
 #include <windows.h>
 #include <intrin.h>
 #include <xmmintrin.h>
+#include <string.h>
 
 namespace {
 typedef unsigned long long u64;
@@ -28,18 +31,20 @@ const Range CODE[] = {
     { 0xCD380, 0x3C, 0x4EC1DDAB9A4E968Full },    // Transform.rotation =
     { 0xCD4D0, 0x3C, 0x161FDB6EDD15C70Eull },    // Transform.localScale =
     { 0xB3C20, 0x28, 0x65BBEDB97A7AAECBull },    // Quaternion.Internal_FromEulerRad
+    { 0x341D90, 0x29E, 0x7623251C4AEA2391ull },  // Camera::ScreenToWorldPoint
 };
-enum { SET_T = 0x5AB00, SET_R = 0x5AD50, SET_S = 0x5A540, QUEUE = 0x674BD0, SET_POSITION = 0xCD240, EULER = 0xB3C20, DISPATCH = 0x2273230 };
+enum { SET_T = 0x5AB00, SET_R = 0x5AD50, SET_S = 0x5A540, QUEUE = 0x674BD0, SET_POSITION = 0xCD240, EULER = 0xB3C20, TO_WORLD = 0x341D90, DISPATCH = 0x2273230 };
 struct Access { char* hierarchy; int index, pad; };
 typedef bool(__fastcall* SetPlace)(const Access*, const float*); typedef bool(__fastcall* SetSize)(const Access*, const float*, u64);
-typedef void(__fastcall* Queue)(void*, char*); typedef void(__fastcall* SetWhole)(char*, const float*); typedef void(__fastcall* Euler)(const float*, float*);
+typedef void(__fastcall* Queue)(void*, char*); typedef void(__fastcall* SetWhole)(char*, const float*); typedef void(__fastcall* Euler)(const float*, float*); typedef void*(__fastcall* ToWorld)(void*, float*, const float*, int);
 char* module_;
 
-struct Slot { char* deco; int mark, angle; float turn[4]; };   // mark: 4 * ownership version + 1 (the GPU places it) + 2 (managed code only); angle: bits of the angle that turn belongs to
-struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
+struct Slot { char* deco; int mark, angle; float turn[4], made[4]; char* key; int epoch, full; };   // mark: 4 * ownership version + 1 (the GPU places it) + 2 (managed code only); angle: bits of the angle that turn belongs to
+// made/key/epoch/full: what the managed part of a particle (its size, the camera scale) or of a tile shape (outline, version of the outlines) was made from
+struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; u64 text, object, particle, look, view; float zoom, turn, rx, ry, rw, rh, tile; int epoch, general, touched, wide, floorKind; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
 // Field offsets, filled in by the managed side in this order.
 enum { PTR, HITBOX, MASKING, MESH_ON, SHOWN, ALPHA, PLANET, STICK, LOCK_ROT, LOCK_SCALE, PARALLAX, PIVOT, PLACE, ANGLE, EXTENT, FACTOR, IMAGE, SHIFT, START_ROT,
-    P_INITED, P_DECO, P_OWNER, P_PIVOT, P_CAMERA, P_CLAMP, P_KEEP_X, P_KEEP_Y, P_START, P_CAM, P_MX, P_MY, P_END, LINES_D, LINES_P, LINES };
+    P_INITED, P_DECO, P_OWNER, P_PIVOT, P_CAMERA, P_CLAMP, P_KEEP_X, P_KEEP_Y, P_START, P_CAM, P_MX, P_MY, P_END, P_REL, D_TEXT, TEXT_A, D_KIND, D_FLOOR, FLOOR_A, FLOOR_LOOK, LOOK_MESH, MESH_KEY, D_BORDER, LINES_D, LINES_P, LINES };
 
 inline char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
@@ -63,23 +68,43 @@ extern "C" int __stdcall sf_late_init(char* module)
 // list: the decorations, slot: one record per place in the list (kept between frames). Returns how many places were left to the managed code (rest, ascending).
 extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, const int* o, Frame* f, int* rest)
 {
-    enum { N = 16 }; if (!module_) return -1;
+    enum { N = 16 }; if (!module_ || (reinterpret_cast<size_t>(slot) & 15)) return -1;
     const SetPlace setT = reinterpret_cast<SetPlace>(module_ + SET_T), setR = reinterpret_cast<SetPlace>(module_ + SET_R); const SetSize setS = reinterpret_cast<SetSize>(module_ + SET_S);
     const Queue queue = reinterpret_cast<Queue>(module_ + QUEUE); void* dispatch = *reinterpret_cast<void**>(module_ + DISPATCH); char* const shared = reinterpret_cast<char*>(f->parent);
-    const int nd = o[LINES_D], np = o[LINES_P]; const int *od = o + LINES, *op = od + nd; int left = 0, done = 0, owned = 0; bool moved = false;
+    const int nd = o[LINES_D], np = o[LINES_P]; const int *od = o + LINES, *op = od + nd; int left = 0, done = 0, owned = 0, touched = 0; bool moved = false;
+    const bool general = f->general != 0; float relX = 0, relY = 0, atX = 0, atY = 0; bool have = false;
     for (int i = 0; i < N && i < n; i++) if (list[i]) for (int k = 0; k < nd; k++) Hint(list[i] + od[k]);
     for (int from = 0; from < n; from += N)
     {
-        const int m = n - from < N ? n - from : N; char *deco[N], *para[N], *pivot[N], *tree[N]; int at[N]; unsigned char state[N];   // state: 0 = managed, 1 = ours, 2 = nothing to do
+        const int m = n - from < N ? n - from : N; char *deco[N], *para[N], *pivot[N], *tree[N]; int at[N]; unsigned char state[N], kind[N];   // state: 0 = managed, 1 = ours, 2 = nothing to do
         for (int i = from + N; i < from + 2 * N && i < n; i++) if (list[i]) for (int k = 0; k < nd; k++) Hint(list[i] + od[k]);   // the next batch meanwhile
         for (int i = 0; i < m; i++)
         {
             const char* d = deco[i] = list[from + i]; const Slot& s = slot[from + i]; state[i] = 0;
             if (!d || s.deco != d || (s.mark & ~3) != f->mark || s.mark & 2) continue;
             if (s.mark & 1) { state[i] = 2; owned++; continue; }
-            if (*reinterpret_cast<const u64*>(d) != f->type || I(d, o[HITBOX]) != 0 || B(d, o[MESH_ON]) || !B(d, o[SHOWN]) || (F(d, o[ALPHA]) == 0.0f && I(d, o[MASKING]) != f->mask) ||   // a mask counts as visible at any alpha
+            const u64 v = *reinterpret_cast<const u64*>(d); kind[i] = 0;
+            if (v != f->type)
+            {
+                if (!general || I(d, o[HITBOX]) != 0 || !P(d, o[PTR]) || P(d, o[PLANET]) || B(d, o[STICK])) continue;
+                if (v == f->text)
+                {
+                    const char* text = P(d, o[D_TEXT]); if (!text) continue;
+                    if (!B(d, o[SHOWN]) || F(text, o[TEXT_A]) == 0.0f) { state[i] = 2; owned++; continue; }      // not visible: the game does nothing with it either
+                    kind[i] = 1;
+                }
+                else if (v == f->object)
+                {
+                    const char* tile = P(d, o[D_FLOOR]); if (!B(d, o[SHOWN]) || I(d, o[D_KIND]) != f->floorKind || !s.full || !tile || F(tile, o[FLOOR_A]) == 0.0f) continue;
+                    const char* look = P(tile, o[FLOOR_LOOK]); const char* mesh = look && *reinterpret_cast<const u64*>(look) == f->look ? P(look, o[LOOK_MESH]) : nullptr; if (!mesh) continue;
+                    const char* key = P(mesh, o[MESH_KEY]); if (key && (key != s.key || s.epoch != f->epoch)) continue; kind[i] = 2;
+                }
+                else if (v == f->particle) { if (!B(d, o[SHOWN]) || !s.full) continue; kind[i] = 3; }
+                else continue;
+            }
+            else if (I(d, o[HITBOX]) != 0 || B(d, o[MESH_ON]) || !B(d, o[SHOWN]) || (F(d, o[ALPHA]) == 0.0f && I(d, o[MASKING]) != f->mask) ||   // a mask counts as visible at any alpha
                  P(d, o[PLANET])
-                || B(d, o[STICK]) || B(d, o[LOCK_ROT]) || B(d, o[LOCK_SCALE])) continue;
+                || B(d, o[STICK]) || (!general && (B(d, o[LOCK_ROT]) || B(d, o[LOCK_SCALE])))) continue;
             para[i] = P(d, o[PARALLAX]); pivot[i] = P(d, o[PIVOT]); if (!para[i] || !pivot[i]) continue;
             for (int k = 0; k < np; k++) Own(para[i] + op[k]); Hint(pivot[i] + o[PTR]); state[i] = 1;
         }
@@ -87,7 +112,7 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
         {
             const char* p = para[i];
             if (!B(p, o[P_INITED]) || !B(p, o[P_DECO]) || P(p, o[P_OWNER]) != deco[i] || P(p, o[P_PIVOT]) != pivot[i] || P(p, o[P_CAMERA]) != reinterpret_cast<char*>(f->camera)
-                || B(p, o[P_CLAMP]) || B(p, o[P_KEEP_X]) || B(p, o[P_KEEP_Y])) { state[i] = 0; continue; }
+                || (!general && (B(p, o[P_CLAMP]) || B(p, o[P_KEEP_X]) || B(p, o[P_KEEP_Y])))) { state[i] = 0; continue; }
             pivot[i] = P(pivot[i], o[PTR]); if (!pivot[i]) { state[i] = 0; continue; }
             Hint(pivot[i] + 0x28);
         }
@@ -103,22 +128,34 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
             if (state[i] == 1 && tree[i] == shared && I(P(shared, 0x20), 4 * at[i]) != f->parentIndex) state[i] = 0;   // not directly under the manager
             if (state[i] == 0) { rest[left++] = from + i; continue; }
             const char* d = deco[i]; char* p = para[i]; Slot& s = slot[from + i];
+            const float ix = F(d, o[IMAGE]), iy = F(d, o[IMAGE] + 4), factor = F(d, o[FACTOR]); float cx = factor * ix, cy = factor * iy; if (B(d, o[LOCK_SCALE])) { cx = f->zoom * cx; cy = f->zoom * cy; }
+            if (kind[i] == 3) { const float now[4] = { F(d, o[EXTENT]), F(d, o[EXTENT] + 4), cx, cy }; if (memcmp(now, s.made, 16)) { rest[left++] = from + i; continue; } }   // the size of the particles changes: managed
             // UpdatePosition -> SetNewStartPosition -> SetTrans (none of the locks, no planet to follow): every line is one rounding per component, as in the managed code
             const float px = F(d, o[PLACE]) + 0.0f, py = F(d, o[PLACE] + 4) + 0.0f;
             W(p, o[P_START], px); W(p, o[P_START] + 4, py); W(p, o[P_CAM], px); W(p, o[P_CAM] + 4, py); W(p, o[P_CAM] + 8, 0.0f);
-            const float dx = f->x - px, dy = f->y - py; const float sx = dx * F(p, o[P_MX]), sy = dy * F(p, o[P_MY]); const float ux = sx + px, uy = sy + py;
-            const float ix = F(d, o[IMAGE]), iy = F(d, o[IMAGE] + 4), factor = F(d, o[FACTOR]); const float cx = factor * ix, cy = factor * iy;
+            const float dx = f->x - px, dy = f->y - py; const float sx = dx * F(p, o[P_MX]), sy = dy * F(p, o[P_MY]); float ux = sx + px, uy = sy + py;
+            if (B(p, o[P_CLAMP]))
+            {
+                const float x = F(p, o[P_REL]), y = F(p, o[P_REL] + 4);
+                if (!have || x != relX || y != relY) { const float vx = f->rw * x, vy = f->rh * y; alignas(16) const float from2[4] = { f->rx + vx, f->ry + vy, 0.0f, 0.0f }; alignas(16) float to[4]; reinterpret_cast<ToWorld>(module_ + TO_WORLD)(reinterpret_cast<void*>(f->view), to, from2, 2); atX = to[0]; atY = to[1]; relX = x; relY = y; have = true; }
+                ux = atX; uy = atY;
+            }
+            else { if (B(p, o[P_KEEP_X])) ux = px; if (B(p, o[P_KEEP_Y])) uy = py; }
             const float ax = F(d, o[SHIFT]) * cx, ay = F(d, o[SHIFT] + 4) * cy; const float bx = ax / ix, by = ay / iy; const float rx = ux + bx, ry = uy + by;
             W(p, o[P_END], rx); W(p, o[P_END] + 4, ry);
-            const float angle = F(d, o[START_ROT]) + F(d, o[ANGLE]); const int bits = _mm_cvtsi128_si32(_mm_castps_si128(_mm_set_ss(angle)));
-            if (bits != s.angle || angle != angle) { const float e[4] = { 0.0f, 0.0f, angle * 0.0174532924f, 0.0f }; reinterpret_cast<Euler>(module_ + EULER)(e, s.turn); s.angle = bits; }
-            const float place[4] = { rx, ry, 0.0f, 0.0f }, size[4] = { F(d, o[EXTENT]) * cx, F(d, o[EXTENT] + 4) * cy, 1.0f, 0.0f }; const Access a = { tree[i], at[i], 0 }; bool changed = false;
+            float angle = F(d, o[START_ROT]) + F(d, o[ANGLE]);
+            if (B(d, o[LOCK_ROT])) angle = f->wide ? static_cast<float>(static_cast<double>(F(d, o[START_ROT])) + static_cast<double>(F(d, o[ANGLE])) + static_cast<double>(f->turn)) : angle + f->turn;
+            const int bits = _mm_cvtsi128_si32(_mm_castps_si128(_mm_set_ss(angle)));
+            if (bits != s.angle || angle != angle) { alignas(16) const float e[4] = { 0.0f, 0.0f, angle * 0.0174532924f, 0.0f }; reinterpret_cast<Euler>(module_ + EULER)(e, s.turn); s.angle = bits; }
+            // the engine compares these with aligned loads
+            alignas(16) const float place[4] = { rx, ry, 0.0f, 0.0f }, size[4] = { F(d, o[EXTENT]) * cx, F(d, o[EXTENT] + 4) * cy, 1.0f, 0.0f }; const Access a = { tree[i], at[i], 0 }; bool changed = false;
             if (*reinterpret_cast<void**>(tree[i])) reinterpret_cast<SetWhole>(module_ + SET_POSITION)(pivot[i], place);   // waits for the job and clears the mark
             else changed = setT(&a, place);
-            changed |= setR(&a, s.turn); changed |= setS(&a, size, 0); done++;
+            changed |= setR(&a, s.turn); if (kind[i] != 3) changed |= setS(&a, size, 0); done++;
+            if (kind[i] == 2) { char* b = const_cast<char*>(d) + o[D_BORDER]; W(b, 0, f->tile); W(b, 4, 1.0f); if (changed) rest[n - 1 - touched++] = from + i; }   // from the end of the list: objects that moved
             if (changed) { if (tree[i] == shared) moved = true; else queue(dispatch, tree[i]); }
         }
     }
     if (moved) queue(dispatch, shared);
-    f->done = done; f->owned = owned; return left;
+    f->done = done; f->owned = owned; f->touched = touched; return left;
 }

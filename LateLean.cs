@@ -53,6 +53,10 @@ namespace StutterFix
 
         // 장식을 도는 동안 바뀌지 않는 값은 한 바퀴에 한 번만 구한다(카메라를 바꾸는 코드는 이 고리 안에 없다)
         private static bool haveZoom, haveTurn, haveRect, havePoint, havePlanet; private static float zoom, turn; private static Rect rect; private static Vector2 pointAt, point, planetAt; private static scrPlanet planet; private static Camera view; private static scrController ctl;
+        // 네이티브 묶음(LateBatch)이 다음 프레임부터 알아볼 것: 방금 처리한 장식의 종류와, 변환이 아닌 부분을 무엇으로 만들었는지
+        internal static int LastKind; internal static Vector2 LastScale; internal static string LastKey;
+        internal static bool General { get { return Enabled && compatible && !bad && EngineRead.LocalOk; } }
+        internal static long Screen(out float zoomNow, out float turnNow, out Rect rectNow, out float tile) { zoomNow = Zoom(); turnNow = Turn(); if (!haveRect) { rect = view.pixelRect; haveRect = true; } rectNow = rect; tile = ctl.tileSize; return EngineRead.Ptr(view); }
         internal static void Begin() { haveZoom = haveTurn = haveRect = havePoint = havePlanet = false; ctl = ADOBase.controller; view = ctl.camy.camobj; }
         private static float Zoom() { if (!haveZoom) { zoom = view.orthographicSize * 0.2f / (ADOBase.customLevel.levelData.camZoom / 100f); haveZoom = true; } return zoom; }
         private static float Turn() { if (!haveTurn) { turn = ctl.camy.transform.rotation.eulerAngles.z; haveTurn = true; } return turn; }
@@ -89,7 +93,7 @@ namespace StutterFix
             Vector2 pos = d.pivotPosVec + follow; Vector3 pos3 = pos; start(p) = pos3; p.posCamAtStart = pos; Vector2 u;
             if (p.clampToScreen) u = Point(p.screenRelativePos);
             else { u = (Vector2)(camera - p.posCamAtStart) * new Vector2(p.multiplier_x, p.multiplier_y) + start(p); if (p.dontAlterX) u.x = pos.x; if (p.dontAlterY) u.y = pos.y; }
-            Vector2 camScale = (d.lockScale ? Zoom() : 1f) * (d.scaleMultiplier * d.textureScaleMultiplier); Vector2 offset = d.parallaxOffset * camScale / d.textureScaleMultiplier; Vector2 result = u + offset; end(p) = result;
+            LastKind = -1; LastKey = null; Vector2 camScale = LastScale = (d.lockScale ? Zoom() : 1f) * (d.scaleMultiplier * d.textureScaleMultiplier); Vector2 offset = d.parallaxOffset * camScale / d.textureScaleMultiplier; Vector2 result = u + offset; end(p) = result;
             var np = new Vector3(result.x, result.y, 0f); float angle = d.startRot + d.rotAngle; if (d.lockRotation) angle += Turn(); Vector2 scale = d.scaleVec * camScale * (Vector2)Vector3.one; var ns = new Vector3(scale.x, scale.y, 1f);
             // 회전은 각도 하나로 정해지므로(Quaternion.Euler 는 순수 함수) 각도의 비트를 기억한다
             long p0 = *(long*)&np, s0 = *(long*)&ns; int p1 = *(int*)&np.z, s1 = *(int*)&ns.z; long r0 = *(int*)&angle; float* f = EngineRead.Trs(pivot);
@@ -99,7 +103,7 @@ namespace StutterFix
             if (movePos && moveRot) { pivot.SetPositionAndRotation(np, Quaternion.Euler(0f, 0f, angle)); wrote = true; }
             else if (movePos) { pivot.position = np; wrote = true; }
             else if (moveRot) { pivot.rotation = Quaternion.Euler(0f, 0f, angle); wrote = true; }
-            if (kind == 3) { if (!ParticleFix.TryApplyScale((scrParticleDecoration)d, d.scaleVec, camScale, ref m.Particle)) ((scrParticleDecoration)d).SetScale(d.scaleVec); }
+            if (kind == 3) { if (!ParticleFix.TryApplyScale((scrParticleDecoration)d, d.scaleVec, camScale, ref m.Particle)) ((scrParticleDecoration)d).SetScale(d.scaleVec); else LastKind = 3; }
             else if (!(have && s0 == m.s0 && s1 == m.s1 && *(long*)(f + 8) == m.ns0 && *(int*)(f + 10) == m.ns1)) { pivot.localScale = ns; wrote = true; }
             if (wrote)
             {
@@ -108,7 +112,11 @@ namespace StutterFix
                 m.p0 = p0; m.p1 = p1; m.r0 = r0; m.s0 = s0; m.s1 = s1; m.np0 = *(long*)f; m.np1 = *(int*)(f + 2); m.nr0 = *(long*)(f + 4); m.nr1 = *(long*)(f + 6); m.ns0 = *(long*)(f + 8); m.ns1 = *(int*)(f + 10); m.Has = true;
             }
             else KeptAll++;
-            if (kind == 2) { Collider(ref m, (scrObjectDecoration)d); if (wrote) ObjFloorBatch.Touch(d); }
+            if (kind == 2)
+            {
+                var o = (scrObjectDecoration)d; Collider(ref m, o); if (wrote) ObjFloorBatch.Touch(d);
+                if (o.objectType == ObjectDecorationType.Floor) { var key = ((FloorMeshRenderer)o.floor.floorRenderer).floorMesh.cacheKey; if (key == null || ReferenceEquals(m.Key, key) && m.ColEpoch == ColliderEpoch) { LastKind = 2; LastKey = key; } }
+            }
         }
 
         // scrObjectDecoration.SetScale 의 나머지: 고르기 상자·타일 모양 충돌체
@@ -143,7 +151,7 @@ namespace StutterFix
         }
         private static bool Bits<T>(T a, T b) where T : unmanaged { byte* x = (byte*)&a, y = (byte*)&b; for (int i = 0; i < sizeof(T); i++) if (x[i] != y[i]) return false; return true; }
         // 원래 UpdatePosition 을 바로 이어서 불러 결과가 비트까지 같은지 본다
-        private static void Compare(TightLate.Entry e, scrDecoration d, int kind)
+        internal static void Compare(TightLate.Entry e, scrDecoration d, int kind)
         {
             var a = Read(d, kind); if (kind == 3) ParticleFix.Forget((scrParticleDecoration)d); d.UpdatePosition(); var b = Read(d, kind); Checks++; e.Lean.Has = false;
             string w = ""; if (!Bits(a.P, b.P) || !Bits(a.Lp, b.Lp)) w += " 자리 " + a.P.ToString("R") + "/" + b.P.ToString("R"); if (!Bits(a.R, b.R) || !Bits(a.Lr, b.Lr)) { if (Near(a.R, b.R) && Near(a.Lr, b.Lr)) { if (zeroSign++ == 0) zeroFirst = d.name + " 월드 " + Hex(a.R) + " / " + Hex(b.R) + " 로컬 " + Hex(a.Lr) + " / " + Hex(b.Lr) + " 각도 " + (d.startRot + d.rotAngle).ToString("R"); } else w += " 회전 " + Hex(a.R) + "/" + Hex(b.R); } if (!Bits(a.S, b.S)) w += " 크기 " + a.S.ToString("R") + "/" + b.S.ToString("R");

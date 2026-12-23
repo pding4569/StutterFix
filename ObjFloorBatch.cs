@@ -1345,6 +1345,7 @@ namespace StutterFix
             pendingIntruders.Clear();
         }
 
+        internal static bool Grouped { get { return groups.Count > 0; } }
         public static void PropTouch(UnityEngine.Object __instance)
         {
             TrackFloorBatch.PropTouch(__instance);
