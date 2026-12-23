@@ -2125,7 +2125,7 @@ namespace StutterFix
                 "When many effects fire on one beat, spreads them over more frames with a shorter per-frame time (and smaller tile-recolour chunks). Fewer hitches on weak CPUs; later effects in a burst may start a few frames (tens of ms) late. Judgement is unaffected."), sDim);
             GUILayout.Space(6);
             int sp = Mathf.Clamp(c.LowSplit, 0, 2);
-            if (Segment("lowsplit", ref sp, new[] { T("기본 (10ms)", "Default (10 ms)"), T("잘게 (5ms)", "Fine (5 ms)"), T("아주 잘게 (3ms)", "Finest (3 ms)") })) { c.LowSplit = sp; ch = true; }
+            if (Segment("lowsplit", ref sp, new[] { T("기본 (자동)", "Default (auto)"), T("잘게 (5ms)", "Fine (5 ms)"), T("아주 잘게 (3ms)", "Finest (3 ms)") })) { c.LowSplit = sp; ch = true; }
             EndRow();
             EndGroup();
             }

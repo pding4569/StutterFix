@@ -383,6 +383,7 @@ namespace StutterFix
 #endif
             wasPlaying = playing;
             if (!playing) SongBucket = -1;
+            EffectBudget.FrameDone(playing, ms, lastWait);
             PresentWatch.Frame(playing, ms, lastWait);
             if (GcControl.RestartAt != 0 && ms > GcControl.RestartMaxMs) GcControl.RestartMaxMs = ms;
             if (playing && ms < 1500f)

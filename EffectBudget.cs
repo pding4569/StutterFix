@@ -23,6 +23,24 @@ namespace StutterFix
     {
         internal static bool Enabled = true;
         internal static float BudgetMs = 10f;
+        // 자동 한도(기본): 효과를 시작하는 프레임도 화면이 한 번 갱신되는 시간 안에 들어오게 한다. 한도 = 갱신 간격 - 평소 프레임이 쓰는 시간 (4ms ~ BudgetMs).
+        // 몰린 효과의 총 시간은 그대로라 다 끝나는 때는 거의 같고, 12~17ms 프레임 하나가 7ms 안쪽 몇 개로 바뀐다.
+        // DDONGSSADA 277~293초(144Hz) 4.5ms 로 A/B 4판: 12ms 넘는 프레임 5~6개 -> 0개, 늦게 시작한 정도 평균 6.5 -> 9.6ms.
+        // 가장 오래 밀린 것이 LateCap 을 넘으면 BudgetMs 까지 써서 더 늦어지지 않게 한다(CPU 가 약하거나 몰림이 길 때).
+        internal static bool Smart = true; internal static float SmartMs = 10f; private static float limit = 10f, baseMs = 3f, refreshMs = 16.7f; private const float LateCap = 20f, SmartMin = 4f; private static bool songOn;
+        // 매 프레임 (PerfOverlay.MeasureFrame): 평소 프레임이 쓰는 시간. 화면 대기는 빼고, 효과가 돈 프레임과 튀는 프레임은 조금만 반영한다
+        internal static void FrameDone(bool playing, float ms, float wait)
+        {
+            if (!playing) { songOn = false; return; }
+            if (!songOn) { songOn = true; double hz = Screen.currentResolution.refreshRateRatio.value; refreshMs = hz > 20 && hz < 1000 ? (float)(1000.0 / hz) : 16.7f; }
+            float own = Math.Min(Math.Max(ms - Math.Max(wait, 0f), 0.2f), baseMs * 1.5f + 0.2f); if (usedMs < 1.0) baseMs += (own - baseMs) * 0.05f;
+            SmartMs = Math.Min(BudgetMs, Math.Max(SmartMin, refreshMs - baseMs - 0.3f));
+        }
+        private static void NewFrame()
+        {
+            frame = Time.frameCount; usedMs = 0;
+            limit = !Smart || queue.Count > 0 && (Time.realtimeSinceStartup - queue[0].Time) * 1000f > LateCap ? BudgetMs : Math.Min(SmartMs, BudgetMs);
+        }
 
         internal static int DeferredTotal;
         internal static int QueueLength { get { return queue.Count; } }
@@ -84,8 +102,7 @@ namespace StutterFix
 
             if (Time.frameCount != frame)
             {
-                frame = Time.frameCount;
-                usedMs = 0;
+                NewFrame();
                 Drain();
             }
 
@@ -95,7 +112,7 @@ namespace StutterFix
             // 원래 프레임에 그대로 실행한다. 밀린 것보다 먼저 실행되지만, 화면 효과와 서로 값을 주고받지 않는다.
             if (!Deferrable(instance)) return false;
             // 앞에 밀린 것이 남아 있으면 순서를 지키려고 새 효과도 그 뒤에 선다
-            return queue.Count != 0 || usedMs >= BudgetMs;
+            return queue.Count != 0 || usedMs >= limit;
         }
 
         // 미뤄도 되는 효과 = 화면에만 영향을 주는 효과 (게임 코드로 확인한 이름만. 모르는 효과는 미루지 않는다)
@@ -146,8 +163,8 @@ namespace StutterFix
         internal static string Summary()
         {
             if (LateN == 0) return "";
-            return string.Format(" | 효과 나누기: 뒤로 미룬 효과 {0}개, 늦게 시작한 정도 평균 {1:F1}ms 최대 {2:F1}ms ({3}프레임)",
-                LateN, LateSumMs / LateN, LateMaxMs, LateMaxFrames);
+            return string.Format(" | 효과 나누기: 뒤로 미룬 효과 {0}개, 늦게 시작한 정도 평균 {1:F1}ms 최대 {2:F1}ms ({3}프레임), 한도 {4:F1}ms(평소 프레임 {5:F1}ms)",
+                LateN, LateSumMs / LateN, LateMaxMs, LateMaxFrames, Smart ? SmartMs : BudgetMs, baseMs);
         }
 
         // 기본 클래스와 상속 클래스의 StartEffect 가 겹쳐 불리므로, 바깥 호출에서만 한 번 기록한다.
@@ -180,7 +197,7 @@ namespace StutterFix
 
             try
             {
-                while (done < queue.Count && usedMs < BudgetMs)
+                while (done < queue.Count && usedMs < limit)
                 {
                     var p = queue[done];
                     done++;
@@ -215,7 +232,7 @@ namespace StutterFix
             if (total > BudgetMs * 2)
                 Lg.I(string.Format(
                     "[효과나누기] 밀린 것 {0}개 처리에 {1:F0}ms (예산 {2:F0}ms), 실패 {3}개, 최악 {4} {5:F0}ms, 남은 대기 {6}개",
-                    done, total, BudgetMs, failed, worstName, worst, queue.Count));
+                    done, total, limit, failed, worstName, worst, queue.Count));
         }
 
         // 밀린 효과를 MethodBase.Invoke 로 부르면 호출마다 인자 검사와 리플렉션 경로를 탄다. 효과 종류(StartEffect 수십 개)마다
@@ -237,11 +254,7 @@ namespace StutterFix
         internal static void Tick()
         {
             if (!Enabled && queue.Count == 0) return;
-            if (Time.frameCount != frame)
-            {
-                frame = Time.frameCount;
-                usedMs = 0;
-            }
+            if (Time.frameCount != frame) NewFrame();
             Drain();
         }
 
@@ -253,9 +266,9 @@ namespace StutterFix
         }
         private static void DrainAll()
         {
-            float saved = BudgetMs;
-            try { BudgetMs = float.MaxValue; usedMs = 0; Drain(); }
-            finally { BudgetMs = saved; }
+            float saved = limit;
+            try { limit = float.MaxValue; usedMs = 0; Drain(); }
+            finally { limit = saved; }
         }
 
         internal static void Reset()
