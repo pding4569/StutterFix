@@ -57,6 +57,11 @@ namespace StutterFix
                 Monitor.PulseAll(gate);
             }
         }
+        // 줄은 비어 있어도 '마지막으로 쓴 때' 적기가 남았으면 스레드를 깨운다
+        internal static void Wake()
+        {
+            lock (gate) { if (stopping) return; if (thread == null || !thread.IsAlive) { thread = new Thread(Loop) { IsBackground = true, Name = "StutterFix 캐시 쓰기" }; thread.Start(); } Monitor.PulseAll(gate); }
+        }
         // 이 키를 아직 쓰는 중이면 끝날 때까지(앞으로 당겨서) 기다린다. 읽기·길이 확인 전에 부른다
         internal static void Settle(string key)
         {
@@ -75,17 +80,20 @@ namespace StutterFix
         {
             while (true)
             {
-                Job job;
+                Job job = null;
                 lock (gate)
                 {
                     int idle = 0;
                     while (queue.Count == 0 || waiters == 0 && !stopping && ImagePrefetch.SongMoving)
                     {
-                        if (queue.Count == 0 && (stopping || ++idle > 25)) { buffer = null; thread = null; return; }   // 5초 동안 할 일이 없으면 끝(버퍼도 놓는다)
+                        bool touch = PersistentBlobCache.TouchPending;
+                        if (queue.Count == 0 && (stopping || !touch && ++idle > 25)) { buffer = null; thread = null; return; }   // 5초 동안 할 일이 없으면 끝(버퍼도 놓는다)
+                        if (queue.Count == 0 && touch && !ImagePrefetch.SongMoving) break;
                         Monitor.Wait(gate, 200);
                     }
-                    job = queue.First.Value; queue.RemoveFirst();
+                    if (queue.Count > 0) { job = queue.First.Value; queue.RemoveFirst(); }
                 }
+                if (job == null) { PersistentBlobCache.TouchSome(16); continue; }   // 쓸 것이 없을 때만: 쓰인 파일에 '마지막으로 쓴 때'를 적는다
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool ok = false;
                 try
                 {
@@ -112,7 +120,8 @@ namespace StutterFix
         }
         internal static string State()
         {
-            lock (gate) return string.Format("뒤에서 쓰기 {0}장 {1:F1}초(남음 {2}장 {3}MB, 최대 {4}MB, 직접 쓴 것 {5}, 기다려 준 것 {6}번 {7:F0}ms)", Written, Ticks / (double)System.Diagnostics.Stopwatch.Frequency, queue.Count, queued >> 20, PeakBytes >> 20, Inline, Settled, SettleTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency)
+            string room = PersistentBlobCache.Rooms + PersistentBlobCache.Touched == 0 ? "" : string.Format(", 자리 내기 {0}번 {1}개 {2:F0}ms(못 낸 맵 {3}), 쓴 때 적기 {4}", PersistentBlobCache.Rooms, PersistentBlobCache.Evicted, PersistentBlobCache.RoomMs, PersistentBlobCache.Refused, PersistentBlobCache.Touched);
+            lock (gate) return string.Format("뒤에서 쓰기 {0}장 {1:F1}초(남음 {2}장 {3}MB, 최대 {4}MB, 직접 쓴 것 {5}, 기다려 준 것 {6}번 {7:F0}ms)", Written, Ticks / (double)System.Diagnostics.Stopwatch.Frequency, queue.Count, queued >> 20, PeakBytes >> 20, Inline, Settled, SettleTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency) + room
 #if AUTOTEST
                 + ", 형식 대조 " + Checked + "장 다름 " + Differ
 #endif

@@ -1199,8 +1199,8 @@ namespace StutterFix
                 SubHeading(T("맵 파일 캐시", "Level disk cache"), "");
                 BeginGroup();
                 ch |= Option("diskcache", ref c.AssetDiskCache, T("맵 파일 디스크 캐시", "Level disk cache"),
-                    T("다시 여는 맵의 이미지 압축 결과와 JSON 해석 결과를 내장 드라이브(C:)에 저장합니다. 첫 열기는 캐시 쓰기로 약 0.1~1.2초 더 걸릴 수 있습니다. 두 번째 열기부터 약 1~2초 빨라지고 맵마다 1~2GB를 씁니다. 기본 최대 3GB이며 남은 공간이 모자라면 저절로 꺼지고 파일이 바뀌면 다시 만듭니다.",
-                      "Stores compressed images and parsed JSON on the internal drive (C:) for revisits. Cache writes can add about 0.1–1.2 s to the first load. Opens ~1-2 s faster from the second time and uses 1-2 GB per heavy level. Default maximum 3 GB; turns itself off when free space is low and rebuilds changed files."), null);
+                    T("한 번 연 맵의 이미지 압축 결과와 JSON 해석 결과를 저장해 두 번째부터 빨리 엽니다. 최대 크기는 '이미지 저장 공간'에서 정하고, 넘으면 오래 안 연 맵부터 지웁니다. 드라이브의 남은 공간이 모자라면 덜 쓰거나 저절로 쉬고, 맵 파일이 바뀌면 다시 만듭니다.",
+                      "Keeps the compressed images and parsed JSON of levels you have opened, so they open faster from the second time. The maximum size is set under 'Image storage'; when it is full, levels not opened for the longest time go first. Uses less or rests when the drive is low on space, and rebuilds when level files change."), null);
                 EndGroup();
                 SubHeading(T("메인·렌더 스레드 우선순위", "Main and render thread priority"), "");
                 BeginGroup();
@@ -1209,6 +1209,9 @@ namespace StutterFix
                 P(T("곡 중 메인·렌더 스레드 우선순위를 함께 높이면 끊김이 줄어듭니다. 곡 밖에서는 원래대로 복구합니다. 두 설정 모두 기본 켬이며 방송·녹화 프로그램이 CPU를 덜 받을 수 있습니다.", "Raising main and render thread priority together reduces hitches. Restores outside play. Both settings are on by default; streaming or recording apps may get less CPU time."), sDim);
                 ch |= Option("threadrender",ref c.ThreadRenderScheduling,T("렌더 스레드도 적용","Also apply to render thread"),
                     T("위 우선순위·코어 선택을 렌더 스레드에도 적용하고 곡 밖·모드 내리기에서 복구합니다. 오디오 방식 예약은 메인 스레드에만 적용합니다. 우선순위와 함께 기본 켬입니다.","Applies the priority/core choices to the render thread; restores outside play and on unload. Audio-task registration applies to the main thread only. On by default together with priority."),null);
+                ch |= Option("playprio",ref c.PlayPriority,T("게임 전체도 함께 높이기","Raise the whole game too"),
+                    T("곡 중에만 게임의 나머지 스레드(유니티 작업 스레드, 그래픽 드라이버)도 다른 프로그램보다 먼저 돌게 합니다. 브라우저나 메신저가 뒤에서 순간적으로 CPU를 쓸 때 생기는 끊김이 크게 줄어듭니다. 곡이 끝나면 원래대로 돌립니다. CPU로 인코딩하는 녹화·방송 프로그램이 끊기면 이것을 꺼 보세요.",
+                      "During songs, also lets the game's other threads (Unity jobs, graphics driver) run ahead of other programs. Greatly reduces hitches caused by browsers or messengers briefly using the CPU in the background. Reverts when the song ends. If a recorder or streaming app that encodes on the CPU stutters, try turning this off."),null);
                 EndGroup();
             }
             else if (sub == 1)
@@ -2095,9 +2098,9 @@ namespace StutterFix
             {
             SubHeading(T("컴퓨터", "System"), T("다른 프로그램보다 게임이 먼저 돌게 하고, 플레이 밖에서는 쉬게 합니다.", "Lets the game run ahead of other programs and rest outside of play."));
             BeginGroup();
-            ch |= Option("lowprio", ref c.LowPriority, T("게임 우선순위 높이기", "Higher game priority"),
-                T("브라우저, 방송 프로그램, 업데이트 같은 다른 프로그램이 CPU 를 쓸 때 게임이 먼저 돌게 합니다. 백그라운드 때문에 끊기는 컴퓨터에 효과가 있습니다. 게임을 끄거나 이 기능을 끄면 원래대로 돌아갑니다.",
-                  "Lets the game run ahead of browsers, streaming and updates when they compete for the CPU. Reverts when the game or this option is turned off."),
+            ch |= Option("lowprio", ref c.LowPriority, T("게임 우선순위 항상 높이기", "Always raise game priority"),
+                T("메뉴와 맵 불러오기에서도 게임이 다른 프로그램보다 먼저 돌게 합니다. 곡 중에는 이 설정이 없어도 기본으로 높입니다(플레이 페이지의 '게임 전체도 함께 높이기'). 게임을 끄거나 이 기능을 끄면 원래대로 돌아갑니다.",
+                  "Lets the game run ahead of other programs in menus and while loading too. During songs this already happens by default ('Raise the whole game too' on the Play page). Reverts when the game or this option is turned off."),
                 null);
             ch |= Option("lowthrottle", ref c.LowNoThrottle, T("윈도우 절전 제한 끄기", "No Windows power throttling"),
                 T("윈도우 11 이 게임을 '효율 모드'로 느린 코어에 몰아넣지 않게 하고, 타이머 정밀도를 1ms 로 올려 프레임 간격이 덜 흔들리게 합니다. 노트북에 효과가 큽니다. 전기를 조금 더 씁니다.",

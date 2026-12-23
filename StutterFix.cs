@@ -1671,7 +1671,7 @@ AutoTest.Tick();
 
 #endif
 
-} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.PriorityTick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2261,7 +2261,7 @@ BlendProbe.Tick();
 
             global::StutterFix.FloorAnim.Enabled = floorAnim;
 
-            LowEnd.Priority = Config.LowPriority; LowEnd.NoThrottle = Config.LowNoThrottle; LowEnd.HalfMsTimer = Config.TimerHalfMs; LowEnd.NoFft = Config.LowNoFft; LowEnd.RenderScalePct = low ? Mathf.Clamp(Config.LowRenderScale, 10, 100) : 100; LowEnd.SharpUpscale = Config.LowSharpUpscale; LowEnd.ImageCap = Config.LowImageCap; LowEnd.Sharpen = low && Config.LowSharpen; LowEnd.SharpenValue = Mathf.Clamp(Config.LowSharpenValue, 0.25f, 4f); HalfRender.Enabled = low && E("LowHalfRender", Config.LowHalfRender); LowEnd.AutoRes = low && Config.LowAutoRes; LowEnd.AutoTargetFps = Config.LowAutoFps; LowEnd.AutoMinPct = Mathf.Clamp(Config.LowAutoMin, 10, 100); LowEnd.MenuFps = Config.LowMenuFps; Fsr.Enabled = low && E("LowFsr", Config.LowFsr) && !Config.LowSharpUpscale;
+            LowEnd.Priority = Config.LowPriority; LowEnd.PlayPriority = Config.PlayPriority; LowEnd.NoThrottle = Config.LowNoThrottle; LowEnd.HalfMsTimer = Config.TimerHalfMs; LowEnd.NoFft = Config.LowNoFft; LowEnd.RenderScalePct = low ? Mathf.Clamp(Config.LowRenderScale, 10, 100) : 100; LowEnd.SharpUpscale = Config.LowSharpUpscale; LowEnd.ImageCap = Config.LowImageCap; LowEnd.Sharpen = low && Config.LowSharpen; LowEnd.SharpenValue = Mathf.Clamp(Config.LowSharpenValue, 0.25f, 4f); HalfRender.Enabled = low && E("LowHalfRender", Config.LowHalfRender); LowEnd.AutoRes = low && Config.LowAutoRes; LowEnd.AutoTargetFps = Config.LowAutoFps; LowEnd.AutoMinPct = Mathf.Clamp(Config.LowAutoMin, 10, 100); LowEnd.MenuFps = Config.LowMenuFps; Fsr.Enabled = low && E("LowFsr", Config.LowFsr) && !Config.LowSharpUpscale;
 
             EffectBudget.BudgetMs = Config.LowSplit >= 2 ? 3f : Config.LowSplit == 1 ? 5f : 10f; EffectBudget.Smart = Config.LowSplit == 0;
 
@@ -2766,6 +2766,8 @@ BlendProbe.Tick();
         public int ThreadSchedulingMode = 1;   // 기본 켬(우선순위): HELLO 전곡 30ms 초과 프레임 12·20개 -> 렌더 스레드와 함께 0·1개, Arche 11 -> 3개
 
         public bool ThreadRenderScheduling = true;
+
+        public bool PlayPriority = true;   // 곡 중에만 게임 전체 우선순위 높음 (LowEnd.PriorityTick)
 
         public bool FrameQueueDelay = false;
 

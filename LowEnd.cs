@@ -11,7 +11,7 @@ namespace StutterFix
     // 게임 밖 설정(우선순위, 절전)이나 거의 안 보이는 차이를 감수하는 기능을 모아 둔다. 전부 기본 꺼짐.
     internal static class LowEnd
     {
-        internal static bool Priority, NoThrottle, NoFft, HalfMsTimer;
+        internal static bool Priority, PlayPriority, NoThrottle, NoFft, HalfMsTimer;
         private static bool priorityOn, throttleOn, installed;
         private static readonly TimerPeriodLease timer=new TimerPeriodLease(1,BeginTimerPeriod,EndTimerPeriod);
         private static bool timerOn=>timer.Owned;
@@ -33,24 +33,34 @@ namespace StutterFix
 #if DEV || AUTOTEST
         internal static bool TimerOwnedForFixture=>timer.Owned;
 #endif
-        private static ProcessPriorityClass priorityBefore = ProcessPriorityClass.Normal;
+        private const uint HighClass = 0x80, RealtimeClass = 0x100;
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern uint GetPriorityClass(IntPtr process);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetPriorityClass(IntPtr process, uint value);
+        private static uint priorityBefore;   // 우리가 바꾼 동안만 0 이 아님
+        private static bool prioritySaid;
 
         // ── 1. 게임 우선순위 ──
         // 백그라운드 프로그램(브라우저, 방송 프로그램, 업데이트)이 CPU 를 가져갈 때 게임이 먼저 돌게 한다.
         // "높음" 까지만 쓴다(실시간은 소리·입력 드라이버까지 밀어내 위험).
+        // PlayPriority(기본 켬)는 곡 중에만. 메인·렌더 스레드는 ThreadScheduling 이 이미 맨 앞에 두지만, 유니티 작업 스레드와 그래픽 드라이버 스레드는
+        // 보통이라 브라우저·메신저가 순간 CPU 를 쓰면 밀려나고 메인이 그 일을 기다린다. 스레드 몇 개만 올리면 서로의 차례가 뒤집혀 나빠졌으므로(docs/optimization-36.md)
+        // 게임 안 차례는 그대로 두고 프로세스째 올린다. 측정(4 스레드가 0.4초마다 50ms 씩 쓰는 부하, 네 판): 1분에 10ms 넘는 프레임 HELLO 209·243 -> 48·69, DD 92·108 -> 7·6.
+        internal static void PriorityTick() { if ((Priority || PlayPriority && Hitch.Playing) != priorityOn) ApplyPriority(); }
         private static void ApplyPriority()
         {
-            if (Priority == priorityOn) return;
+            bool want = Priority || PlayPriority && Hitch.Playing;
+            if (want == priorityOn) return;
+            priorityOn = want;   // 실패해도 매 프레임 다시 하지 않는다
             try
             {
-                // 끌 때는 "보통" 이 아니라 켜기 전 값으로 되돌린다 (Quartz 의 '프로세스 우선순위 높이기' 같은 다른 모드 설정을 덮지 않게)
-                var p = Process.GetCurrentProcess();
-                if (Priority) { priorityBefore = p.PriorityClass; p.PriorityClass = ProcessPriorityClass.High; }
-                else p.PriorityClass = priorityBefore;
-                priorityOn = Priority;
-                Lg.I("[저사양] 게임 우선순위 " + (Priority ? "높음" : "원래대로 (" + priorityBefore + ")"));
+                // 끌 때는 "보통" 이 아니라 켜기 전 값으로 되돌린다. 이미 높거나 그사이 다른 쪽(Quartz 의 '프로세스 우선순위 높이기', 작업 관리자)이 바꿨으면 건드리지 않는다.
+                IntPtr me = GetCurrentProcess(); uint now = GetPriorityClass(me); bool ok = true;
+                if (want) { if (now != 0 && now != HighClass && now != RealtimeClass) { ok = SetPriorityClass(me, HighClass); if (ok) priorityBefore = now; } }
+                else if (priorityBefore != 0) { if (now == HighClass) ok = SetPriorityClass(me, priorityBefore); priorityBefore = 0; }
+                if (!ok || !prioritySaid) Lg.I("[우선순위] 게임 " + (want ? "높음" : "원래대로") + (ok ? "" : " 실패 (윈도우 오류 " + Marshal.GetLastWin32Error() + ")") + " (이전 0x" + now.ToString("X") + ", " + (Priority ? "항상" : "곡 중에만") + ")");
+                if (!want) prioritySaid = true;
             }
-            catch (Exception ex) { Lg.I("[저사양] 우선순위 바꾸기 실패: " + ex.Message); }
+            catch (Exception ex) { Lg.I("[우선순위] 바꾸기 실패: " + ex.Message); }
         }
 
         // ── 2. 윈도우 절전 제한 끄기 + 타이머 1ms ──
@@ -430,11 +440,11 @@ namespace StutterFix
         {
             StopAutoGpu();
             if (fpsCapped) { fpsCapped = false; try { Application.targetFrameRate = savedFps; } catch { } }
-            bool p = Priority, t = NoThrottle, s = Sharpen, h = HalfMsTimer;
+            bool p = Priority, pp = PlayPriority, t = NoThrottle, s = Sharpen, h = HalfMsTimer;
             Sharpen = false; EnsureSharpen(); Sharpen = s;
-            Priority = false; NoThrottle = false; HalfMsTimer = false;
+            Priority = false; PlayPriority = false; NoThrottle = false; HalfMsTimer = false;
             ApplyPriority(); ApplyThrottle();
-            Priority = p; NoThrottle = t; HalfMsTimer = h;
+            Priority = p; PlayPriority = pp; NoThrottle = t; HalfMsTimer = h;
         }
 
         // ── 그래픽 설정 기록 (다음 저사양 옵션을 고르는 근거) ──

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Source Condition="'$(Source)'==''">..\..\PersistentBlobCache.cs</Source>
+    <DefineConstants Condition="'$(Old)'=='1'">$(DefineConstants);OLD</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Source)" />
+  </ItemGroup>
+</Project>

@@ -19,8 +19,27 @@ namespace StutterFix
         // 맵을 여는 동안만: 그림 하나의 키를 4~5번 만드는데 그때마다 파일 정보를 다시 물었다(PLUM 첫 열기 작업 스레드 시간의 11%).
         // 처음 물은 값을 쓴다. 그림을 읽기 전의 값이라, 읽은 뒤에 바뀐 파일의 정보로 옛 내용을 적는 일도 없다.
         private static volatile Session session; internal static long IdentHits,ListMisses; internal static double ListMs; internal static int ListFiles; internal static bool UseList=true;
-        internal static void IdentBegin(){session=new Session();ListMisses=0;}
-        internal static void IdentEnd(){session=null;}
+        internal static void IdentBegin(){openedAt=DateTime.UtcNow.Ticks;session=new Session();ListMisses=0;}
+        internal static void IdentEnd(){session=null;if(TouchPending)CacheWriter.Wake();}
+        // 지우는 차례 (2026-12-24). 예전에는 '먼저 저장한 것'부터 지워, 자주 하는 맵일수록 먼저 사라졌다. 또 꽉 찬 뒤에는 그림 한 장을 쓸 때마다
+        // 폴더의 파일 수만 개를 다시 훑고 한 장 자리만 비웠다. 이제 마지막으로 쓴 때(파일의 접근 시각)가 오래된 것부터, 한 번에 넉넉히 지운다.
+        // 수정 시각은 '내용이 그대로인가'(Stamp)에 쓰이므로 건드리지 않는다. 윈도우는 보통 접근 시각을 스스로 고치지 않아 여기서 적는다:
+        // 기억(FolderList)은 바로, 디스크는 20시간 넘게 묵었을 때만 뒤 스레드(CacheWriter)에서 곡이 멈춰 있는 동안.
+        private static long openedAt=DateTime.UtcNow.Ticks;   // 이 뒤에 쓰인 것(= 지금 맵의 것)은 자리를 비울 때 지우지 않는다
+        private const long StaleTicks=20L*36000000000;
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<string> touches=new System.Collections.Concurrent.ConcurrentQueue<string>();
+        internal static bool TouchPending=>session==null&&!touches.IsEmpty;internal static int Touched,Evicted,Rooms,Refused;internal static double RoomMs;
+        internal static unsafe void TouchSome(int count)
+        {
+            while(count-->0&&touches.TryDequeue(out string path))
+            {
+                IntPtr h=CreateFileW(path,0x100,7,IntPtr.Zero,3,0,IntPtr.Zero);if(h==new IntPtr(-1))continue;   // FILE_WRITE_ATTRIBUTES. 그사이 지워졌으면 넘어간다
+                long now=DateTime.UtcNow.ToFileTimeUtc();if(SetFileTime(h,null,&now,null)!=0)Touched++;CloseHandle(h);
+            }
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)] private static extern IntPtr CreateFileW(string path,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+        [System.Runtime.InteropServices.DllImport("kernel32",ExactSpelling=true)] private static extern unsafe int SetFileTime(IntPtr h,long* created,long* accessed,long* written);
+        [System.Runtime.InteropServices.DllImport("kernel32",ExactSpelling=true)] private static extern int CloseHandle(IntPtr h);
         private sealed class Session
         {
             internal readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> Ident=new System.Collections.Concurrent.ConcurrentDictionary<string,string>(StringComparer.Ordinal);
@@ -33,11 +52,23 @@ namespace StutterFix
         internal sealed class FolderList
         {
             internal string Root;internal bool Ok;
-            private readonly System.Collections.Generic.Dictionary<(ulong,ulong),(long Length,long Ticks)> map=new System.Collections.Generic.Dictionary<(ulong,ulong),(long,long)>();   // 이름(SHA-256)의 앞 128비트
+            private readonly System.Collections.Generic.Dictionary<(ulong,ulong),(long Length,long Ticks,long Used)> map=new System.Collections.Generic.Dictionary<(ulong,ulong),(long,long,long)>();   // 이름(SHA-256)의 앞 128비트
             internal int Count{get{lock(map)return map.Count;}}
             internal long Total(){lock(map){long t=0;foreach(var v in map.Values)if(v.Length>0)t+=v.Length;return t;}}
-            internal bool TryGet(string key,out (long Length,long Ticks) e){var k=Id(key);lock(map)return map.TryGetValue(k,out e);}
-            internal void Set(string key,long length,long ticks){var k=Id(key);lock(map)map[k]=(length,ticks);}
+            // 찾았으면 지금 맵이 쓰는 것으로 적는다(맵을 여는 동안 한 번만 고치고, 그 뒤에는 비교 한 번)
+            internal bool TryGet(string key,out (long Length,long Ticks) e)
+            {
+                var k=Id(key);long now=openedAt;
+                lock(map)
+                {
+                    if(!map.TryGetValue(k,out var v)){e=default;return false;}
+                    e=(v.Length,v.Ticks);if(v.Used>=now)return true;
+                    if(now-v.Used>StaleTicks)touches.Enqueue(Path.Combine(Root,key+".sfc"));
+                    v.Used=now;map[k]=v;return true;
+                }
+            }
+            internal void Set(string key,long length,long ticks){var k=Id(key);lock(map)map[k]=(length,ticks,Math.Max(ticks,openedAt));}
+            internal long UsedAt(string key){var k=Id(key);lock(map)return map.TryGetValue(k,out var v)?v.Used:0;}
             internal void Remove(string key){var k=Id(key);lock(map)map.Remove(k);}
             private static unsafe (ulong,ulong) Id(string key){fixed(char* p=key)return(Hex16(p),Hex16(p+16));}
             private static unsafe ulong Hex16(char* p){ulong v=0;for(int i=0;i<16;i++){int c=p[i];v=v<<4|(uint)(c<='9'?c-'0':c-'a'+10);}return v;}
@@ -52,7 +83,7 @@ namespace StutterFix
                         char* n=d.Name;int len=0;
                         while(len<69&&n[len]!=0){if(len<64&&!(n[len]>='0'&&n[len]<='9'||n[len]>='a'&&n[len]<='f'))break;len++;}
                         if(len!=68||n[64]!='.'||(d.Attr&16)!=0)continue;
-                        map[(Hex16(n),Hex16(n+16))]=((long)d.SizeHigh<<32|d.SizeLow,DateTime.FromFileTimeUtc(d.Written).Ticks);
+                        map[(Hex16(n),Hex16(n+16))]=((long)d.SizeHigh<<32|d.SizeLow,DateTime.FromFileTimeUtc(d.Written).Ticks,DateTime.FromFileTimeUtc(Math.Max(d.Written,d.Accessed)).Ticks);
                     }while(FindNextFileW(h,&d)!=0);
                     Ok=true;
                 }
@@ -142,6 +173,7 @@ namespace StutterFix
                     if(data.Length!=size||Sum(data)!=expected)return false;
                     bytes=data;
                 }
+                if(list==null)KnownFolder()?.TryGet(key,out _);   // 쓰였다고 적기(맵 여는 동안에는 위에서 이미)
                 return true;
             }
             catch(FileNotFoundException){list?.Remove(key);return false;}
@@ -155,22 +187,55 @@ namespace StutterFix
             byte* k=stackalloc byte[64];for(int i=0;i<64;i++)k[i]=(byte)key[i];
             long n=SfNative.sf_cache_read(FilePath(key),k,ref buffer,ref capacity,Maximum);
             if(n<0){if(n==-2)list?.Remove(key);return false;}
-            data=buffer+Header;length=(int)n;return true;
+            if(list==null)KnownFolder()?.TryGet(key,out _);data=buffer+Header;length=(int)n;return true;
         }
-        /// <summary>오래된 것부터 지워 limit 이하로 줄인다(0 = 모두). 이 캐시의 이름(16진수 64자리 .sfc)만 지운다. 파일마다 잠그므로 도중에 맵을 열어도 기다리지 않는다.</summary>
+        /// <summary>오래 안 쓴 것부터 지워 limit 이하로 줄인다(0 = 모두). 이 캐시의 이름(16진수 64자리 .sfc)만 지운다. 파일마다 잠그므로 도중에 맵을 열어도 기다리지 않는다.</summary>
         internal long Trim(long limit,Func<bool> stop)
         {
-            FileInfo[] files;try{files=new DirectoryInfo(root).GetFiles("*.sfc");}catch{return 0;}
-            Array.Sort(files,(a,b)=>a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-            long total=0,freed=0;foreach(var f in files)if(Valid(Path.GetFileNameWithoutExtension(f.Name)))total+=f.Length;
+            var files=ByAge();if(files==null)return 0;
+            long total=0,freed=0;foreach(var f in files)total+=f.Length;
             foreach(var f in files)
             {
                 if(total<=limit||stop())break;
-                string name=Path.GetFileNameWithoutExtension(f.Name);if(!Valid(name))continue;
-                lock(writer)try{long length=f.Length;f.Delete();total-=length;freed+=length;if(known>=0)known-=length;KnownFolder()?.Remove(name);}catch{}
+                lock(writer)if(Delete(f.Key)){total-=f.Length;freed+=f.Length;if(known>=0)known-=f.Length;}
             }
             return freed;
         }
+        private bool Delete(string key){try{File.Delete(FilePath(key));KnownFolder()?.Remove(key);return true;}catch{return false;}}
+        // 폴더의 우리 파일을 마지막으로 쓴 때 순으로. 이번 실행에서 쓴 것은 기억이 디스크보다 새롭다
+        private unsafe System.Collections.Generic.List<(string Key,long Length,long Used)> ByAge()
+        {
+            var r=new System.Collections.Generic.List<(string Key,long Length,long Used)>();FindData d;IntPtr h=FindFirstFileExW(Path.Combine(root,"*.sfc"),1,&d,0,IntPtr.Zero,2);
+            if(h==new IntPtr(-1))return null;
+            var list=KnownFolder();
+            try
+            {
+                do
+                {
+                    if((d.Attr&16)!=0)continue;int len=0;while(len<69&&d.Name[len]!=0)len++;if(len!=68)continue;
+                    string key=new string(d.Name,0,64);if(!Valid(key))continue;
+                    r.Add((key,(long)d.SizeHigh<<32|d.SizeLow,Math.Max(list?.UsedAt(key)??0,DateTime.FromFileTimeUtc(Math.Max(d.Written,d.Accessed)).Ticks)));
+                }while(FindNextFileW(h,&d)!=0);
+            }
+            finally{FindClose(h);}
+            r.Sort((a,b)=>{int c=a.Used.CompareTo(b.Used);return c!=0?c:string.CompareOrdinal(a.Key,b.Key);});return r;
+        }
+        // need 바이트가 들어갈 자리를 낸다(쓰기 잠금 안에서). 다음 쓰기마다 다시 하지 않게 상한의 1/16(최대 1GB)을 더 비운다. 지금 맵의 것은 남긴다:
+        // 맵 하나가 상한보다 크면 앞에 쓴 것을 지우며 도는 대신, 들어간 만큼만 두고 이번 열기에서는 더 쓰지 않는다.
+        private bool Room(long need,string keep)
+        {
+            if(refusedAt==openedAt)return false;
+            long t0=System.Diagnostics.Stopwatch.GetTimestamp(),slack=Math.Min(quota/16,1L<<30),total=0;var files=ByAge();if(files==null)return false;
+            foreach(var f in files)total+=f.Length;
+            foreach(var f in files)
+            {
+                if(total+need+slack<=quota||f.Used>=openedAt)break;
+                if(f.Key!=keep&&Delete(f.Key)){total-=f.Length;Evicted++;}
+            }
+            known=total;Rooms++;bool ok=total+need<=quota;if(!ok){refusedAt=openedAt;Refused++;}
+            RoomMs+=(System.Diagnostics.Stopwatch.GetTimestamp()-t0)*1000.0/System.Diagnostics.Stopwatch.Frequency;return ok;
+        }
+        private long refusedAt;
         internal bool Write(string key,byte[] bytes)=>bytes!=null&&Write(key,bytes,bytes.Length);
         internal bool Write(string key,byte[] bytes,int count)   // 앞 count 바이트만
         {
@@ -182,29 +247,13 @@ namespace StutterFix
                 Directory.CreateDirectory(root);
                 string path=FilePath(key);
                 if(known<0)known=Scan(null);
-                long total=known;
-                if(File.Exists(path))total-=new FileInfo(path).Length;
-                if(total+(long)count+Header>quota)
-                {
-                    var files=new DirectoryInfo(root).GetFiles("*.sfc");
-                    Array.Sort(files,(a,b)=>a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-                    total=0;foreach(var f in files)if(Valid(Path.GetFileNameWithoutExtension(f.Name)))total+=f.Length;
-                    if(File.Exists(path))total-=new FileInfo(path).Length;
-                    foreach(var f in files)
-                    {
-                        if(total+(long)count+Header<=quota)break;
-                        if(!Valid(Path.GetFileNameWithoutExtension(f.Name)))continue;
-                        if(string.Equals(f.FullName,path,StringComparison.OrdinalIgnoreCase))continue;
-                        long length=f.Length;f.Delete();total-=length;KnownFolder()?.Remove(Path.GetFileNameWithoutExtension(f.Name));
-                    }
-                    known=total+(File.Exists(path)?new FileInfo(path).Length:0);
-                }
-                if(total+(long)count+Header>quota)return false;
+                long before=File.Exists(path)?new FileInfo(path).Length:0;
+                if(known-before+count+Header>quota&&!Room(count+Header-before,key))return false;
                 temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
                 using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 using(var w=new BinaryWriter(stream))
                 {w.Write(Magic);w.Write(count);w.Write(Encoding.ASCII.GetBytes(key));w.Write(Sum(bytes,count));w.Write(new byte[24]);w.Write(bytes,0,count);}
-                long old=File.Exists(path)?new FileInfo(path).Length:0;
+                long old=before;
                 if(old>0)File.Replace(temporary,path,null);else File.Move(temporary,path);
                 known+=Header+(long)count-old;temporary=null;
                 KnownFolder()?.Set(key,Header+(long)count,File.GetLastWriteTimeUtc(path).Ticks);
