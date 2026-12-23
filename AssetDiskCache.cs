@@ -19,8 +19,16 @@ namespace StutterFix
                     Codec=NativeHash.Sha256(stream).ToUpperInvariant();   // 캐시 이름에 들어가므로 예전과 같은 대문자
                 // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
                 if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
+                // 폴더를 못 만들거나 못 쓰면(권한, 백신, 끊긴 연결) 모든 조회가 조용히 '캐시 없음' 이 되어 맵을 열 때마다 새로 압축한다.
+                // 그때는 모드 폴더에 두고, 그것도 안 되면 캐시 없이 돈다. 어느 쪽이든 로그에 남긴다.
+                if(!Usable(directory,out string why))
+                {
+                    string other=Path.Combine(Main.Entry.Path,"asset-cache");
+                    if(!Usable(other,out string why2)){Lg.I("[캐시] 폴더를 쓸 수 없음: "+directory+" ("+why+"), "+other+" ("+why2+"). 디스크 캐시 없이 돈다(맵을 열 때마다 이미지를 새로 압축)");return;}
+                    Lg.I("[캐시] 폴더를 쓸 수 없어 모드 폴더로: "+directory+" ("+why+") -> "+other);directory=other;
+                }
                 long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;
-                // 드라이브에 4GB 는 남긴다. 이미 쓰고 있는 캐시는 남은 공간에 더해 센다(예전에는 캐시가 클수록 '공간 부족'으로 꺼졌다).
+                // 드라이브의 10%(4~20GB)는 남긴다: 기본 위치가 윈도우 드라이브라, 4GB 만 남기면 거의 찬 PC 를 우리가 채워 버린다. 이미 쓰고 있는 캐시는 남은 공간에 더해 센다(예전에는 캐시가 클수록 '공간 부족'으로 꺼졌다).
                 // 모자라면 상한을 줄이고, 0.5GB 도 안 되면 쓰지 않는다.
                 try
                 {
@@ -28,7 +36,8 @@ namespace StutterFix
                     if(drive.IsReady)
                     {
                         long used=PersistentBlobCache.Folder(Path.GetFullPath(directory))?.Total()??0;   // 폴더 목록은 여기서 한 번 읽어 맵을 열 때도 쓴다(설정을 바꿀 때마다 2만 개를 다시 세던 것도 없앰)
-                        long allowed=drive.AvailableFreeSpace+used-(4L<<30);
+                        long leave=Math.Max(4L<<30,Math.Min(20L<<30,drive.TotalSize/10));
+                        long allowed=drive.AvailableFreeSpace+used-leave;
                         if(allowed<(512L<<20)){Lg.I("[캐시] 남은 공간 부족("+(drive.AvailableFreeSpace>>20)+"MB): 디스크 캐시 쓰지 않음");return;}
                         if(allowed<quota){Lg.I("[캐시] 남은 공간에 맞춰 상한 "+(quota>>20)+" -> "+(allowed>>20)+"MB");quota=allowed;}
                     }
@@ -36,6 +45,21 @@ namespace StutterFix
                 Store=new PersistentBlobCache(directory,quota);
             }
             catch(Exception ex){try{Lg.I("[캐시] 사용할 수 없어 기존 방식: "+ex.Message);}catch{}}
+        }
+        private static readonly System.Collections.Generic.Dictionary<string,string> usable=new System.Collections.Generic.Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);   // 폴더 -> 못 쓰는 까닭("" = 됨)
+        /// <summary>실제로 만들고 쓰고 지워 본다. 설정을 바꿀 때마다 불리므로 폴더마다 실행 중 한 번만.</summary>
+        private static bool Usable(string directory,out string why)
+        {
+            if(usable.TryGetValue(directory,out why))return why.Length==0;
+            why="";
+            try
+            {
+                Directory.CreateDirectory(directory);string probe=Path.Combine(directory,"write-test.tmp");
+                File.WriteAllBytes(probe,new byte[]{1,2,3,4});bool same=File.ReadAllBytes(probe).Length==4;File.Delete(probe);
+                if(!same)why="쓴 내용을 다시 못 읽음";
+            }
+            catch(Exception ex){why=ex.GetType().Name+": "+ex.Message;}
+            usable[directory]=why;return why.Length==0;
         }
         internal static string ImageKey(string path,int side)=>PersistentBlobCache.Key(path,DxtVariant(side));
         internal static string DxtVariant(int side)=>"dxt-v1/"+side+"/"+Codec;
