@@ -44,7 +44,7 @@ namespace StutterFix
                         var m = t.GetMethod("OnRenderImage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null);
                         if (m == null || ids.ContainsKey(t)) continue;
                         ids[t] = names.Count; names.Add(t.Name); pix.Add(fusable.Contains(t.Name.Substring("CameraFilterPack_".Length)));
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(FilterChainProbe), nameof(Before)));
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(FilterChainProbe), nameof(Before)));
                     }
                 }
                 isPixel = pix.ToArray(); on = true;

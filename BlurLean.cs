@@ -32,12 +32,12 @@ namespace StutterFix
             try
             {
                 if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) { failed = true; return; }
-                type = type ?? AccessTools.TypeByName("UnityStandardAssets.ImageEffects.CameraMotionBlur"); var draw = type == null ? null : AccessTools.Method(type, "OnRenderImage"); if (draw == null) { failed = true; return; }
+                type = type ?? TypeNames.Find("UnityStandardAssets.ImageEffects.CameraMotionBlur"); var draw = type == null ? null : AccessTools.Method(type, "OnRenderImage"); if (draw == null) { failed = true; return; }
                 var comp = cam.GetComponent(type) ?? cam.GetComponentInChildren(type, true); if (!comp) return;
                 var shader = AccessTools.Field(type, "shader").GetValue(comp) as Shader; if (!shader || !shader.isSupported) return;
                 IntPtr call = sf_blur_event(); if (call == IntPtr.Zero) { failed = true; return; }
                 Learn(shader, call); depthBegin = One(call, 1); depthEnd = One(call, 2); sceneBegin = One(call, 3); blurBegin = One(call, 4); blurEnd = One(call, 5);
-                if (!patched) { kind = AccessTools.FieldRefAccess<object, int>(AccessTools.Field(type, "filterType")); new Harmony(Id).Patch(draw, prefix: new HarmonyMethod(typeof(BlurLean), nameof(Before)), finalizer: new HarmonyMethod(typeof(BlurLean), nameof(After))); patched = true; }
+                if (!patched) { kind = AccessTools.FieldRefAccess<object, int>(AccessTools.Field(type, "filterType")); new Harmony(Id).Hook(draw, prefix: new HarmonyMethod(typeof(BlurLean), nameof(Before)), finalizer: new HarmonyMethod(typeof(BlurLean), nameof(After))); patched = true; }
                 learned = true; Lg.I("[움직임 흐림] 준비됨");
             }
             catch (Exception e) { failed = true; Lg.I("[움직임 흐림] 준비 실패로 끔: " + e.Message); }

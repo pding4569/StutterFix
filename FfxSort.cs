@@ -41,7 +41,7 @@ namespace StutterFix
             try
             {
                 var m = AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(List<scrFloor>), typeof(int), typeof(List<ADOFAI.LevelEvent>), typeof(bool) });
-                h.Patch(m, transpiler: new HarmonyMethod(typeof(FfxSort), nameof(Transpiler)));
+                h.Hook(m, transpiler: new HarmonyMethod(typeof(FfxSort), nameof(Transpiler)));
             }
             catch (Exception e) { Lg.I("[효과 정렬] 적용 안 함: " + (e.InnerException ?? e).Message); }
         }

@@ -327,7 +327,7 @@ namespace StutterFix
             // 장식이 모두 만들어진 뒤인 장식 다시 설정(재생 시작·다시 하기) 뒤에 모은다
             var rd = AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations");
             if (rd == null) { Lg.I("[묶음 LOD] 장식 다시 설정 함수를 못 찾음: 곡 시작 때 나눠 모음"); return; }
-            h.Patch(rd, postfix: new HarmonyMethod(typeof(RunLod), nameof(PrepPostfix)) { priority = Priority.Last });
+            h.Hook(rd, postfix: new HarmonyMethod(typeof(RunLod), nameof(PrepPostfix)) { priority = Priority.Last });
         }
         public static void PrepPostfix()
         {

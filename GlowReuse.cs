@@ -31,9 +31,9 @@ namespace StutterFix
             sites = 0;
             var reset = AccessTools.DeclaredMethod(typeof(scrFloor), "Reset"); var awake = AccessTools.DeclaredMethod(typeof(scrFloor), "Awake");
             if (reset == null || awake == null) { Lg.I("[타일 발광 다시 쓰기] 대상 함수 없음 - 원래대로"); return; }
-            h.Patch(awake, transpiler: new HarmonyMethod(typeof(GlowReuse), nameof(AwakeIl)));
+            h.Hook(awake, transpiler: new HarmonyMethod(typeof(GlowReuse), nameof(AwakeIl)));
             int a = sites;
-            h.Patch(reset, transpiler: new HarmonyMethod(typeof(GlowReuse), nameof(ResetIl)), finalizer: new HarmonyMethod(typeof(GlowReuse), nameof(ResetDone)));
+            h.Hook(reset, transpiler: new HarmonyMethod(typeof(GlowReuse), nameof(ResetIl)), finalizer: new HarmonyMethod(typeof(GlowReuse), nameof(ResetDone)));
             if (a != 1 || sites != 1) { Lg.I("[타일 발광 다시 쓰기] 게임 코드 모양이 다름(" + a + "/" + sites + ") - 원래대로"); Enabled = false; }
         }
 

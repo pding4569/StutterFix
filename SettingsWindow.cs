@@ -19,7 +19,7 @@ namespace StutterFix
 
         internal static void InstallInputGuard(HarmonyLib.Harmony harmony)
         {
-            harmony.Patch(HarmonyLib.AccessTools.Method(typeof(scnEditor), "HandleKeyboardActions"),
+            harmony.Hook(HarmonyLib.AccessTools.Method(typeof(scnEditor), "HandleKeyboardActions"),
                 prefix: new HarmonyLib.HarmonyMethod(typeof(SettingsWindow), nameof(AllowEditorKeyboard)));
         }
         private static bool AllowEditorKeyboard() => !EditingText;

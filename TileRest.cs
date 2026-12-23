@@ -59,7 +59,7 @@ namespace StutterFix
         }
         internal static void Shutdown()
         {
-            Release(); Enabled = false; RemoveLoop(); try { harmony?.UnpatchAll(harmony.Id); } catch { } harmony = null;
+            Release(); Enabled = false; RemoveLoop(); try { harmony?.Unhook(harmony.Id); } catch { } harmony = null;
         }
 
         private static bool Install()
@@ -79,10 +79,10 @@ namespace StutterFix
                 update = Open("Update"); late = Open("LateUpdate"); SelfTest(); prefetchOk = EngineRead.MatchAt(0x609700, SetColorCode); swapCode = sf_mat_init(EngineRead.Module); TileGlow.Install(off);
                 harmony = new Harmony("StutterFix.tilerest"); var swap = new HarmonyMethod(typeof(TileRest), nameof(Swap)); int all = 0;
                 foreach (var m in new[] { AccessTools.DeclaredMethod(t, "Start"), AccessTools.DeclaredMethod(t, "OnBecameVisible"), AccessTools.DeclaredMethod(t, "OnBecameInvisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameVisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameInvisible") })
-                { swapped = 0; harmony.Patch(m, transpiler: swap); if (swapped == 0) throw new InvalidOperationException("켜고 끄는 곳 없음 " + m.Name); all += swapped; }
+                { swapped = 0; harmony.Hook(m, transpiler: swap); if (swapped == 0) throw new InvalidOperationException("켜고 끄는 곳 없음 " + m.Name); all += swapped; }
                 InstallLoop(); Lg.I("[타일 쉬기] 타일 스크립트를 모드가 직접 부름 (켜고 끄는 곳 " + all + "개)"); return true;
             }
-            catch (Exception e) { failed = true; Lg.I("[타일 쉬기] 쓰지 않음: " + e.Message); try { harmony?.UnpatchAll(harmony.Id); } catch { } harmony = null; RemoveLoop(); return false; }
+            catch (Exception e) { failed = true; Lg.I("[타일 쉬기] 쓰지 않음: " + e.Message); try { harmony?.Unhook(harmony.Id); } catch { } harmony = null; RemoveLoop(); return false; }
         }
         private static Action<scrFloor> Open(string name) { return (Action<scrFloor>)Delegate.CreateDelegate(typeof(Action<scrFloor>), AccessTools.DeclaredMethod(typeof(scrFloor), name)); }
         // 필드 자리가 맞는지: 엔진 객체 없이 만든 타일에 값을 넣고 네이티브가 같은 값을 보는지

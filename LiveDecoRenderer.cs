@@ -161,7 +161,7 @@ namespace StutterFix
             return methods[0];
         }
         static void Hook(Type type, string name, int count, string prefix)
-            => harmony.Patch(One(type, name, count), prefix: new HarmonyMethod(typeof(LiveDecoRenderer), prefix) { priority = Priority.First });
+            => harmony.Hook(One(type, name, count), prefix: new HarmonyMethod(typeof(LiveDecoRenderer), prefix) { priority = Priority.First });
         internal static void Begin()
         {
             if (Active) return;
@@ -1134,7 +1134,7 @@ namespace StutterFix
             }
             finally
             {
-                try { harmony?.UnpatchAll(PatchId); }
+                try { harmony?.Unhook(PatchId); }
                 finally
                 {
                     if (root) { root.SetActive(false); UnityEngine.Object.Destroy(root); }

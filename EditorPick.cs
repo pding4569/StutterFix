@@ -39,7 +39,7 @@ namespace StutterFix
             int found = 0;
             var tr = new HarmonyMethod(AccessTools.Method(typeof(EditorPick), nameof(Transpiler)));
             getFloors = get;
-            h.Patch(m, transpiler: tr);
+            h.Hook(m, transpiler: tr);
             found = patched;
             if (found != 1) { h.Unpatch(m, HarmonyPatchType.Transpiler, h.Id); Lg.I("[편집 화면 클릭] 타일 반복을 " + found + "곳 찾음 (1곳이어야 함) - 쓰지 않음"); return; }
             // 준비(TransformAccessArray 만들기, 9만 타일 약 170ms)는 첫 클릭이 아니라 어차피 멈추는 순간에 미리 한다:
@@ -47,7 +47,7 @@ namespace StutterFix
             var pre = new HarmonyMethod(AccessTools.Method(typeof(EditorPick), nameof(Prebuild)));
             foreach (var name in new[] { "RemakePath", "SwitchToEditMode" })
                 foreach (var mm in typeof(scnEditor).GetMethods(AccessTools.all))
-                    if (mm.Name == name && mm.DeclaringType == typeof(scnEditor) && !mm.IsAbstract) h.Patch(mm, finalizer: pre);
+                    if (mm.Name == name && mm.DeclaringType == typeof(scnEditor) && !mm.IsAbstract) h.Hook(mm, finalizer: pre);
             if (Edition.Dev) Lg.I("[편집 화면 클릭] 설치: 마우스 근처 타일만 돌기");
         }
 

@@ -39,12 +39,12 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            h.Patch(AccessTools.Method(typeof(BlendModeEffect), "SetMaterialProperties"),
+            h.Hook(AccessTools.Method(typeof(BlendModeEffect), "SetMaterialProperties"),
                 postfix: new HarmonyMethod(typeof(FastBlend), nameof(AfterMaterial)));
             try
             {
                 var t = AccessTools.Method(typeof(scrDecorationManager), "UpdateDecorationTilingLateUpdate");
-                if (t != null) h.Patch(t, transpiler: new HarmonyMethod(typeof(FastBlend), nameof(TilingIl)));
+                if (t != null) h.Hook(t, transpiler: new HarmonyMethod(typeof(FastBlend), nameof(TilingIl)));
             }
             catch (System.Exception ex) { Lg.I("[블렌드] 공유 재질 지키기 설치 실패: " + ex.Message); }
         }

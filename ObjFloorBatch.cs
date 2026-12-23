@@ -393,7 +393,7 @@ namespace StutterFix
         internal static void Shutdown()
         {
             if (hooked) { Camera.onPreCull -= PreCull; hooked = false; }
-            if (touchHarmony != null) { try { touchHarmony.UnpatchAll("StutterFix.objfloorbatch"); } catch { } touchHarmony = null; }
+            if (touchHarmony != null) { try { touchHarmony.Unhook("StutterFix.objfloorbatch"); } catch { } touchHarmony = null; }
             Enabled = false; TeardownAll("shutdown");
             triedThisSong = false; songOwner = null; census = null; lastFrame = -1;   // 다시 켜면 같은 맵에서도 새로 묶게 (남아 있으면 안 묶어 Lost 298 -> 193 FPS)
             if (bundle) { try { bundle.Unload(true); } catch { } bundle = null; shader = null; shaderTried = false; }
@@ -1216,13 +1216,13 @@ namespace StutterFix
                 foreach (var mi in spec.Item1.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
                 {
                     if (mi.Name != spec.Item2 || mi.IsAbstract || mi.ContainsGenericParameters) continue;
-                    try { touchHarmony.Patch(mi, postfix: post); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 후처리 실패 " + spec.Item1.Name + "." + spec.Item2 + ": " + e.Message); }
+                    try { touchHarmony.Hook(mi, postfix: post); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 후처리 실패 " + spec.Item1.Name + "." + spec.Item2 + ": " + e.Message); }
                 }
             }
             becameVis = typeof(scrFloor).GetMethod("OnBecameVisible", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
             becameInvis = typeof(scrFloor).GetMethod("OnBecameInvisible", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
             var block = new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(BlockVis)) { priority = HarmonyLib.Priority.First };
-            foreach (var mi in new[] { becameVis, becameInvis }) if (mi != null) { try { touchHarmony.Patch(mi, prefix: block); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 보임 알림 막기 실패: " + e.Message); } }
+            foreach (var mi in new[] { becameVis, becameInvis }) if (mi != null) { try { touchHarmony.Hook(mi, prefix: block); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 보임 알림 막기 실패: " + e.Message); } }
             var intr = new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(Intrude));
             foreach (var t in typeof(scrDecoration).Assembly.GetTypes())
             {
@@ -1231,7 +1231,7 @@ namespace StutterFix
                 {
                     if (mi.IsAbstract || mi.ContainsGenericParameters) continue;
                     if (!(mi.Name == "SetDepth" || (t == typeof(scrFloor) && (mi.Name == "SetSortingOrder" || mi.Name == "LightUp")))) continue;
-                    try { touchHarmony.Patch(mi, postfix: intr); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 끼어들기 후처리 실패 " + t.Name + "." + mi.Name + ": " + e.Message); }
+                    try { touchHarmony.Hook(mi, postfix: intr); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 끼어들기 후처리 실패 " + t.Name + "." + mi.Name + ": " + e.Message); }
                 }
             }
             var prop = new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(PropTouch));
@@ -1239,15 +1239,15 @@ namespace StutterFix
                 foreach (var mi in spec.Item1.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
                 {
                     if (mi.Name != spec.Item2 || mi.IsAbstract) continue;
-                    try { touchHarmony.Patch(mi, postfix: prop); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 후처리 실패 " + spec.Item1.Name + "." + spec.Item2 + ": " + e.Message); }
+                    try { touchHarmony.Hook(mi, postfix: prop); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 후처리 실패 " + spec.Item1.Name + "." + spec.Item2 + ": " + e.Message); }
                 }
             // 알파 쓰기 알림: scrFloor.LateUpdate 안 SetFloat(_Alpha, opacity) 바로 뒤에 AlphaSet(this)
-            try { touchHarmony.Patch(AccessTools.Method(typeof(scrFloor), "LateUpdate"), transpiler: new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(AlphaTranspiler))); n++; }
+            try { touchHarmony.Hook(AccessTools.Method(typeof(scrFloor), "LateUpdate"), transpiler: new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(AlphaTranspiler))); n++; }
             catch (Exception e) { Lg.I("[타일 장식 묶기] 알파 알림 실패(매 프레임 읽기로): " + e.Message); alphaHooked = false; }
             var flash = new HarmonyLib.HarmonyMethod(typeof(ObjFloorBatch), nameof(FlashTouch));
             foreach (var name in new[] { "SetFlash", "TweenFlash" })
                 foreach (var mi in typeof(FloorRenderer).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
-                    if (mi.Name == name && !mi.IsAbstract) { try { touchHarmony.Patch(mi, prefix: flash); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 번쩍임 알림 실패: " + e.Message); alphaHooked = false; } }
+                    if (mi.Name == name && !mi.IsAbstract) { try { touchHarmony.Hook(mi, prefix: flash); n++; } catch (Exception e) { Lg.I("[타일 장식 묶기] 번쩍임 알림 실패: " + e.Message); alphaHooked = false; } }
             Lg.I("[타일 장식 묶기] 상수 변경 후처리 " + n + "곳 (알파 알림 " + alphaHooked + ")");
         }
 

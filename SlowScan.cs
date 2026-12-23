@@ -93,7 +93,7 @@ namespace StutterFix
                             var slot = new Slot { Name = m.DeclaringType.Name + "." + name + (asm == "Assembly-CSharp" ? "" : " [" + asm + "]") + " (곡 중 추가)", Asm = asm, Bucket = new long[PerfOverlay.MaxBuckets] };
                             slots[m] = slot;
                             all.Add(slot);
-                            harmony.Patch(m, prefix: new HarmonyMethod(typeof(SlowScan), nameof(Pre)), postfix: new HarmonyMethod(typeof(SlowScan), nameof(Post)));
+                            harmony.Hook(m, prefix: new HarmonyMethod(typeof(SlowScan), nameof(Pre)), postfix: new HarmonyMethod(typeof(SlowScan), nameof(Post)));
                             added++;
                             if (names.Count < 12) names.Add(slot.Name);
                         }
@@ -139,7 +139,7 @@ namespace StutterFix
                             slots[m] = slot;
                             all.Add(slot);
 
-                            harmony.Patch(m,
+                            harmony.Hook(m,
                                 prefix: new HarmonyMethod(typeof(SlowScan), nameof(Pre)),
                                 postfix: new HarmonyMethod(typeof(SlowScan), nameof(Post)));
                             count++;
@@ -177,7 +177,7 @@ namespace StutterFix
                     new[] { "TweenManager", "*" },
                 })
                 {
-                    var t = AccessTools.TypeByName(target[0]);
+                    var t = TypeNames.Find(target[0]);
                     if (t == null) continue;
                     foreach (var m in t.GetMethods(AccessTools.all))
                     {
@@ -192,7 +192,7 @@ namespace StutterFix
                             var slot = new Slot { Name = target[0] + "." + m.Name, Bucket = new long[PerfOverlay.MaxBuckets] };
                             slots[m] = slot;
                             all.Add(slot);
-                            harmony.Patch(m,
+                            harmony.Hook(m,
                                 prefix: new HarmonyMethod(typeof(SlowScan), nameof(Pre)),
                                 postfix: new HarmonyMethod(typeof(SlowScan), nameof(Post)));
                             count++;

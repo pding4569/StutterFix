@@ -37,8 +37,8 @@ namespace StutterFix
         private static HarmonyLib.Harmony harmony; private static string file, state = "대기"; private static RenderTexture input; private const string Dir = "E:/StutterFixWork/filterdump/";
         internal static string Run(string arg)
         {
-            if (arg == "") return state; var a = arg.Split(' '); var t = HarmonyLib.AccessTools.TypeByName(a[0]); if (t == null) return "형식 없음 " + a[0]; Stop(); file = Dir + a[1]; state = "기다림 " + a[0]; harmony = new HarmonyLib.Harmony("StutterFix.FilterDump");
-            harmony.Patch(HarmonyLib.AccessTools.DeclaredMethod(t, "OnRenderImage"), new HarmonyLib.HarmonyMethod(typeof(FilterDump), nameof(Before)), new HarmonyLib.HarmonyMethod(typeof(FilterDump), nameof(After))); return state;
+            if (arg == "") return state; var a = arg.Split(' '); var t = TypeNames.Find(a[0]); if (t == null) return "형식 없음 " + a[0]; Stop(); file = Dir + a[1]; state = "기다림 " + a[0]; harmony = new HarmonyLib.Harmony("StutterFix.FilterDump");
+            harmony.Hook(HarmonyLib.AccessTools.DeclaredMethod(t, "OnRenderImage"), new HarmonyLib.HarmonyMethod(typeof(FilterDump), nameof(Before)), new HarmonyLib.HarmonyMethod(typeof(FilterDump), nameof(After))); return state;
         }
         private static void Stop() { harmony?.UnpatchAll("StutterFix.FilterDump"); harmony = null; file = null; }
         private static void Before(RenderTexture __0) { if (file == null || input) return; input = RenderTexture.GetTemporary(__0.descriptor); Graphics.CopyTexture(__0, input); }
@@ -62,7 +62,7 @@ namespace StutterFix
         {
             if (arg == "read") { armed = false; string r = log == null ? "-" : count + "개" + log; log = null; return r; }
             var game = scrCamera.instance; if (!game) return "카메라 없음"; if (harmony == null) harmony = new HarmonyLib.Harmony("StutterFix.FilterSame");
-            foreach (var cam in new[] { game.camobj, game.BGcam, game.Bgcamstatic }) if (cam) foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m && m.enabled && hooked.Add(m.GetType())) { var d = HarmonyLib.AccessTools.DeclaredMethod(m.GetType(), "OnRenderImage"); if (d != null) harmony.Patch(d, new HarmonyLib.HarmonyMethod(typeof(FilterSame), nameof(Before)), new HarmonyLib.HarmonyMethod(typeof(FilterSame), nameof(After))); }
+            foreach (var cam in new[] { game.camobj, game.BGcam, game.Bgcamstatic }) if (cam) foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m && m.enabled && hooked.Add(m.GetType())) { var d = HarmonyLib.AccessTools.DeclaredMethod(m.GetType(), "OnRenderImage"); if (d != null) harmony.Hook(d, new HarmonyLib.HarmonyMethod(typeof(FilterSame), nameof(Before)), new HarmonyLib.HarmonyMethod(typeof(FilterSame), nameof(After))); }
             log = new StringBuilder(); count = 0; armed = true; return "켬 " + hooked.Count;
         }
         private static void Before(RenderTexture __0) { if (!armed || input) return; input = RenderTexture.GetTemporary(__0.descriptor); Graphics.CopyTexture(__0, input); }

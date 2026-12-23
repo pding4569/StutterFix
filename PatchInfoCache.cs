@@ -47,7 +47,7 @@ namespace StutterFix
             tried = true;
             try
             {
-                var t = AccessTools.TypeByName("HarmonyLib.HarmonySharedState");
+                var t = TypeNames.Find("HarmonyLib.HarmonySharedState");
                 var f = t != null ? AccessTools.Field(t, "state") : null;
                 state = f != null ? f.GetValue(null) as Dictionary<MethodBase, byte[]> : null;
             }

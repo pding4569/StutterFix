@@ -344,13 +344,13 @@ namespace StutterFix
             commands = new CommandBuffer {name="StutterFix.DecoGpu (experimental transparent band)"};
             camera.AddCommandBuffer(DrawEvent, commands);
             harmony = new Harmony(PatchId);
-            harmony.Patch(AccessTools.Method(typeof(scrVisualDecoration), "ApplyColor"), prefix: new HarmonyMethod(typeof(DecoGpu), nameof(ApplyColorPrefix)));
+            harmony.Hook(AccessTools.Method(typeof(scrVisualDecoration), "ApplyColor"), prefix: new HarmonyMethod(typeof(DecoGpu), nameof(ApplyColorPrefix)));
             foreach (var type in new[] { typeof(scrDecoration), typeof(scrVisualDecoration) })
                 foreach (var method in type.GetMethods(AccessTools.all))
                     if (method.DeclaringType == type && !method.IsAbstract && method.GetMethodBody() != null && (method.Name == "Setup" || method.Name == "SetSprite"
                         || method.Name == "SetBlendMode" || method.Name == "SetMaskingType" || method.Name == "SetTile"
                         || method.Name == "SetVisible" || method.Name == "EnableMeshRenderer"))
-                        harmony.Patch(method, prefix: new HarmonyMethod(typeof(DecoGpu), nameof(BoundaryPrefix)));
+                        harmony.Hook(method, prefix: new HarmonyMethod(typeof(DecoGpu), nameof(BoundaryPrefix)));
             Camera.onPreCull += PreCull;
             Camera.onPostRender += PostRender;
             beginFrame = Time.frameCount;
@@ -533,7 +533,7 @@ namespace StutterFix
             {
                 try { if(s.camera && s.commands!=null)s.camera.RemoveCommandBuffer(DrawEvent,s.commands); }
                 catch(Exception e) { restoreMismatch++;Log("remove command buffer failed: "+e.Message); }
-                try { s.harmony?.UnpatchAll(PatchId); }
+                try { s.harmony?.Unhook(PatchId); }
                 catch(Exception e) { restoreMismatch++;Log("unpatch failed: "+e.Message); }
                 foreach(var i in s.owned.Values)
                 {

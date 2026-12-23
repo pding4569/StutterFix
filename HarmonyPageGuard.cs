@@ -57,9 +57,27 @@ namespace StutterFix
                 var f = t.GetField("pagesToClean", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); if (f == null) continue;
                 int n = 0; var seen = new System.Collections.Generic.HashSet<object>();
                 foreach (var p in (System.Collections.IEnumerable)f.GetValue(allocator)) { n++; seen.Add(p); }
-                return "표시 " + flag(allocator) + ", 정리 목록 " + n + "개 중 겹침 " + (n - seen.Count);
+                return "표시 " + flag(allocator) + ", 정리 목록 " + n + "개 중 겹침 " + (n - seen.Count) + ", " + Pages(t);
             }
             return "목록 없음";
+        }
+
+        // 잡아 둔 칸(4KB)마다 주소와 남은 자리, 그리고 패치된 함수 수
+        private static string Pages(Type t)
+        {
+            const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            var pages = (Array)t.GetField("allocationList", all).GetValue(allocator); int count = (int)t.GetField("pageCount", all).GetValue(allocator);
+            long used = 0; int one = 0; var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < count; i++)
+            {
+                var p = pages.GetValue(i); var pt = p.GetType(); long free = 0;
+                for (var m = pt.GetField("freeList", all).GetValue(p); m != null; m = m.GetType().GetField("NextFree").GetValue(m)) free += (uint)m.GetType().GetField("Size").GetValue(m);
+                long u = 4096 - free; used += u; if (u == 8) one++;
+                if (i < 6 || i > count - 7) sb.Append(' ').Append(((IntPtr)pt.GetProperty("BaseAddr", all).GetValue(p, null)).ToInt64().ToString("X")).Append(':').Append(u).Append((bool)pt.GetProperty("IsExecutable", all).GetValue(p, null) ? "x" : "");
+            }
+            int methods = 0, patches = 0, multi = 0;
+            foreach (var mb in Harmony.GetAllPatchedMethods()) { methods++; var info = PatchInfoCache.Get(mb); if (info == null) continue; int c = info.Prefixes.Count + info.Postfixes.Count + info.Transpilers.Count + info.Finalizers.Count; patches += c; if (c > 1) multi += c - 1; }
+            return "칸 " + count + "개, 쓴 " + used + "바이트, 8바이트만 쓴 칸 " + one + "개, 패치된 함수 " + methods + "개·패치 " + patches + "개(같은 함수에 겹친 것 " + multi + "), 주소" + sb;
         }
 #endif
     }

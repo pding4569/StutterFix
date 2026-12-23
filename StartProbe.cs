@@ -38,8 +38,8 @@ namespace StutterFix
                         var reset = AccessTools.Method(typeof(scnGame), nameof(scnGame.ResetScene), new[] { typeof(bool) });
                         if (reset == null) throw new MissingMethodException("scnGame.ResetScene");
                         var h = new Harmony(Main.Entry.Info.Id);
-                        h.Patch(hit, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBFirstHit)));
-                        h.Patch(reset, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBResetScene)));
+                        h.Hook(hit, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBFirstHit)));
+                        h.Hook(reset, postfix: new HarmonyMethod(typeof(StartProbe), nameof(LoadBResetScene)));
                         loadBHook = true;
                     }
                     loadBArmed = true;
@@ -207,14 +207,14 @@ namespace StutterFix
             var post = new HarmonyMethod(typeof(StartProbe), nameof(Post));
             foreach (var t in Targets)
             {
-                var type = AccessTools.TypeByName(t[0]);
+                var type = TypeNames.Find(t[0]);
                 if (type == null) continue;
                 foreach (var m in type.GetMethods(AccessTools.all))
                 {
                     if (m.Name != t[1] || m.DeclaringType != type || m.IsAbstract || m.ContainsGenericParameters) continue;
                     try
                     {
-                        harmony.Patch(m, prefix: pre, finalizer: post);
+                        harmony.Hook(m, prefix: pre, finalizer: post);
                         names[m] = type.Name + "." + m.Name;
                         n++;
                     }
@@ -222,14 +222,14 @@ namespace StutterFix
                 }
             }
             // 재시작 코루틴 본체 (이름 끝 번호는 게임 빌드마다 다를 수 있어 이름으로 찾는다)
-            var ctl = AccessTools.TypeByName("scrController");
+            var ctl = TypeNames.Find("scrController");
             if (ctl != null)
                 foreach (var nt in ctl.GetNestedTypes(AccessTools.all))
                 {
                     if (!nt.Name.StartsWith("<ResetCustomLevel>", StringComparison.Ordinal)) continue;
                     var mn = AccessTools.Method(nt, "MoveNext");
                     if (mn == null) continue;
-                    try { harmony.Patch(mn, prefix: pre, finalizer: post); names[mn] = "scrController.ResetCustomLevel(코루틴)"; n++; } catch { }
+                    try { harmony.Hook(mn, prefix: pre, finalizer: post); names[mn] = "scrController.ResetCustomLevel(코루틴)"; n++; } catch { }
                 }
             // 모드 폴더에 startprobe-cold.txt 가 있으면 자주 불리는 함수(수만~수십만 번)는 감싸지 않는다.
             // 감싸는 비용(호출마다 1~3us)이 굵직한 단계 시간을 부풀려서, 단계 나눔만 볼 때는 이쪽이 정확하다(2026-10-03).
@@ -243,21 +243,21 @@ namespace StutterFix
             int h = 0;
             foreach (var t in HotTargets)
             {
-                var type = AccessTools.TypeByName(t[0]);
+                var type = TypeNames.Find(t[0]);
                 if (type == null) continue;
                 foreach (var m in type.GetMethods(AccessTools.all))
                 {
                     if (m.Name != t[1] || m.DeclaringType != type || m.IsAbstract || m.ContainsGenericParameters) continue;
                     try
                     {
-                        harmony.Patch(m, prefix: hpre, postfix: hpost);
+                        harmony.Hook(m, prefix: hpre, postfix: hpost);
                         names[m] = type.Name + "." + m.Name;
                         h++;
                     }
                     catch { }
                 }
             }
-            var ffxBase = AccessTools.TypeByName("ffxPlusBase");
+            var ffxBase = TypeNames.Find("ffxPlusBase");
             if (ffxBase != null)
                 foreach (var type in AccessTools.GetTypesFromAssembly(ffxBase.Assembly))
                 {
@@ -265,7 +265,7 @@ namespace StutterFix
                     foreach (var m in type.GetMethods(AccessTools.all))
                     {
                         if (m.DeclaringType != type || m.IsAbstract || m.ContainsGenericParameters || Array.IndexOf(FfxHot, m.Name) < 0) continue;
-                        try { harmony.Patch(m, prefix: hpre, postfix: hpost); names[m] = "ffx(효과 컴포넌트)." + m.Name; h++; }
+                        try { harmony.Hook(m, prefix: hpre, postfix: hpost); names[m] = "ffx(효과 컴포넌트)." + m.Name; h++; }
                         catch { }
                     }
                 }

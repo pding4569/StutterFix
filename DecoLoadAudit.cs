@@ -28,7 +28,7 @@ namespace StutterFix
         internal static void Install(Harmony harmony)
         {
             var target = AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) });
-            harmony.Patch(target,
+            harmony.Hook(target,
                 prefix: new HarmonyMethod(typeof(DecoLoadAudit), nameof(Begin)) { priority = Priority.First },
                 finalizer: new HarmonyMethod(typeof(DecoLoadAudit), nameof(End)) { priority = Priority.Last });
         }

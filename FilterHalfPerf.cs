@@ -7,8 +7,8 @@ internal static class FilterHalfPerf {
  const string Id="StutterFix.FilterHalfPerf";static string activeName;static long calls,frames;static int lastFrame;
  public sealed class Capture {public RenderTexture source,output,destination;}
  internal static void Command(string name){
- Stop();if(name=="off")return;var t=AccessTools.TypeByName(name);if(t==null)throw new Exception("filter type missing");
- activeName=name;calls=frames=0;lastFrame=-1;new Harmony(Id).Patch(AccessTools.Method(t,"OnRenderImage",new[]{typeof(RenderTexture),typeof(RenderTexture)}),prefix:new HarmonyMethod(typeof(FilterHalfPerf),nameof(Before)),postfix:new HarmonyMethod(typeof(FilterHalfPerf),nameof(After)),finalizer:new HarmonyMethod(typeof(FilterHalfPerf),nameof(Final)));
+ Stop();if(name=="off")return;var t=TypeNames.Find(name);if(t==null)throw new Exception("filter type missing");
+ activeName=name;calls=frames=0;lastFrame=-1;new Harmony(Id).Hook(AccessTools.Method(t,"OnRenderImage",new[]{typeof(RenderTexture),typeof(RenderTexture)}),prefix:new HarmonyMethod(typeof(FilterHalfPerf),nameof(Before)),postfix:new HarmonyMethod(typeof(FilterHalfPerf),nameof(After)),finalizer:new HarmonyMethod(typeof(FilterHalfPerf),nameof(Final)));
  }
  internal static void Stop(){if(activeName!=null){Lg.I("[filterhalfperf] "+activeName+" calls="+calls+" frames="+frames);activeName=null;}new Harmony(Id).UnpatchAll(Id);}
  public static void Before(ref RenderTexture __0,ref RenderTexture __1,out Capture __state){

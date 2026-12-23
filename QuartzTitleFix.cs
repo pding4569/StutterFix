@@ -28,7 +28,7 @@ namespace StutterFix
             {
                 var m = AccessTools.Method(typeof(scrHUDText), "Update");
                 if (m == null) return;
-                h.Patch(m, prefix: new HarmonyMethod(typeof(QuartzTitleFix), nameof(Prefix)) { priority = Priority.Last });
+                h.Hook(m, prefix: new HarmonyMethod(typeof(QuartzTitleFix), nameof(Prefix)) { priority = Priority.Last });
             }
             catch (Exception ex) { Lg.I("[제목 글자] 설치 실패: " + ex.Message); }
         }
@@ -41,8 +41,8 @@ namespace StutterFix
             resolveFrame = f;
             try
             {
-                var t = AccessTools.TypeByName("Quartz.Features.SongTitle.SongTitleOverlay");
-                var g = AccessTools.TypeByName("Quartz.Game.Stats.GameStats");
+                var t = TypeNames.Find("Quartz.Features.SongTitle.SongTitleOverlay");
+                var g = TypeNames.Find("Quartz.Game.Stats.GameStats");
                 var a = t?.GetProperty("TakesOverTitle", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetGetMethod(true);
                 var b = g?.GetProperty("InGame", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetGetMethod(true);
                 if (a == null || b == null || a.ReturnType != typeof(bool) || b.ReturnType != typeof(bool)) return false;

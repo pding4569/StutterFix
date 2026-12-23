@@ -106,7 +106,7 @@ namespace StutterFix
                 setCol = AccessTools.MethodDelegate<Action<scrDecoration, Color>>(AccessTools.Method(d, "SetColor", new[] { typeof(Color) }));
                 setScale = AccessTools.MethodDelegate<Action<scrDecoration, Vector2>>(AccessTools.Method(d, "SetScale", new[] { typeof(Vector2) }));
                 dead = AccessTools.CreateInstance<TweenerCore<float, float, FloatOptions>>();   // 끝난 애니메이션 자리(active = false)
-                h.Patch(start, transpiler: new HarmonyMethod(typeof(InstantMove), nameof(Transpiler)) { priority = Priority.Last },
+                h.Hook(start, transpiler: new HarmonyMethod(typeof(InstantMove), nameof(Transpiler)) { priority = Priority.Last },
                     postfix: new HarmonyMethod(typeof(InstantMove), nameof(After)));
                 Lg.I("[즉시 이동 직접] 설치: 속성 블록 " + Blocks + "개 (예상 9개)");
             }

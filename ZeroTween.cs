@@ -44,14 +44,14 @@ namespace StutterFix
             foreach (var m in typeof(ffxMoveDecorationsPlus).GetMethods(AccessTools.all))
                 if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxMoveDecorationsPlus) && !m.IsAbstract) start = m;
             if (start == null) return;
-            var em = AccessTools.TypeByName("DG.Tweening.Core.Easing.EaseManager");
+            var em = TypeNames.Find("DG.Tweening.Core.Easing.EaseManager");
             var ev = em == null ? null : AccessTools.Method(em, "Evaluate", new[] { typeof(Ease), typeof(EaseFunction), typeof(float), typeof(float), typeof(float), typeof(float) });
             if (ev == null) { Lg.I("[즉시 이동] 이징 함수를 못 찾아 적용 안 함"); return; }
             easeEval = (EvalFn)Delegate.CreateDelegate(typeof(EvalFn), ev);
             try { activeRef = AccessTools.FieldRefAccess<Tween, bool>("<active>k__BackingField"); }
             catch { activeRef = null; }
             if (activeRef == null) { Lg.I("[즉시 이동] 대역을 만들 수 없어 적용 안 함"); return; }
-            h.Patch(start, transpiler: new HarmonyMethod(typeof(ZeroTween), nameof(Transpiler)));
+            h.Hook(start, transpiler: new HarmonyMethod(typeof(ZeroTween), nameof(Transpiler)));
             try { BuildPairs(); } catch (Exception ex) { Lg.I("[즉시 이동] 짝 찾기 실패: " + ex.Message); }
             Lg.I("[즉시 이동] 설치" + (Patched ? "" : " - 모양이 달라 적용 안 함"));
         }

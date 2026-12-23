@@ -17,24 +17,24 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            var adv = AccessTools.TypeByName("ffxSetFilterAdvancedPlus");
-            var plus = AccessTools.TypeByName("ffxSetFilterPlus");
+            var adv = TypeNames.Find("ffxSetFilterAdvancedPlus");
+            var plus = TypeNames.Find("ffxSetFilterPlus");
             if (adv != null)
             {
                 advName = AccessTools.Field(adv, "filterName"); advOn = AccessTools.Field(adv, "enableFilter");
                 var m = AccessTools.DeclaredMethod(adv, "StartEffect");   // 직접 선언하지 않은 판(부모 ffxPlusBase 것)은 못 걸고, 걸면 모든 효과에 걸린다
-                if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(Adv)), postfix: new HarmonyMethod(typeof(FilterTrace), nameof(AdvPost)));
+                if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(Adv)), postfix: new HarmonyMethod(typeof(FilterTrace), nameof(AdvPost)));
                 else Lg.I("[필터 추적] ffxSetFilterAdvancedPlus.StartEffect 가 없어 고급 필터는 추적 안 함");
                 // 고급 필터 하나가 3ms 씩 걸린다(2026 맵 35초, 7개 22ms). 어디서 쓰는지 나누어 잰다 (곡 하나에 수백 번뿐이라 Stopwatch 로 잰다)
                 var rf = AccessTools.Method(adv, "ResetFilters");
-                if (rf != null) h.Patch(rf, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(RfPre)), postfix: new HarmonyMethod(typeof(FilterTrace), nameof(RfPost)));
+                if (rf != null) h.Hook(rf, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(RfPre)), postfix: new HarmonyMethod(typeof(FilterTrace), nameof(RfPost)));
                 advOthers = AccessTools.Field(adv, "disableOthers"); advDur = AccessTools.Field(adv, "duration"); advUsed = AccessTools.Field(adv, "usedFilters");
             }
             if (plus != null)
             {
                 plusFilter = AccessTools.Field(plus, "filter"); plusOn = AccessTools.Field(plus, "enableFilter");
                 var m = AccessTools.DeclaredMethod(plus, "StartEffect");
-                if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(Plus)));
+                if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(FilterTrace), nameof(Plus)));
                 else Lg.I("[필터 추적] ffxSetFilterPlus.StartEffect 가 없어 일반 필터는 추적 안 함");
             }
         }

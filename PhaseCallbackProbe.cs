@@ -88,7 +88,7 @@ namespace StutterFix
             var finalizer = new HarmonyMethod(typeof(PhaseCallbackProbe), nameof(End)) { priority = Priority.Last };
             try
             {
-                foreach (var method in probe.methods.Keys) harmony.Patch(method, prefix: prefix, finalizer: finalizer);
+                foreach (var method in probe.methods.Keys) harmony.Hook(method, prefix: prefix, finalizer: finalizer);
                 installed = probe;
                 return probe;
             }

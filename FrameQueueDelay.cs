@@ -36,9 +36,9 @@ namespace StutterFix
                 var patches=Harmony.GetPatchInfo(method);
                 if(patches!=null)foreach(string owner in patches.Owners)if(owner!=h.Id)throw new NotSupportedException("Input angle helper already modified by "+owner);
             }
-            h.Patch(poll,postfix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Polled)));
-            h.Patch(player,prefix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Begin)),finalizer:new HarmonyMethod(typeof(FrameQueueDelay),nameof(End)));
-            h.Patch(angle,prefix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Adjust)));
+            h.Hook(poll,postfix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Polled)));
+            h.Hook(player,prefix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Begin)),finalizer:new HarmonyMethod(typeof(FrameQueueDelay),nameof(End)));
+            h.Hook(angle,prefix:new HarmonyMethod(typeof(FrameQueueDelay),nameof(Adjust)));
             Application.focusChanged+=FocusChanged;
         }
         internal static void Tick()

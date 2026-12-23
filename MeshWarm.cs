@@ -46,9 +46,9 @@ namespace StutterFix
             var aetf = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(LevelData), typeof(scrLevelMaker), typeof(List<LevelEvent>) });
             if (gp == null || aetf == null) { Lg.I("[타일 메시] 게임 코드 모양이 달라 미리 만들기 안 함"); return; }
             getPositions = AccessTools.MethodDelegate<GetPos>(gp);
-            h.Patch(aetf, postfix: new HarmonyMethod(typeof(MeshWarm), nameof(Postfix)) { priority = Priority.Last });
+            h.Hook(aetf, postfix: new HarmonyMethod(typeof(MeshWarm), nameof(Postfix)) { priority = Priority.Last });
             var sm = AccessTools.Method(typeof(scrConductor), "StartMusic");
-            if (sm != null) h.Patch(sm, prefix: new HarmonyMethod(typeof(MeshWarm), nameof(MusicStartPrefix)));
+            if (sm != null) h.Hook(sm, prefix: new HarmonyMethod(typeof(MeshWarm), nameof(MusicStartPrefix)));
             else GameDefer = false;   // 마저 할 곳이 없으면 미루지 않는다
         }
 

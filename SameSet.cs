@@ -63,7 +63,7 @@ namespace StutterFix
             try
             {
                 var m = AccessTools.Method(typeof(scrVisualDecoration), "SetDepth", new[] { typeof(int) });
-                if (m != null) h.Patch(m, transpiler: new HarmonyMethod(typeof(SameSet), nameof(DepthTranspiler)));
+                if (m != null) h.Hook(m, transpiler: new HarmonyMethod(typeof(SameSet), nameof(DepthTranspiler)));
                 Lg.I("[같은 값] 깊이: 층 " + names + "곳, 레이어 " + layers + "곳");
             }
             catch (Exception ex) { Lg.I("[같은 값] 깊이는 원래대로: " + ex.Message); }

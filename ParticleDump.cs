@@ -15,8 +15,8 @@ namespace StutterFix
         {
             var ctor = typeof(Material).GetConstructor(new[] { typeof(Shader) });
             var find = typeof(Shader).GetMethod("Find", new[] { typeof(string) });
-            h.Patch(ctor, prefix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(Pre)), postfix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(PostMat)));
-            h.Patch(find, prefix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(Pre)), postfix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(PostFind)));
+            h.Hook(ctor, prefix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(Pre)), postfix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(PostMat)));
+            h.Hook(find, prefix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(Pre)), postfix: new HarmonyLib.HarmonyMethod(typeof(MatProbe), nameof(PostFind)));
         }
         public static void Pre(out long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
         private static double Ms(long t0) { return (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }

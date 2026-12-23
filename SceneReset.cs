@@ -23,7 +23,7 @@ namespace StutterFix
             {
                 var m = AccessTools.Method(typeof(scnGame), "ResetScene");
                 if (m == null) { Lg.I("[장면 정리] scnGame.ResetScene 을 못 찾음"); return; }
-                h.Patch(m, prefix: new HarmonyMethod(typeof(SceneReset), nameof(Prefix)) { priority = Priority.First },
+                h.Hook(m, prefix: new HarmonyMethod(typeof(SceneReset), nameof(Prefix)) { priority = Priority.First },
                     finalizer: new HarmonyMethod(typeof(SceneReset), nameof(Finalizer)));
                 Lg.I("[장면 정리] 설치");
             }

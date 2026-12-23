@@ -27,7 +27,7 @@ namespace StutterFix
                 || AccessTools.Field(typeof(RectMask2D), "m_ShouldRecalculateClipRects")?.FieldType != typeof(bool)) { Lg.I("[꺼진 UI 쉬기] 엔진 코드 모양이 달라 끔"); return; }
             canvasOf = AccessTools.FieldRefAccess<RectMask2D, Canvas>("m_Canvas");
             recalc = AccessTools.FieldRefAccess<RectMask2D, bool>("m_ShouldRecalculateClipRects");
-            h.Patch(m, prefix: new HarmonyMethod(typeof(UiMaskRest), nameof(Prefix)));
+            h.Hook(m, prefix: new HarmonyMethod(typeof(UiMaskRest), nameof(Prefix)));
             Lg.I("[꺼진 UI 쉬기] 설치");
         }
 

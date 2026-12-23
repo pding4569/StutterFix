@@ -73,7 +73,7 @@ namespace StutterFix
                 if (Targets[index] == null) throw new Exception("Missing scriptskip target");
                 if (skipHarmony == null) skipHarmony = new Harmony(SkipId);
                 skipped[index] = 0;
-                skipHarmony.Patch(Targets[index], prefix: new HarmonyMethod(typeof(ScriptPath), nameof(Skip)) { priority = Priority.First });
+                skipHarmony.Hook(Targets[index], prefix: new HarmonyMethod(typeof(ScriptPath), nameof(Skip)) { priority = Priority.First });
                 skip[index] = true;
             }
             State(); return true;
@@ -109,7 +109,7 @@ namespace StutterFix
             exactHarmony = new Harmony(ExactId);
             try
             {
-                exactHarmony.Patch(Targets[0], transpiler: new HarmonyMethod(typeof(ScriptPath), nameof(FloorBody)) { priority = Priority.Last });
+                exactHarmony.Hook(Targets[0], transpiler: new HarmonyMethod(typeof(ScriptPath), nameof(FloorBody)) { priority = Priority.Last });
                 if (!applied) throw new Exception("scriptskip exact refused: unknown transpiler or unsupported body");
             }
             catch { StopExact(); throw; }
@@ -199,7 +199,7 @@ namespace StutterFix
         {
             exact = verify = applied = false;
             pending = null; before = null;
-            exactHarmony?.UnpatchAll(ExactId); exactHarmony = null;
+            exactHarmony?.Unhook(ExactId); exactHarmony = null;
             fields.Clear();
         }
 
@@ -207,7 +207,7 @@ namespace StutterFix
         {
             StopExact();
             Array.Clear(skip, 0, skip.Length);
-            skipHarmony?.UnpatchAll(SkipId); skipHarmony = null;
+            skipHarmony?.Unhook(SkipId); skipHarmony = null;
         }
     }
 }

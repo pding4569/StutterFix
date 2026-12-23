@@ -60,7 +60,7 @@ namespace StutterFix
         internal static string Dump(string arg, string dir)
         {
             var p = arg.Trim().Split(' '); int dot = p[0].LastIndexOf('.'); int len = p.Length > 1 ? int.Parse(p[1]) : 4096;
-            var type = AccessTools.TypeByName(p[0].Substring(0, dot)); var sb = new StringBuilder();
+            var type = TypeNames.Find(p[0].Substring(0, dot)); var sb = new StringBuilder();
             foreach (var m in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
                 if (m.Name != p[0].Substring(dot + 1)) continue;

@@ -25,7 +25,7 @@ namespace StutterFix
             instanceRef = AccessTools.StaticFieldRefAccess<scrController>(AccessTools.Field(typeof(scrController), "_instance"));
             var m = AccessTools.Method(typeof(scrFloor), "OnBecameInvisible");
             if (m == null) throw new MissingMethodException("scrFloor.OnBecameInvisible");
-            h.Patch(m, transpiler: new HarmonyMethod(typeof(ControllerLookup), nameof(Transpiler)));
+            h.Hook(m, transpiler: new HarmonyMethod(typeof(ControllerLookup), nameof(Transpiler)));
             Lg.I("[컨트롤러 찾기] 타일이 안 보이게 될 때 지워진 컨트롤러를 장면 전체에서 찾지 않음");
         }
 

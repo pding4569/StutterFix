@@ -23,7 +23,7 @@ namespace StutterFix
         {
             var m = AccessTools.Method(typeof(scnGame), "LoadLevel", new[] { typeof(string), typeof(ADOFAI.LoadResult).MakeByRefType() });
             if (m == null) { Lg.I("[이미지] 배경 미리 풀기: scnGame.LoadLevel 없음"); return; }
-            harmony.Patch(m, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BackdropPostfix)));
+            harmony.Hook(m, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BackdropPostfix)));
         }
 
         public static void BackdropPostfix(scnGame __instance, bool __result)

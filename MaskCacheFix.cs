@@ -39,8 +39,8 @@ namespace StutterFix
                 lastCache = AccessTools.StaticFieldRefAccess<int>(AccessTools.Field(typeof(SpriteAlphaMaskUtils), "lastCache"));
                 taggedCache = AccessTools.StaticFieldRefAccess<Dictionary<string, List<SpriteAlphaMask>>>(AccessTools.Field(typeof(SpriteAlphaMaskUtils), "taggedAlphaMaskCache"));
                 allCache = AccessTools.StaticFieldRefAccess<List<SpriteAlphaMask>>(AccessTools.Field(typeof(SpriteAlphaMaskUtils), "alphaMaskCache"));
-                h.Patch(setTarget, postfix: new HarmonyMethod(typeof(MaskCacheFix), nameof(SetTargetPostfix)));
-                h.Patch(refresh, prefix: new HarmonyMethod(typeof(MaskCacheFix), nameof(RefreshPrefix)));
+                h.Hook(setTarget, postfix: new HarmonyMethod(typeof(MaskCacheFix), nameof(SetTargetPostfix)));
+                h.Hook(refresh, prefix: new HarmonyMethod(typeof(MaskCacheFix), nameof(RefreshPrefix)));
             }
             catch (Exception ex) { Enabled = false; Lg.I("[마스크 캐시] 설치 실패: " + ex.Message); }
         }

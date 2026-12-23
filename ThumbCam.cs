@@ -17,10 +17,10 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            var t = AccessTools.TypeByName("WorkshopThumbnailMaker");
+            var t = TypeNames.Find("WorkshopThumbnailMaker");
             var start = t != null ? AccessTools.Method(t, "Start") : null;
             if (start == null) { Lg.I("[썸네일 카메라] WorkshopThumbnailMaker.Start 없음 - 건너뜀"); return; }
-            h.Patch(start, postfix: new HarmonyMethod(typeof(ThumbCam), nameof(StartPostfix)));
+            h.Hook(start, postfix: new HarmonyMethod(typeof(ThumbCam), nameof(StartPostfix)));
         }
 
         public static void StartPostfix(Component __instance)

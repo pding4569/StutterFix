@@ -50,12 +50,12 @@ namespace StutterFix
             try
             {
                 if (Watched.Any(m => m == null)) throw new MissingMethodException("editor panel methods");
-                harmony.Patch(InspectorInit, prefix: Patch(nameof(BeforeInspectorInit)), transpiler: Patch(nameof(DeferCall)), finalizer: Patch(nameof(AfterInspectorInit)));
+                harmony.Hook(InspectorInit, prefix: Patch(nameof(BeforeInspectorInit)), transpiler: Patch(nameof(DeferCall)), finalizer: Patch(nameof(AfterInspectorInit)));
                 if (!callSite) throw new InvalidOperationException("InspectorPanel.Init call site");
-                harmony.Patch(Show, prefix: Patch(nameof(BeforeShow)));
-                harmony.Patch(Get, postfix: Patch(nameof(AfterGet)));
+                harmony.Hook(Show, prefix: Patch(nameof(BeforeShow)));
+                harmony.Hook(Get, postfix: Patch(nameof(AfterGet)));
                 foreach (var method in new[] { Set, Render, AccessTools.DeclaredMethod(typeof(PropertiesPanel), "SelectTab") })
-                    harmony.Patch(method, prefix: Patch(nameof(BeforePanelUse)));
+                    harmony.Hook(method, prefix: Patch(nameof(BeforePanelUse)));
 
                 Guard(AccessTools.PropertySetter(typeof(Persistence), "enableProEvents"));
                 Guard(AccessTools.PropertySetter(typeof(RDC), "hideProEvents"));
@@ -63,11 +63,11 @@ namespace StutterFix
                 Guard(AccessTools.PropertySetter(typeof(Persistence), "language"));
                 foreach (string name in new[] { "ChangeLanguage", "DownloadStringsFromWeb", "LoadLevelEditorFonts", "CleanEditorFontFallbacks" })
                     Guard(AccessTools.DeclaredMethod(typeof(RDString), name));
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(RDString), "Setup"), prefix: Patch(nameof(BeforeStringSetup)));
+                harmony.Hook(AccessTools.DeclaredMethod(typeof(RDString), "Setup"), prefix: Patch(nameof(BeforeStringSetup)));
                 Guard(AccessTools.PropertySetter(typeof(EventSystem), "current"));
-                var localization = AccessTools.TypeByName("SA.GoogleDoc.Localization");
+                var localization = TypeNames.Find("SA.GoogleDoc.Localization");
                 Guard(AccessTools.DeclaredMethod(localization, "SetLanguage", new[] { typeof(UnityEngine.SystemLanguage) }));
-                var localizationClient = AccessTools.TypeByName("SA.GoogleDoc.LocalizationClient");
+                var localizationClient = TypeNames.Find("SA.GoogleDoc.LocalizationClient");
                 Guard(AccessTools.DeclaredMethod(localizationClient, "SetLanguage"));
                 Guard(AccessTools.DeclaredMethod(localizationClient, "FillLocalizationDictionary"));
 
@@ -89,7 +89,7 @@ namespace StutterFix
         private static void Guard(MethodBase method)
         {
             if (method == null) throw new MissingMethodException("editor panel state guard");
-            harmony.Patch(method, prefix: Patch(nameof(BeforeStateChange)));
+            harmony.Hook(method, prefix: Patch(nameof(BeforeStateChange)));
         }
 
         private static bool CheckCompatibility()
@@ -328,7 +328,7 @@ namespace StutterFix
             try { FlushAll(); }
             finally
             {
-                harmony?.UnpatchAll(Owner);
+                harmony?.Unhook(Owner);
                 harmony = null;
                 initializing = null;
                 Forget();

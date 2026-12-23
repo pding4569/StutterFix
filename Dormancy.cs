@@ -120,13 +120,13 @@ namespace StutterFix
                 {
                     var m = AccessTools.Method(typeof(scrVisualDecoration), name);
                     if (m == null) { broken = true; Lg.I("[잠든 장식] " + name + " 없음 - 끔"); return; }
-                    h.Patch(m, postfix: post);
+                    h.Hook(m, postfix: post);
                 }
 #if DEV || AUTOTEST
                 try
                 {
                     var sd = AccessTools.Method(typeof(scrVisualDecoration), "SetDepth");
-                    if (sd != null) h.Patch(sd, postfix: new HarmonyMethod(typeof(Dormancy), nameof(DepthPost)));
+                    if (sd != null) h.Hook(sd, postfix: new HarmonyMethod(typeof(Dormancy), nameof(DepthPost)));
                 }
                 catch (Exception ex) { Lg.I("[잠든 장식] SetDepth 후크 실패: " + ex.Message); }
 #endif
@@ -134,12 +134,12 @@ namespace StutterFix
                 {
                     var m = AccessTools.DeclaredMethod(typeof(scrObjectDecoration), name);
                     if (m == null) { ObjectSleep = false; Lg.I("[잠든 장식] 오브젝트 " + name + " 없음 - 오브젝트 재우기 끔"); continue; }
-                    h.Patch(m, postfix: new HarmonyMethod(typeof(Dormancy), nameof(WakeObject)));
+                    h.Hook(m, postfix: new HarmonyMethod(typeof(Dormancy), nameof(WakeObject)));
                 }
                 foreach (var name in new[] { "Setup", "Awake" })
                 {
                     var m = AccessTools.Method(typeof(scrDecoration), name);
-                    if (m != null) h.Patch(m, postfix: new HarmonyMethod(typeof(Dormancy), nameof(WakeBase)));
+                    if (m != null) h.Hook(m, postfix: new HarmonyMethod(typeof(Dormancy), nameof(WakeBase)));
                 }
                 Lg.I("[잠든 장식] 설치" + (versionRef == null ? " (목록 버전 못 읽음 - 개수로만 확인)" : ""));
             }

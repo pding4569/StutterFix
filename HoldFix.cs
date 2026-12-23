@@ -35,11 +35,11 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            h.Patch(AccessTools.Method(typeof(scrHoldRenderer), "Update"),
+            h.Hook(AccessTools.Method(typeof(scrHoldRenderer), "Update"),
                 prefix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(HoldFix), nameof(UpdatePostfix)));
-            h.Patch(AccessTools.Method(typeof(scrHoldRenderer), "UpdateColor", new[] { typeof(Color), typeof(float) }),
+            h.Hook(AccessTools.Method(typeof(scrHoldRenderer), "UpdateColor", new[] { typeof(Color), typeof(float) }),
                 postfix: new HarmonyMethod(typeof(HoldFix), nameof(ColorPostfix)));
-            h.Patch(AccessTools.Method(typeof(scrLevelMaker), "DrawHolds"), postfix: new HarmonyMethod(typeof(HoldFix), nameof(ClearPostfix)));
+            h.Hook(AccessTools.Method(typeof(scrLevelMaker), "DrawHolds"), postfix: new HarmonyMethod(typeof(HoldFix), nameof(ClearPostfix)));
         }
 
         public static void ClearPostfix() { recs.Clear(); ScriptRest.DropHolds(); }

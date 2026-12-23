@@ -150,29 +150,29 @@ namespace StutterFix
                 hooks = new Harmony(Owner);
                 var prep = AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(List<scrFloor>), typeof(int), typeof(List<LevelEvent>), typeof(bool) });
                 if (prep == null) throw new MissingMethodException("PrepVfx");
-                hooks.Patch(prep, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(Prepared)) { priority = Priority.Last });
+                hooks.Hook(prep, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(Prepared)) { priority = Priority.Last });
                 foreach (var pair in new[] {
                     (typeof(scrController), "Restart"), (typeof(scrController), "ResetCustomLevel"), (typeof(scrController), "QuitToMainMenu"),
                     (typeof(scnEditor), "SwitchToEditMode"), (typeof(scnEditor), "QuitToMenu"), (typeof(scnEditor), "Play"), (typeof(scnGame), "ResetScene") })
                 {
                     var m = AccessTools.Method(pair.Item1, pair.Item2);
-                    if (m != null) hooks.Patch(m, prefix: new HarmonyMethod(typeof(DirectDeco), nameof(Ending)) { priority = Priority.First });
+                    if (m != null) hooks.Hook(m, prefix: new HarmonyMethod(typeof(DirectDeco), nameof(Ending)) { priority = Priority.First });
                 }
-                hooks.Patch(AccessTools.Method(typeof(scrDecoration), "LogicUpdate"), prefix: new HarmonyMethod(typeof(DirectDeco), nameof(LogicPrefix)) { priority = Priority.First });
-                hooks.Patch(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"), prefix: new HarmonyMethod(typeof(DirectDeco), nameof(ManagerPrefix)) { priority = Priority.First });
-                hooks.Patch(AccessTools.Method(typeof(scrVisualDecoration), "ApplyColor"), postfix: new HarmonyMethod(typeof(DirectDeco), nameof(ColorPostfix)) { priority = Priority.First });
+                hooks.Hook(AccessTools.Method(typeof(scrDecoration), "LogicUpdate"), prefix: new HarmonyMethod(typeof(DirectDeco), nameof(LogicPrefix)) { priority = Priority.First });
+                hooks.Hook(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"), prefix: new HarmonyMethod(typeof(DirectDeco), nameof(ManagerPrefix)) { priority = Priority.First });
+                hooks.Hook(AccessTools.Method(typeof(scrVisualDecoration), "ApplyColor"), postfix: new HarmonyMethod(typeof(DirectDeco), nameof(ColorPostfix)) { priority = Priority.First });
                 foreach (var t in new[] { typeof(scrVisualDecoration), typeof(scrObjectDecoration), typeof(scrParticleDecoration), typeof(scrPrefabDecoration), typeof(scrTextDecoration) })
                 {
                     var m = AccessTools.DeclaredMethod(t, "SetVisible", new[] { typeof(bool) });
-                    if (m != null) hooks.Patch(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(VisiblePostfix)));
+                    if (m != null) hooks.Hook(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(VisiblePostfix)));
                 }
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
                     if (m.Name == "SetSprite" || m.Name == "SetDepth" || m.Name == "SetTile" || m.Name == "SetMaskingType" || m.Name == "SetBlendMode" || m.Name == "SetTextureScaleMultiplier" || m.Name == "SetMaskingDepth")
-                        hooks.Patch(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(StructPostfix)));
+                        hooks.Hook(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(StructPostfix)));
                 foreach (var name in new[] { "SetParallax", "SetPlacementType" })
                 {
                     var m = AccessTools.Method(typeof(scrDecoration), name);
-                    if (m != null) hooks.Patch(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(StructPostfix)));
+                    if (m != null) hooks.Hook(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(StructPostfix)));
                 }
                 InstallMutationHooks();
                 UnityEngine.SceneManagement.SceneManager.activeSceneChanged += SceneChanged;

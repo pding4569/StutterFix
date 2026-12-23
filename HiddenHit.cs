@@ -19,7 +19,7 @@ namespace StutterFix
             var m = AccessTools.Method(t, "ShouldHide", new[] { typeof(scrHitTextMesh) }); if (m == null || !m.IsStatic || m.ReturnType != typeof(bool)) return;
             hide = (Func<scrHitTextMesh, bool>)Delegate.CreateDelegate(typeof(Func<scrHitTextMesh, bool>), m);
             if (patched) return; var show = AccessTools.Method(typeof(scrHitTextMesh), "Show"); if (show == null) return;
-            new Harmony(Id).Patch(show, prefix: new HarmonyMethod(typeof(HiddenHit), nameof(Prefix)) { priority = Priority.Last }); patched = true;
+            new Harmony(Id).Hook(show, prefix: new HarmonyMethod(typeof(HiddenHit), nameof(Prefix)) { priority = Priority.Last }); patched = true;
             Lg.I("[판정 글자] Quartz 가 숨기는 글자는 만들지 않음 (" + asm.GetName().Name + ")");
         }
         // Quartz 의 뒤쪽 훅이 실제로 붙어 있을 때만 건너뛴다. 없으면 숨기는 쪽이 없는 것이라 원래대로 보여야 한다

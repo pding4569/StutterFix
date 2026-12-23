@@ -121,7 +121,7 @@ namespace StutterFix
                     if (FirstEffect + effectCount == ScopeCount) throw new InvalidOperationException("gpuprobe effect limit 477");
                     int e = FirstEffect + effectCount++;
                     effects.Add(b, e); names[e] = "effect:" + c.name + "/" + b.GetType().FullName + "#" + b.GetInstanceID();
-                    if (patched.Add(m)) h.Patch(m, prefix: new HarmonyMethod(typeof(GpuProbe), nameof(Before)), finalizer: new HarmonyMethod(typeof(GpuProbe), nameof(After)));
+                    if (patched.Add(m)) h.Hook(m, prefix: new HarmonyMethod(typeof(GpuProbe), nameof(Before)), finalizer: new HarmonyMethod(typeof(GpuProbe), nameof(After)));
                 }
             }
         }

@@ -75,40 +75,40 @@ namespace StutterFix
                 if (!ZeroTween.CanEase) { Lg.I("[타일 애니메이션] 이징 함수가 없어 끔"); return; }
                 foreach (var m in typeof(ffxMoveFloorPlus).GetMethods(AccessTools.all))
                     if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxMoveFloorPlus) && !m.IsAbstract && m.GetParameters().Length == 1) startEffect = m;
-                var comp = AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent");
+                var comp = TypeNames.Find("DG.Tweening.Core.DOTweenComponent");
                 var upd = comp == null ? null : AccessTools.Method(comp, "Update");
                 if (startEffect == null || upd == null) { Lg.I("[타일 애니메이션] 게임 코드 모양이 달라 끔"); return; }
                 // 원래 코드의 필드 이름을 먼저 확인 (없으면 위 FieldRef 가 예외)
                 if (startRef == null || tScaleRef == null || opaUsedRef == null) return;
                 var prep = AccessTools.Method(typeof(scnGame), "PrepVfx", new[] { typeof(List<scrFloor>), typeof(int), typeof(List<ADOFAI.LevelEvent>), typeof(bool) });
-                if (prep != null) h.Patch(prep, postfix: new HarmonyMethod(typeof(FloorAnim), nameof(PlanPostfix)));
+                if (prep != null) h.Hook(prep, postfix: new HarmonyMethod(typeof(FloorAnim), nameof(PlanPostfix)));
 
                 var kill = AccessTools.Method(typeof(TweenExtensions), "Kill", new[] { typeof(Tween), typeof(bool) });
-                h.Patch(kill, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(KillPrefix)) { priority = Priority.First });
+                h.Hook(kill, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(KillPrefix)) { priority = Priority.First });
                 foreach (var m in typeof(DOTween).GetMethods(AccessTools.all))
                     if (m.Name == "KillAll" && m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(bool))
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(KillAllPrefix)) { priority = Priority.First });
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(KillAllPrefix)) { priority = Priority.First });
                 var playing = AccessTools.Method(typeof(DOTween), "PlayingTweens");
-                if (playing != null) h.Patch(playing, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(PlayingPrefix)), postfix: new HarmonyMethod(typeof(FloorAnim), nameof(PlayingPostfix)));
+                if (playing != null) h.Hook(playing, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(PlayingPrefix)), postfix: new HarmonyMethod(typeof(FloorAnim), nameof(PlayingPostfix)));
                 // (저사양 나누기) 타일을 건드리는 다른 효과·게임의 효과 끊기/되감기 전에 남은 것을 끝까지
                 foreach (var t in new[] { typeof(ffxFloorAppearPlus), typeof(ffxFloorDisappearPlus) })
                     foreach (var m in t.GetMethods(AccessTools.all))
                         if (m.Name == "StartEffect" && m.DeclaringType == t && !m.IsAbstract)
-                            h.Patch(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(FlushPrefix)) { priority = Priority.First });
+                            h.Hook(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(FlushPrefix)) { priority = Priority.First });
                 foreach (var n in new[] { "Kill", "ScrubToTime" })
                 {
                     var m = AccessTools.DeclaredMethod(typeof(ffxPlusBase), n);
-                    if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(FlushPrefix)) { priority = Priority.First });
+                    if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(FlushPrefix)) { priority = Priority.First });
                 }
                 foreach (var m in typeof(TweenExtensions).GetMethods(AccessTools.all))
                     if (m.Name == "Complete" && m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(Tween))
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(CompletePrefix)) { priority = Priority.First });
-                h.Patch(upd, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(UpdatePrefix)) { priority = Priority.First },
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(CompletePrefix)) { priority = Priority.First });
+                h.Hook(upd, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(UpdatePrefix)) { priority = Priority.First },
                     postfix: new HarmonyMethod(typeof(FloorAnim), nameof(UpdatePostfix)) { priority = Priority.Last });
                 // 다른 모드(효과 지우기 등)·효과 나누기가 먼저 막으면 아무것도 안 한다 (__runOriginal)
-                h.Patch(startEffect, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(StartPrefix)) { priority = Priority.Last });
+                h.Hook(startEffect, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(StartPrefix)) { priority = Priority.Last });
                 var paint = AccessTools.DeclaredMethod(typeof(scrFloor), "TweenColor", new[] { typeof(Color), typeof(float), typeof(Ease), typeof(float) });
-                if (paint != null) h.Patch(paint, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(ColorPrefix)) { priority = Priority.Last });
+                if (paint != null) h.Hook(paint, prefix: new HarmonyMethod(typeof(FloorAnim), nameof(ColorPrefix)) { priority = Priority.Last });
                 Installed = true;
                 // 첫 효과에서 JIT 와 생성자 호출기 만들기(약 6ms)가 곡 중에 일어나지 않게 미리 한다
                 try

@@ -75,6 +75,10 @@ namespace StutterFix
         {
 
             Entry = modEntry;
+#if AUTOTEST
+            bool startProf = System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "startprof.txt"));   // 모드가 켜지는 동안의 표본(시험)
+            if (startProf) try { UnityEngine.Debug.Log("[StutterFix] [startprof] " + ProfSamp.Begin("1000 native full max=60000")); } catch (Exception ex) { UnityEngine.Debug.Log("[StutterFix] [startprof] " + ex); }
+#endif
 
             // 이 모드는 윈도우 전용이다(user32/kernel32/D3D11 직접 호출 수백 곳). 리눅스·맥의 원래(네이티브) 유니티에서는 EntryPointNotFoundException 으로 불러오기가 죽으므로
 
@@ -97,6 +101,7 @@ namespace StutterFix
 
             Lg.I("This game is modded (StutterFix " + modEntry.Info.Version + ")");
 
+            WindowGhost.MainThread = Environment.CurrentManagedThreadId; EnginePatch.HashAhead();
             Config = UnityModManager.ModSettings.Load<Settings>(modEntry); SettingsStore.Install();
             Lg.Verbose = Edition.Dev || Edition.AutoTest || Config.VerboseLog;
             int genAtLoad = Config.DefaultsGen;   // 2.8.x 줄은 세대 번호를 1~3 으로 따로 썼다(아래 12세대)
@@ -162,11 +167,9 @@ namespace StutterFix
 
 
 
-            ApplyConfig();
-
             if (Edition.Dev) LogLoadedCopies();
 
-            InstallAll();
+            InstallBatched();
 
             if (Config.FlipModel < 0) { Config.FlipModel = BootConfig.FlipNow() ? 1 : 0; try { Config.Save(modEntry); } catch { } }   // 처음: 지금 boot.config 상태를 따른다
 
@@ -211,6 +214,10 @@ bool atFail = false; try { AutoTest.Init(modEntry.Path); } catch (Exception ex) 
             try { Lg.I("[프레임 통계] 게임 기본: " + (FrameTimingManager.IsFeatureEnabled() ? "켜짐" : "꺼짐") + ", 이 모드: " + (Config.FrameStats ? "켬(GPU 시간 측정)" : "안 켬") + (PerfOverlay.FrameStatsOff ? " -> 이번 실행 꺼짐" : "")); } catch { }
 
             if (LaunchWarning.Length > 0) Lg.I(LaunchWarning.Trim());
+            justLoaded = true;
+#if AUTOTEST
+            if (startProf) try { Lg.I("[startprof] " + ProfSamp.End(modEntry.Path)); Lg.I("[startprof] " + HarmonyPageGuard.State()); Lg.I("[startprof] 전체 훑기로 찾던 이름: " + string.Join(", ", TypeNames.Scanned)); } catch (Exception ex) { Lg.E("[startprof] " + ex); }
+#endif
 
             return true;
 
@@ -332,9 +339,16 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
 
         // 이제 끄면 다시 불러오기 때와 똑같이 전부 풀고, 켜면 다시 건다.
 
+        private static bool justLoaded;   // UMM 은 Load 바로 뒤에 OnToggle(true) 를 부른다. 방금 다 한 일이라 한 번은 건너뛴다
+
         private static bool OnToggle(UnityModManager.ModEntry modEntry, bool value)
 
         {
+            bool again = value && justLoaded; justLoaded = false;
+#if AUTOTEST
+            if (again && System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "toggle-full.txt"))) again = false;
+#endif
+            if (again) return true;
 #if AUTOTEST
             if (!value && !FfxReuse.CanUninstallSplit()) return false;
             if (!value) ScriptPath.Stop();
@@ -345,7 +359,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
             if (!value) TileRender.Shutdown();
 #endif
 
-            if (value) { Resilience.Init(); ApplyConfig(); InstallAll(); AfterInstall(modEntry.Path); } else UninstallAll();   // 시작할 때(Load)와 같은 순서
+            if (value) { Resilience.Init(); InstallBatched(); AfterInstall(modEntry.Path); } else UninstallAll();   // 시작할 때(Load)와 같은 순서
 
             // 모드를 끄면 게임 파일도 원래대로 돌려놓는다(다음 실행부터 원래 방식).
 
@@ -425,6 +439,21 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
         // 가끔 예외로 끝난다(어제 코드로도 10번 중 4번: 이 모드의 변경 탓이 아님). 그러면 그 실행 내내 모든 모드의 Harmony.Patch 가 실패하고,
         // 이 모드는 그 순간 이후의 패치를 못 깐다. 시도해 본 것: 다시 시도(120번 모두 실패), JALib 기다리기(효과 없음),
         // Harmony 잠금을 잡고 먼저 다 깔기(이 모드는 항상 다 깔리지만 JALib 이 14번 중 13번 실패해서 버림). 지금은 알리기만 한다.
+        // 설정 적용과 설치를 함께: 같은 함수에 거는 패치를 모아 한 번에 건다. 모아 걸기가 실패하면 모두 풀고 하나씩 건다(PatchBatch.cs)
+        private static void InstallBatched()
+        {
+            bool ok;
+#if AUTOTEST
+            if (System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "patchbatch-off.txt"))) PatchBatch.Enabled = false;
+            if (System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "patchturbo-off.txt"))) PatchTurbo.Enabled = false;
+            if (System.IO.File.Exists(System.IO.Path.Combine(Entry.Path, "patchturbo-verify.txt"))) PatchTurbo.Verify = true;
+#endif
+            PatchBatch.Begin();
+            try { ApplyConfig(); InstallAll(); } finally { ok = PatchBatch.End(); TypeNames.Forget(); }
+            Lg.I("[패치 묶기] " + PatchBatch.Status + PatchTurbo.Status);
+            if (!ok) { UninstallAll(); ApplyConfig(); InstallAll(); }
+        }
+
         private static void InstallAll()
         {
             if (InstallAllOnce()) return;
@@ -965,7 +994,7 @@ ParticleTextWatch.Install(harmony);
 
             {
 
-                var type = AccessTools.TypeByName(t[0]);
+                var type = TypeNames.Find(t[0]);
 
                 if (type == null) continue;
 
@@ -977,7 +1006,7 @@ ParticleTextWatch.Install(harmony);
 
                 {
 
-                    harmony.Patch(m, transpiler: transpiler);
+                    harmony.Hook(m, transpiler: transpiler);
 
                     Lg.I("patched " + t[0] + "." + t[1]);
 
@@ -1000,7 +1029,7 @@ ParticleTextWatch.Install(harmony);
             try
             {
                 var ll = AccessTools.Method(typeof(scnGame), "LoadLevel");
-                if (ll != null) { harmony.Patch(ll, transpiler: new HarmonyMethod(typeof(Main), nameof(LoadLevelUnloadTranspiler))); Lg.I("patched scnGame.LoadLevel (목록 열기 에셋 정리)"); }
+                if (ll != null) { harmony.Hook(ll, transpiler: new HarmonyMethod(typeof(Main), nameof(LoadLevelUnloadTranspiler))); Lg.I("patched scnGame.LoadLevel (목록 열기 에셋 정리)"); }
             }
             catch (Exception ex) { Lg.E("patch failed scnGame.LoadLevel: " + ex.Message); }
 
@@ -1167,6 +1196,7 @@ ParticleTextWatch.Install(harmony);
 
         {
 
+            if (installed) { HarmonyPageGuard.Hold(); PatchTurbo.On(); }   // 끄는 것은 PatchBatch.UnpatchAll
             // Restore before the shared best-effort cleanup or any Harmony removal.
             // A failed native reclaim must keep its use guards installed.
             ImageOffload.Shutdown();
@@ -1481,9 +1511,7 @@ Try(RenderCallbackScan.Shutdown);
 #endif
 
 
-            foreach (var id in HarmonyIds)
-
-                Try(() => new Harmony(id).UnpatchAll(id));
+            PatchBatch.UnpatchAll(HarmonyIds); Lg.I("[패치 묶기] " + PatchBatch.Status);
             // 패치를 풀었으니 "이미 설치함" 표시도 지운다. 남겨 두면 다시 켤 때 설치를 건너뛴다(2026-12-20: 255개가 안 돌아왔다).
             LowEnd.ForgetInstall(); UndoCopySkip.ForgetInstall(); ImagePrefetch.ForgetInstall();
 

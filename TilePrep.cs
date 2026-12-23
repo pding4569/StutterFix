@@ -29,13 +29,13 @@ namespace StutterFix
             var spawn = AccessTools.Method(typeof(scrFloor), "SpawnPortalParticles");
             if (spawn != null)
             {
-                h.Patch(spawn, prefix: new HarmonyMethod(typeof(TilePrep), nameof(Spawned)) { priority = Priority.First });
-                h.Patch(AccessTools.Method(typeof(scrFloor), "UpdateIconSprite"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
-                h.Patch(AccessTools.Method(typeof(scrFloor), "Reset"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
+                h.Hook(spawn, prefix: new HarmonyMethod(typeof(TilePrep), nameof(Spawned)) { priority = Priority.First });
+                h.Hook(AccessTools.Method(typeof(scrFloor), "UpdateIconSprite"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
+                h.Hook(AccessTools.Method(typeof(scrFloor), "Reset"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
             }
-            h.Patch(AccessTools.Method(typeof(RDUtils), nameof(RDUtils.TryHexToColor)), prefix: new HarmonyMethod(typeof(TilePrep), nameof(HexPrefix)));
-            h.Patch(AccessTools.Method(typeof(ffxSetFilterAdvancedPlus), "Decode"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
-            h.Patch(AccessTools.Method(typeof(ffxSetFilterAdvancedPlus), "Setup"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
+            h.Hook(AccessTools.Method(typeof(RDUtils), nameof(RDUtils.TryHexToColor)), prefix: new HarmonyMethod(typeof(TilePrep), nameof(HexPrefix)));
+            h.Hook(AccessTools.Method(typeof(ffxSetFilterAdvancedPlus), "Decode"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
+            h.Hook(AccessTools.Method(typeof(ffxSetFilterAdvancedPlus), "Setup"), transpiler: new HarmonyMethod(typeof(TilePrep), nameof(Il)));
             Lg.I("[재생 준비] 타일·필터 되풀이 줄이기: 바꾼 호출 " + changed + "곳");
         }
 

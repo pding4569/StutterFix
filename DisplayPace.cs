@@ -43,13 +43,13 @@ namespace StutterFix
         {
             if (installed) return;
             installed = true;
-            var comp = AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent");
-            var mgr = AccessTools.TypeByName("DG.Tweening.Core.TweenManager");
+            var comp = TypeNames.Find("DG.Tweening.Core.DOTweenComponent");
+            var mgr = TypeNames.Find("DG.Tweening.Core.TweenManager");
             var skip = new HarmonyMethod(typeof(DisplayPace), nameof(SkipPrefix)) { priority = Priority.First };
-            h.Patch(AccessTools.Method(comp, "Update"), prefix: skip, postfix: new HarmonyMethod(typeof(DisplayPace), nameof(ClearPostfix)));
-            h.Patch(AccessTools.Method(mgr, "Update", new[] { AccessTools.TypeByName("DG.Tweening.UpdateType"), typeof(float), typeof(float) }), prefix: new HarmonyMethod(typeof(DisplayPace), nameof(ManagerPrefix)));
-            h.Patch(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"), prefix: skip);
-            h.Patch(AccessTools.Method(typeof(scrHoldRenderer), "Update"), prefix: skip);
+            h.Hook(AccessTools.Method(comp, "Update"), prefix: skip, postfix: new HarmonyMethod(typeof(DisplayPace), nameof(ClearPostfix)));
+            h.Hook(AccessTools.Method(mgr, "Update", new[] { TypeNames.Find("DG.Tweening.UpdateType"), typeof(float), typeof(float) }), prefix: new HarmonyMethod(typeof(DisplayPace), nameof(ManagerPrefix)));
+            h.Hook(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"), prefix: skip);
+            h.Hook(AccessTools.Method(typeof(scrHoldRenderer), "Update"), prefix: skip);
             var loop = PlayerLoop.GetCurrentPlayerLoop();
             var top = loop.subSystemList;
             for (int i = 0; i < top.Length; i++)

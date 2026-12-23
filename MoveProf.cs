@@ -58,7 +58,7 @@ namespace StutterFix
                     var p = m.GetParameters();
                     if (p.Length == 1 && p[0].ParameterType.IsAssignableFrom(typeof(List<string>)) && getTagged == null) getTagged = m;
                 }
-                h.Patch(start, prefix: new HarmonyMethod(typeof(MoveProf), nameof(Pre)) { priority = Priority.VeryLow },   // FastMove(맨 끝) 보다 먼저
+                h.Hook(start, prefix: new HarmonyMethod(typeof(MoveProf), nameof(Pre)) { priority = Priority.VeryLow },   // FastMove(맨 끝) 보다 먼저
                     postfix: new HarmonyMethod(typeof(MoveProf), nameof(Post)) { priority = Priority.First });
 
                 int subs = 0;
@@ -68,7 +68,7 @@ namespace StutterFix
                     foreach (var m in t.GetMethods(AccessTools.all))
                     {
                         if (m.DeclaringType != t || m.IsAbstract || !names.Contains(m.Name) || m.GetMethodBody() == null) continue;
-                        try { h.Patch(m, prefix: new HarmonyMethod(typeof(MoveProf), nameof(SubPre)), postfix: new HarmonyMethod(typeof(MoveProf), nameof(SubPost))); subs++; }
+                        try { h.Hook(m, prefix: new HarmonyMethod(typeof(MoveProf), nameof(SubPre)), postfix: new HarmonyMethod(typeof(MoveProf), nameof(SubPost))); subs++; }
                         catch { }
                     }
                 Lg.I("[장식 이동 쪼개기] 설치 (다른 호출 " + subs + "개, 태그 목록 " + (getTagged != null ? getTagged.ToString() : "못 찾음") + ")");

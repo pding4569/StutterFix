@@ -186,7 +186,7 @@ namespace StutterFix
                 try
                 {
                     if (target == null) throw new MissingMethodException(prefix ?? postfix ?? transpiler);
-                    h.Patch(target, prefix: Patch(prefix), postfix: Patch(postfix), transpiler: Patch(transpiler));
+                    h.Hook(target, prefix: Patch(prefix), postfix: Patch(postfix), transpiler: Patch(transpiler));
                 }
                 catch (Exception ex) { Lg.I("[맵 미리 읽기] 후크 설치 실패: " + ex.Message); }
             }

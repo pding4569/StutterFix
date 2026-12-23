@@ -24,7 +24,7 @@ namespace StutterFix
         internal static void Install(Harmony h)
         {
             installed = false; Drop(); var set = AccessTools.Method(typeof(scrObjectDecoration), "SetType", new[] { typeof(ObjectDecorationType) }); if (set == null) throw new MissingMethodException("SetType");
-            h.Patch(set, prefix: new HarmonyMethod(typeof(DecoTrim), nameof(SetTypePrefix)) { priority = Priority.First }); installed = true;
+            h.Hook(set, prefix: new HarmonyMethod(typeof(DecoTrim), nameof(SetTypePrefix)) { priority = Priority.First }); installed = true;
             Lg.I("[장식 덜 복제] 타일 모양 장식은 행성 부분 없이 만듦");
         }
         internal static void Drop() { if (holder != null) UnityEngine.Object.Destroy(holder); holder = template = source = null; trimmed.RemoveWhere(d => d == null); }

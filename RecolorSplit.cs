@@ -64,10 +64,10 @@ namespace StutterFix
                 }
                 if (startEffect.GetParameters().Length > 0)
                     Lg.I("RecolorSplit: StartEffect 인자 " + startEffect.GetParameters().Length + "개");
-                harmony.Patch(startEffect, transpiler: new HarmonyMethod(typeof(RecolorSplit), nameof(Transpiler)));
+                harmony.Hook(startEffect, transpiler: new HarmonyMethod(typeof(RecolorSplit), nameof(Transpiler)));
 #if DEV || AUTOTEST
                 if (System.IO.File.Exists(System.IO.Path.Combine(Main.Entry.Path, "recolor-probe")))
-                    harmony.Patch(startEffect, prefix: new HarmonyMethod(typeof(RecolorSplit), nameof(ProbePre)), postfix: new HarmonyMethod(typeof(RecolorSplit), nameof(ProbePost)));
+                    harmony.Hook(startEffect, prefix: new HarmonyMethod(typeof(RecolorSplit), nameof(ProbePre)), postfix: new HarmonyMethod(typeof(RecolorSplit), nameof(ProbePost)));
 #endif
                 Lg.I("patched ffxRecolorFloorPlus.StartEffect (구간 나누기" + (Patched ? ")" : " - 모양이 달라 적용 안 함)"));
             }

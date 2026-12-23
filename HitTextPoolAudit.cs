@@ -28,7 +28,7 @@ namespace StutterFix
         internal static void Install(Harmony harmony)
         {
             var show = AccessTools.Method(typeof(scrHitTextMesh), nameof(scrHitTextMesh.Show));
-            harmony.Patch(show, postfix: new HarmonyMethod(typeof(HitTextPoolAudit), nameof(Shown)) { priority = Priority.Last });
+            harmony.Hook(show, postfix: new HarmonyMethod(typeof(HitTextPoolAudit), nameof(Shown)) { priority = Priority.Last });
             SceneManager.sceneUnloaded += StopTraceInScene;
         }
 

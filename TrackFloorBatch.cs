@@ -145,7 +145,7 @@ namespace StutterFix
             Enabled = false; ForgetLevel();
             if (hooked) { Camera.onPreCull -= PreCull; SceneManager.sceneUnloaded -= SceneUnloaded; }
             hooked = false;
-            if (harmony != null) harmony.UnpatchAll(harmony.Id);
+            if (harmony != null) harmony.Unhook(harmony.Id);
             harmony = null; hooksReady = false; shader = null;
         }
         internal static void ForgetLevel()
@@ -1026,11 +1026,11 @@ namespace StutterFix
                 if (tvVis != null && tvInvis != null)
                 {
                     var block = new HarmonyMethod(typeof(TrackFloorBatch), nameof(BlockToggle)) { priority = Priority.First };
-                    harmony.Patch(tvVis, prefix: block); harmony.Patch(tvInvis, prefix: block);
+                    harmony.Hook(tvVis, prefix: block); harmony.Hook(tvInvis, prefix: block);
                 }
                 // ObjFloorBatch에 설치한 공유 BlockVis/Touch 외에 isVisible 읽기만 이 운반기 소유로 바꾼다.
                 foreach (var name in new[] { "Start", "OnBecameInvisible" })
-                    harmony.Patch(AccessTools.Method(typeof(scrFloor), name), transpiler: new HarmonyMethod(typeof(TrackFloorBatch), nameof(VisibilityReads)));
+                    harmony.Hook(AccessTools.Method(typeof(scrFloor), name), transpiler: new HarmonyMethod(typeof(TrackFloorBatch), nameof(VisibilityReads)));
                 var motion = new HarmonyMethod(typeof(TrackFloorBatch), nameof(MotionFloor)) { priority = Priority.First };
                 int moveHooks = 0;
                 foreach (var t in typeof(ffxMoveFloorPlus).Assembly.GetTypes())
@@ -1043,23 +1043,23 @@ namespace StutterFix
                         if (!mi.Name.Contains("TweenFloor")) continue;
                         bool target = false;
                         foreach (var p in mi.GetParameters()) if (p.Name == "target" && p.ParameterType == typeof(scrFloor)) target = true;
-                        if (target) { harmony.Patch(mi, prefix: motion); moveHooks++; }
+                        if (target) { harmony.Hook(mi, prefix: motion); moveHooks++; }
                     }
                 }
                 if (moveHooks == 0) throw new MissingMethodException("ffxMoveFloorPlus nested TweenFloor(target)");
                 var fx = new HarmonyMethod(typeof(TrackFloorBatch), nameof(MotionFx)) { priority = Priority.First };
                 foreach (var type in new[] { typeof(ffxFloorAppearPlus), typeof(ffxFloorDisappearPlus) })
                     foreach (var mi in type.GetMethods(Methods | BindingFlags.DeclaredOnly))
-                        if (mi.Name == "StartEffect" || mi.Name == "ScrubToTime" || mi.Name == "FloorSetup") harmony.Patch(mi, prefix: fx);
+                        if (mi.Name == "StartEffect" || mi.Name == "ScrubToTime" || mi.Name == "FloorSetup") harmony.Hook(mi, prefix: fx);
                 var self = new HarmonyMethod(typeof(TrackFloorBatch), nameof(MotionSelf)) { priority = Priority.First };
                 foreach (var name in new[] { "TweenRotation", "SetRotation", "ResetToLevelStart" })
-                { var mi = AccessTools.Method(typeof(scrFloor), name); if (mi != null) harmony.Patch(mi, prefix: self); }
+                { var mi = AccessTools.Method(typeof(scrFloor), name); if (mi != null) harmony.Hook(mi, prefix: self); }
                 var reset = new HarmonyMethod(typeof(TrackFloorBatch), nameof(Reset)) { priority = Priority.First };
                 foreach (var pair in new[] { (typeof(scrLevelMaker), "MakeLevel"), (typeof(scnGame), "ResetScene"), (typeof(scnEditor), "SwitchToEditMode") })
-                { var mi = AccessTools.Method(pair.Item1, pair.Item2); if (mi != null) harmony.Patch(mi, prefix: reset); }
+                { var mi = AccessTools.Method(pair.Item1, pair.Item2); if (mi != null) harmony.Hook(mi, prefix: reset); }
                 hooksReady = true;
             }
-            catch { harmony.UnpatchAll(harmony.Id); harmony = null; throw; }
+            catch { harmony.Unhook(harmony.Id); harmony = null; throw; }
         }
         static void Park(Group g, string why)
         {

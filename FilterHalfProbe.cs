@@ -10,9 +10,9 @@ internal static class FilterHalfProbe {
  internal static void Command(string name){
  Stop();samples=maximum=controlMax=0;mse=0;
  if(name=="off")return;
- var t=AccessTools.TypeByName(name);if(t==null)throw new Exception("filter type missing: "+name);
+ var t=TypeNames.Find(name);if(t==null)throw new Exception("filter type missing: "+name);
  method=AccessTools.Method(t,"OnRenderImage",new[]{typeof(RenderTexture),typeof(RenderTexture)});
- new Harmony(Id).Patch(method,prefix:new HarmonyMethod(typeof(FilterHalfProbe),nameof(Before)),postfix:new HarmonyMethod(typeof(FilterHalfProbe),nameof(After)),finalizer:new HarmonyMethod(typeof(FilterHalfProbe),nameof(Final)));
+ new Harmony(Id).Hook(method,prefix:new HarmonyMethod(typeof(FilterHalfProbe),nameof(Before)),postfix:new HarmonyMethod(typeof(FilterHalfProbe),nameof(After)),finalizer:new HarmonyMethod(typeof(FilterHalfProbe),nameof(Final)));
  }
  internal static void Stop(){new Harmony(Id).UnpatchAll(Id);}
  public static void Before(object __instance,RenderTexture __0,ref RenderTexture __1,out Capture __state){

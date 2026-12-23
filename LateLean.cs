@@ -30,8 +30,8 @@ namespace StutterFix
 
         internal static void Install(Harmony h)
         {
-            h.Patch(AccessTools.DeclaredMethod(typeof(scrObjectDecoration), "SetScale"), prefix: new HarmonyMethod(typeof(LateLean), nameof(ColliderChanging)));
-            h.Patch(AccessTools.Method(typeof(FloorMesh), "GenerateCollider"), prefix: new HarmonyMethod(typeof(LateLean), nameof(ColliderChanging)));
+            h.Hook(AccessTools.DeclaredMethod(typeof(scrObjectDecoration), "SetScale"), prefix: new HarmonyMethod(typeof(LateLean), nameof(ColliderChanging)));
+            h.Hook(AccessTools.Method(typeof(FloorMesh), "GenerateCollider"), prefix: new HarmonyMethod(typeof(LateLean), nameof(ColliderChanging)));
         }
         // TightLate 가 맵·카메라가 바뀔 때 한 번 부른다. 건너뛰게 될 함수에 다른 패치가 붙어 있으면 이 경로만 끈다
         private static bool compatible; private static string why = "";

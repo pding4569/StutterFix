@@ -40,10 +40,10 @@ namespace StutterFix
             var load = AccessTools.Method(typeof(scnGame), "LoadLevel", signature);
             var decode = AccessTools.Method(typeof(LevelData), "Decode", new[] { typeof(Dictionary<string, object>), typeof(LoadResult).MakeByRefType() });
             if (load == null || decode == null) return;
-            harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyLoadPrefix)),
+            harmony.Hook(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyLoadPrefix)),
                 postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyLoadPostfix)),
                 finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyLoadFinalizer)));
-            harmony.Patch(decode, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyDecodePrefix)) { priority = Priority.First });
+            harmony.Hook(decode, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(EarlyDecodePrefix)) { priority = Priority.First });
         }
 
         [ThreadStatic] static string earlyPath;

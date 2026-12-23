@@ -57,9 +57,9 @@ namespace StutterFix
                 decorationsField = decorationsProp == null ? AccessTools.Field(typeof(scnGame), "decorations") : null;
                 if (update == null || create == null || (decorationsProp == null && decorationsField == null)) { Lg.I("[장식 한 번에 복제] 게임 코드 모양이 달라 끔"); return; }
                 swapped = 0;
-                h.Patch(create, prefix: new HarmonyMethod(typeof(DecoBatch), nameof(CreatePrefix)), transpiler: new HarmonyMethod(typeof(DecoBatch), nameof(CreateTranspiler)));
+                h.Hook(create, prefix: new HarmonyMethod(typeof(DecoBatch), nameof(CreatePrefix)), transpiler: new HarmonyMethod(typeof(DecoBatch), nameof(CreateTranspiler)));
                 if (swapped != 1) { Lg.I("[장식 한 번에 복제] 바꿀 곳이 " + swapped + "개라 끔"); Enabled = false; return; }
-                h.Patch(update, prefix: new HarmonyMethod(typeof(DecoBatch), nameof(UpdatePrefix)) { priority = Priority.Last }, finalizer: new HarmonyMethod(typeof(DecoBatch), nameof(UpdateFinalizer)));
+                h.Hook(update, prefix: new HarmonyMethod(typeof(DecoBatch), nameof(UpdatePrefix)) { priority = Priority.Last }, finalizer: new HarmonyMethod(typeof(DecoBatch), nameof(UpdateFinalizer)));
                 Lg.I("[장식 한 번에 복제] 설치");
             }
             catch (Exception ex) { Enabled = false; Lg.I("[장식 한 번에 복제] 설치 실패: " + ex.Message); }

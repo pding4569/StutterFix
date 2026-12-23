@@ -52,31 +52,31 @@ namespace StutterFix
                 getSprite = AccessTools.Method(typeof(TextureManager), nameof(TextureManager.GetOrAddSprite),
                     new[] { typeof(string), typeof(string), typeof(LoadResult).MakeByRefType() });
                 harmony = new Harmony(Owner);
-                harmony.Patch(setup, transpiler: Patch(nameof(PatchTags), Priority.Normal));
-                if (sprites) harmony.Patch(getSprite, transpiler: Patch(nameof(PatchSprites), Priority.First));
+                harmony.Hook(setup, transpiler: Patch(nameof(PatchTags), Priority.Normal));
+                if (sprites) harmony.Hook(getSprite, transpiler: Patch(nameof(PatchSprites), Priority.First));
                 if ((parts & Parts.FileTimes) != 0)
-                    harmony.Patch(getSprite, transpiler: Patch(nameof(PatchSpriteTime), Priority.Low));
+                    harmony.Hook(getSprite, transpiler: Patch(nameof(PatchSpriteTime), Priority.Low));
                 if ((parts & Parts.Names) != 0)
                 {
                     stripTags = AccessTools.Method(typeof(RDUtils), nameof(RDUtils.RemoveRichTags), new[] { typeof(string) });
-                    harmony.Patch(stripTags, transpiler: Patch(nameof(PatchNames), Priority.Normal));
+                    harmony.Hook(stripTags, transpiler: Patch(nameof(PatchNames), Priority.Normal));
                 }
                 if ((parts & Parts.MaskDepth) != 0)
                 {
                     maskDepth = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetMaskingDepth),
                         new[] { typeof(int?), typeof(int?) });
-                    harmony.Patch(maskDepth, transpiler: Patch(nameof(PatchMaskDepth), Priority.Normal));
+                    harmony.Hook(maskDepth, transpiler: Patch(nameof(PatchMaskDepth), Priority.Normal));
                 }
                 if ((parts & BlendParts) != 0)
                 {
                     setBlendMode = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetBlendMode),
                         new[] { typeof(DecorationBlendMode) });
-                    harmony.Patch(setBlendMode, transpiler: Patch(nameof(PatchBlendMode), Priority.Normal));
+                    harmony.Hook(setBlendMode, transpiler: Patch(nameof(PatchBlendMode), Priority.Normal));
                 }
                 var end = Patch(nameof(EndScope), Priority.Last);
-                harmony.Patch(AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) }),
+                harmony.Hook(AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) }),
                     prefix: Patch(nameof(BeginLoad), Priority.Last), finalizer: end);
-                harmony.Patch(AccessTools.Method(typeof(scnEditor), nameof(scnEditor.UpdateDecorationObject), new[] { typeof(LevelEvent) }),
+                harmony.Hook(AccessTools.Method(typeof(scnEditor), nameof(scnEditor.UpdateDecorationObject), new[] { typeof(LevelEvent) }),
                     prefix: Patch(nameof(BeginEdit), Priority.Last), finalizer: end);
                 Lg.I($"LOADW_SETUP_PATCH tags={tagSites} sprite={spriteSites} names={nameSites} file_times={timeSites} mask_depth={maskSites} blend_disable={blendDisableSites} blend_enum={blendEnumSites}");
             }
@@ -102,7 +102,7 @@ namespace StutterFix
 #endif
             var active = harmony;
             harmony = null;
-            active?.UnpatchAll(Owner);
+            active?.Unhook(Owner);
         }
 
         private static HarmonyMethod Patch(string name, int priority) => new HarmonyMethod(typeof(LoadWSetupFast), name) { priority = priority };

@@ -49,15 +49,15 @@ namespace StutterFix
                 // 이 장식의 스프라이트·스프라이트 크기를 읽거나 바꾸는 함수 (IL: SpriteRenderer.get_sprite / _sprite / spriteUnscaledSize)
                 foreach (var name in new[] { "SetSprite", "GetDecorationPixelsSizeInUnits", "GetDecorationWorldSize", "SetTextureScaleMultiplier", "SetTile", "UpdateHitbox", "UpdateShader", "ResizeCollider", "get_spriteUnscaledSize", "SetMaskingType", "SetMaskingTarget" })
                     foreach (var m in typeof(scrVisualDecoration).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                        if (m.Name == name && !m.IsAbstract) { h.Patch(m, prefix: one); n++; }
+                        if (m.Name == name && !m.IsAbstract) { h.Hook(m, prefix: one); n++; }
                 // 여러 장식을 훑으며 스프라이트를 읽는 관리자 함수: 미룬 것을 모두 먼저
                 // 옛 방식(V15 기능 꺼짐)의 타일링 갱신: 바꿀 텍스처 목록이 있을 때만 스프라이트를 읽는다(매 프레임 불리므로 그때만 먼저 적용)
                 var tiling = AccessTools.Method(typeof(scrDecorationManager), "UpdateDecorationTilingLateUpdate", Type.EmptyTypes);
                 keysField = AccessTools.Field(typeof(scrDecorationManager), "textureKeysToUpdate");
-                if (tiling != null && keysField != null && keysField.FieldType == typeof(System.Collections.Generic.HashSet<string>)) { keysRef = AccessTools.FieldRefAccess<scrDecorationManager, System.Collections.Generic.HashSet<string>>(keysField); h.Patch(tiling, prefix: new HarmonyMethod(typeof(LazySprite), nameof(TilingPrefix)) { priority = Priority.First }); n++; }
+                if (tiling != null && keysField != null && keysField.FieldType == typeof(System.Collections.Generic.HashSet<string>)) { keysRef = AccessTools.FieldRefAccess<scrDecorationManager, System.Collections.Generic.HashSet<string>>(keysField); h.Hook(tiling, prefix: new HarmonyMethod(typeof(LazySprite), nameof(TilingPrefix)) { priority = Priority.First }); n++; }
                 foreach (var name in new[] { "ScaleSprite", "ShowEmptyDecorations", "UpdateBordersSizes", "UpdateHitboxSizes" })
                     foreach (var m in typeof(scrDecorationManager).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                        if (m.Name == name && !m.IsAbstract && m.GetMethodBody() != null) { h.Patch(m, prefix: all); n++; }
+                        if (m.Name == name && !m.IsAbstract && m.GetMethodBody() != null) { h.Hook(m, prefix: all); n++; }
                 installed = true;
                 Lg.I("[투명 장식] 이미지 바꾸기 미루기 설치 (먼저 적용하는 곳 " + n + "개)");
             }

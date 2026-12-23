@@ -42,9 +42,9 @@ namespace StutterFix
             var p = f == null ? AccessTools.Property(typeof(ffxPlaySound), "useHitSound") : null;
             if (f != null) useHit = x => (bool)f.GetValue(x);
             else if (p != null) useHit = x => (bool)p.GetValue(x, null);
-            h.Patch(aetf, postfix: new HarmonyMethod(typeof(SoundWarm), nameof(Postfix)) { priority = Priority.Last });
+            h.Hook(aetf, postfix: new HarmonyMethod(typeof(SoundWarm), nameof(Postfix)) { priority = Priority.Last });
             // (개발자용) 곡 중에 새로 불러오는 소리: 이름과 시간 (빠뜨린 것 찾기)
-            if (Edition.Dev) h.Patch(fol, prefix: new HarmonyMethod(typeof(SoundWarm), nameof(FolPre)), postfix: new HarmonyMethod(typeof(SoundWarm), nameof(FolPost)));
+            if (Edition.Dev) h.Hook(fol, prefix: new HarmonyMethod(typeof(SoundWarm), nameof(FolPre)), postfix: new HarmonyMethod(typeof(SoundWarm), nameof(FolPost)));
         }
 
         private static bool folNew; private static int folLogged;

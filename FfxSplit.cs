@@ -77,12 +77,12 @@ namespace StutterFix
         private static void InstallSplit(Harmony h, HarmonyMethod queryPatch)
         {
             if (typeof(scnGame).Module.ModuleVersionId != SplitGame) return;
-            h.Patch(AccessTools.Method(typeof(scnCLS), "MoveToFloorAtPosition"), transpiler: queryPatch);
+            h.Hook(AccessTools.Method(typeof(scnCLS), "MoveToFloorAtPosition"), transpiler: queryPatch);
             var floorPatch = new HarmonyMethod(typeof(FfxReuse), nameof(SplitFloorTranspiler));
-            h.Patch(AccessTools.Method(typeof(ffxPlusBase), nameof(ffxPlusBase.Awake)), transpiler: floorPatch,
+            h.Hook(AccessTools.Method(typeof(ffxPlusBase), nameof(ffxPlusBase.Awake)), transpiler: floorPatch,
                 prefix: new HarmonyMethod(typeof(FfxReuse), nameof(AwakeMeasurePrefix)),
                 finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(AwakeMeasureFinalizer)));
-            h.Patch(AccessTools.Method(typeof(ffxPlusBase), nameof(ffxPlusBase.SetStartTime)), transpiler: floorPatch);
+            h.Hook(AccessTools.Method(typeof(ffxPlusBase), nameof(ffxPlusBase.SetStartTime)), transpiler: floorPatch);
             splitHarmony = h;
             splitReady = true;
         }
@@ -421,7 +421,7 @@ namespace StutterFix
                     add.GetGenericMethodDefinition() != goAdd) continue;
                 var awake = AccessTools.DeclaredMethod(add.GetGenericArguments()[0], nameof(ffxPlusBase.Awake), Type.EmptyTypes);
                 if (awake == null || !patched.Add(awake)) continue;
-                splitHarmony.Patch(awake,
+                splitHarmony.Hook(awake,
                     prefix: new HarmonyMethod(typeof(FfxReuse), nameof(AwakeMeasurePrefix)),
                     finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(AwakeMeasureFinalizer)));
             }

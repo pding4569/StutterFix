@@ -65,7 +65,7 @@ namespace StutterFix
             {
                 try
                 {
-                    var type = AccessTools.TypeByName(t[0]);
+                    var type = TypeNames.Find(t[0]);
                     if (type == null) continue;
 
                     // 같은 이름의 오버로드가 여럿일 수 있다. AccessTools.Method는 그럴 때 예외를 던지므로
@@ -76,7 +76,7 @@ namespace StutterFix
                         if (method.IsAbstract || method.ContainsGenericParameters) continue;
                         try
                         {
-                            harmony.Patch(method,
+                            harmony.Hook(method,
                                 prefix: new HarmonyMethod(typeof(Profiler), nameof(Pre)),
                                 postfix: new HarmonyMethod(typeof(Profiler), nameof(Post)));
                             patched++;

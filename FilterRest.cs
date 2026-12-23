@@ -242,7 +242,7 @@ namespace StutterFix
             Graphics.Blit(tex, src); var want = Pixels(src); const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic; float[] snap = { 0, 0, 0, 0.5f, 1, 1 };
             foreach (var r in Rules)
             {
-                var t = AccessTools.TypeByName(r.Type); if (t == null || r.Type == "VideoBloom") { log.Append(" [").Append(r.Type).Append(" 건너뜀]"); continue; }
+                var t = TypeNames.Find(r.Type); if (t == null || r.Type == "VideoBloom") { log.Append(" [").Append(r.Type).Append(" 건너뜀]"); continue; }
                 var statics = new List<KeyValuePair<FieldInfo, object>>(); foreach (var f in t.GetFields(all)) if (f.IsStatic && !f.IsLiteral && !f.IsInitOnly) statics.Add(new KeyValuePair<FieldInfo, object>(f, f.GetValue(null)));
                 var go = new GameObject("StutterFix.FilterRest"); int n = 0; long color = 0, alpha = 0; int most = 0;
                 try

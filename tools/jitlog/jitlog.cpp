@@ -72,3 +72,44 @@ extern "C" __declspec(dllexport) void* jl_row(int i, double* at, double* own, un
     *at = rows[i].at; *own = rows[i].own; *tid = rows[i].tid; return rows[i].method;
 }
 BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) { return TRUE; }
+
+// 표본 측정기(ProfSamp)의 정지~재개 구간. 관리 코드로 하면 정지한 동안 처음 지나는 호출 하나가 Mono 의 컴파일 잠금을 기다리다
+// 그 잠금을 쥔 채 멈춘 메인 스레드와 교착한다(2026-12-24 게임 시작 표본). 여기서는 관리 코드를 한 번도 부르지 않는다.
+struct Range { unsigned long long start, end; };
+extern "C" __declspec(dllexport) int prof_sample(HANDLE thread, const Range* images, int count, unsigned long long* out, int depth, long long* stamp, long long* unwound)
+{
+    alignas(16) CONTEXT c; c.ContextFlags = CONTEXT_FULL; int d = 0;
+    if (SuspendThread(thread) == (DWORD)-1) return -1;
+    if (!GetThreadContext(thread, &c)) d = -2;
+    else
+    {
+        LARGE_INTEGER q; QueryPerformanceCounter(&q); *stamp = q.QuadPart;
+        unsigned long long first = c.Rsp;
+        __try
+        {
+            while (d < depth)
+            {
+                unsigned long long pc = c.Rip, sp = c.Rsp;
+                if (pc < 0x10000 || sp < first || sp - first >= (1ULL << 20) || (sp & 7)) break;
+                out[d++] = pc; bool image = false;
+                for (int i = 0; i < count; i++) if (pc >= images[i].start && pc < images[i].end) { image = true; break; }
+                if (image)
+                {
+                    DWORD64 base; PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(pc, &base, nullptr);
+                    if (f) { void* data; DWORD64 frame; RtlVirtualUnwind(0, base, pc, f, &c, &data, &frame, nullptr); ++*unwound; }
+                    else { c.Rip = *(unsigned long long*)sp; c.Rsp = sp + 8; }
+                }
+                else
+                {
+                    unsigned long long bp = c.Rbp;
+                    if (bp < sp || bp - first >= (1ULL << 20) - 16 || (bp & 7)) break;
+                    c.Rip = *(unsigned long long*)(bp + 8); c.Rsp = bp + 16; c.Rbp = *(unsigned long long*)bp;
+                }
+                if (c.Rsp <= sp) break;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
+    ResumeThread(thread);
+    return d;
+}

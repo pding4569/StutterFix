@@ -362,19 +362,19 @@ namespace StutterFix
                 var tu = AccessTools.Method(typeof(scrVolumeTrackerFloat), "Update");
                 if (tu != null)
                 {
-                    h.Patch(tu, prefix: new HarmonyMethod(typeof(LowEnd), nameof(TrackerPrefix)));
+                    h.Hook(tu, prefix: new HarmonyMethod(typeof(LowEnd), nameof(TrackerPrefix)));
                     track = (Action<scrVolumeTrackerFloat>)Delegate.CreateDelegate(typeof(Action<scrVolumeTrackerFloat>), tu); var fu = AccessTools.DeclaredMethod(typeof(scrFloor), "Update");
-                    if (fu != null) h.Patch(fu, transpiler: new HarmonyMethod(typeof(LowEnd), nameof(VolumeTranspiler)));
+                    if (fu != null) h.Hook(fu, transpiler: new HarmonyMethod(typeof(LowEnd), nameof(VolumeTranspiler)));
                 }
                 foreach (var m in typeof(scrFloor).GetMethods(AccessTools.all))
                     if (m.Name == "ColorFloor" && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType == typeof(TrackColorType))
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(LowEnd), nameof(ColorFloorPrefix)));
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(LowEnd), nameof(ColorFloorPrefix)));
                 var cu = AccessTools.Method(typeof(scrCamera), "Update");
-                if (cu != null) h.Patch(cu, transpiler: new HarmonyMethod(typeof(LowEnd), nameof(CamUpdateTranspiler)), postfix: new HarmonyMethod(typeof(LowEnd), nameof(CamUpdatePostfix)));
+                if (cu != null) h.Hook(cu, transpiler: new HarmonyMethod(typeof(LowEnd), nameof(CamUpdateTranspiler)), postfix: new HarmonyMethod(typeof(LowEnd), nameof(CamUpdatePostfix)));
                 var nr = AccessTools.PropertyGetter(typeof(scrCamera), "camRTNeedsRecreation");
-                if (nr != null && RenderScaleReady) h.Patch(nr, prefix: new HarmonyMethod(typeof(LowEnd), nameof(NeedsRecreationPrefix)));
+                if (nr != null && RenderScaleReady) h.Hook(nr, prefix: new HarmonyMethod(typeof(LowEnd), nameof(NeedsRecreationPrefix)));
                 var gf = AccessTools.PropertyGetter(typeof(RDUtils), "targetFrameRate");
-                if (gf != null) h.Patch(gf, postfix: new HarmonyMethod(typeof(LowEnd), nameof(GameFpsPostfix)));
+                if (gf != null) h.Hook(gf, postfix: new HarmonyMethod(typeof(LowEnd), nameof(GameFpsPostfix)));
                 Lg.I("[저사양] 설치 (게임 화면 해상도 " + (RenderScaleReady ? "사용 가능" : "사용 불가") + ")");
             }
             catch (Exception ex) { Lg.I("[저사양] 설치 실패: " + ex.Message); }

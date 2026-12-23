@@ -120,7 +120,7 @@ namespace StutterFix
                         && c.operand is MethodInfo target && Kind(target) >= 0)) continue;
                     // A failed hook aborts Begin and restores all owners, rather than
                     // silently running with a partial change protocol.
-                    h.Patch(method, transpiler: new HarmonyMethod(typeof(LiveDecoChanges), nameof(Instrument)));
+                    h.Hook(method, transpiler: new HarmonyMethod(typeof(LiveDecoChanges), nameof(Instrument)));
                     Methods++;
                 }
             }

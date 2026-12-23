@@ -18,7 +18,7 @@ namespace StutterFix
         {
             var m = AccessTools.Method(typeof(scrDecoration), "Setup");
             if (m == null) return;
-            h.Patch(m, transpiler: new HarmonyMethod(typeof(SetupCfpFix), nameof(Transpiler)));
+            h.Hook(m, transpiler: new HarmonyMethod(typeof(SetupCfpFix), nameof(Transpiler)));
             Lg.I("[장식 설정] 카메라 필터 목록 만들기 가볍게 (바꾼 곳 " + replaced + ", 경로 기억 " + pathReplaced + ")");
         }
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> ins)

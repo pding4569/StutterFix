@@ -33,14 +33,14 @@ namespace StutterFix
             var post = new HarmonyMethod(typeof(TimeProbe), nameof(Post));
             foreach (var t in Targets)
             {
-                var type = AccessTools.TypeByName(t[0]);
+                var type = TypeNames.Find(t[0]);
                 if (type == null) continue;
                 foreach (var m in type.GetMethods(AccessTools.all))
                 {
                     if (m.Name != t[1] || m.DeclaringType != type || m.IsAbstract || m.ContainsGenericParameters) continue;
                     try
                     {
-                        h.Patch(m, prefix: pre, postfix: post);
+                        h.Hook(m, prefix: pre, postfix: post);
                         string n = t[0].Substring(t[0].LastIndexOf('.') + 1) + "." + t[1];
                         int i = names.IndexOf(n);
                         if (i < 0) { i = names.Count; names.Add(n); }

@@ -15,8 +15,8 @@ namespace StutterFix
             Store=null;if(!enabled)return;
             try
             {
-                if(Codec.Length==0)using(var sha=SHA256.Create())using(var stream=typeof(AssetDiskCache).Assembly.GetManifestResourceStream("StutterFix.sfnative.dll"))
-                    Codec=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
+                if(Codec.Length==0)using(var stream=typeof(AssetDiskCache).Assembly.GetManifestResourceStream("StutterFix.sfnative.dll"))
+                    Codec=NativeHash.Sha256(stream).ToUpperInvariant();   // 캐시 이름에 들어가므로 예전과 같은 대문자
                 // 기본 위치는 내장 드라이브(LocalApplicationData). 모드 폴더는 USB SSD(D:)일 수 있어 읽기·쓰기가 느리다.
                 if(string.IsNullOrWhiteSpace(directory))directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StutterFix","asset-cache");
                 long quota=Math.Max(64,Math.Min(16384,megabytes))*1048576L;

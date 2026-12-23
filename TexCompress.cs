@@ -41,9 +41,9 @@ namespace StutterFix
             {
                 foreach (var m in typeof(Texture2D).GetMethods())
                     if (m.Name == "Compress" && m.GetParameters().Length == 1)
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(TexCompress), nameof(CompressPrefix)) { priority = Priority.First });
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(TexCompress), nameof(CompressPrefix)) { priority = Priority.First });
                 var apply = AccessTools.Method(typeof(Texture2D), "Apply", new[] { typeof(bool), typeof(bool) });
-                if (apply != null) h.Patch(apply, prefix: new HarmonyMethod(typeof(TexCompress), nameof(ApplyPrefix)) { priority = Priority.First });
+                if (apply != null) h.Hook(apply, prefix: new HarmonyMethod(typeof(TexCompress), nameof(ApplyPrefix)) { priority = Priority.First });
                 Lg.I("[이미지 압축] 설치");
             }
             catch (Exception ex) { Lg.I("[이미지 압축] 설치 실패: " + ex.Message); }

@@ -66,19 +66,19 @@ namespace StutterFix
 
             try
             {
-                var type = AccessTools.TypeByName("BlendModeEffect");
+                var type = TypeNames.Find("BlendModeEffect");
                 if (type == null) return;
                 var update = AccessTools.Method(type, "Update");
                 if (update == null) return;
 
                 // 켜져 있는 것만 Update 가 불리므로, 프레임당 호출 수가 곧 화면에 걸린 개수다.
-                harmony.Patch(update, prefix: new HarmonyMethod(typeof(RenderWatch), nameof(CountBlend)));
+                harmony.Hook(update, prefix: new HarmonyMethod(typeof(RenderWatch), nameof(CountBlend)));
 
                 // 화면 크기 버퍼를 새로 잡는 순간도 센다.
                 foreach (var m in typeof(RenderTexture).GetMethods(AccessTools.all))
                 {
                     if (m.Name != "GetTemporary" || m.ContainsGenericParameters) continue;
-                    try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(RenderWatch), nameof(CountRt))); }
+                    try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(RenderWatch), nameof(CountRt))); }
                     catch { }
                 }
 

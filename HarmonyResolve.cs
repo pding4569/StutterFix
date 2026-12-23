@@ -30,6 +30,23 @@ namespace StutterFix
             Fast = Slow = 0;
         }
 
+        // 모듈 표에서만 찾는다. 모르면 null (원래 getter 를 부르지 않는다)
+        internal static MethodInfo Known(Patch p)
+        {
+            try
+            {
+                if (tokenField?.GetValue(p) is int token && guidField?.GetValue(p) is string guid)
+                {
+                    if (!guidIds.TryGetValue(guid, out int gid)) { gid = guidIds.Count + 1; guidIds[guid] = gid; }
+                    long key = ((long)gid << 32) | (uint)token;
+                    if (!memo.TryGetValue(key, out var method)) { method = FindModule(guid)?.ResolveMethod(token) as MethodInfo; if (method != null) memo[key] = method; }
+                    return method;
+                }
+            }
+            catch { }
+            return null;
+        }
+
         internal static MethodInfo Method(Patch p)
         {
             if (p == null) return null;

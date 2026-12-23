@@ -189,7 +189,7 @@ namespace StutterFix
                 SceneManager.activeSceneChanged += SceneChanged;
                 Camera.onPreCull += CheckLifetime;
                 patched = true;
-                new Harmony(Id).Patch(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"),
+                new Harmony(Id).Hook(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"),
                     postfix: new HarmonyMethod(typeof(DecoJobShadow), nameof(LatePost)) { priority = Priority.Last });
                 return "shadow begun; JobWorkerCount=" + workers + "; chunk=64; FPS invalid for A/B; first frame includes cold setup";
             }

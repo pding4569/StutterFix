@@ -17,13 +17,13 @@ namespace StutterFix
         {
             try
             {
-                var dt = AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent");
+                var dt = TypeNames.Find("DG.Tweening.Core.DOTweenComponent");
                 var m = dt == null ? null : AccessTools.Method(dt, "Update");
-                if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(FrameParts), nameof(TweenPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(TweenPost)) { priority = Priority.Last });
+                if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(FrameParts), nameof(TweenPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(TweenPost)) { priority = Priority.Last });
                 var u = AccessTools.Method(typeof(scrDecorationManager), "Update");
-                if (u != null) h.Patch(u, prefix: new HarmonyMethod(typeof(FrameParts), nameof(UpdPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(UpdPost)) { priority = Priority.Last });
+                if (u != null) h.Hook(u, prefix: new HarmonyMethod(typeof(FrameParts), nameof(UpdPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(UpdPost)) { priority = Priority.Last });
                 var l = AccessTools.Method(typeof(scrDecorationManager), "LateUpdate");
-                if (l != null) h.Patch(l, prefix: new HarmonyMethod(typeof(FrameParts), nameof(LatePre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(LatePost)) { priority = Priority.Last });
+                if (l != null) h.Hook(l, prefix: new HarmonyMethod(typeof(FrameParts), nameof(LatePre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(LatePost)) { priority = Priority.Last });
                 if (Edition.Dev || Main.MeasureBuild) InstallSetters(h);
             }
             catch (Exception ex) { Lg.I("[프레임 구성] 설치 실패: " + ex.Message); }
@@ -48,7 +48,7 @@ namespace StutterFix
                 foreach (var m in d.GetMethods(AccessTools.all))
                 {
                     if (m.Name != name || m.DeclaringType != d || m.IsAbstract) continue;
-                    try { h.Patch(m, prefix: new HarmonyMethod(typeof(FrameParts), nameof(SetPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(SetPost)) { priority = Priority.Last }); n++; } catch { }
+                    try { h.Hook(m, prefix: new HarmonyMethod(typeof(FrameParts), nameof(SetPre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FrameParts), nameof(SetPost)) { priority = Priority.Last }); n++; } catch { }
                 }
             Lg.I("[프레임 구성] 설정 함수 " + n + "개 잼 (측정용)");
         }

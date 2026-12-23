@@ -26,7 +26,7 @@ namespace StutterFix
             void add(Type t, string name) { foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) if (m.Name == name && !m.IsAbstract) targets.Add(m); }
             add(typeof(scrDecoration), "Setup"); add(typeof(scrDecorationManager), "CreateDecoration"); add(typeof(scnGame), "UpdateDecorationObjects");
             var tr = new HarmonyMethod(typeof(PrefabCheck), nameof(Transpiler));
-            foreach (var m in targets) try { h.Patch(m, transpiler: tr); } catch (Exception e) { Lg.I("[prefab 비교] " + m.DeclaringType.Name + "." + m.Name + " 실패: " + e.Message); }
+            foreach (var m in targets) try { h.Hook(m, transpiler: tr); } catch (Exception e) { Lg.I("[prefab 비교] " + m.DeclaringType.Name + "." + m.Name + " 실패: " + e.Message); }
             Lg.I("[prefab 비교] 바꾼 곳 " + Sites + "개 (" + targets.Count + "개 함수)");
         }
 

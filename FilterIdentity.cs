@@ -45,7 +45,7 @@ namespace StutterFix
             float[] values = { 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0 };
             for (int i = 0; i < names.Length; i++)
             {
-                var t = AccessTools.TypeByName("CameraFilterPack_" + names[i]);
+                var t = TypeNames.Find("CameraFilterPack_" + names[i]);
                 if (t == null) continue;
                 var m = t.GetMethod("OnRenderImage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[]{typeof(RenderTexture), typeof(RenderTexture)}, null);
                 if (m == null) continue;
@@ -87,7 +87,7 @@ namespace StutterFix
                 }
                 Candidates.Add(t, c);
                 EnvironmentKey += "|" + t.Module.ModuleVersionId;
-                h.Patch(m, prefix: new HarmonyMethod(typeof(FilterIdentity), nameof(Prefix)));
+                h.Hook(m, prefix: new HarmonyMethod(typeof(FilterIdentity), nameof(Prefix)));
             }
             if (File.Exists(CertificatePath))
             {

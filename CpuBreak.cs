@@ -59,7 +59,7 @@ namespace StutterFix
             for (int i = 0; i < list.Count; i++)
             {
                 names[i] = (list[i].DeclaringType.DeclaringType != null ? list[i].DeclaringType.DeclaringType.Name + "/" : "") + list[i].DeclaringType.Name + "." + list[i].Name + "[" + list[i].Module.Name.Replace(".dll", "") + "]";
-                try { idx[list[i]] = i; h.Patch(list[i], prefix: pre, postfix: post); ok++; } catch { idx.Remove(list[i]); }
+                try { idx[list[i]] = i; h.Hook(list[i], prefix: pre, postfix: post); ok++; } catch { idx.Remove(list[i]); }
             }
             return "감쌈 " + ok + "/" + list.Count;
         }

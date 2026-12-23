@@ -26,7 +26,7 @@ namespace StutterFix
             if (installed) return;
             var save = AccessTools.Method(typeof(scnEditor), "SaveState", new[] { typeof(bool), typeof(bool) });
             if (save == null || copy == null) { Lg.I("[에디터 되돌리기] SaveState 를 못 찾아 적용 안 함"); return; }
-            h.Patch(save, transpiler: new HarmonyMethod(typeof(UndoCopySkip), nameof(Transpiler)));
+            h.Hook(save, transpiler: new HarmonyMethod(typeof(UndoCopySkip), nameof(Transpiler)));
             installed = true;
         }
 

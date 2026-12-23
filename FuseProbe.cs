@@ -29,10 +29,10 @@ namespace StutterFix
             installed = true;
             var h = new Harmony("StutterFix.fuseprobe");
             var late = AccessTools.Method(typeof(scrDecorationManager), "LateUpdate");
-            h.Patch(late, prefix: new HarmonyMethod(typeof(FuseProbe), nameof(LatePre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FuseProbe), nameof(LatePost)) { priority = Priority.Last });
+            h.Hook(late, prefix: new HarmonyMethod(typeof(FuseProbe), nameof(LatePre)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(FuseProbe), nameof(LatePost)) { priority = Priority.Last });
             foreach (var m in typeof(ffxMoveDecorationsPlus).GetMethods(AccessTools.all))
                 if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxMoveDecorationsPlus) && !m.IsAbstract)
-                    h.Patch(m, prefix: new HarmonyMethod(typeof(FuseProbe), nameof(FxPre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(FuseProbe), nameof(FxFin)));
+                    h.Hook(m, prefix: new HarmonyMethod(typeof(FuseProbe), nameof(FxPre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(FuseProbe), nameof(FxFin)));
         }
         public static void LatePre() { if (On) t0Late = Stopwatch.GetTimestamp(); }
         public static void LatePost() { if (On) lateTicks += Stopwatch.GetTimestamp() - t0Late; }

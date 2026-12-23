@@ -33,8 +33,8 @@ namespace StutterFix
                 IntPtr call = sf_blur_event(); if (call == IntPtr.Zero) { failed = true; return; } end = One(call, 7); var h = new Harmony(Id); int n = 0;
                 for (int k = 0; k < Filters.Length; k++)
                 {
-                    var type = AccessTools.TypeByName(Filters[k][0]); var draw = type == null ? null : AccessTools.DeclaredMethod(type, "OnRenderImage"); var shader = Shader.Find(Filters[k][1]); if (draw == null || !shader || !shader.isSupported) continue;
-                    Learn(shader, call, k); begin[k] = One(call, 200 + k); h.Patch(draw, prefix: new HarmonyMethod(typeof(FilterLean), "Before" + k), finalizer: new HarmonyMethod(typeof(FilterLean), nameof(After))); n++;
+                    var type = TypeNames.Find(Filters[k][0]); var draw = type == null ? null : AccessTools.DeclaredMethod(type, "OnRenderImage"); var shader = Shader.Find(Filters[k][1]); if (draw == null || !shader || !shader.isSupported) continue;
+                    Learn(shader, call, k); begin[k] = One(call, 200 + k); h.Hook(draw, prefix: new HarmonyMethod(typeof(FilterLean), "Before" + k), finalizer: new HarmonyMethod(typeof(FilterLean), nameof(After))); n++;
                 }
                 ready = true; Lg.I("[필터 줄이기] 준비됨 " + n + "개");
             }

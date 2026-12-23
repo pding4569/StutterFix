@@ -28,10 +28,10 @@ namespace StutterFix
                 foreach (var m in t.GetMethods(AccessTools.all))
                     if (m.DeclaringType == t && m.Name.Contains("g__TweenFloor")) target = m;
             if (target == null) { Lg.I("[타일 이동 측정] 지역 함수 없음"); return; }
-            h.Patch(target, transpiler: new HarmonyMethod(typeof(FloorProf), nameof(Transpiler)));
+            h.Hook(target, transpiler: new HarmonyMethod(typeof(FloorProf), nameof(Transpiler)));
             MethodBase se = null;
             foreach (var m in typeof(ffxMoveFloorPlus).GetMethods(AccessTools.all)) if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxMoveFloorPlus)) se = m;
-            if (se != null) h.Patch(se, prefix: new HarmonyMethod(typeof(FloorProf), nameof(SePre)), postfix: new HarmonyMethod(typeof(FloorProf), nameof(SePost)));
+            if (se != null) h.Hook(se, prefix: new HarmonyMethod(typeof(FloorProf), nameof(SePre)), postfix: new HarmonyMethod(typeof(FloorProf), nameof(SePost)));
             Lg.I("[타일 이동 측정] 설치 (바꾼 호출 " + replaced + "개)");
         }
         private static int replaced;

@@ -51,8 +51,8 @@ namespace StutterFix
             if (!SmallImages) return;
             var apply = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(LevelData), typeof(scrLevelMaker), typeof(List<LevelEvent>) });
             var reset = AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations");
-            if (apply != null) h.Patch(apply, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
-            if (reset != null) h.Patch(reset, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
+            if (apply != null) h.Hook(apply, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
+            if (reset != null) h.Hook(reset, postfix: new HarmonyMethod(typeof(TwoScale), nameof(Prepare)) { priority = Priority.Last });
         }
         public static void Prepare()
         {

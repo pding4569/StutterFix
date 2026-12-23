@@ -182,7 +182,7 @@ namespace StutterFix
                 nativeUpdateMethod=NativeMethod(NativeComponent,"Update");
                 RequireLive(nativeUpdateMethod!=null,"native update boundary unavailable");
                 var h=new Harmony(Main.Entry.Info.Id);
-                h.Patch(nativeUpdateMethod,
+                h.Hook(nativeUpdateMethod,
                     prefix:new HarmonyMethod(typeof(DecoBake),nameof(NativeUpdateBegin)){priority=Priority.First},
                     finalizer:new HarmonyMethod(typeof(DecoBake),nameof(NativeUpdateEnd)){priority=Priority.Last});
                 nativeHookFrame=Time.frameCount;nativeUpdateCompleted=-1;nativeUpdateRunning=false;nativeUpdateHooked=true;

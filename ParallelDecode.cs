@@ -48,10 +48,10 @@ namespace StutterFix
                     m => m.Name.StartsWith("<Decode>g__MigrateComponentsObject|", StringComparison.Ordinal)
                         && m.ReturnType == typeof(void));
 
-                h.Patch(decode, prefix: new HarmonyMethod(typeof(ParallelDecode), nameof(DecodePrefix)) { priority = Priority.Last },
+                h.Hook(decode, prefix: new HarmonyMethod(typeof(ParallelDecode), nameof(DecodePrefix)) { priority = Priority.Last },
                     transpiler: new HarmonyMethod(typeof(ParallelDecode), nameof(DecodeTranspiler)),
                     finalizer: new HarmonyMethod(typeof(ParallelDecode), nameof(DecodeFinalizer)));
-                h.Patch(evDecode, transpiler: new HarmonyMethod(typeof(ParallelDecode), nameof(EventTranspiler)));
+                h.Hook(evDecode, transpiler: new HarmonyMethod(typeof(ParallelDecode), nameof(EventTranspiler)));
                 if (!takePatched || !eventReadsPatched) throw new InvalidOperationException("Decode IL");
                 Lg.I("[맵 파일 읽기] 여러 코어로 이벤트 만들기 설치");
             }

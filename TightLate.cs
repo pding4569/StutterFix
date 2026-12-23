@@ -94,14 +94,14 @@ namespace StutterFix
             // No additional patches on per-decoration UpdatePosition/LogicUpdate/setters.
             // All mutable managed data is read in place; only the parent relationship is cached.
             try { LateLean.Install(h); } catch (Exception ex) { LateLean.Enabled = false; Lg.I("[장식 갱신] 설치 실패: " + ex.Message); }
-            h.Patch(AccessTools.Method(typeof(scrDecoration), "Setup"),
+            h.Hook(AccessTools.Method(typeof(scrDecoration), "Setup"),
                 postfix: new HarmonyMethod(typeof(TightLate), nameof(Invalidate)));
-            var reorderType = AccessTools.TypeByName("ADOFAI.LevelEditor.Controls.PropertyControl_DecorationsList")
-                ?? AccessTools.TypeByName("PropertyControl_DecorationsList");
+            var reorderType = TypeNames.Find("ADOFAI.LevelEditor.Controls.PropertyControl_DecorationsList")
+                ?? TypeNames.Find("PropertyControl_DecorationsList");
             var reorder = reorderType == null ? null : AccessTools.Method(reorderType, "OnItemDropSides");
-            if (reorder != null) h.Patch(reorder, prefix: new HarmonyMethod(typeof(TightLate), nameof(Invalidate)),
+            if (reorder != null) h.Hook(reorder, prefix: new HarmonyMethod(typeof(TightLate), nameof(Invalidate)),
                 finalizer: new HarmonyMethod(typeof(TightLate), nameof(ReorderEnd)));
-            h.Patch(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"),
+            h.Hook(AccessTools.Method(typeof(scrDecorationManager), "LateUpdate"),
                 prefix: new HarmonyMethod(typeof(TightLate), nameof(ManagerStart)) { priority = Priority.First },
                 postfix: new HarmonyMethod(typeof(TightLate), nameof(EngineLatePostfix))
                     { priority = Priority.Low, before = new[] { "StutterFix.fuseprobe" } },

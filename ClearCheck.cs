@@ -17,7 +17,7 @@ namespace StutterFix
         {
             var m = AccessTools.Method(typeof(scrMarginTracker), "IsAllPurePerfect", Type.EmptyTypes);
             if (m == null || m.ReturnType != typeof(bool)) { Lg.I("[곡 끝] IsAllPurePerfect 없음 - 원래대로"); return; }
-            h.Patch(m, prefix: new HarmonyMethod(typeof(ClearCheck), nameof(Prefix)));
+            h.Hook(m, prefix: new HarmonyMethod(typeof(ClearCheck), nameof(Prefix)));
         }
 
         public static bool Prefix(scrMarginTracker __instance, ref bool __result)

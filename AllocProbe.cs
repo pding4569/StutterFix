@@ -38,7 +38,7 @@ namespace StutterFix
             var post = new HarmonyMethod(typeof(AllocProbe), nameof(Post));
             foreach (var t in Targets)
             {
-                var type = AccessTools.TypeByName(t[0]);
+                var type = TypeNames.Find(t[0]);
                 if (type == null) continue;
                 foreach (var m in type.GetMethods(AccessTools.all))
                     if (m.Name == t[1] && m.DeclaringType == type && !m.IsAbstract && !m.ContainsGenericParameters) Add(h, m, t[0].Substring(t[0].LastIndexOf('.') + 1) + "." + t[1], pre, post);
@@ -62,13 +62,13 @@ namespace StutterFix
             // 스크립트 업데이트 남은 후보: 입력 종류별 Main
             foreach (var tn in new[] { "RDInputType_Keyboard", "RDInputType_Mouse", "RDInputType_AsyncKeyboard", "RDInputType_Controller" })
             {
-                var type = AccessTools.TypeByName(tn);
+                var type = TypeNames.Find(tn);
                 if (type == null) continue;
                 foreach (var m in type.GetMethods(AccessTools.all))
                     if (m.Name == "Main" && m.DeclaringType == type && !m.IsAbstract) Add(h, m, tn + ".Main", pre, post);
             }
             // 효과 시작: 효과 종류마다 따로
-            var ffx = AccessTools.TypeByName("ffxPlusBase");
+            var ffx = TypeNames.Find("ffxPlusBase");
             if (ffx != null)
                 foreach (var type in AccessTools.GetTypesFromAssembly(ffx.Assembly))
                 {
@@ -84,7 +84,7 @@ namespace StutterFix
         {
             try
             {
-                h.Patch(m, prefix: pre, postfix: post);
+                h.Hook(m, prefix: pre, postfix: post);
                 int i = names.IndexOf(name);
                 if (i < 0) { i = names.Count; names.Add(name); }
                 index[m] = i;

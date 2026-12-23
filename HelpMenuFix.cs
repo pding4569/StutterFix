@@ -21,7 +21,7 @@ namespace StutterFix
             var m = AccessTools.Method(typeof(scnEditor), "SetupHelpMenu");
             dictField = AccessTools.Field(typeof(scnEditor), "shortcutsDictionary");
             if (m == null || dictField == null) { Lg.I("[편집기] 도움말 메뉴: 게임 코드 모양이 달라 끔"); return; }
-            h.Patch(m, prefix: new HarmonyMethod(typeof(HelpMenuFix), nameof(Prefix)), transpiler: new HarmonyMethod(typeof(HelpMenuFix), nameof(Transpiler)));
+            h.Hook(m, prefix: new HarmonyMethod(typeof(HelpMenuFix), nameof(Prefix)), transpiler: new HarmonyMethod(typeof(HelpMenuFix), nameof(Transpiler)));
         }
         public static void Prefix(scnEditor __instance)
         {

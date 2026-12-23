@@ -57,13 +57,13 @@ namespace StutterFix
             var loadSignature = new[] { typeof(string), typeof(LoadResult).MakeByRefType() };
             var gameLoad = AccessTools.Method(typeof(scnGame), nameof(scnGame.LoadLevel), loadSignature);
             var levelLoad = AccessTools.Method(typeof(LevelData), nameof(LevelData.LoadLevel), loadSignature);
-            harmony.Patch(decode, prefix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(DecodePrefix)) { priority = Priority.Last });
-            harmony.Patch(AccessTools.Method(typeof(scnGame), "OnDestroy"),
+            harmony.Hook(decode, prefix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(DecodePrefix)) { priority = Priority.Last });
+            harmony.Hook(AccessTools.Method(typeof(scnGame), "OnDestroy"),
                 prefix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(DestroyPrefix)));
-            harmony.Patch(gameLoad,
+            harmony.Hook(gameLoad,
                 prefix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(Forget)) { priority = Priority.First },
                 finalizer: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(GameLoadFinalizer)));
-            harmony.Patch(levelLoad, postfix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(LevelLoaded)) { priority = Priority.Last });
+            harmony.Hook(levelLoad, postfix: new HarmonyMethod(typeof(MoveDecoPreDecode), nameof(LevelLoaded)) { priority = Priority.Last });
         }
 
         private static AccessTools.FieldRef<Dictionary<string, T>, int> GetVersion<T>()

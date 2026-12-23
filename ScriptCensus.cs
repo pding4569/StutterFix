@@ -180,7 +180,7 @@ namespace StutterFix
                     if (colorH != null) return "이미 켬";
                     colorH = new HarmonyLib.Harmony("StutterFix.colorstat");
                     var set = HarmonyLib.AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color");
-                    colorH.Patch(set, prefix: new HarmonyLib.HarmonyMethod(typeof(ScriptCensus), nameof(ColorPre)));
+                    colorH.Hook(set, prefix: new HarmonyLib.HarmonyMethod(typeof(ScriptCensus), nameof(ColorPre)));
                     scCalls = scSameMat = scSameCached = 0; scFrame0 = Time.frameCount;
                     return "FloorMeshRenderer.color 세터 세기 시작";
                 }

@@ -27,7 +27,7 @@ namespace StutterFix
             { Lg.I("[값 기억] GCS.isDev 입력을 못 찾음 - 원래대로"); return; }
             userId = AccessTools.StaticFieldRefAccess<long>(fId); branch = AccessTools.StaticFieldRefAccess<string>(fBr); devList = AccessTools.StaticFieldRefAccess<long[]>(fList);
             has = false;
-            h.Patch(getter, prefix: new HarmonyMethod(typeof(GameMemo), nameof(IsDevPrefix)), postfix: new HarmonyMethod(typeof(GameMemo), nameof(IsDevPostfix)));
+            h.Hook(getter, prefix: new HarmonyMethod(typeof(GameMemo), nameof(IsDevPrefix)), postfix: new HarmonyMethod(typeof(GameMemo), nameof(IsDevPostfix)));
         }
 
         public static bool IsDevPrefix(ref bool __result)

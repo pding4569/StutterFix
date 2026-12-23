@@ -38,6 +38,7 @@ namespace StutterFix
             internal float Alpha = 1;
             internal UnityEngine.Events.UnityAction Dirty;
         }
+        private static int proven = -1;
         internal static bool Enabled
         {
             get { return enabled; }
@@ -48,7 +49,9 @@ namespace StutterFix
                 if (!value) { RestoreAll(); return; }
                 failed = false;
                 Subscribe();
+                if (calibrated < 0 && proven >= 0 && Load()) Calibrate(proven, ProbeResult);   // 이 실행에서 이미 확인함(같은 그래픽 장치, 같은 셰이더)
                 if (calibrated < 0) HitMeterAlphaProbe.Run(quick: true);
+                if (calibrated >= 0) proven = calibrated;
             }
         }
         private static void Subscribe()

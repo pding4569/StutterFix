@@ -65,10 +65,10 @@ namespace StutterFix
                 var st = AccessTools.Method(typeof(scrFloor), "SetTrackStyle", new[] { typeof(TrackStyle), typeof(bool), typeof(Color?) });
                 var cf = AccessTools.Method(typeof(scrFloor), "ColorFloor", new[] { typeof(TrackColorType), typeof(Color), typeof(Color), typeof(float), typeof(TrackColorPulse), typeof(float), typeof(int), typeof(float), typeof(Ease) });
                 if (ua == null || st == null || cf == null) { Lg.I("[색 바꾸기 미루기] 대상 함수 없음 (UpdateAngle " + (ua != null) + ", SetTrackStyle " + (st != null) + ", ColorFloor " + (cf != null) + ")"); return; }
-                h.Patch(se, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(EnterPrefix)), finalizer: new HarmonyMethod(typeof(RecolorDefer), nameof(ExitFinalizer)));
-                h.Patch(ua, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(UpdateAnglePrefix)));
-                h.Patch(st, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(SetTrackStylePrefix)));
-                h.Patch(cf, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(ColorFloorPrefix)));
+                h.Hook(se, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(EnterPrefix)), finalizer: new HarmonyMethod(typeof(RecolorDefer), nameof(ExitFinalizer)));
+                h.Hook(ua, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(UpdateAnglePrefix)));
+                h.Hook(st, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(SetTrackStylePrefix)));
+                h.Hook(cf, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(ColorFloorPrefix)));
                 // 미룰 수 없는 색(무지개)으로 바꾸는 효과: 원래는 타일마다 ColorFloor 앞에서 지난 움직임을 Kill(true) 한다(StartEffect 안 람다).
                 // 밀린 색을 ColorFloor 에서야 적용하면 그 취소를 지나쳐 지난 색 애니메이션이 살아 남으므로, 그 취소 바로 앞에서 적용한다.
                 foreach (var nt in typeof(ffxRecolorFloorPlus).GetNestedTypes(AccessTools.all))
@@ -77,12 +77,12 @@ namespace StutterFix
                     var b0 = AccessTools.Method(nt, "<StartEffect>b__0");
                     if (tf == null || b0 == null || tf.FieldType != typeof(scrFloor)) continue;
                     killTarget = tf;
-                    h.Patch(b0, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(KillPrefix)));
+                    h.Hook(b0, prefix: new HarmonyMethod(typeof(RecolorDefer), nameof(KillPrefix)));
                 }
                 // 타일 색을 읽어 다른 값(발광 투명도 등)에 남기는 함수: 밀린 것을 먼저 (scrPlanet.MoveToNextFloor·LightUp·OnBeat 가 부름)
                 var consumer = new HarmonyMethod(typeof(RecolorDefer), nameof(ConsumerPrefix));
                 foreach (var m in typeof(scrFloor).GetMethods(AccessTools.all))
-                    if ((m.Name == "SetToRandomColor" || m.Name == "TweenColor") && m.DeclaringType == typeof(scrFloor) && !m.IsAbstract) h.Patch(m, prefix: consumer);
+                    if ((m.Name == "SetToRandomColor" || m.Name == "TweenColor") && m.DeclaringType == typeof(scrFloor) && !m.IsAbstract) h.Hook(m, prefix: consumer);
                 InstallFast(ua, st, cf);
                 Installed = true;
             }

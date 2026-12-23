@@ -24,7 +24,7 @@ namespace StutterFix
             {
                 var m = AccessTools.Method(typeof(scrFloor), "LateUpdate");
                 if (m == null) { Lg.I("[타일 LateUpdate] 없음"); return; }
-                h.Patch(m, transpiler: new HarmonyMethod(typeof(FloorLateFix), nameof(Transpiler)));
+                h.Hook(m, transpiler: new HarmonyMethod(typeof(FloorLateFix), nameof(Transpiler)));
                 Lg.I("[타일 LateUpdate] 다중 행성 아닌 타일의 위치·크기 읽기 생략 (바꾼 곳 " + Replaced + "/4)");
             }
             catch (Exception ex) { Lg.I("[타일 LateUpdate] 설치 실패: " + ex.Message); }

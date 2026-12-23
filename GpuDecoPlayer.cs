@@ -48,14 +48,14 @@ namespace StutterFix
                 RuntimeInitialized = true;
                 DecoBake.EnablePlayer();
                 hooks = new Harmony(Owner);
-                hooks.Patch(setup, postfix: new HarmonyMethod(typeof(DecoBake), "SetupPostfix"));
-                hooks.Patch(prep, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Prepared)) { priority = Priority.Last });
-                hooks.Patch(update, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeControllerUpdate)) { priority = Priority.First });
+                hooks.Hook(setup, postfix: new HarmonyMethod(typeof(DecoBake), "SetupPostfix"));
+                hooks.Hook(prep, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Prepared)) { priority = Priority.Last });
+                hooks.Hook(update, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeControllerUpdate)) { priority = Priority.First });
                 var udo = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects", new[] { typeof(bool) });
-                if (udo != null) hooks.Patch(udo, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeDecorations)) { priority = Priority.First },
+                if (udo != null) hooks.Hook(udo, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(BeforeDecorations)) { priority = Priority.First },
                     finalizer: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(AfterDecorations)));
                 var depth = AccessTools.Method(typeof(scrVisualDecoration), "SetDepth");
-                if (depth != null) hooks.Patch(depth, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(DepthChanged)));
+                if (depth != null) hooks.Hook(depth, postfix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(DepthChanged)));
                 // These hooks own the product lifetime independently of other modules.
                 foreach (var pair in new[] {
                     (typeof(scrController), "FailAction"), (typeof(scrController), "Fail2Action"),
@@ -66,7 +66,7 @@ namespace StutterFix
                 {
                     var method = AccessTools.Method(pair.Item1, pair.Item2);
                     if (method == null) throw new MissingMethodException(pair.Item1.Name + "." + pair.Item2);
-                    hooks.Patch(method, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Ending)) { priority = Priority.First });
+                    hooks.Hook(method, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Ending)) { priority = Priority.First });
                 }
                 UnityEngine.SceneManagement.SceneManager.activeSceneChanged += SceneChanged;
             }
@@ -354,7 +354,7 @@ namespace StutterFix
                 return;
             }
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
-            hooks?.UnpatchAll(Owner); hooks = null;
+            hooks?.Unhook(Owner); hooks = null;
             try { if (RuntimeInitialized) { DecoBake.ReleasePlayerLevel(); DecoBake.Shutdown(); } }
             finally
             {

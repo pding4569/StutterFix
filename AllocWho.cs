@@ -31,7 +31,7 @@ namespace StutterFix
                     if (t == typeof(scnEditor) && m.Name == "ResetScene") continue;   // 어떤 패치든 걸면 편집기 나가기가 깨진다
                     if (m.Name.EndsWith("Transpiler") || m.Name == "Install") continue;
                     var body = m.GetMethodBody(); if (body == null || body.GetILAsByteArray().Length < 60) continue;
-                    try { h.Patch(m, new HarmonyMethod(typeof(AllocWho), t == typeof(ScrubFix) && (m.Name == "RunEffect" || m.Name == "HasTweens" || m.Name == "TweensOf") ? nameof(PreFx) : nameof(Pre)) { priority = Priority.First }, null, null, new HarmonyMethod(typeof(AllocWho), nameof(Fin)) { priority = Priority.Last }); n++; }
+                    try { h.Hook(m, new HarmonyMethod(typeof(AllocWho), t == typeof(ScrubFix) && (m.Name == "RunEffect" || m.Name == "HasTweens" || m.Name == "TweensOf") ? nameof(PreFx) : nameof(Pre)) { priority = Priority.First }, null, null, new HarmonyMethod(typeof(AllocWho), nameof(Fin)) { priority = Priority.Last }); n++; }
                     catch { bad++; }
                 }
             Lg.I("[allocwho] 걸음 " + n + " 못 검 " + bad); Clear();

@@ -42,7 +42,7 @@ namespace StutterFix
             var m = AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) });
             if (m == null) return;
             Sites = 0;
-            h.Patch(m, prefix: new HarmonyMethod(typeof(MoveImageOnce), nameof(Begin)) { priority = Priority.First },
+            h.Hook(m, prefix: new HarmonyMethod(typeof(MoveImageOnce), nameof(Begin)) { priority = Priority.First },
                 finalizer: new HarmonyMethod(typeof(MoveImageOnce), nameof(End)) { priority = Priority.Last },
                 transpiler: new HarmonyMethod(typeof(MoveImageOnce), nameof(Transpiler)));
             Lg.I("[로딩] 장식 이동 이미지 같은 이름 다시 묻지 않기 설치 (바꾼 곳 " + Sites + ")");

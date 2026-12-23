@@ -34,7 +34,7 @@ namespace StutterFix
                 System.Reflection.MethodInfo se = null;
                 foreach (var m in typeof(ffxRecolorFloorPlus).GetMethods(AccessTools.all))
                     if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxRecolorFloorPlus) && !m.IsAbstract) se = m;
-                if (se != null) h.Patch(se, transpiler: new HarmonyMethod(typeof(RecolorLean), nameof(Il)));
+                if (se != null) h.Hook(se, transpiler: new HarmonyMethod(typeof(RecolorLean), nameof(Il)));
                 Lg.I("[타일 색] 쓰레기 줄이기: 움직임 정리 " + killOk + ", 발광 " + glowOk + ", 화면 밖 한 번에 " + fastOk);
             }
             catch (Exception ex) { Lg.I("[타일 색] 쓰레기 줄이기 설치 실패, 원래대로: " + ex.Message); }

@@ -68,10 +68,10 @@ namespace StutterFix
                 getter = AccessTools.MethodDelegate<Func<ffxPlusBase, IEnumerable<Tween>>>(g);
                 makerRef = AccessTools.FieldRefAccess<ffxRecolorFloorPlus, scrLevelMaker>("levelMaker");
                 floorMakerRef = AccessTools.FieldRefAccess<ffxMoveFloorPlus, scrLevelMaker>("levelMaker");
-                h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(ListTranspiler)));
+                h.Hook(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(ListTranspiler)));
                 listsOn = listSites == 3;
 #if AUTOTEST
-                if (listsOn) h.Patch(m, postfix: new HarmonyMethod(typeof(ScrubFix), nameof(VerifyAfter)));
+                if (listsOn) h.Hook(m, postfix: new HarmonyMethod(typeof(ScrubFix), nameof(VerifyAfter)));
 #endif
                 if (!listsOn) Lg.I("[중간부터 재생] 애니메이션 목록 읽는 곳 " + listSites + "곳 (예상 3) - 원래대로");
             }

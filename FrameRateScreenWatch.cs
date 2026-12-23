@@ -26,10 +26,10 @@ namespace StutterFix
         {
             try
             {
-                var cam = AccessTools.TypeByName("scrCamera");
+                var cam = TypeNames.Find("scrCamera");
                 var m = cam == null ? null : AccessTools.Method(cam, "UpdateCustomFrameRateScreen");
                 if (m == null) { Lg.E("UpdateCustomFrameRateScreen 없음"); return; }
-                harmony.Patch(m,
+                harmony.Hook(m,
                     prefix: new HarmonyMethod(typeof(FrameRateScreenWatch), nameof(Pre)),
                     postfix: new HarmonyMethod(typeof(FrameRateScreenWatch), nameof(Post)));
                 Lg.I("frame-rate screen watch installed");

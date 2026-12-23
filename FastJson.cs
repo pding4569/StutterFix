@@ -42,15 +42,15 @@ namespace StutterFix
                 // 개발자용 대조: 원래 해석기 본체(Json 안의 Parser.Parse, 패치하지 않은 것)
                 var parser = json.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).FirstOrDefault(t => t.Name == "Parser");
                 origParse = parser == null ? null : parser.GetMethod("Parse", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(string) }, null);
-                h.Patch(m, prefix: new HarmonyMethod(typeof(FastJson), nameof(Prefix)));
+                h.Hook(m, prefix: new HarmonyMethod(typeof(FastJson), nameof(Prefix)));
                 var load = AccessTools.Method(typeof(ADOFAI.LevelData), "LoadLevel",
                     new[] { typeof(string), typeof(ADOFAI.LoadResult).MakeByRefType() });
                 if (load != null)
-                    h.Patch(load, prefix: new HarmonyMethod(typeof(FastJson), nameof(SourcePrefix)),
+                    h.Hook(load, prefix: new HarmonyMethod(typeof(FastJson), nameof(SourcePrefix)),
                         finalizer: new HarmonyMethod(typeof(FastJson), nameof(SourceFinalizer)));
                 var name = AccessTools.Method(typeof(ADOFAI.LevelData), "GetCustomLevelName", new[] { typeof(string) });
                 if (name != null)
-                    h.Patch(name, prefix: new HarmonyMethod(typeof(FastJson), nameof(NamePrefix)),
+                    h.Hook(name, prefix: new HarmonyMethod(typeof(FastJson), nameof(NamePrefix)),
                         finalizer: new HarmonyMethod(typeof(FastJson), nameof(NameFinalizer)));
                 InstallPrefetch(h);
                 Lg.I("[맵 파일 읽기] 빠른 JSON 해석기 설치 (" + json.FullName + ")");

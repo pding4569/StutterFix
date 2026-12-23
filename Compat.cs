@@ -75,7 +75,7 @@ namespace StutterFix
                     var info = Harmony.GetPatchInfo(target);
                     if (info != null) foreach (var p in info.Postfixes)
                         if (p.owner == patch.owner && p.PatchMethod == patch.PatchMethod) present = true;
-                    if (!present) new Harmony(patch.owner).Patch(target, postfix: new HarmonyMethod(patch.PatchMethod) {
+                    if (!present) new Harmony(patch.owner).Hook(target, postfix: new HarmonyMethod(patch.PatchMethod) {
                         priority = patch.priority, before = patch.before, after = patch.after, debug = patch.debug });
                 }
             suspendedHitPostfixes.Clear();
@@ -122,7 +122,7 @@ namespace StutterFix
                     if (t == null) continue;
                     var m = AccessTools.Method(t, "ShouldPreload", new[] { typeof(string) });
                     if (m == null || m.ReturnType != typeof(bool) || preloadGuarded.Contains(m)) continue;
-                    new Harmony(QuartzPreloadId).Patch(m, prefix: new HarmonyMethod(typeof(Compat), nameof(ShouldPreloadPrefix)));
+                    new Harmony(QuartzPreloadId).Hook(m, prefix: new HarmonyMethod(typeof(Compat), nameof(ShouldPreloadPrefix)));
                     preloadGuarded.Add(m);
                     Lg.I("[다른 모드] Quartz 장식 이미지 미리 불러오기: 이 모드의 이미지 미리 풀기가 켜져 있으면 이 모드가 맡음 (" + asm.GetName().Name + ")");
                 }

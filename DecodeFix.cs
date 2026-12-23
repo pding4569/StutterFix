@@ -27,7 +27,7 @@ namespace StutterFix
         {
             try
             {
-                var ev = AccessTools.TypeByName("ADOFAI.LevelEvent") ?? AccessTools.TypeByName("LevelEvent");
+                var ev = TypeNames.Find("ADOFAI.LevelEvent") ?? TypeNames.Find("LevelEvent");
                 if (ev == null) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기: 게임 코드 모양이 달라 끔"); return; }
                 replaced = 0;
                 var pe = ParseEnumEventType();
@@ -35,18 +35,18 @@ namespace StutterFix
                 string fixNote = "";
                 var fix = AccessTools.Method(typeof(LevelEvent), "FixDefaultValues");
                 if (EventTypeCache && fix != null && !Foreign(fix, h.Id) && FixSkipShapeOk(fix))
-                    h.Patch(fix, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(FixDefaultValuesPrefix)) { priority = Priority.First });
+                    h.Hook(fix, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(FixDefaultValuesPrefix)) { priority = Priority.First });
                 else fixNote = ", 기본값 고치기 건너뛰기 안 함";
                 if (!EventTypeCacheOk) fixNote += ", 종류 기억 안 함(ParseEnum 패치: " + ForeignOwners(pe) + ")";
                 foreach (var m in ev.GetMethods(AccessTools.all))
                     if (m.Name == "Decode" && m.DeclaringType == ev && !m.IsAbstract)
-                        h.Patch(m, transpiler: new HarmonyMethod(typeof(DecodeFix), nameof(Transpiler)));
+                        h.Hook(m, transpiler: new HarmonyMethod(typeof(DecodeFix), nameof(Transpiler)));
                 // 이벤트로 바꾸기 시간 (맵 파일 읽기 로그에 함께 적는다)
-                var ld = AccessTools.TypeByName("ADOFAI.LevelData");
+                var ld = TypeNames.Find("ADOFAI.LevelData");
                 if (ld != null)
                     foreach (var m in ld.GetMethods(AccessTools.all))
                         if (m.Name == "Decode" && m.GetParameters().Length == 2 && m.GetParameters()[0].ParameterType == typeof(Dictionary<string, object>))
-                            h.Patch(m, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(DecodeFix), nameof(TimeFinalizer)));
+                            h.Hook(m, prefix: new HarmonyMethod(typeof(DecodeFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(DecodeFix), nameof(TimeFinalizer)));
                 if (replaced == 0) { Lg.I("[맵 파일 읽기] 이벤트 바꾸기: 바꿀 호출이 없어 효과 없음"); return; }
                 Lg.I("[맵 파일 읽기] 이벤트로 바꾸기의 열거형 변환 캐시 설치 (바꾼 곳 " + replaced + ", 할당 줄이기 " + liteReplaced + ", 종류 기억 " + typeReplaced + fixNote + ")");
             }

@@ -76,7 +76,7 @@ namespace StutterFix
         {
             try
             {
-                var baseType = AccessTools.TypeByName("ffxPlusBase");
+                var baseType = TypeNames.Find("ffxPlusBase");
                 if (baseType == null) { Lg.E("ffxPlusBase 없음"); return; }
 
                 // 같은 이름의 함수가 여러 개인 타입이 있다. AccessTools.DeclaredMethod 는 그럴 때 예외를 던지고,
@@ -96,7 +96,7 @@ namespace StutterFix
                             // 게임 것 두 가지(StartEffect(), StartEffect(scrPlanet))는 원래 함수 정보와 인자 배열을 받지 않는다. 받으면 효과마다
                             // GetMethodFromHandle 과 새 배열이 두 번씩 든다(DD 279~293초 긴 프레임에서 0.33ms). 쓰이는 곳은 효과를 미룰 때뿐이다.
                             var ps = m.GetParameters(); string pre = LeanPre && m.ReturnType == typeof(void) ? ps.Length == 0 && m.DeclaringType == baseType ? nameof(PreBase) : ps.Length == 1 && ps[0].ParameterType == typeof(scrPlanet) && m.IsVirtual ? nameof(PrePlanet) : nameof(Pre) : nameof(Pre);
-                            harmony.Patch(m,
+                            harmony.Hook(m,
                                 prefix: new HarmonyMethod(typeof(EffectScan), pre),
                                 finalizer: new HarmonyMethod(typeof(EffectScan), nameof(Post)));
                             count++;
@@ -112,7 +112,7 @@ namespace StutterFix
                     if (m.Name != "IsAllowedByVisualSettings" || m.IsAbstract) continue;
                     try
                     {
-                        harmony.Patch(m,
+                        harmony.Hook(m,
                             prefix: new HarmonyMethod(typeof(EffectScan), nameof(CheckPre)),
                             postfix: new HarmonyMethod(typeof(EffectScan), nameof(CheckPost)));
                         checks++;

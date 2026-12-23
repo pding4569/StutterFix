@@ -76,19 +76,19 @@ namespace StutterFix
                 {
                     var setup = AccessTools.Method(typeof(scrDecoration), nameof(scrDecoration.Setup),
                         new[] { typeof(LevelEvent), typeof(bool).MakeByRefType(), typeof(bool) });
-                    harmony.Patch(setup, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(Transpile)) { priority = Priority.Last });
+                    harmony.Hook(setup, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(Transpile)) { priority = Priority.Last });
                     if (!instrumented) throw new InvalidOperationException("setupbench: Setup IL 경계를 확인하지 못함");
                     var sprite = AccessTools.Method(typeof(TextureManager), nameof(TextureManager.GetOrAddSprite),
                         new[] { typeof(string), typeof(string), typeof(LoadResult).MakeByRefType() });
-                    harmony.Patch(sprite, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileSprite)) { priority = Priority.Last });
+                    harmony.Hook(sprite, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileSprite)) { priority = Priority.Last });
                     if (!spriteInstrumented) throw new InvalidOperationException("setupbench: GetOrAddSprite IL 경계를 확인하지 못함");
                     var blend = AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetBlendMode),
                         new[] { typeof(DecorationBlendMode) });
-                    harmony.Patch(blend, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileBlend)) { priority = Priority.Last });
+                    harmony.Hook(blend, transpiler: new HarmonyMethod(typeof(SetupBench), nameof(TranspileBlend)) { priority = Priority.Last });
                     if (!blendInstrumented) throw new InvalidOperationException("setupbench: SetBlendMode IL 경계를 확인하지 못함");
                 }
                 var load = AccessTools.Method(typeof(scnGame), nameof(scnGame.UpdateDecorationObjects), new[] { typeof(bool) });
-                harmony.Patch(load,
+                harmony.Hook(load,
                     prefix: new HarmonyMethod(typeof(SetupBench), nameof(BeginLoad)) { priority = Priority.First },
                     finalizer: new HarmonyMethod(typeof(SetupBench), nameof(EndLoad)) { priority = Priority.Last });
                 armed = true;

@@ -29,7 +29,7 @@ namespace StutterFix
                     foreach (var c in FilterIdentity.Candidates.Values) sightings[c.Type] = new long[2];
                     var h = new Harmony(Id);
                     foreach (var c in FilterIdentity.Candidates.Values)
-                        h.Patch(AccessTools.Method(c.Type, "OnRenderImage", new[]{typeof(RenderTexture),typeof(RenderTexture)}),
+                        h.Hook(AccessTools.Method(c.Type, "OnRenderImage", new[]{typeof(RenderTexture),typeof(RenderTexture)}),
                             prefix: new HarmonyMethod(typeof(FilterIdentityProbe), nameof(Before)),
                             postfix: new HarmonyMethod(typeof(FilterIdentityProbe), nameof(After)),
                             finalizer: new HarmonyMethod(typeof(FilterIdentityProbe), nameof(Final)));

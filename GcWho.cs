@@ -27,7 +27,7 @@ namespace StutterFix
                 foreach (var m in AccessTools.GetDeclaredMethods(kv.Key))
                 {
                     if (m.Name != kv.Value || m.IsAbstract || m.IsGenericMethod || m.GetMethodBody() == null) continue;
-                    try { h.Patch(m, new HarmonyMethod(typeof(GcWho), nameof(Pre)) { priority = Priority.First }, null, null, new HarmonyMethod(typeof(GcWho), nameof(Fin)) { priority = Priority.Last }); n++; }
+                    try { h.Hook(m, new HarmonyMethod(typeof(GcWho), nameof(Pre)) { priority = Priority.First }, null, null, new HarmonyMethod(typeof(GcWho), nameof(Fin)) { priority = Priority.Last }); n++; }
                     catch (Exception e) { Lg.I("[gcwho] " + kv.Value + " 실패 " + e.Message); }
                 }
             Lg.I("[gcwho] 걸음 " + n);

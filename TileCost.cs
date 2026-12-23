@@ -72,7 +72,7 @@ namespace StutterFix
                 found++;
                 try
                 {
-                    harmony.Patch(m, prefix: new HarmonyMethod(typeof(TileCost), nameof(Pre)) { priority = Priority.First },
+                    harmony.Hook(m, prefix: new HarmonyMethod(typeof(TileCost), nameof(Pre)) { priority = Priority.First },
                         finalizer: new HarmonyMethod(typeof(TileCost), nameof(Final)) { priority = Priority.Last });
                     stages[m] = stage;
                 }

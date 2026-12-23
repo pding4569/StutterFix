@@ -28,7 +28,7 @@ namespace StutterFix
             {
                 var upd = AccessTools.Method(typeof(scrFloor), "Update");
                 didRunStart = AccessTools.FieldRefAccess<scrFloor, bool>("didRunStart");
-                if (upd != null) h.Patch(upd, transpiler: new HarmonyMethod(typeof(AllocFix), nameof(FloorTranspiler)));
+                if (upd != null) h.Hook(upd, transpiler: new HarmonyMethod(typeof(AllocFix), nameof(FloorTranspiler)));
                 InstallInput(h);
             }
             catch (Exception ex) { Lg.I("[쓰레기 줄이기] 설치 실패: " + ex.Message); }
@@ -101,7 +101,7 @@ namespace StutterFix
             getStateCount = AccessTools.MethodDelegate<Func<RDInputType, ButtonState, RDInputType.MainStateCount>>(gsc);
             getSpecial = AccessTools.MethodDelegate<Func<RDInputType_AsyncKeyboard, List<AsyncKeyCode>>>(gsi);
             if (Edition.Dev) VerifyInput = System.IO.File.Exists(System.IO.Path.Combine(Main.Entry.Path, "input-verify"));
-            h.Patch(main, prefix: new HarmonyMethod(typeof(AllocFix), nameof(AsyncMainPrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(AsyncMainVerify)) : null);
+            h.Hook(main, prefix: new HarmonyMethod(typeof(AllocFix), nameof(AsyncMainPrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(AsyncMainVerify)) : null);
             Lg.I("[쓰레기 줄이기] 비동기 키 입력: 임시 객체 없이" + (VerifyInput ? " (개발자용: 원래 코드와 매번 비교)" : ""));
             InstallMouse(h);
             InstallKeyboard(h);
@@ -185,7 +185,7 @@ namespace StutterFix
             mouseKeys = (KeyCode[])keysField.GetValue(null);
             isPlayingGet = AccessTools.MethodDelegate<Func<RDInputType, bool>>(playing);
             checkKey = AccessTools.MethodDelegate<Func<KeyCode, ButtonState, bool>>(ck);
-            h.Patch(main, prefix: new HarmonyMethod(typeof(AllocFix), nameof(MousePrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(MouseVerifyPost)) : null);
+            h.Hook(main, prefix: new HarmonyMethod(typeof(AllocFix), nameof(MousePrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(MouseVerifyPost)) : null);
             Lg.I("[쓰레기 줄이기] 마우스 입력: 임시 객체 없이");
         }
 
@@ -248,7 +248,7 @@ namespace StutterFix
             if (m == null || sp == null || getStateCount == null || checkKey == null) { Lg.I("[쓰레기 줄이기] 레거시 키보드 입력: 게임 코드 모양이 달라 끔"); return; }
             kbMainKeys = AccessTools.FieldRefAccess<RDInputType_Keyboard, KeyCode[]>("mainKeys");
             kbSpecial = AccessTools.MethodDelegate<Func<RDInputType_Keyboard, List<KeyCode>>>(sp);
-            h.Patch(m, prefix: new HarmonyMethod(typeof(AllocFix), nameof(KbPrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(KbVerifyPost)) : null);
+            h.Hook(m, prefix: new HarmonyMethod(typeof(AllocFix), nameof(KbPrefix)), postfix: VerifyInput ? new HarmonyMethod(typeof(AllocFix), nameof(KbVerifyPost)) : null);
             Lg.I("[쓰레기 줄이기] 레거시 키보드 입력: 임시 객체 없이");
         }
 

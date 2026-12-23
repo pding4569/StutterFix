@@ -83,14 +83,14 @@ namespace StutterFix
         {
             try
             {
-                var owner = AccessTools.TypeByName("scrTextDecoration");
+                var owner = TypeNames.Find("scrTextDecoration");
                 if (owner == null) { Lg.E("scrTextDecoration 없음"); return; }
 
                 textField = AccessTools.Field(owner, "text");
                 var setText = AccessTools.Method(owner, "SetText", new[] { typeof(string) });
                 if (textField != null && setText != null)
                 {
-                    harmony.Patch(setText, prefix: new HarmonyMethod(typeof(TextFix), nameof(SetTextPrefix)));
+                    harmony.Hook(setText, prefix: new HarmonyMethod(typeof(TextFix), nameof(SetTextPrefix)));
                     Lg.I("patched scrTextDecoration.SetText (같은 글자 건너뛰기)");
                 }
 
@@ -100,7 +100,7 @@ namespace StutterFix
                 var shadowSetter = AccessTools.PropertySetter(typeof(UnityEngine.UI.Shadow), "effectColor");
                 if (shadowSetter != null)
                 {
-                    harmony.Patch(shadowSetter, prefix: new HarmonyMethod(typeof(TextFix), nameof(ShadowColorPrefix)));
+                    harmony.Hook(shadowSetter, prefix: new HarmonyMethod(typeof(TextFix), nameof(ShadowColorPrefix)));
                     Lg.I("patched Shadow.effectColor (같은 그림자 색 건너뛰기)");
                 }
 
@@ -111,7 +111,7 @@ namespace StutterFix
                     var move = AccessTools.DeclaredMethod(nested, "MoveNext");
                     if (move == null) continue;
 
-                    harmony.Patch(move, transpiler: new HarmonyMethod(typeof(TextFix), nameof(Transpiler)));
+                    harmony.Hook(move, transpiler: new HarmonyMethod(typeof(TextFix), nameof(Transpiler)));
                     Lg.I("patched " + nested.Name + ".MoveNext");
                 }
             }

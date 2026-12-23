@@ -46,16 +46,16 @@ namespace StutterFix
             if (patched) return; patched = true;
             try
             {
-                var m = AccessTools.Method(typeof(Texture2D), "Apply", new[] { typeof(bool), typeof(bool) }); harmony.Patch(m, postfix: new HarmonyMethod(typeof(CutDraw), nameof(Applied)));
+                var m = AccessTools.Method(typeof(Texture2D), "Apply", new[] { typeof(bool), typeof(bool) }); harmony.Hook(m, postfix: new HarmonyMethod(typeof(CutDraw), nameof(Applied)));
                 var copied = new HarmonyMethod(typeof(CutDraw), nameof(Copied)); var before = new HarmonyMethod(typeof(CutDraw), nameof(LoadBefore)); var after = new HarmonyMethod(typeof(CutDraw), nameof(LoadAfter)); int copies = 0, loads = 0;
                 foreach (var x in typeof(Graphics).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
                 {
                     if (x.Name != "CopyTexture" && x.Name != "ConvertTexture") continue; bool to = false;
                     foreach (var q in x.GetParameters()) if (q.Name == "dst" && q.ParameterType == typeof(Texture)) to = true;
-                    if (to) { harmony.Patch(x, postfix: copied); copies++; }
+                    if (to) { harmony.Hook(x, postfix: copied); copies++; }
                 }
                 foreach (var x in typeof(ImageConversion).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-                    if (x.Name == "LoadImage" && x.GetParameters().Length == 3 && x.GetParameters()[0].Name == "tex") { harmony.Patch(x, prefix: before, postfix: after); loads++; }
+                    if (x.Name == "LoadImage" && x.GetParameters().Length == 3 && x.GetParameters()[0].Name == "tex") { harmony.Hook(x, prefix: before, postfix: after); loads++; }
                 if (copies < 4 || loads < 1) throw new MissingMethodException("그림 덮어쓰기 함수 " + copies + "/" + loads);
             }
             catch (Exception e) { failed = true; Lg.I("[필요한 칸만] 그림 변경 감시를 걸지 못해 끔: " + e.Message); }
@@ -147,7 +147,7 @@ namespace StutterFix
         }
         // 맵이 바뀌면 옛 그림의 표를 버린다. 정리 이벤트에는 살아 있는 D3D 객체가 필요 없다
         internal static void Forget() { if (!held || !SfNative.CutReady) return; Detach(); held = false; touched.Clear(); var cb = new CommandBuffer { name = "StutterFix.CutDraw.정리" }; try { cb.IssuePluginEventAndData(callback, 2, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } }
-        internal static void Shutdown() { try { if (SfNative.CutReady) { Detach(); Forget(); if (pass != null) { foreach (var x in pass) x.Release(); pass = null; } if (learned) { learned = false; var cb = new CommandBuffer { name = "StutterFix.CutDraw.끝정리" }; try { cb.IssuePluginEventAndData(callback, 5, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } } } } finally { failed = false; if (patched) { patched = false; harmony.UnpatchAll(harmony.Id); } } }
+        internal static void Shutdown() { try { if (SfNative.CutReady) { Detach(); Forget(); if (pass != null) { foreach (var x in pass) x.Release(); pass = null; } if (learned) { learned = false; var cb = new CommandBuffer { name = "StutterFix.CutDraw.끝정리" }; try { cb.IssuePluginEventAndData(callback, 5, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } } } } finally { failed = false; if (patched) { patched = false; harmony.Unhook(harmony.Id); } } }
         internal static unsafe string State()
         {
             if (!SfNative.CutReady) return "네이티브 없음"; Status s; sf_cut_status(&s); double n = Math.Max(1, s.scenes);

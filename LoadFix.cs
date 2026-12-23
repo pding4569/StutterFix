@@ -30,7 +30,7 @@ namespace StutterFix
             {
                 foreach (var name in new[] { "GetOrAddSprite", "AddTexture" })
                     foreach (var m in typeof(TextureManager).GetMethods(AccessTools.all))
-                        if (m.Name == name && !m.IsAbstract) h.Patch(m, transpiler: new HarmonyMethod(typeof(LoadFix), nameof(TimeTranspiler)));
+                        if (m.Name == name && !m.IsAbstract) h.Hook(m, transpiler: new HarmonyMethod(typeof(LoadFix), nameof(TimeTranspiler)));
                 Lg.I("[로딩] 이미지 파일 시각 캐시 설치 (바꾼 곳 " + replaced + ")");
                 // 에디터 클릭용 충돌 상자를 끌 때 넣은 반대 순서로 (아래 ToggleReverse 설명)
                 var tog = AccessTools.Method(typeof(scrDecorationManager), "ToggleClickableBoxColliderForLevelEditor");
@@ -38,14 +38,14 @@ namespace StutterFix
                 if (tog != null && sc != null && tog.GetParameters().Length == 1)
                 {
                     setCollider = AccessTools.MethodDelegate<Action<scrDecoration, bool>>(sc);   // 가상 호출 (scrObjectDecoration 도 원래대로)
-                    h.Patch(tog, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ToggleReverse)));
+                    h.Hook(tog, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ToggleReverse)));
                 }
                 if (Edition.Dev)
                 {
                     var apply = AccessTools.Method(typeof(Texture2D), "Apply", new[] { typeof(bool), typeof(bool) });
-                    if (apply != null) h.Patch(apply, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPostfix)));
+                    if (apply != null) h.Hook(apply, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPostfix)));
                     foreach (var m in typeof(Texture2D).GetMethods())
-                        if (m.Name == "Compress") h.Patch(m, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(CompressPostfix)));
+                        if (m.Name == "Compress") h.Hook(m, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ApplyPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(CompressPostfix)));
                 }
             }
             catch (Exception ex) { Lg.I("[로딩] 설치 실패: " + ex.Message); }
@@ -248,7 +248,7 @@ namespace StutterFix
         private static long lastFp;
         private static long devVerifiedFp = long.MinValue;
         private static readonly AccessTools.FieldRef<scrDecorationManager, List<scrDecoration>> allRef = AccessTools.FieldRefAccess<scrDecorationManager, List<scrDecoration>>("allDecorations");
-        private static readonly System.Reflection.FieldInfo dataField = AccessTools.Field(AccessTools.TypeByName("ADOFAI.LevelEvent") ?? AccessTools.TypeByName("LevelEvent"), "data");
+        private static readonly System.Reflection.FieldInfo dataField = AccessTools.Field(TypeNames.Find("ADOFAI.LevelEvent") ?? TypeNames.Find("LevelEvent"), "data");
 
         internal static void InstallDoubleReset(Harmony h)
         {
@@ -260,13 +260,13 @@ namespace StutterFix
                 var mark = AccessTools.Method(typeof(TextureManager), "MarkAllUnused");
                 var unload = AccessTools.Method(typeof(TextureManager), "Unload");
                 if (play == null || reload == null || reset == null || mark == null || unload == null || dataField == null) { Lg.I("[로딩] 장식 다시 설정 줄이기: 게임 코드 모양이 달라 끔"); return; }
-                h.Patch(play, prefix: new HarmonyMethod(typeof(LoadFix), nameof(PlayPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(PlayPostfix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(PlayFinalizer)));
-                h.Patch(reload, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ReloadPrefix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(ReloadFinalizer)));
-                h.Patch(reset, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ResetPrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(LoadFix), nameof(ResetPostfix)));
-                h.Patch(mark, prefix: new HarmonyMethod(typeof(LoadFix), nameof(SkipIfSkipping)));
-                h.Patch(unload, prefix: new HarmonyMethod(typeof(LoadFix), nameof(SkipIfSkipping)));
+                h.Hook(play, prefix: new HarmonyMethod(typeof(LoadFix), nameof(PlayPrefix)), postfix: new HarmonyMethod(typeof(LoadFix), nameof(PlayPostfix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(PlayFinalizer)));
+                h.Hook(reload, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ReloadPrefix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(ReloadFinalizer)));
+                h.Hook(reset, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ResetPrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(LoadFix), nameof(ResetPostfix)));
+                h.Hook(mark, prefix: new HarmonyMethod(typeof(LoadFix), nameof(SkipIfSkipping)));
+                h.Hook(unload, prefix: new HarmonyMethod(typeof(LoadFix), nameof(SkipIfSkipping)));
                 var create = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects", new[] { typeof(bool) });
-                if (create != null) h.Patch(create, postfix: new HarmonyMethod(typeof(LoadFix), nameof(CreatedPostfix)));
+                if (create != null) h.Hook(create, postfix: new HarmonyMethod(typeof(LoadFix), nameof(CreatedPostfix)));
                 Lg.I("[로딩] 에디터 재생 시작 때 장식 다시 설정 줄이기 설치" + (create != null ? " (맵 연 뒤 첫 재생 포함)" : ""));
             }
             catch (Exception ex) { Lg.I("[로딩] 장식 다시 설정 줄이기 설치 실패: " + ex.Message); }
@@ -837,7 +837,7 @@ namespace StutterFix
             try
             {
                 toggleMethod = AccessTools.Method(typeof(scrDecorationManager), "ToggleClickableBoxColliderForLevelEditor");
-                var ctl = AccessTools.TypeByName("scrController");
+                var ctl = TypeNames.Find("scrController");
                 System.Reflection.MethodInfo move = null;
                 if (ctl != null)
                     foreach (var nt in ctl.GetNestedTypes(AccessTools.all))
@@ -845,9 +845,9 @@ namespace StutterFix
                 var baseSet = AccessTools.Method(typeof(scrDecoration), "SetCollider", new[] { typeof(bool) });
                 var objSet = AccessTools.DeclaredMethod(typeof(scrObjectDecoration), "SetCollider", new[] { typeof(bool) });
                 if (move == null || baseSet == null || toggleMethod == null || colField == null) { Lg.I("[로딩] 다시 할 때 충돌 상자: 게임 코드 모양이 달라 끔"); return; }
-                h.Patch(move, prefix: new HarmonyMethod(typeof(LoadFix), nameof(RetryPrefix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(RetryFinalizer)));
-                h.Patch(baseSet, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ColliderPrefix)));
-                if (objSet != null) h.Patch(objSet, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ColliderPrefix)));
+                h.Hook(move, prefix: new HarmonyMethod(typeof(LoadFix), nameof(RetryPrefix)), finalizer: new HarmonyMethod(typeof(LoadFix), nameof(RetryFinalizer)));
+                h.Hook(baseSet, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ColliderPrefix)));
+                if (objSet != null) h.Hook(objSet, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ColliderPrefix)));
                 Lg.I("[로딩] 에디터에서 다시 할 때 클릭용 충돌 상자 켜지 않기 설치");
             }
             catch (Exception ex) { Lg.I("[로딩] 다시 할 때 충돌 상자 설치 실패: " + ex.Message); }
@@ -919,7 +919,7 @@ namespace StutterFix
                     || f == null || f.FieldType != typeof(Dictionary<string, List<scrVisualDecoration>>))
                 { Lg.I("[로딩] 같은 이미지 목록: 게임 코드 모양이 달라 끔"); return; }
                 sameTexRef = AccessTools.FieldRefAccess<scrDecorationManager, Dictionary<string, List<scrVisualDecoration>>>(f);
-                h.Patch(m, prefix: new HarmonyMethod(typeof(LoadFix), nameof(TexDictPrefix)));
+                h.Hook(m, prefix: new HarmonyMethod(typeof(LoadFix), nameof(TexDictPrefix)));
                 Lg.I("[로딩] 같은 이미지 장식 목록 넣기 빠르게 설치");
             }
             catch (Exception ex) { sameTexRef = null; Lg.I("[로딩] 같은 이미지 목록 설치 실패: " + ex.Message); }

@@ -62,15 +62,15 @@ namespace StutterFix
                         {
                             var m = t.GetMethod(mn, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly);
                             if (m == null || m.IsAbstract) continue;
-                            try { h.Patch(m, prefix: pre); n++; } catch { }
+                            try { h.Hook(m, prefix: pre); n++; } catch { }
                         }
                     }
                 }
                 var pu = AccessTools.Method(typeof(CanvasUpdateRegistry), "PerformUpdate");
-                if (pu != null) h.Patch(pu, prefix: new HarmonyMethod(typeof(FrameScan), nameof(PerfPre)), postfix: new HarmonyMethod(typeof(FrameScan), nameof(PerfPost)));
+                if (pu != null) h.Hook(pu, prefix: new HarmonyMethod(typeof(FrameScan), nameof(PerfPre)), postfix: new HarmonyMethod(typeof(FrameScan), nameof(PerfPost)));
                 Camera.onPreCull += PreCull;
                 Camera.onPostRender += PostRender;
-                h.Patch(AccessTools.Method(typeof(scrDecoration), "UpdatePosition"), prefix: new HarmonyMethod(typeof(FrameScan), nameof(PosPre)), postfix: new HarmonyMethod(typeof(FrameScan), nameof(PosPost)));
+                h.Hook(AccessTools.Method(typeof(scrDecoration), "UpdatePosition"), prefix: new HarmonyMethod(typeof(FrameScan), nameof(PosPre)), postfix: new HarmonyMethod(typeof(FrameScan), nameof(PosPost)));
                 Log("다시 그리기 함수 " + n + "개 감쌈");
             }
             posCalls = posSame = posSimple = posSimpleSame = posTicks = 0;

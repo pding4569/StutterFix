@@ -36,13 +36,13 @@ namespace StutterFix
             harmony = new Harmony("StutterFix.frametax");
             try
             {
-                var type = AccessTools.TypeByName("Rewired.InputManager_Base"); var reinput = AccessTools.TypeByName("Rewired.ReInput");
+                var type = TypeNames.Find("Rewired.InputManager_Base"); var reinput = TypeNames.Find("Rewired.ReInput");
                 var update = type == null ? null : AccessTools.DeclaredMethod(type, "Update"); var controllers = reinput == null ? null : AccessTools.PropertyGetter(reinput, "controllers"); var ready = reinput == null ? null : AccessTools.PropertyGetter(reinput, "isReady");
                 var count = controllers == null ? null : AccessTools.PropertyGetter(controllers.ReturnType, "joystickCount");
                 if (update != null && count != null && ready != null)
                 {
                     joysticks = () => (bool)ready.Invoke(null, null) ? (int)count.Invoke(controllers.Invoke(null, null), null) : -1;   // 30ms 에 한 번만 부른다
-                    harmony.Patch(update, prefix: new HarmonyMethod(typeof(FrameTax), nameof(RewiredBefore)), postfix: new HarmonyMethod(typeof(FrameTax), nameof(RewiredAfter)));
+                    harmony.Hook(update, prefix: new HarmonyMethod(typeof(FrameTax), nameof(RewiredBefore)), postfix: new HarmonyMethod(typeof(FrameTax), nameof(RewiredAfter)));
                 }
                 else Lg.I("[고정 비용] Rewired 모양이 달라 원래대로");
             }
@@ -50,21 +50,21 @@ namespace StutterFix
             try
             {
                 if (inputOverride == null) throw new MissingFieldException("m_InputOverride"); overrideRef = AccessTools.FieldRefAccess<BaseInputModule, BaseInput>(inputOverride);
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(StandaloneInputModule), "ProcessMouseEvent", new[] { typeof(int) }), prefix: new HarmonyMethod(typeof(FrameTax), nameof(MouseBefore)));
+                harmony.Hook(AccessTools.DeclaredMethod(typeof(StandaloneInputModule), "ProcessMouseEvent", new[] { typeof(int) }), prefix: new HarmonyMethod(typeof(FrameTax), nameof(MouseBefore)));
             }
             catch (Exception e) { Lg.I("[고정 비용] 마우스: " + e.Message); }
-            try { harmony.Patch(AccessTools.DeclaredMethod(typeof(PlanetSprite), "LateUpdate"), prefix: new HarmonyMethod(typeof(FrameTax), nameof(PlanetBefore))); }
+            try { harmony.Hook(AccessTools.DeclaredMethod(typeof(PlanetSprite), "LateUpdate"), prefix: new HarmonyMethod(typeof(FrameTax), nameof(PlanetBefore))); }
             catch (Exception e) { Lg.I("[고정 비용] 행성: " + e.Message); }
-            try { harmony.Patch(AccessTools.DeclaredMethod(typeof(RDInputType_Keyboard), "CountSpecialInput"), transpiler: new HarmonyMethod(typeof(FrameTax), nameof(SceneOnce))); if (sceneSites != 1) Lg.I("[고정 비용] 키 검사 모양이 다름: " + sceneSites); }
+            try { harmony.Hook(AccessTools.DeclaredMethod(typeof(RDInputType_Keyboard), "CountSpecialInput"), transpiler: new HarmonyMethod(typeof(FrameTax), nameof(SceneOnce))); if (sceneSites != 1) Lg.I("[고정 비용] 키 검사 모양이 다름: " + sceneSites); }
             catch (Exception e) { Lg.I("[고정 비용] 키 검사: " + e.Message); }
             try
             {
                 destination = AccessTools.FieldRefAccess<StateEngine, StateMapping>("destinationState"); var get = AccessTools.DeclaredMethod(typeof(scrController), "GetDestinationState");
-                if (get != null && get.IsStatic && get.ReturnType == typeof(States)) harmony.Patch(get, prefix: new HarmonyMethod(typeof(FrameTax), nameof(StateBefore)));
+                if (get != null && get.IsStatic && get.ReturnType == typeof(States)) harmony.Hook(get, prefix: new HarmonyMethod(typeof(FrameTax), nameof(StateBefore)));
             }
             catch (Exception e) { Lg.I("[고정 비용] 상태 읽기: " + e.Message); }
         }
-        internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.UnpatchAll(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
+        internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
         internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planetSame=" + PlanetSame + " wrong=" + Wrong + "/" + Checked + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 

@@ -94,6 +94,19 @@ namespace StutterFix
             }
         }
 
+        // 엔진 파일 지문(약 0.2초)은 모드가 켜지는 동안 다른 스레드에서 구해 둔다
+        private static System.Threading.Tasks.Task<string> engineHash;
+        internal static void HashAhead()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), "UnityPlayer.dll");
+            engineHash = System.Threading.Tasks.Task.Run(() => { using (var file = System.IO.File.OpenRead(path)) return NativeHash.Sha256(file); });
+        }
+        private static string EngineHash(string path)
+        {
+            var ahead = engineHash; if (ahead != null) try { return ahead.Result; } catch { engineHash = null; }   // 켜져 있는 동안 바뀔 수 없는 파일이라 계속 쓴다
+            using (var file = System.IO.File.OpenRead(path)) return NativeHash.Sha256(file);
+        }
+
         internal static void WaitSkip(bool on)
         {
             if (on == waitApplied) return;
@@ -108,9 +121,7 @@ namespace StutterFix
                 try
                 {
                     string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), "UnityPlayer.dll");
-                    using (var sha = System.Security.Cryptography.SHA256.Create())
-                    using (var file = System.IO.File.OpenRead(path))
-                        if (BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != WaitUnitySha256)
+                    if (EngineHash(path) != WaitUnitySha256)
                         { Lg.I("[엔진 패치] 건너뜀: WaitSkip v6 UnityPlayer SHA256 불일치"); return; }
                 }
                 catch (Exception e)
@@ -286,18 +297,18 @@ namespace StutterFix
             Camera.onPreCull += OnPreCullFlashSkip;
 
             turboHarmony = new Harmony("StutterFix.CleanTurbo");
-            var smeType = AccessTools.TypeByName("UnityEngine.SendMouseEvents");
+            var smeType = TypeNames.Find("UnityEngine.SendMouseEvents");
             var sme = smeType != null ? AccessTools.Method(smeType, "DoSendMouseEvents") : null;
             if (sme != null)
-                turboHarmony.Patch(sme, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(SendMouseEventsPrefix)));
+                turboHarmony.Hook(sme, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(SendMouseEventsPrefix)));
 
             var esUpdate = AccessTools.Method(typeof(EventSystem), "Update");
             if (esUpdate != null)
-                turboHarmony.Patch(esUpdate, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(EventSystemUpdatePrefix)));
+                turboHarmony.Hook(esUpdate, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(EventSystemUpdatePrefix)));
 
             var cullMethod = AccessTools.Method(typeof(ClipperRegistry), "Cull");
             if (cullMethod != null && !exactOnly)
-                turboHarmony.Patch(cullMethod, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(ClipperCullPrefix)));
+                turboHarmony.Hook(cullMethod, prefix: new HarmonyMethod(typeof(EnginePatch), nameof(ClipperCullPrefix)));
 
             Lg.I($"[turbo] 켜짐 mode=clean_lossless_v14 idleCamsDisabled={disabledIdleCams.Count} depthCleared={depthCleared} rflags={rflagsCount} flashQuads={flashRenderers.Count}");
         }
@@ -360,7 +371,7 @@ namespace StutterFix
 
             if (turboHarmony != null)
             {
-                try { turboHarmony.UnpatchAll("StutterFix.CleanTurbo"); } catch { }
+                try { turboHarmony.Unhook("StutterFix.CleanTurbo"); } catch { }
                 turboHarmony = null;
             }
             foreach (var c in disabledIdleCams) if (c) c.enabled = true;

@@ -310,6 +310,10 @@
     <Compile Include="TimeProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BeatFix.cs" />
     <Compile Include="PatchInfoCache.cs" />
+    <Compile Include="PatchBatch.cs" />
+    <Compile Include="PatchTurbo.cs" />
+    <Compile Include="TypeNames.cs" />
+    <Compile Include="NativeHash.cs" />
     <Compile Include="BeatNoChangeSnapshot.cs" />
     <Compile Include="MatReuse.cs" />
     <Compile Include="FrameQueueDelayPolicy.cs" />

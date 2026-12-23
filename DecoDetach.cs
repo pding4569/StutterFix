@@ -46,7 +46,7 @@ namespace StutterFix
         internal static void Install(Harmony h)
         {
             var m = AccessTools.Method(typeof(scrDecorationManager), "ClearDecorations");
-            if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(DecoDetach), nameof(ClearPrefix)));
+            if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(DecoDetach), nameof(ClearPrefix)));
         }
         private static void ClearPrefix() { FinishReattach(); }
 

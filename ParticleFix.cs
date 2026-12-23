@@ -45,15 +45,15 @@ namespace StutterFix
                 var t = typeof(scrParticleDecoration);
                 var upd = AccessTools.Method(t, "Update");
                 if (upd == null) return;
-                h.Patch(upd, prefix: new HarmonyMethod(typeof(ParticleFix), nameof(UpdatePrefix)), transpiler: new HarmonyMethod(typeof(ParticleFix), nameof(Transpiler)),
+                h.Hook(upd, prefix: new HarmonyMethod(typeof(ParticleFix), nameof(UpdatePrefix)), transpiler: new HarmonyMethod(typeof(ParticleFix), nameof(Transpiler)),
                     postfix: new HarmonyMethod(typeof(ParticleFix), nameof(UpdatePostfix)));
                 foreach (var name in new[] { "ResetParticle", "SetScale", "SetSprite" })
                 {
                     var m = AccessTools.Method(t, name);
-                    if (m != null) h.Patch(m, postfix: new HarmonyMethod(typeof(ParticleFix), nameof(Forget)));
+                    if (m != null) h.Hook(m, postfix: new HarmonyMethod(typeof(ParticleFix), nameof(Forget)));
                 }
                 var ss = AccessTools.DeclaredMethod(t, "SetScale", new[] { typeof(Vector2) });
-                if (ss != null && SkipScale) h.Patch(ss, prefix: new HarmonyMethod(typeof(ParticleFix), nameof(SetScalePrefix)));
+                if (ss != null && SkipScale) h.Hook(ss, prefix: new HarmonyMethod(typeof(ParticleFix), nameof(SetScalePrefix)));
                 Lg.I("[파티클] 설치 (바꾼 호출 " + replaced + "곳)");
             }
             catch (Exception ex) { Lg.I("[파티클] 설치 실패: " + ex.Message); }

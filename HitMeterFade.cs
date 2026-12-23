@@ -56,7 +56,7 @@ namespace StutterFix
         {
             try
             {
-                var t = AccessTools.TypeByName("scrHitErrorMeter");
+                var t = TypeNames.Find("scrHitErrorMeter");
                 if (t == null) { Lg.I("[오차 막대] 형식 없음"); return; }
                 swapped = 0;
                 tickSwapped = handSwapped = 0;
@@ -64,16 +64,16 @@ namespace StutterFix
                 foreach (var name in new[] { "DrawStraightTick", "DrawCurvedTick" })
                 {
                     var m = AccessTools.Method(t, name);
-                    if (m != null) h.Patch(m, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(Transpiler)));
+                    if (m != null) h.Hook(m, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(Transpiler)));
                 }
-                var tick = AccessTools.TypeByName("ADOFAI.ErrorMeterTick");
+                var tick = TypeNames.Find("ADOFAI.ErrorMeterTick");
                 if (tick != null)
                 {
                     var show = AccessTools.Method(tick, "Show");
-                    if (show != null) h.Patch(show, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(ShowTranspiler)));
+                    if (show != null) h.Hook(show, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(ShowTranspiler)));
                 }
                 var add = AccessTools.Method(t, "AddHit");
-                if (add != null) h.Patch(add, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(HandTranspiler)));
+                if (add != null) h.Hook(add, transpiler: new HarmonyMethod(typeof(HitMeterFade), nameof(HandTranspiler)));
                 Lg.I("[오차 막대] 눈금 가볍게 사라지기 설치 (바꾼 곳 " + swapped + "개)");
                 Lg.I("[오차 막대 직접 종료] 눈금 Kill " + tickSwapped + "/2곳, 손 " + handSwapped + "/2곳");
             }

@@ -155,25 +155,25 @@ namespace StutterFix
                 }
                 catch (Exception ex) { CanPivotParallax = false; Lg.I("[장식 애니메이션] 피벗·시차 함수를 못 찾아 그 효과는 원래대로: " + ex.Message); }
                 var kill = AccessTools.Method(typeof(TweenExtensions), "Kill", new[] { typeof(Tween), typeof(bool) });
-                h.Patch(kill, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(KillPrefix)) { priority = Priority.First });
+                h.Hook(kill, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(KillPrefix)) { priority = Priority.First });
                 foreach (var m in typeof(DOTween).GetMethods(AccessTools.all))
                     if (m.Name == "KillAll" && m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(bool))
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(KillAllPrefix)) { priority = Priority.First });
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(KillAllPrefix)) { priority = Priority.First });
                 // 게임은 "재생 중인 애니메이션 목록"(DOTween.PlayingTweens)을 받아 끊거나 완료하는 곳이 두 군데 있다 (IL 전체 검색):
                 //   scnGame.ResetScene (편집기에서 플레이를 멈출 때 등): 목록의 것을 Kill(false)
                 //   scrController.WaitForStartCo (체크포인트에서 시작): 목록의 것을 Complete(true)
                 // 모드 표는 꺼진 객체라 이 목록에 없어서, 멈춘 뒤에도 모드 애니메이션이 계속 돌아 초기화된 장식(글자 등)을 다시 바꿔 놓았다.
                 // 진행 중인 모드 표를 목록 끝에 넣어 원래 DOTween 애니메이션과 똑같이 끊기거나 완료되게 한다.
                 var playing = AccessTools.Method(typeof(DOTween), "PlayingTweens");
-                if (playing != null) h.Patch(playing, postfix: new HarmonyMethod(typeof(DecoAnim), nameof(PlayingPostfix)));
+                if (playing != null) h.Hook(playing, postfix: new HarmonyMethod(typeof(DecoAnim), nameof(PlayingPostfix)));
                 else Lg.I("[장식 애니메이션] PlayingTweens 를 못 찾음");
                 foreach (var m in typeof(TweenExtensions).GetMethods(AccessTools.all))
                     if (m.Name == "Complete" && m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(Tween))
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(CompletePrefix)) { priority = Priority.First });
-                var comp = AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent");
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(CompletePrefix)) { priority = Priority.First });
+                var comp = TypeNames.Find("DG.Tweening.Core.DOTweenComponent");
                 var upd = comp == null ? null : AccessTools.Method(comp, "Update");
                 if (upd == null) { Lg.I("[장식 애니메이션] DOTween 갱신 함수를 못 찾아 끔"); return; }
-                h.Patch(upd, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(UpdatePrefix)) { priority = Priority.First },
+                h.Hook(upd, prefix: new HarmonyMethod(typeof(DecoAnim), nameof(UpdatePrefix)) { priority = Priority.First },
                     postfix: new HarmonyMethod(typeof(DecoAnim), nameof(UpdatePostfix)) { priority = Priority.Last });
                 Installed = true;
                 Lg.I("[장식 애니메이션] 설치");

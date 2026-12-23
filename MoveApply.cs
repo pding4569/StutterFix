@@ -59,16 +59,16 @@ namespace StutterFix
                     if (m.Name == "StartEffect" && m.DeclaringType == typeof(ffxMoveDecorationsPlus) && !m.IsAbstract) start = m;
                 if (start == null) return;
 
-                h.Patch(set, transpiler: new HarmonyMethod(typeof(MoveApply), nameof(Transpiler)));
-                h.Patch(mUpdate, transpiler: new HarmonyMethod(typeof(MoveApply), nameof(Transpiler)));   // 마무리 쪽 위치 쓰기도 같은 값이면 건너뛴다
-                if (Edition.Dev) h.Patch(set, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ProfStart)), finalizer: new HarmonyMethod(typeof(MoveApply), nameof(ProfEnd)));
-                h.Patch(start, prefix: new HarmonyMethod(typeof(MoveApply), nameof(Enter)), finalizer: new HarmonyMethod(typeof(MoveApply), nameof(Exit)));
+                h.Hook(set, transpiler: new HarmonyMethod(typeof(MoveApply), nameof(Transpiler)));
+                h.Hook(mUpdate, transpiler: new HarmonyMethod(typeof(MoveApply), nameof(Transpiler)));   // 마무리 쪽 위치 쓰기도 같은 값이면 건너뛴다
+                if (Edition.Dev) h.Hook(set, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ProfStart)), finalizer: new HarmonyMethod(typeof(MoveApply), nameof(ProfEnd)));
+                h.Hook(start, prefix: new HarmonyMethod(typeof(MoveApply), nameof(Enter)), finalizer: new HarmonyMethod(typeof(MoveApply), nameof(Exit)));
                 var mgrLate = AccessTools.Method(typeof(scrDecorationManager), "LateUpdate");
                 var mgrUpd = AccessTools.Method(typeof(scrDecorationManager), "Update");
-                if (mgrUpd != null) h.Patch(mgrUpd, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerUpdatePrefix)), transpiler: new HarmonyMethod(typeof(MoveApply), nameof(ManagerUpdateTranspiler)));
+                if (mgrUpd != null) h.Hook(mgrUpd, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerUpdatePrefix)), transpiler: new HarmonyMethod(typeof(MoveApply), nameof(ManagerUpdateTranspiler)));
                 var mLogic = AccessTools.Method(typeof(scrDecoration), "LogicUpdate");
                 if (mLogic != null) logicUpdate = (Action<scrDecoration, bool>)Delegate.CreateDelegate(typeof(Action<scrDecoration, bool>), mLogic);
-                if (mgrLate != null) h.Patch(mgrLate, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerLatePrefix)), postfix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerLatePostfix)),
+                if (mgrLate != null) h.Hook(mgrLate, prefix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerLatePrefix)), postfix: new HarmonyMethod(typeof(MoveApply), nameof(ManagerLatePostfix)),
                     transpiler: logicUpdate != null ? new HarmonyMethod(typeof(MoveApply), nameof(ManagerLateTranspiler)) : null);
                 Lg.I("[장식 마무리] 설치" + (Patched ? "" : " - 모양이 달라 적용 안 함"));
             }

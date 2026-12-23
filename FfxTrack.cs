@@ -25,7 +25,7 @@ namespace StutterFix
         {
             if (!installed) return;
             if (!GetInfo(typeof(ffxFloorAppearPlus)).ok || !GetInfo(typeof(ffxFloorDisappearPlus)).ok) { KeepTrack = false; return; }
-            h.Patch(AccessTools.Method(typeof(ffxChangeTrack), "PrepFloor"), transpiler: new HarmonyMethod(typeof(FfxReuse), nameof(TrackIl)));
+            h.Hook(AccessTools.Method(typeof(ffxChangeTrack), "PrepFloor"), transpiler: new HarmonyMethod(typeof(FfxReuse), nameof(TrackIl)));
         }
         public static IEnumerable<CodeInstruction> TrackIl(IEnumerable<CodeInstruction> il)
         {

@@ -98,12 +98,12 @@ namespace StutterFix
                 createMaterial = (Func<Shader, Material>)CreateMaterial.CreateDelegate(typeof(Func<Shader, Material>));
 
                 harmony = new Harmony(Owner);
-                harmony.Patch(AwakeMethod, transpiler: Patch(nameof(TranspileCallback)));
-                harmony.Patch(EnableMethod, transpiler: Patch(nameof(TranspileCallback)));
+                harmony.Hook(AwakeMethod, transpiler: Patch(nameof(TranspileCallback)));
+                harmony.Hook(EnableMethod, transpiler: Patch(nameof(TranspileCallback)));
                 if (!awakeSite || !enableSite) throw new InvalidOperationException("Awake/OnEnable IL");
-                harmony.Patch(DisableMethod, prefix: Patch(nameof(BeforeDisable)));
-                harmony.Patch(Setter, prefix: Patch(nameof(BeforeSetter)));
-                harmony.Patch(Reset, prefix: Patch(nameof(BeforeReset)));
+                harmony.Hook(DisableMethod, prefix: Patch(nameof(BeforeDisable)));
+                harmony.Hook(Setter, prefix: Patch(nameof(BeforeSetter)));
+                harmony.Hook(Reset, prefix: Patch(nameof(BeforeReset)));
                 installBlock = null;
             }
             catch (Exception ex)
@@ -136,7 +136,7 @@ namespace StutterFix
         {
             var active = harmony;
             harmony = null;
-            active?.UnpatchAll(Owner);
+            active?.Unhook(Owner);
             awakeSite = enableSite = false;
         }
 

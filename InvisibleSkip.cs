@@ -51,7 +51,7 @@ namespace StutterFix
             try
             {
                 var m = AccessTools.Method(typeof(scrVisualDecoration), "ApplyColor");
-                h.Patch(m, postfix: new HarmonyMethod(typeof(InvisibleSkip), nameof(After)));
+                h.Hook(m, postfix: new HarmonyMethod(typeof(InvisibleSkip), nameof(After)));
                 InstallLazy(h);
                 LazySprite.Install(h);
                 Lg.I("[투명 장식] 설치");
@@ -216,7 +216,7 @@ namespace StutterFix
             var set = AccessTools.Method(typeof(scrDecoration), "SetPosition", new[] { typeof(Vector2), typeof(Vector2) });
             isMask = AccessTools.MethodDelegate<Func<scrVisualDecoration, bool>>(AccessTools.Method(typeof(scrVisualDecoration), "isMask"));
             setPosition = AccessTools.MethodDelegate<Action<scrDecoration, Vector2, Vector2>>(set);
-            h.Patch(set, prefix: new HarmonyMethod(typeof(InvisibleSkip), nameof(LazyPrefix)) { priority = Priority.First });
+            h.Hook(set, prefix: new HarmonyMethod(typeof(InvisibleSkip), nameof(LazyPrefix)) { priority = Priority.First });
             Lg.I("[투명 장식] 위치 늦게 반영 설치");
         }
 

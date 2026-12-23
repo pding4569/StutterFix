@@ -38,21 +38,21 @@ namespace StutterFix
         {
             try
             {
-                var tweenManager = AccessTools.TypeByName("DG.Tweening.Core.TweenManager");
+                var tweenManager = TypeNames.Find("DG.Tweening.Core.TweenManager");
                 if (tweenManager == null) { Lg.E("TweenManager 없음"); return; }
 
                 isUpdateLoopField = AccessTools.Field(tweenManager, "isUpdateLoop");
                 if (isUpdateLoopField == null) { Lg.E("isUpdateLoop 없음"); return; }
                 loop = AccessTools.StaticFieldRefAccess<bool>(isUpdateLoopField);
 
-                var vfx = AccessTools.TypeByName("scrVfxPlus");
+                var vfx = TypeNames.Find("scrVfxPlus");
                 if (vfx == null) { Lg.E("scrVfxPlus 없음"); return; }
 
                 var update = AccessTools.Method(vfx, "Update");
                 if (update == null) { Lg.E("scrVfxPlus.Update 없음"); return; }
 
                 // 예외가 나도 반드시 원래대로 돌려놓아야 한다. 켜진 채로 남으면 DOTween 이 망가진다.
-                harmony.Patch(update,
+                harmony.Hook(update,
                     prefix: new HarmonyMethod(typeof(TweenFix), nameof(Before)),
                     finalizer: new HarmonyMethod(typeof(TweenFix), nameof(After)));
 
@@ -92,7 +92,7 @@ namespace StutterFix
             catch { }
             try
             {
-                if (!despawnFlagLooked) { despawnFlagLooked = true; despawnFlagField = AccessTools.Field(AccessTools.TypeByName("DG.Tweening.Core.TweenManager"), "_despawnAllCalledFromUpdateLoopCallback"); }
+                if (!despawnFlagLooked) { despawnFlagLooked = true; despawnFlagField = AccessTools.Field(TypeNames.Find("DG.Tweening.Core.TweenManager"), "_despawnAllCalledFromUpdateLoopCallback"); }
                 if (despawnFlagField != null) { if (despawn == null) despawn = AccessTools.StaticFieldRefAccess<bool>(despawnFlagField); if (despawn()) despawn() = false; }
             }
             catch { }

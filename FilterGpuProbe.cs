@@ -31,7 +31,7 @@ internal sealed class FilterGpuProbe:MonoBehaviour {
  foreach(var t in types){if(t==null||!t.Name.StartsWith("CameraFilterPack_"))continue;
  var m=t.GetMethod("OnRenderImage",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(RenderTexture),typeof(RenderTexture)},null);
  if(m==null||ids.ContainsKey(t))continue;if(names.Count==1024)throw new Exception("filter limit");
- ids[t]=names.Count;names.Add(t.Name);h.Patch(m,prefix:new HarmonyMethod(typeof(FilterGpuProbe),nameof(Before)),finalizer:new HarmonyMethod(typeof(FilterGpuProbe),nameof(After)));}}
+ ids[t]=names.Count;names.Add(t.Name);h.Hook(m,prefix:new HarmonyMethod(typeof(FilterGpuProbe),nameof(Before)),finalizer:new HarmonyMethod(typeof(FilterGpuProbe),nameof(After)));}}
  Lg.I("[filtergpu] on filters="+names.Count+" size="+Screen.width+"x"+Screen.height);break;
  case "state":Report();break;
  case "off":Stop();break;

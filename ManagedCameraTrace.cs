@@ -38,8 +38,8 @@ namespace StutterFix
                 cameraRt=AccessTools.FieldRefAccess<scrCamera,RenderTexture>(field);
                 diagnosticFaults=0;samples=new Sample[low.Length*2];harmony=new Harmony(Id);
                 var pre=new HarmonyMethod(typeof(ManagedCameraTrace),nameof(Before));
-                harmony.Patch(render,prefix:pre,finalizer:new HarmonyMethod(typeof(ManagedCameraTrace),nameof(AfterRender)));
-                harmony.Patch(set,prefix:pre,finalizer:new HarmonyMethod(typeof(ManagedCameraTrace),nameof(AfterSet)));
+                harmony.Hook(render,prefix:pre,finalizer:new HarmonyMethod(typeof(ManagedCameraTrace),nameof(AfterRender)));
+                harmony.Hook(set,prefix:pre,finalizer:new HarmonyMethod(typeof(ManagedCameraTrace),nameof(AfterSet)));
                 active=true;
                 return "CAMERA_TRACE_ON windows=160..175,280..298,310..328,328..340 clock=conductor_songposition_minusi methods=2 CPU_execution_time=False elapsed_includes_waits=True performance_acceptance=False";
             }

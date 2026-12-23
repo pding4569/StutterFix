@@ -68,9 +68,9 @@ namespace StutterFix
             addLig = t.GetMethod("AddLigatureSubstitutionRecords", any); addPair = t.GetMethod("AddPairAdjustmentRecords", any); addBase = t.GetMethod("AddMarkToBaseAdjustmentRecords", any); addMark = t.GetMethod("AddMarkToMarkAdjustmentRecords", any);
             var a = t.GetMethod("UpdateGSUBFontFeaturesForNewGlyphIndex", any); var b = t.GetMethod("UpdateGlyphAdjustmentRecords", any, null, Type.EmptyTypes, null); var c = t.GetMethod("UpdateDiacriticalMarkAdjustmentRecords", any, null, Type.EmptyTypes, null);
             if (face == null || added == null || load == null || addLig == null || addPair == null || addBase == null || addMark == null || a == null || b == null || c == null) throw new MissingMethodException("TMP_FontAsset");
-            h.Patch(a, prefix: new HarmonyMethod(typeof(FontFeat), nameof(LigPrefix)));
-            h.Patch(b, prefix: new HarmonyMethod(typeof(FontFeat), nameof(PairPrefix)), postfix: new HarmonyMethod(typeof(FontFeat), nameof(PairPostfix)));
-            h.Patch(c, prefix: new HarmonyMethod(typeof(FontFeat), nameof(MarkPrefix)));
+            h.Hook(a, prefix: new HarmonyMethod(typeof(FontFeat), nameof(LigPrefix)));
+            h.Hook(b, prefix: new HarmonyMethod(typeof(FontFeat), nameof(PairPrefix)), postfix: new HarmonyMethod(typeof(FontFeat), nameof(PairPostfix)));
+            h.Hook(c, prefix: new HarmonyMethod(typeof(FontFeat), nameof(MarkPrefix)));
             Lg.I("[글꼴] 새 글자의 합자·자간 표는 글꼴마다 한 번만 읽음");
         }
         internal static void Forget() { fonts.Clear(); }

@@ -63,10 +63,10 @@ namespace StutterFix
             var reset = AccessTools.Method(typeof(scrFloor), "Reset");
             var make = AccessTools.Method(typeof(scrLevelMaker), "MakeLevel");
             if (onBeat == null || prop == null || light == null || reset == null || make == null) { Lg.I("[박자 알림] 게임 코드 모양이 달라 쓰지 않음"); return; }
-            h.Patch(prop, prefix: new HarmonyMethod(typeof(BeatFix), nameof(PropPrefix)));
+            h.Hook(prop, prefix: new HarmonyMethod(typeof(BeatFix), nameof(PropPrefix)));
             if (Edition.Dev) Lg.I("[박자 알림] 목록 바뀜 횟수 읽기: " + (verRef != null ? "됨" : "안 됨 (개수만 봄)"));
-            h.Patch(light, postfix: new HarmonyMethod(typeof(BeatFix), nameof(LitChanged)));
-            h.Patch(reset, postfix: new HarmonyMethod(typeof(BeatFix), nameof(LitChanged)));
+            h.Hook(light, postfix: new HarmonyMethod(typeof(BeatFix), nameof(LitChanged)));
+            h.Hook(reset, postfix: new HarmonyMethod(typeof(BeatFix), nameof(LitChanged)));
             // 알려진 게임 내 변경 경로를 모두 잡을 수 있을 때만 새 정책을 허용한다.
             var tween = AccessTools.Method(typeof(scrFloor), "TweenOpacity");
             var bridge = AccessTools.DeclaredMethod(typeof(ffxLightBridge), "StartEffect", new[] { typeof(scrPlanet) });   // 오버로드가 둘이라 이름만으로는 추상 메서드가 잡힌다
@@ -76,16 +76,16 @@ namespace StutterFix
                 bridgeFloors = AccessTools.FieldRefAccess<ffxLightBridge, List<scrFloor>>(floors);
                 try
                 {
-                    h.Patch(tween, postfix: new HarmonyMethod(typeof(BeatFix), nameof(OpacityChanged)));
-                    h.Patch(bridge, postfix: new HarmonyMethod(typeof(BeatFix), nameof(BridgeChanged)));
+                    h.Hook(tween, postfix: new HarmonyMethod(typeof(BeatFix), nameof(OpacityChanged)));
+                    h.Hook(bridge, postfix: new HarmonyMethod(typeof(BeatFix), nameof(BridgeChanged)));
                     noChangeHooks = true;
                 }
                 catch (Exception ex) { noChangeHooks = false; Lg.I("[박자 알림] beatsettled 훅 설치 실패: " + ex.Message); }
             }
             else Lg.I("[박자 알림] 플래그 변경 경로 확인 실패: beatsettled 사용 안 함");
             var mark = new HarmonyMethod(typeof(BeatFix), nameof(MarkDirty));
-            h.Patch(make, prefix: mark, postfix: mark);
-            foreach (var n in new[] { "InstantiateStringFloors", "InstantiateFloatFloors" }) { var m = AccessTools.Method(typeof(scrLevelMaker), n); if (m != null) h.Patch(m, postfix: mark); }
+            h.Hook(make, prefix: mark, postfix: mark);
+            foreach (var n in new[] { "InstantiateStringFloors", "InstantiateFloatFloors" }) { var m = AccessTools.Method(typeof(scrLevelMaker), n); if (m != null) h.Hook(m, postfix: mark); }
         }
 
         public static void MarkDirty() { dirty = true; lDirty = true; dirtyGen++; }

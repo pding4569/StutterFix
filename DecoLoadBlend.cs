@@ -23,7 +23,7 @@ namespace StutterFix
         {
             var method = AccessTools.Method(typeof(BlendModeEffect), "SetMaterialProperties", new[] { typeof(bool) });
             if (method != null)
-                harmony.Patch(method, transpiler: new HarmonyMethod(typeof(DecoLoadBlend), nameof(Transpile)));
+                harmony.Hook(method, transpiler: new HarmonyMethod(typeof(DecoLoadBlend), nameof(Transpile)));
         }
 
         internal static void Begin()

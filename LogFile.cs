@@ -31,13 +31,13 @@ namespace StutterFix
                 if (write == null || buffer == null || path == null) { Lg.I("[로그 파일] UMM 로그 함수가 다름, 원래대로 둠"); return; }
                 timer = AccessTools.StaticFieldRefAccess<float>(AccessTools.Field(t, "timer")); errors = AccessTools.StaticFieldRefAccess<bool>(AccessTools.Field(t, "hasErrors"));
                 harmony = new Harmony("StutterFix.logfile"); quitting = false; Application.quitting += Quitting;
-                harmony.Patch(write, prefix: new HarmonyMethod(typeof(LogFile), nameof(Before)));
+                harmony.Hook(write, prefix: new HarmonyMethod(typeof(LogFile), nameof(Before)));
             }
             catch (Exception e) { Lg.I("[로그 파일] 걸지 못함: " + e.Message); Shutdown(); }
         }
         internal static void Shutdown()
         {
-            Enabled = false; if (harmony != null) { harmony.UnpatchAll(harmony.Id); harmony = null; Application.quitting -= Quitting; }
+            Enabled = false; if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; Application.quitting -= Quitting; }
             try { Finish(); } catch { }
         }
         private static void Quitting() { quitting = true; }

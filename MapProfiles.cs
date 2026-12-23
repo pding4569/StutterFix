@@ -32,8 +32,8 @@ namespace StutterFix
             var finish=AccessTools.Method(typeof(scnGame),"LoadLevel",new[]{typeof(string),typeof(ADOFAI.LoadResult).MakeByRefType()});
             if(load==null||finish==null||load.IsStatic||load.ReturnType!=typeof(bool))throw new MissingMethodException("Level profile context unavailable");
             keys=new ConditionalWeakTable<LevelData,KeyData>();
-            harmony.Patch(load,prefix:new HarmonyMethod(typeof(MapProfiles),nameof(LoadPrefix)),postfix:new HarmonyMethod(typeof(MapProfiles),nameof(Loaded)));
-            harmony.Patch(finish,postfix:new HarmonyMethod(typeof(MapProfiles),nameof(Finished)){priority=Priority.Last});
+            harmony.Hook(load,prefix:new HarmonyMethod(typeof(MapProfiles),nameof(LoadPrefix)),postfix:new HarmonyMethod(typeof(MapProfiles),nameof(Loaded)));
+            harmony.Hook(finish,postfix:new HarmonyMethod(typeof(MapProfiles),nameof(Finished)){priority=Priority.Last});
             SceneManager.activeSceneChanged+=SceneChanged;
         }
         public static void LoadPrefix(LevelData __instance,object[] __args,out LoadState __state)

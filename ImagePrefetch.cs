@@ -139,14 +139,14 @@ namespace StutterFix
                 var update = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects");
                 var load = AccessTools.Method(typeof(TextureManager), "LoadTexture");
                 if (update == null || load == null) { Lg.E("[이미지] 대상 없음"); return; }
-                harmony.Patch(update,
+                harmony.Hook(update,
                     prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(Begin)),
                     finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(End)));
                 var create = AccessTools.Method(typeof(scrDecorationManager), "CreateDecoration");
-                if (create != null) harmony.Patch(create, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreatePrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreateFinalizer)));
-                harmony.Patch(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
+                if (create != null) harmony.Hook(create, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreatePrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(CreateFinalizer)));
+                harmony.Hook(load, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(LoadTexturePrefix)),
                     transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(Transpiler)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(BrokenImagePostfix)));
-                harmony.Patch(load, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ExtSwapPostfix)) { priority = Priority.First });
+                harmony.Hook(load, postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ExtSwapPostfix)) { priority = Priority.First });
                 LoadNative();
                 try { InstallEarly(harmony); } catch (Exception e) { Lg.I("[Image early] "+e.Message); }
                 try { InstallBackdrop(harmony); } catch (Exception e) { Lg.I("[이미지] 배경 미리 풀기 설치 실패: " + e.Message); }
@@ -157,38 +157,38 @@ namespace StutterFix
                 var result = AccessTools.Method(typeof(scnEditor), "UpdateImageLoadResult");
                 errorsField = AccessTools.Field(typeof(scnEditor), "errorImageResult");
                 if (result != null && errorsField != null)
-                    harmony.Patch(result, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(SkipDuplicateError)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(MarkBrokenResult)));
+                    harmony.Hook(result, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(SkipDuplicateError)), postfix: new HarmonyMethod(typeof(ImagePrefetch), nameof(MarkBrokenResult)));
 
                 // 맵 불러온 뒤 이미지 오류 안내창: 게임은 깨진 파일도 "알 수 없는 오류"(editor.dialog.imageError)로 적는다.
                 // 이 모드가 깨졌다고 확인한 파일은 결과를 SFBroken 으로 적어 두고, 안내창을 만드는 동안에만 그 문구를 "깨진 파일"로 바꾼다.
                 var show = AccessTools.Method(typeof(scnEditor), "ShowImageLoadResult", Type.EmptyTypes);
                 if (show != null && errorsField != null)
                 {
-                    harmony.Patch(show, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ShowPrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(ShowFinalizer)));
-                    var rds = AccessTools.TypeByName("RDString");
+                    harmony.Hook(show, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(ShowPrefix)), finalizer: new HarmonyMethod(typeof(ImagePrefetch), nameof(ShowFinalizer)));
+                    var rds = TypeNames.Find("RDString");
                     if (rds != null)
                         foreach (var m in rds.GetMethods(BindingFlags.Public | BindingFlags.Static))
                             if (m.Name == "Get" && m.ReturnType == typeof(string) && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType == typeof(string))
-                                harmony.Patch(m, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(RdStringPrefix)));
+                                harmony.Hook(m, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(RdStringPrefix)));
                 }
 
                 // 줄인 이미지의 스프라이트 크기 기준을 맞춘다 (texture, fileLastModified, isInternal, isFromBundle, pixelsPerUnit, spriteType)
-                var spriteType = AccessTools.TypeByName("CustomSprite") ?? AccessTools.TypeByName("ADOFAI.CustomSprite");
+                var spriteType = TypeNames.Find("TextureManager+CustomSprite") ?? TypeNames.Find("CustomSprite") ?? TypeNames.Find("ADOFAI.CustomSprite");
                 if (spriteType != null) foreach (var ctor in spriteType.GetConstructors(AccessTools.all))
                 {
                     var ps = ctor.GetParameters();
                     if (ps.Length < 5 || ps[0].ParameterType != typeof(Texture2D) || ps[4].Name != "pixelsPerUnit") continue;
-                    harmony.Patch(ctor, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(SpritePrefix)));
+                    harmony.Hook(ctor, prefix: new HarmonyMethod(typeof(ImagePrefetch), nameof(SpritePrefix)));
                     var us = AccessTools.Method(typeof(scrVisualDecoration), "UpdateShader");
                     if (!usPatched)
                     {
                         var spriteCtor = ctor; var px1 = AccessTools.Method(typeof(scrVisualDecoration), "GetDecorationPixelsSizeInUnits"); var tsm = AccessTools.Method(typeof(scrVisualDecoration), "SetTextureScaleMultiplier");
-                        harmony.Patch(spriteCtor, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(RectSizeTranspiler)));
-                        if (px1 != null) harmony.Patch(px1, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(RectSizeTranspiler)));
-                        if (tsm != null) harmony.Patch(tsm, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(FileSizeTranspiler)));
+                        harmony.Hook(spriteCtor, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(RectSizeTranspiler)));
+                        if (px1 != null) harmony.Hook(px1, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(RectSizeTranspiler)));
+                        if (tsm != null) harmony.Hook(tsm, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(FileSizeTranspiler)));
                         Lg.I("[이미지] 채운·줄인 그림 크기 보정: 스프라이트 영역 " + RectSites + "곳(4), 파일 크기 " + FileSites + "곳(2)");
                     }
-                    if (us != null && !usPatched) { usPatched = true; harmony.Patch(us, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(UpdateShaderTranspiler))); Lg.I("[이미지] 줄인 그림의 메시 크기 보정 " + (MeshScaleSites == 2 ? "설치" : "자리를 못 찾음(" + MeshScaleSites + ")")); }
+                    if (us != null && !usPatched) { usPatched = true; harmony.Hook(us, transpiler: new HarmonyMethod(typeof(ImagePrefetch), nameof(UpdateShaderTranspiler))); Lg.I("[이미지] 줄인 그림의 메시 크기 보정 " + (MeshScaleSites == 2 ? "설치" : "자리를 못 찾음(" + MeshScaleSites + ")")); }
                     Lg.I("[이미지] 스프라이트 크기 보정 설치 (큰 이미지 줄이기용)");
                 }
                 Lg.I("[이미지] 미리 풀기 설치" + (swapped == 2 ? "" : " (LoadTexture 모양이 달라 적용 안 됨)"));

@@ -112,7 +112,7 @@ namespace StutterFix
                     if (info != null) foreach (var p in r.Prefix ? info.Prefixes : info.Postfixes) if (p.owner == r.Patch.owner && p.PatchMethod == r.Patch.PatchMethod) present = true;
                     if (present) continue;
                     var hm = new HarmonyMethod(r.Patch.PatchMethod) { priority = r.Patch.priority, before = r.Patch.before, after = r.Patch.after, debug = r.Patch.debug };
-                    if (r.Prefix) new Harmony(r.Patch.owner).Patch(r.Target, prefix: hm); else new Harmony(r.Patch.owner).Patch(r.Target, postfix: hm);
+                    if (r.Prefix) new Harmony(r.Patch.owner).Hook(r.Target, prefix: hm); else new Harmony(r.Patch.owner).Hook(r.Target, postfix: hm);
                 }
                 catch (Exception ex) { Lg.I("[다른 모드] 쉬게 한 훅 되돌리기 실패: " + ex.Message); }
             }

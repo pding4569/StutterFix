@@ -21,7 +21,7 @@ namespace StutterFix
             try
             {
                 names[m] = key;
-                h.Patch(m, prefix: new HarmonyMethod(typeof(LightProbe), nameof(Prefix)) { priority = Priority.First });
+                h.Hook(m, prefix: new HarmonyMethod(typeof(LightProbe), nameof(Prefix)) { priority = Priority.First });
             }
             catch (Exception e) { names.Remove(m); Lg.I("[LightProbe] 패치 실패 " + key + ": " + e.Message.Substring(0, Math.Min(80, e.Message.Length))); }
         }
@@ -34,15 +34,15 @@ namespace StutterFix
             Add(typeof(scrFloor), "Update", "floorupdate");
             Add(typeof(scrFloor), "LateUpdate", "floorlate");
             Add(typeof(scrVfxPlus), "Update", "vfx");
-            Add(AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent"), "Update", "dotween");
+            Add(TypeNames.Find("DG.Tweening.Core.DOTweenComponent"), "Update", "dotween");
             // 타일 쪽 진단(타일이 많은 맵용): 메시 갱신·스타일·색·타일 이동 적용
-            Add(AccessTools.TypeByName("FloorMesh"), "UpdateAllRequired", "tilemeshflush");
+            Add(TypeNames.Find("FloorMesh"), "UpdateAllRequired", "tilemeshflush");
             Add(typeof(scrFloor), "SetTrackStyle", "tilestyle");
             Add(typeof(scrFloor), "ColorFloor", "tilecolor");
             Add(typeof(FloorAnim), "Apply", "tileanimapply");
             foreach(var kv in new[]{("ffxMoveDecorationsPlus","movedeco"),("ffxMoveFloorPlus","movefloor"),("ffxSetFilterAdvancedPlus","filteradv"),("ffxSetFilterPlus","filter"),
                 ("ffxMoveCameraPlus","camera"),("ffxFlashPlus","flash"),("ffxCustomBackgroundPlus","bg"),("ffxSetObjectPlus","setobj"),("ffxSetHitsound","hitsound"),("ffxBloomPlus","bloom")})
-                Add(AccessTools.TypeByName(kv.Item1), "StartEffect", kv.Item2);
+                Add(TypeNames.Find(kv.Item1), "StartEffect", kv.Item2);
         }
 
         // StartEffect 전체 시간(원래 코드로 도는 호출 포함). light measure on|off
@@ -56,7 +56,7 @@ namespace StutterFix
             if (on && mdMethod == null)
             {
                 var m = AccessTools.DeclaredMethod(typeof(ffxMoveDecorationsPlus), "StartEffect");
-                h.Patch(m, prefix: new HarmonyMethod(typeof(LightProbe), nameof(MdPrefix)) { priority = Priority.First + 1 }, postfix: new HarmonyMethod(typeof(LightProbe), nameof(MdPostfix)) { priority = Priority.Last });
+                h.Hook(m, prefix: new HarmonyMethod(typeof(LightProbe), nameof(MdPrefix)) { priority = Priority.First + 1 }, postfix: new HarmonyMethod(typeof(LightProbe), nameof(MdPostfix)) { priority = Priority.Last });
                 mdMethod = m;
             }
         }

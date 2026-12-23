@@ -75,7 +75,7 @@ namespace StutterFix
                     wrapper.GetField("Slot").SetValue(null, i);
                     wrapper.GetMethod("Before").MethodHandle.GetFunctionPointer();
                     wrapper.GetMethod("After").MethodHandle.GetFunctionPointer();
-                    h.Patch(targets[i], prefix: new HarmonyMethod(wrapper.GetMethod("Before")) { priority = int.MaxValue }, postfix: new HarmonyMethod(wrapper.GetMethod("After")) { priority = int.MinValue });
+                    h.Hook(targets[i], prefix: new HarmonyMethod(wrapper.GetMethod("Before")) { priority = int.MaxValue }, postfix: new HarmonyMethod(wrapper.GetMethod("After")) { priority = int.MinValue });
                     installed++;
                 }
                 enabled = true;

@@ -46,9 +46,9 @@ namespace StutterFix
                 spritesField = AccessTools.Field(typeof(TextureManager), "customSprites");
                 if (reload != null && mark != null && unload != null && reload.GetParameters().Length == 2)
                 {
-                    h.Patch(reload, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(ReloadPrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(ReloadFinalizer)));
-                    h.Patch(mark, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(SkipWhileKeeping)));
-                    h.Patch(unload, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(SkipWhileKeeping)));
+                    h.Hook(reload, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(ReloadPrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(ReloadFinalizer)));
+                    h.Hook(mark, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(SkipWhileKeeping)));
+                    h.Hook(unload, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(SkipWhileKeeping)));
                 }
                 else Lg.I("[전환] 이미지 유지: 게임 코드 모양이 달라 끔");
 
@@ -57,15 +57,15 @@ namespace StutterFix
                 var reset = AccessTools.Method(typeof(scrDecorationManager), "ResetDecorations");
                 if (moveNext != null && reset != null)
                 {
-                    h.Patch(moveNext, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(RestartPrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(RestartFinalizer)));
-                    h.Patch(reset, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(ResetPrefix)));
+                    h.Hook(moveNext, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(RestartPrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(RestartFinalizer)));
+                    h.Hook(reset, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(ResetPrefix)));
                 }
                 else Lg.I("[전환] 다시 하기 장식 설정 줄이기: 게임 코드 모양이 달라 끔");
 
                 foreach (var name in new[] { "SwitchToEditMode", "Play" })
                 {
                     var m = AccessTools.Method(typeof(scnEditor), name);
-                    if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(TimeFinalizer)));
+                    if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(TransitionFix), nameof(TimePrefix)), finalizer: new HarmonyMethod(typeof(TransitionFix), nameof(TimeFinalizer)));
                 }
                 Lg.I("[전환] 설치");
             }

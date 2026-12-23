@@ -58,7 +58,7 @@ namespace StutterFix
                 && m.Name == "LateUpdate" && !m.IsStatic && !m.IsGenericMethod
                 && m.ReturnType == typeof(void) && m.GetParameters().Length == 0).ToArray();
             if (methods.Length != 1) throw new MissingMethodException(type.Name + ".LateUpdate/0: " + methods.Length);
-            pausePatch.Patch(methods[0], prefix: new HarmonyMethod(typeof(FrameCompare), nameof(PlanetUpdate)));
+            pausePatch.Hook(methods[0], prefix: new HarmonyMethod(typeof(FrameCompare), nameof(PlanetUpdate)));
         }
         static void FreezePlanets()
         {

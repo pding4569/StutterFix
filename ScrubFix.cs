@@ -41,13 +41,13 @@ namespace StutterFix
             replaced = 0;
             var m = AccessTools.Method(typeof(scrVfxPlus), "ScrubToTime");
             if (m == null) { Lg.I("[중간부터 재생] ScrubToTime 없음 - 원래대로"); return; }
-            h.Patch(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(Transpiler)), finalizer: new HarmonyMethod(typeof(ScrubFix), nameof(Finish)));
+            h.Hook(m, transpiler: new HarmonyMethod(typeof(ScrubFix), nameof(Transpiler)), finalizer: new HarmonyMethod(typeof(ScrubFix), nameof(Finish)));
             if (replaced != 1) Lg.I("[중간부터 재생] 목록에서 지우는 곳 " + replaced + "곳 (예상 1)");
             InstallLists(h);
 #if AUTOTEST
-            h.Patch(m, prefix: new HarmonyMethod(typeof(ScrubFix), nameof(SeedRandom)));
+            h.Hook(m, prefix: new HarmonyMethod(typeof(ScrubFix), nameof(SeedRandom)));
             var late = AccessTools.Method(typeof(scrDecorationManager), "LateUpdate");
-            if (late != null) h.Patch(late, postfix: new HarmonyMethod(typeof(ScrubFix), nameof(ShootLate)) { priority = Priority.Last });
+            if (late != null) h.Hook(late, postfix: new HarmonyMethod(typeof(ScrubFix), nameof(ShootLate)) { priority = Priority.Last });
 #endif
         }
 

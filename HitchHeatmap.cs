@@ -59,8 +59,8 @@ namespace StutterFix
             var reset=AccessTools.Method(typeof(scnGame),"ResetScene");
             var complete=AccessTools.Method(typeof(scrController),"OnLandOnPortal");
             if(reset==null||complete==null)throw new MissingMethodException("Heatmap lifecycle unavailable");
-            harmony.Patch(reset,prefix:new HarmonyMethod(typeof(HitchHeatmap),nameof(HitchHeatmap.Reset)));
-            harmony.Patch(complete,postfix:new HarmonyMethod(typeof(HitchHeatmap),nameof(HitchHeatmap.Complete)));
+            harmony.Hook(reset,prefix:new HarmonyMethod(typeof(HitchHeatmap),nameof(HitchHeatmap.Reset)));
+            harmony.Hook(complete,postfix:new HarmonyMethod(typeof(HitchHeatmap),nameof(HitchHeatmap.Complete)));
         }
         public void Uninstall(){HitchHeatmap.Shutdown();}
     }

@@ -505,7 +505,7 @@ namespace StutterFix
             foreach (string name in new[] { "Rebuild", "OnCanvasGroupChanged", "OnEnable", "OnDisable" })
             {
                 var m = AccessTools.DeclaredMethod(typeof(Graphic), name);
-                if (m != null && m.GetMethodBody() != null) hooks.Patch(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(CanvasChanged)));
+                if (m != null && m.GetMethodBody() != null) hooks.Hook(m, postfix: new HarmonyMethod(typeof(DirectDeco), nameof(CanvasChanged)));
             }
         }
         static void CanvasChanged(Graphic __instance) { if (Active && __instance) MarkCanvases(__instance.gameObject); }

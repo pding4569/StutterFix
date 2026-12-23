@@ -65,6 +65,11 @@ namespace StutterFix
             }
             hitchCaps.Add(cap);
         }
+#if AUTOTEST
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadLibraryW(string path);
+        [DllImport("jitlog.dll")] private static extern int prof_sample(IntPtr thread, IntPtr images, int count, IntPtr ips, int depth, out long stamp, ref long unwound);
+        private static bool sampler;   // 정지~재개를 네이티브로(교착 없음)
+#endif
         [DllImport("kernel32.dll")] private static extern void RtlCaptureContext(IntPtr context);
         [DllImport("kernel32.dll")] private static extern IntPtr RtlLookupFunctionEntry(ulong pc, out ulong imageBase, IntPtr history);
         [DllImport("kernel32.dll")] private static extern IntPtr RtlVirtualUnwind(uint flags, ulong imageBase, ulong pc,
@@ -149,6 +154,9 @@ namespace StutterFix
             if (threadName != null) tid = FindThread(threadName);
             mainHandle = OpenThread(0x0002 | 0x0008 | 0x0040, false, tid);   // SUSPEND_RESUME | GET_CONTEXT | QUERY_INFORMATION
             if (mainHandle == IntPtr.Zero) return "OpenThread 실패 " + Marshal.GetLastWin32Error();
+#if AUTOTEST
+            sampler = nativeUnwind && LoadLibraryW(@"E:\StutterFixWork\wt-v14prod\tools\jitlog\jitlog.dll") != IntPtr.Zero;
+#endif
             run = true; t0 = Stopwatch.GetTimestamp();
             thread = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "StutterFix.ProfSamp" };
             thread.Start();
@@ -216,6 +224,35 @@ namespace StutterFix
                 Marshal.WriteInt64(ctx, 0xF8, Marshal.ReadInt64(ctx, 0x98)); Marshal.ReadInt64(ctx);
                 if (nativeUnwind || ringMode) { RtlCaptureContext(ctx); CaptureNative(ctx, 0); }   // 스택 풀기도 자기 스레드로 한 번(빠져 있어서 12-23 저녁에 한 번 더 교착했다)
                 long warm = 0; Interlocked.Read(ref warm); Interlocked.Increment(ref warm); Array.Clear(ips, 0, Depth); Stopwatch.GetTimestamp();
+#if AUTOTEST
+                if (sampler)
+                {
+                    var pinIps = GCHandle.Alloc(ips, GCHandleType.Pinned); var pinImages = GCHandle.Alloc(images, GCHandleType.Pinned);
+                    try
+                    {
+                        while (run && (ringMode || count < capacity))
+                        {
+                            next += period;
+                            while (Stopwatch.GetTimestamp() < next) { Thread.SpinWait(50); if (!run) break; }
+                            if (!run) break;
+                            int slot = ringMode ? (int)(Interlocked.Read(ref ringHead) % RingN) : count; if (ringMode) Array.Clear(ips, slot * Depth, Depth);
+                            float song = publishedSong; int frame = publishedFrame; attempts++;
+                            long begin = Stopwatch.GetTimestamp(), stamp; int got = prof_sample(mainHandle, pinImages.AddrOfPinnedObject(), images.Length, (IntPtr)((long)pinIps.AddrOfPinnedObject() + (long)slot * Depth * 8), Depth, out stamp, ref nativeFrames);
+                            long spent = Stopwatch.GetTimestamp() - begin; suspendTotal += spent; if (spent > suspendMax) suspendMax = spent;
+                            if (got == -1) suspendFailures++; else if (got < 0) contextFailures++;
+                            else
+                            {
+                                if (fullMode) { sampleSongs[count] = song; sampleFrames[count] = frame; sampleStamps[count] = stamp; suspendTicks[count] = spent; }
+                                if (ringMode) { rts[slot] = stamp; Interlocked.Increment(ref ringHead); }
+                                count++;
+                            }
+                            long done = Stopwatch.GetTimestamp(); if (next < done - period) next = done;
+                        }
+                    }
+                    finally { pinIps.Free(); pinImages.Free(); }
+                    return;
+                }
+#endif
                 while (run && (ringMode || count < capacity))
                 {
                     next += period;

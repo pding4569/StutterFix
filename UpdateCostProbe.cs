@@ -94,7 +94,7 @@ namespace StutterFix
                     foreach (var p in info.Finalizers) patchList += " final=" + p.owner + "/" + p.PatchMethod.Name;
                 }
                 patchList += "\n";
-                harmony.Patch(m, prefix: new HarmonyMethod(typeof(UpdateCostProbe), (m.IsStatic && (type == typeof(InvisibleSkip) && name == "After" || type == typeof(Dormancy) && name == "WakePost")) ? nameof(BeforeArgument) : !m.IsStatic && typeof(scrDecoration).IsAssignableFrom(type) ? nameof(BeforeInstance) : nameof(Before)) { priority = int.MaxValue },
+                harmony.Hook(m, prefix: new HarmonyMethod(typeof(UpdateCostProbe), (m.IsStatic && (type == typeof(InvisibleSkip) && name == "After" || type == typeof(Dormancy) && name == "WakePost")) ? nameof(BeforeArgument) : !m.IsStatic && typeof(scrDecoration).IsAssignableFrom(type) ? nameof(BeforeInstance) : nameof(Before)) { priority = int.MaxValue },
                     finalizer: new HarmonyMethod(typeof(UpdateCostProbe), nameof(After)) { priority = int.MinValue });
             }
             if (!found) patchList += type.Name + "." + name + ": MISSING (not measured)\n";

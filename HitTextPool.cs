@@ -67,8 +67,8 @@ namespace StutterFix
             if (constructor == null || init == null || margins.Length > 64) return;
 
             var show = AccessTools.Method(typeof(scrHitTextMesh), nameof(scrHitTextMesh.Show));
-            harmony.Patch(show, prefix: new HarmonyMethod(typeof(HitTextPool), nameof(MarkUsed)) { priority = Priority.First });
-            harmony.Patch(constructor, postfix: new HarmonyMethod(postfix), transpiler: new HarmonyMethod(transpiler)
+            harmony.Hook(show, prefix: new HarmonyMethod(typeof(HitTextPool), nameof(MarkUsed)) { priority = Priority.First });
+            harmony.Hook(constructor, postfix: new HarmonyMethod(postfix), transpiler: new HarmonyMethod(transpiler)
 #if AUTOTEST
                 , prefix: new HarmonyMethod(typeof(HitTextPool), nameof(BeginConstructor))
 #endif

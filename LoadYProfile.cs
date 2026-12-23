@@ -182,7 +182,7 @@ namespace StutterFix
             try
             {
                 if (method == null) throw new MissingMethodException();
-                hooks.Patch(method, prefix: prefix, finalizer: finalizer, transpiler: transpiler);
+                hooks.Hook(method, prefix: prefix, finalizer: finalizer, transpiler: transpiler);
                 return true;
             }
             catch (Exception ex)

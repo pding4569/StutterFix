@@ -30,7 +30,7 @@ namespace StutterFix
             {
                 var m = AccessTools.Method(typeof(ffxSetFilterAdvancedPlus), name);
                 if (m == null) { Lg.I("[형식 찾기] ffxSetFilterAdvancedPlus." + name + " 없음 - 이 함수는 원래대로"); continue; }
-                h.Patch(m, transpiler: new HarmonyMethod(typeof(TypeCache), nameof(Transpiler)));
+                h.Hook(m, transpiler: new HarmonyMethod(typeof(TypeCache), nameof(Transpiler)));
             }
             if (Edition.Dev) Lg.I("[형식 찾기] 고급 필터 형식 찾기 캐시 (바꾼 곳 " + replaced + ")");
         }

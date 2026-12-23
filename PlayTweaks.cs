@@ -89,15 +89,15 @@ namespace StutterFix
                 {
                     try
                     {
-                        var t = AccessTools.TypeByName(cls);
+                        var t = TypeNames.Find(cls);
                         var m = t == null ? null : t.GetMethod("StartEffect", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, new[] { typeof(scrPlanet) }, null);   // StartEffect(scrPlanet) (부모의 StartEffect() 도 이걸 부른다)
                         if (m == null) { Lg.I("[연출 끄기] " + k.Ko + ": 효과 함수 없음 (" + cls + ")"); continue; }
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(EffectPrefix)) { priority = Priority.First });
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(EffectPrefix)) { priority = Priority.First });
                         byType[t] = k; found.Clear(); n++;
                         if (k.Deco) { var f = AccessTools.Field(t, "targetTags"); if (f != null) tagField[k] = f; }
                         // 필터는 효과를 통째로 건너뛰지 않고(다른 필터 끄기 등은 그대로), 돈 직후에 꺼 둔 필터만 끈다
-                        if (k.Event == "SetFilter") h.Patch(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(FilterPostfix)) { priority = Priority.Last });
-                        if (k.Event == "SetFilterAdvanced") h.Patch(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(AdvFilterPostfix)) { priority = Priority.Last });
+                        if (k.Event == "SetFilter") h.Hook(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(FilterPostfix)) { priority = Priority.Last });
+                        if (k.Event == "SetFilterAdvanced") h.Hook(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(AdvFilterPostfix)) { priority = Priority.Last });
                     }
                     catch (Exception ex) { Lg.I("[연출 끄기] " + k.Ko + " 설치 실패: " + ex.Message); }
                 }
@@ -106,38 +106,38 @@ namespace StutterFix
             {
                 // 장식: 게임 화면은 만들지 않고, 에디터는 재생 동안만 숨긴다 (에디터는 장식 목록 번호로 장식을 찾아서 빼면 안 된다)
                 var create = AccessTools.Method(typeof(scrDecorationManager), "CreateDecoration");
-                if (create != null) h.Patch(create, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(CreatePrefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(PlayTweaks), nameof(CreateFinalizer)));
+                if (create != null) h.Hook(create, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(CreatePrefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(PlayTweaks), nameof(CreateFinalizer)));
                 var sprite = AccessTools.Method(typeof(TextureManager), "GetOrAddSprite");
-                if (sprite != null) h.Patch(sprite, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(SpritePrefix)) { priority = Priority.First });
+                if (sprite != null) h.Hook(sprite, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(SpritePrefix)) { priority = Priority.First });
                 var play = AccessTools.Method(typeof(scnEditor), "Play", Type.EmptyTypes);
-                if (play != null) h.Patch(play, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(PlayPostfix)));
+                if (play != null) h.Hook(play, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(PlayPostfix)));
                 var upd = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects");
-                if (upd != null) h.Patch(upd, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(ResetDecoCount)), finalizer: new HarmonyMethod(typeof(PlayTweaks), nameof(DecoLoadDone)));
+                if (upd != null) h.Hook(upd, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(ResetDecoCount)), finalizer: new HarmonyMethod(typeof(PlayTweaks), nameof(DecoLoadDone)));
                 var sw = AccessTools.Method(typeof(scnEditor), "SwitchToEditMode");
-                if (sw != null) h.Patch(sw, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(UnhideDecorations)) { priority = Priority.First });
+                if (sw != null) h.Hook(sw, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(UnhideDecorations)) { priority = Priority.First });
             }
             catch (Exception ex) { Lg.I("[연출 끄기] 장식 설치 실패: " + ex.Message); }
             try
             {
                 // 타일 기본 모양·나타나기 없애기: 게임이 재생 준비 때 타일마다 부르는 ffxChangeTrack.PrepFloor 직전에 값을 바꾼다
                 var prep = AccessTools.Method(typeof(ffxChangeTrack), "PrepFloor");
-                if (prep != null) h.Patch(prep, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(PrepFloorPrefix)));
+                if (prep != null) h.Hook(prep, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(PrepFloorPrefix)));
                 // 배경 검정
                 foreach (var name in new[] { "SetBackground", "SetStartingBG" })
                 {
                     var m = AccessTools.Method(typeof(scnGame), name);
-                    if (m != null) h.Patch(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(BackgroundPostfix)));
+                    if (m != null) h.Hook(m, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(BackgroundPostfix)));
                 }
                 var vid = AccessTools.Method(typeof(scnGame), "UpdateVideo");
-                if (vid != null) h.Patch(vid, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(VideoPostfix)));
+                if (vid != null) h.Hook(vid, postfix: new HarmonyMethod(typeof(PlayTweaks), nameof(VideoPostfix)));
             }
             catch (Exception ex) { Lg.I("[연출 끄기] 타일·배경 설치 실패: " + ex.Message); }
             try
             {
-                var show = AccessTools.Method(AccessTools.TypeByName("scrHitTextManager"), "ShowHitText");
-                if (show != null) h.Patch(show, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(HitTextPrefix)) { priority = Priority.First });
+                var show = AccessTools.Method(TypeNames.Find("scrHitTextManager"), "ShowHitText");
+                if (show != null) h.Hook(show, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(HitTextPrefix)) { priority = Priority.First });
                 var zoom = AccessTools.Method(typeof(scnEditor), "ZoomCamera");
-                if (zoom != null) h.Patch(zoom, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(ZoomPrefix)) { priority = Priority.First });
+                if (zoom != null) h.Hook(zoom, prefix: new HarmonyMethod(typeof(PlayTweaks), nameof(ZoomPrefix)) { priority = Priority.First });
             }
             catch (Exception ex) { Lg.I("[연출 끄기] 판정 글자·확대 설치 실패: " + ex.Message); }
             Lg.I("[연출 끄기] 설치 (효과 " + n + "종)");

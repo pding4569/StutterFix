@@ -31,7 +31,7 @@ namespace StutterFix
                 try
                 {
                     if (Plan((List<CodeInstruction>)read.Invoke(null, new object[] { m, null })) == null) continue;
-                    h.Patch(m, transpiler: new HarmonyMethod(typeof(FloorIds), nameof(Transpiler)));
+                    h.Hook(m, transpiler: new HarmonyMethod(typeof(FloorIds), nameof(Transpiler)));
                 }
                 catch (Exception ex) { Lg.I("[타일 재질] " + m.Name + " 원래대로: " + ex.Message); }
             }

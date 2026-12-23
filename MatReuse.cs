@@ -35,9 +35,9 @@ namespace StutterFix
             var set = AccessTools.Method(typeof(FloorRenderer), "SetMaterial");
             var make = AccessTools.Method(typeof(scrLevelMaker), "MakeLevel");
             if (awake == null || set == null || make == null) { Lg.I("[타일 머티리얼] 게임 코드 모양이 달라 쓰지 않음"); return; }
-            h.Patch(awake, postfix: new HarmonyMethod(typeof(MatReuse), nameof(Track)));
-            h.Patch(set, postfix: new HarmonyMethod(typeof(MatReuse), nameof(Track)));
-            h.Patch(make, finalizer: new HarmonyMethod(typeof(MatReuse), nameof(Sweep)));
+            h.Hook(awake, postfix: new HarmonyMethod(typeof(MatReuse), nameof(Track)));
+            h.Hook(set, postfix: new HarmonyMethod(typeof(MatReuse), nameof(Track)));
+            h.Hook(make, finalizer: new HarmonyMethod(typeof(MatReuse), nameof(Sweep)));
         }
 
         private static bool Runtime(Material m) { return !ReferenceEquals(m, null) && m != null && m.GetInstanceID() < 0; }

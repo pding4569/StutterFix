@@ -70,7 +70,7 @@ namespace StutterFix
                         if (method == null) continue;
                         effects.Add(b.GetInstanceID(), b);
                         observations.Add(b, new Observation());
-                        if (patched.Add(method)) h.Patch(method, prefix: new HarmonyMethod(typeof(ArcheGpuResearch), nameof(Before)) { priority = Priority.First });
+                        if (patched.Add(method)) h.Hook(method, prefix: new HarmonyMethod(typeof(ArcheGpuResearch), nameof(Before)) { priority = Priority.First });
                         Log("effect=" + b.GetInstanceID() + " camera=" + c.GetInstanceID() + " type=" + b.GetType().FullName + " enabled=" + b.enabled);
                     }
                 }

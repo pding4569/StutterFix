@@ -41,7 +41,7 @@ namespace StutterFix
             try
             {
                 var lu = AccessTools.Method(typeof(scrCamera), "LateUpdate");
-                if (lu != null) h.Patch(lu, postfix: new HarmonyMethod(typeof(HalfRender), nameof(LatePostfix)) { priority = Priority.Last });
+                if (lu != null) h.Hook(lu, postfix: new HarmonyMethod(typeof(HalfRender), nameof(LatePostfix)) { priority = Priority.Last });
                 if (!hooked) { Camera.onPreCull += PreCull; hooked = true; }
                 if (runner == null) { var go = new GameObject("StutterFix.HalfRender"); UnityEngine.Object.DontDestroyOnLoad(go); go.hideFlags = HideFlags.HideAndDontSave; runner = go.AddComponent<HalfRenderRunner>(); }
             }

@@ -14,7 +14,7 @@ namespace StutterFix
             if (!Edition.Dev || !File.Exists(Path.Combine(Main.Entry.Path, "decodiag.txt"))) return;
             var m = AccessTools.Method(typeof(scnGame), "UpdateDecorationObjects", new[] { typeof(bool) });
             if (m == null) return;
-            h.Patch(m, prefix: new HarmonyMethod(typeof(DecoDiag), nameof(Prefix)) { priority = Priority.Last });
+            h.Hook(m, prefix: new HarmonyMethod(typeof(DecoDiag), nameof(Prefix)) { priority = Priority.Last });
             Lg.I("[장식 불러오기 진단] 설치");
         }
 

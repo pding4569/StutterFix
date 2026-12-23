@@ -55,7 +55,7 @@ namespace StutterFix
                                 var slot = new Slot { Name = t.Name + "." + name };
                                 slots[m] = slot;
                                 all.Add(slot);
-                                harmony.Patch(m,
+                                harmony.Hook(m,
                                     prefix: new HarmonyMethod(typeof(RenderCallbackScan), nameof(Pre)),
                                     postfix: new HarmonyMethod(typeof(RenderCallbackScan), nameof(Post)));
                                 count++;

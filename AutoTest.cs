@@ -98,7 +98,7 @@ namespace StutterFix
 #if AUTOTEST
             var endMethod = AccessTools.Method(typeof(scrController), "OnLandOnPortal");
             if (endMethod != null)
-                new Harmony(Main.Entry.Info.Id).Patch(endMethod,
+                new Harmony(Main.Entry.Info.Id).Hook(endMethod,
                     prefix: new HarmonyMethod(typeof(AutoTest), nameof(MissionEndPrefix)) { priority = Priority.First },
                     finalizer: new HarmonyMethod(typeof(AutoTest), nameof(MissionEndFinalizer)) { priority = Priority.Last });
             // 측정 PC 에서 Steam 계정을 쓰지 않고 exe 로 바로 켤 때(같은 계정으로 다른 컴퓨터에서 게임 중): 모드 폴더에 nosteam.txt 가 있으면
@@ -106,10 +106,10 @@ namespace StutterFix
             // 모드는 Steam 초기화보다 먼저 로드된다(Player.log: Loading mods → Startup: Initialize Steam SDK).
             if (System.IO.File.Exists(System.IO.Path.Combine(modPath, "nosteam.txt")))
             {
-                var sc = AccessTools.TypeByName("Steamworks.SteamClient");
+                var sc = TypeNames.Find("Steamworks.SteamClient");
                 int n = 0;
                 if (sc != null) foreach (var m in sc.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-                    if (m.Name == "Init") { new Harmony(Main.Entry.Info.Id).Patch(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(NoSteamInit))); n++; }
+                    if (m.Name == "Init") { new Harmony(Main.Entry.Info.Id).Hook(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(NoSteamInit))); n++; }
                 Lg.I("[자동 시험] nosteam.txt: Steam 연결 건너뜀 (SteamClient.Init " + n + "개)");
             }
 #endif
@@ -184,7 +184,7 @@ namespace StutterFix
         // scrHitTextManager 는 MonoBehaviour 가 아니라 컨트롤러·플레이어 관리자 필드에 들어 있다
         private static object FindHitTextManager()
         {
-            var t = AccessTools.TypeByName("scrHitTextManager");
+            var t = TypeNames.Find("scrHitTextManager");
             if (t == null) return null;
             foreach (var owner in new object[] { scrController.instance, UnityEngine.Object.FindObjectOfType<scrPlayerManager>() })
             {
@@ -595,7 +595,7 @@ namespace StutterFix
                         return true;
                     }
                 case "whoholds":
-                    { var wt = string.IsNullOrEmpty(arg) ? typeof(scrFloor) : HarmonyLib.AccessTools.TypeByName(arg.Trim()); if (wt == null) { Log("whoholds: 형식 없음 " + arg); return true; } GC.Collect(); var hsw = System.Diagnostics.Stopwatch.StartNew(); Log("지워진 " + wt.Name + " 을 붙잡는 곳: " + HeapPath.Find(wt, 6000000, 12) + " (" + hsw.ElapsedMilliseconds + "ms)"); return true; }
+                    { var wt = string.IsNullOrEmpty(arg) ? typeof(scrFloor) : TypeNames.Find(arg.Trim()); if (wt == null) { Log("whoholds: 형식 없음 " + arg); return true; } GC.Collect(); var hsw = System.Diagnostics.Stopwatch.StartNew(); Log("지워진 " + wt.Name + " 을 붙잡는 곳: " + HeapPath.Find(wt, 6000000, 12) + " (" + hsw.ElapsedMilliseconds + "ms)"); return true; }
                 case "whoholdsmat":
                     {
                         var cur = new HashSet<Material>();
@@ -739,12 +739,12 @@ namespace StutterFix
                         var hw = new Harmony("StutterFix.WrapEmpty");
                         foreach (var full in arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
                         {
-                            int dot = full.LastIndexOf('.'); var ty = AccessTools.TypeByName(full.Substring(0, dot)); int n = 0;
+                            int dot = full.LastIndexOf('.'); var ty = TypeNames.Find(full.Substring(0, dot)); int n = 0;
                             foreach (var m in ty.GetMethods(AccessTools.allDeclared))
                                 if (m.Name == full.Substring(dot + 1) && !m.IsAbstract && !m.IsGenericMethodDefinition)
                                 {
                                     var inf = Harmony.GetPatchInfo(m); var own = inf == null ? "-" : string.Join(",", new List<string>(inf.Owners).ToArray());
-                                    hw.Patch(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(WrapEmptyPrefix))); n++;
+                                    hw.Hook(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(WrapEmptyPrefix))); n++;
                                     Log("wrapempty " + full + " 이미 걸린 곳: " + own + (inf != null ? ", transpiler " + inf.Transpilers.Count : ""));
                                 }
                             if (n == 0) throw new Exception("wrapempty 함수 없음 " + full);
@@ -779,6 +779,7 @@ namespace StutterFix
                     }
 #if AUTOTEST
                 case "jitbytes": Log("[jitbytes] " + DetourCheck.Dump(arg, "E:/StutterFixWork/jit")); return true;
+                case "statedump": Log("[statedump] " + PatchBatch.Dump(modDir)); return true;   // 걸린 패치와 모드의 상태값 전부
                 case "detourcheck": if (DetourCheck.Run(arg) > 0) throw new Exception("잘못된 연결"); return true;
 #endif
                 case "modpatchwait":
@@ -825,10 +826,10 @@ namespace StutterFix
                             if (panHarmony == null)
                             {
                                 panHarmony = new Harmony("StutterFix.campan");
-                                panHarmony.Patch(HarmonyLib.AccessTools.Method(typeof(scrFloor), "OnBecameVisible"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanVis)));
-                                panHarmony.Patch(HarmonyLib.AccessTools.Method(typeof(scrFloor), "OnBecameInvisible"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanInvis)));
-                                foreach (var pm in new[] { HarmonyLib.AccessTools.Method(HarmonyLib.AccessTools.TypeByName("DG.Tweening.Core.DOTweenComponent"), "Update"), HarmonyLib.AccessTools.Method(HarmonyLib.AccessTools.TypeByName("UnityModManagerNet.UnityModManager+UI"), "Update"), HarmonyLib.AccessTools.Method(typeof(scnEditor), "Update"), HarmonyLib.AccessTools.Method(typeof(scnEditor), "LateUpdate"), HarmonyLib.AccessTools.Method(typeof(scrController), "UpdateInput"), HarmonyLib.AccessTools.Method(HarmonyLib.AccessTools.TypeByName("PlatformHelper"), "Update"), HarmonyLib.AccessTools.Method(HarmonyLib.AccessTools.TypeByName("AsyncInputUtils"), "UpdateOffsetTime"), HarmonyLib.AccessTools.Method(typeof(scrPlayer), "Simulated_PlayerControl_Update"), HarmonyLib.AccessTools.Method(typeof(scrConductor), "Update"), HarmonyLib.AccessTools.Method(typeof(scrConductor), "PropagateOnBeat"), HarmonyLib.AccessTools.Method(typeof(scrController), "CheckForAudioOutputChange"), HarmonyLib.AccessTools.Method(typeof(AudioManager), "Play", new[] { typeof(string), typeof(double), typeof(UnityEngine.Audio.AudioMixerGroup), typeof(float), typeof(int) }), HarmonyLib.AccessTools.Method(HarmonyLib.AccessTools.TypeByName("FloorMesh"), "UpdateAllRequired") })
-                                    if (pm != null) panHarmony.Patch(pm, prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanPre)), postfix: new HarmonyMethod(typeof(AutoTest), nameof(PanPost)));
+                                panHarmony.Hook(HarmonyLib.AccessTools.Method(typeof(scrFloor), "OnBecameVisible"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanVis)));
+                                panHarmony.Hook(HarmonyLib.AccessTools.Method(typeof(scrFloor), "OnBecameInvisible"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanInvis)));
+                                foreach (var pm in new[] { HarmonyLib.AccessTools.Method(TypeNames.Find("DG.Tweening.Core.DOTweenComponent"), "Update"), HarmonyLib.AccessTools.Method(TypeNames.Find("UnityModManagerNet.UnityModManager+UI"), "Update"), HarmonyLib.AccessTools.Method(typeof(scnEditor), "Update"), HarmonyLib.AccessTools.Method(typeof(scnEditor), "LateUpdate"), HarmonyLib.AccessTools.Method(typeof(scrController), "UpdateInput"), HarmonyLib.AccessTools.Method(TypeNames.Find("PlatformHelper"), "Update"), HarmonyLib.AccessTools.Method(TypeNames.Find("AsyncInputUtils"), "UpdateOffsetTime"), HarmonyLib.AccessTools.Method(typeof(scrPlayer), "Simulated_PlayerControl_Update"), HarmonyLib.AccessTools.Method(typeof(scrConductor), "Update"), HarmonyLib.AccessTools.Method(typeof(scrConductor), "PropagateOnBeat"), HarmonyLib.AccessTools.Method(typeof(scrController), "CheckForAudioOutputChange"), HarmonyLib.AccessTools.Method(typeof(AudioManager), "Play", new[] { typeof(string), typeof(double), typeof(UnityEngine.Audio.AudioMixerGroup), typeof(float), typeof(int) }), HarmonyLib.AccessTools.Method(TypeNames.Find("FloorMesh"), "UpdateAllRequired") })
+                                    if (pm != null) panHarmony.Hook(pm, prefix: new HarmonyMethod(typeof(AutoTest), nameof(PanPre)), postfix: new HarmonyMethod(typeof(AutoTest), nameof(PanPost)));
                             }
                             {
                                 // 켜진 스크립트 중 Update/LateUpdate 가 있는 것, 종류별 수
@@ -963,7 +964,7 @@ namespace StutterFix
                         if (pressHarmony == null)
                         {
                             pressHarmony = new Harmony(Main.Entry.Info.Id);   // 모드를 내릴 때 같이 풀린다
-                            pressHarmony.Patch(AccessTools.Method(typeof(scrPlayerManager), "AnyValidInputWasTriggered"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PressPrefix)));
+                            pressHarmony.Hook(AccessTools.Method(typeof(scrPlayerManager), "AnyValidInputWasTriggered"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(PressPrefix)));
                         }
                         if (autoChanged) RDC.auto = desiredAuto;
 #if AUTOTEST
@@ -1500,7 +1501,7 @@ namespace StutterFix
                 case "addbench":
                     {
                         // addbench <개수> <게임 형식 이름>: 오브젝트 하나에 컴포넌트를 계속 붙일 때 1000개마다 걸린 시간(AddComponent 가 개수에 따라 느려지는지)
-                        var parts = arg.Trim().Split(' '); int n = int.Parse(parts[0]); var t = AccessTools.TypeByName(parts.Length > 1 ? parts[1] : "ffxMoveFloorPlus");
+                        var parts = arg.Trim().Split(' '); int n = int.Parse(parts[0]); var t = TypeNames.Find(parts.Length > 1 ? parts[1] : "ffxMoveFloorPlus");
                         bool onFloor = parts.Length > 2 && parts[2] == "floor";
                         GameObject go;
                         if (onFloor) { var fl = scrLevelMaker.instance != null && scrLevelMaker.instance.listFloors.Count > 1 ? scrLevelMaker.instance.listFloors[1] : null; if (fl == null) throw new Exception("타일 없음"); go = fl.gameObject; }
@@ -1806,7 +1807,7 @@ namespace StutterFix
                             }
                             if (forceOriginal || text.Length < 4 << 20)
                             {
-                                var orig = AccessTools.TypeByName("GDMiniJSON.Json").GetNestedTypes(System.Reflection.BindingFlags.NonPublic).First(t => t.Name == "Parser").GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(string) }, null);
+                                var orig = TypeNames.Find("GDMiniJSON.Json").GetNestedTypes(System.Reflection.BindingFlags.NonPublic).First(t => t.Name == "Parser").GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(string) }, null);
                                 var sw = System.Diagnostics.Stopwatch.StartNew(); object o = orig.Invoke(null, new object[] { text }); sw.Stop();
                                 sb.Append(" | 원래 ").Append(sw.ElapsedMilliseconds).Append("ms 대조 ").Append(JsonBenchDiff(o, b, "$") ?? "같음");
                             }
@@ -2496,7 +2497,7 @@ namespace StutterFix
                 case "patchinfo":   // patchinfo <형식> <메서드> : 그 함수에 걸린 Harmony 패치(주인·종류·패치 함수)
                     {
                         var parts = arg.Trim().Split(' ');
-                        var ty = HarmonyLib.AccessTools.TypeByName(parts[0]);
+                        var ty = TypeNames.Find(parts[0]);
                         var sb = new System.Text.StringBuilder();
                         if (ty != null) foreach (var mm in ty.GetMethods(HarmonyLib.AccessTools.all))
                         {
@@ -2567,10 +2568,10 @@ namespace StutterFix
                 case "physicsaudit":
                 {
                     string Read(string name,string property)
-                    {try{var type=AccessTools.TypeByName(name);return Convert.ToString(type?.GetProperty(property,System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.Public)?.GetValue(null))??"unknown";}catch{return "unknown";}}
+                    {try{var type=TypeNames.Find(name);return Convert.ToString(type?.GetProperty(property,System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.Public)?.GetValue(null))??"unknown";}catch{return "unknown";}}
                     int Count(string name)
                     {
-                        var type=AccessTools.TypeByName(name);if(type==null)return -1;int n=0;
+                        var type=TypeNames.Find(name);if(type==null)return -1;int n=0;
                         foreach(var obj in Resources.FindObjectsOfTypeAll(type))if(obj is Component component&&component.gameObject.activeInHierarchy)n++;
                         return n;
                     }
@@ -3087,7 +3088,7 @@ namespace StutterFix
                     var path = arg.Trim(); bool count = path.EndsWith(".Count"); if (count) path = path.Substring(0, path.Length - 6);
                     int dot = path.LastIndexOf('.'); if (dot <= 0) throw new Exception("gfield <형식>.<필드>");
                     string tn = path.Substring(0, dot), fn = path.Substring(dot + 1);
-                    var ty = typeof(AutoTest).Assembly.GetType("StutterFix." + tn) ?? HarmonyLib.AccessTools.TypeByName(tn);
+                    var ty = typeof(AutoTest).Assembly.GetType("StutterFix." + tn) ?? TypeNames.Find(tn);
                     if (ty == null) throw new Exception("형식 없음: " + tn);
                     var gf = ty.GetField(fn, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
                     if (gf == null) throw new Exception("정적 필드 없음: " + path);
@@ -3352,7 +3353,7 @@ namespace StutterFix
             {
                 if (m == null) { Lg.I("[열기 시간표] 없음 " + name); return; }
                 if (!patched.Add(m)) return;
-                hooks.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(Pre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
+                hooks.Hook(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(Pre)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
             }
             P(AccessTools.Method(typeof(UnityEngine.SceneManagement.SceneManager), "LoadScene", new[] { typeof(string) }), "LoadScene");
             P(AccessTools.Method(typeof(scnGame), "Awake"), "Awake");
@@ -3367,7 +3368,7 @@ namespace StutterFix
                 "scrHitErrorMeter:Awake", "scrHitErrorMeter:UpdateLayout", "scrController:SaveDataSetup", "scrController:Awake_Rewind", "scrUIController:Awake", "scrUIController:Start",
                 "scrConductor:Awake", "scrConductor:Start", "scrCamera:Awake", "scrCamera:Start", "scrLevelMaker:Awake", "scrDecorationManager:Awake", "scrVfxPlus:Awake", "scrVfxPlus:Start" })
             {
-                var sp = n.Split(':'); var ty = AccessTools.TypeByName(sp[0]);
+                var sp = n.Split(':'); var ty = TypeNames.Find(sp[0]);
                 if (ty == null) { Lg.I("[열기 시간표] 형식 없음 " + sp[0]); continue; }
                 foreach (var m in AccessTools.GetDeclaredMethods(ty)) if (m.Name == sp[1] && !m.IsAbstract && !m.ContainsGenericParameters) P(m, n);
             }
@@ -3391,13 +3392,13 @@ namespace StutterFix
             Camera.onPostRender += CameraPostRender;
             var manager = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "LateUpdate");
             var owners = Harmony.GetPatchInfo(manager)?.Owners.ToArray() ?? Array.Empty<string>();
-            hooks.Patch(manager,
+            hooks.Hook(manager,
                 prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreManager)) { priority = Priority.First, before = owners },
                 finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinManager)) { priority = Priority.Last, after = owners });
             foreach (var n2 in new[] { "scrVfxPlus:ScrubToTime", "scrVfxPlus:Reset", "scrController:Update", "scrController:LateUpdate", "scnGame:LateUpdate", "scrConductor:Update", "scrCamera:LateUpdate", "scrCamera:Update" })
             {
-                var sp = n2.Split(':'); var ty = AccessTools.TypeByName(sp[0]); if (ty == null) continue;
-                var m = AccessTools.DeclaredMethod(ty, sp[1]); if (m != null) hooks.Patch(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreLate)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinLate)) { priority = Priority.Last });
+                var sp = n2.Split(':'); var ty = TypeNames.Find(sp[0]); if (ty == null) continue;
+                var m = AccessTools.DeclaredMethod(ty, sp[1]); if (m != null) hooks.Hook(m, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreLate)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinLate)) { priority = Priority.Last });
             }
             if (late) InstallLate();
         }
@@ -3406,7 +3407,7 @@ namespace StutterFix
             if (lateInstalled) return;
             lateInstalled = true;
             finishDecorations = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "FinishUpdateDecorations");
-            hooks.Patch(finishDecorations, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
+            hooks.Hook(finishDecorations, finalizer: new HarmonyMethod(typeof(LoadTl), nameof(Fin)) { priority = Priority.Last });
             var manager = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "LateUpdate");
             var info = Harmony.GetPatchInfo(manager);
             var methods = new HashSet<System.Reflection.MethodBase>();
@@ -3415,7 +3416,7 @@ namespace StutterFix
                 if (method == null || !methods.Add(method)) return;
                 try
                 {
-                    hooks.Patch(method, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreManagerPart)) { priority = Priority.First },
+                    hooks.Hook(method, prefix: new HarmonyMethod(typeof(LoadTl), nameof(PreManagerPart)) { priority = Priority.First },
                         finalizer: new HarmonyMethod(typeof(LoadTl), nameof(FinManagerPart)) { priority = Priority.Last });
                     if (owner != null) Lg.I("[열기 시간표] LateUpdate " + owner + " " + method.DeclaringType.Name + "." + method.Name);
                 }

@@ -30,9 +30,9 @@ namespace StutterFix
         {
             var apply = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors",
                 new[] { typeof(List<scrFloor>), typeof(ADOFAI.LevelData), typeof(scrLevelMaker), typeof(List<ADOFAI.LevelEvent>) });
-            if (apply != null) harmony.Patch(apply, postfix: new HarmonyMethod(typeof(JitWarm), nameof(PlayPostfix)) { priority = Priority.Last });
+            if (apply != null) harmony.Hook(apply, postfix: new HarmonyMethod(typeof(JitWarm), nameof(PlayPostfix)) { priority = Priority.Last });
             var wait = AccessTools.Method(typeof(scrController), "WaitForStartCo", new[] { typeof(int), typeof(bool) });
-            if (wait != null) harmony.Patch(wait, prefix: new HarmonyMethod(typeof(JitWarm), nameof(BeforeWaitForStart)));
+            if (wait != null) harmony.Hook(wait, prefix: new HarmonyMethod(typeof(JitWarm), nameof(BeforeWaitForStart)));
         }
 
         internal static void Initialize()

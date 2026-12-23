@@ -27,17 +27,17 @@ namespace StutterFix
             try
             {
                 var pu = AccessTools.Method(typeof(CanvasUpdateRegistry), "PerformUpdate");
-                if (pu != null) harmony.Patch(pu, prefix: new HarmonyMethod(typeof(UiProf), nameof(PerfPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(PerfPost)));
+                if (pu != null) harmony.Hook(pu, prefix: new HarmonyMethod(typeof(UiProf), nameof(PerfPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(PerfPost)));
                 var gr = AccessTools.Method(typeof(Graphic), "Rebuild", new[] { typeof(CanvasUpdate) });
-                if (gr != null) harmony.Patch(gr, prefix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPost)));
+                if (gr != null) harmony.Hook(gr, prefix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPost)));
                 var lr = AccessTools.Method(typeof(LayoutRebuilder), "Rebuild", new[] { typeof(CanvasUpdate) });
-                if (lr != null) harmony.Patch(lr, prefix: new HarmonyMethod(typeof(UiProf), nameof(LayoutPre)));
+                if (lr != null) harmony.Hook(lr, prefix: new HarmonyMethod(typeof(UiProf), nameof(LayoutPre)));
                 int tmp = 0;
                 foreach (var tn in new[] { "TMPro.TextMeshProUGUI", "TMPro.TMP_SubMeshUI" })
                 {
-                    var t = AccessTools.TypeByName(tn);
+                    var t = TypeNames.Find(tn);
                     var m = t == null ? null : AccessTools.DeclaredMethod(t, "Rebuild", new[] { typeof(CanvasUpdate) });
-                    if (m != null) { harmony.Patch(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TmpPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPost))); tmp++; }
+                    if (m != null) { harmony.Hook(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TmpPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(GraphicPost))); tmp++; }
                 }
                 InstallMore(harmony);
                 SetHarmony(harmony);
@@ -58,23 +58,23 @@ namespace StutterFix
         private static void InstallMore(Harmony harmony)
         {
             var cr = AccessTools.Method(typeof(ClipperRegistry), "Cull");
-            if (cr != null) harmony.Patch(cr, prefix: new HarmonyMethod(typeof(UiProf), nameof(CullPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(CullPost)));
+            if (cr != null) harmony.Hook(cr, prefix: new HarmonyMethod(typeof(UiProf), nameof(CullPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(CullPost)));
             var mc = AccessTools.Method(typeof(MaskableGraphic), "Cull", new[] { typeof(Rect), typeof(bool) });
-            if (mc != null) harmony.Patch(mc, prefix: new HarmonyMethod(typeof(UiProf), nameof(MaskCullPre)));
-            var caret = AccessTools.TypeByName("TMPro.TMP_SelectionCaret");
+            if (mc != null) harmony.Hook(mc, prefix: new HarmonyMethod(typeof(UiProf), nameof(MaskCullPre)));
+            var caret = TypeNames.Find("TMPro.TMP_SelectionCaret");
             var cc = caret == null ? null : AccessTools.DeclaredMethod(caret, "Cull", new[] { typeof(Rect), typeof(bool) });
-            if (cc != null) harmony.Patch(cc, prefix: new HarmonyMethod(typeof(UiProf), nameof(MaskCullPre)));
-            var inp = AccessTools.TypeByName("TMPro.TMP_InputField");
+            if (cc != null) harmony.Hook(cc, prefix: new HarmonyMethod(typeof(UiProf), nameof(MaskCullPre)));
+            var inp = TypeNames.Find("TMPro.TMP_InputField");
             var ir = inp == null ? null : AccessTools.DeclaredMethod(inp, "Rebuild", new[] { typeof(CanvasUpdate) });
-            if (ir != null) harmony.Patch(ir, prefix: new HarmonyMethod(typeof(UiProf), nameof(TmpInputRebuildPre)));
+            if (ir != null) harmony.Hook(ir, prefix: new HarmonyMethod(typeof(UiProf), nameof(TmpInputRebuildPre)));
             // TMP 글꼴에 처음 보는 글자를 넣는 함수 (동적 글꼴: 글자 그림 그리기 + 텍스처 올리기)
             int fa = 0;
-            var fat = AccessTools.TypeByName("TMPro.TMP_FontAsset");
+            var fat = TypeNames.Find("TMPro.TMP_FontAsset");
             if (fat != null)
                 foreach (var m in fat.GetMethods(AccessTools.all))
                 {
                     if (m.DeclaringType != fat || m.IsAbstract || !(m.Name.StartsWith("TryAddCharacter") || m.Name.StartsWith("TryAddGlyph"))) continue;
-                    try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(FontPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(FontPost))); fa++; } catch { }
+                    try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(FontPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(FontPost))); fa++; } catch { }
                 }
             Lg.I("[UI 측정] TMP 글자 넣기 함수 " + fa + "개 감쌈");
             Lg.I("[UI 측정] 보강 설치 (자르기 " + (cr != null) + ", Cull " + (mc != null) + "/" + (cc != null) + ", 입력칸 " + (ir != null) + ")");
@@ -176,7 +176,7 @@ namespace StutterFix
                     var m = x.Method;
                     sb.Append(" [").Append(m.DeclaringType != null ? m.DeclaringType.FullName : "?").Append('.').Append(m.Name).Append(']');
                     if (m == null || wrapped.Contains(m)) continue;
-                    try { wrH.Patch(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(WrPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(WrPost))); wrapped.Add(m); }
+                    try { wrH.Hook(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(WrPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(WrPost))); wrapped.Add(m); }
                     catch (Exception ex) { sb.Append("(감싸기 실패 ").Append(ex.Message).Append(')'); }
                 }
                 Lg.I("[UI 측정] 캔버스 그리기 전 콜백 " + list.Count + "개:" + sb);
@@ -192,13 +192,13 @@ namespace StutterFix
             int n = 0;
             foreach (var tn in new[] { "TMPro.TextMeshPro", "TMPro.TextMeshProUGUI", "TMPro.TMP_Text" })
             {
-                var t = AccessTools.TypeByName(tn);
+                var t = TypeNames.Find(tn);
                 if (t == null) continue;
                 foreach (var m in t.GetMethods(AccessTools.all))
                 {
                     if (m.DeclaringType != t || m.IsAbstract || m.ContainsGenericParameters) continue;
                     if (m.Name != "InternalUpdate" && m.Name != "Rebuild" && m.Name != "UpdateCulling") continue;
-                    try { wrH.Patch(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TiPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(TiPost))); n++; } catch { }
+                    try { wrH.Hook(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TiPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(TiPost))); n++; } catch { }
                 }
             }
             // 한 번 더 안쪽: 글자 메시 만들기·글꼴 아틀라스 반영·재질·여백
@@ -207,12 +207,12 @@ namespace StutterFix
                 new[] { "TMPro.TMP_FontAsset", "ReadFontAssetDefinition" }, new[] { "TMPro.TextMeshPro", "SetActiveSubTextObjectRenderers" }, new[] { "TMPro.TextMeshPro", "OnEnable" } };
             foreach (var pr in inner)
             {
-                var t = AccessTools.TypeByName(pr[0]);
+                var t = TypeNames.Find(pr[0]);
                 if (t == null) continue;
                 foreach (var m in t.GetMethods(AccessTools.all))
                 {
                     if (m.Name != pr[1] || m.DeclaringType != t || m.IsAbstract) continue;
-                    try { wrH.Patch(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TiPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(InPost))); n++; } catch { }
+                    try { wrH.Hook(m, prefix: new HarmonyMethod(typeof(UiProf), nameof(TiPre)), postfix: new HarmonyMethod(typeof(UiProf), nameof(InPost))); n++; } catch { }
                 }
             }
             Lg.I("[UI 측정] TMP 안쪽 함수 " + n + "개 감쌈");

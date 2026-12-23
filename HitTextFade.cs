@@ -39,10 +39,10 @@ namespace StutterFix
                 var setAlpha = AccessTools.PropertySetter(typeof(TMP_Text), "alpha");
                 var gen = AccessTools.Method(typeof(TextMeshPro), "GenerateTextMesh");
                 if (init == null || setColor == null || setAlpha == null || gen == null) { Lg.I("[판정 글자] 게임 코드 모양이 달라 끔"); return; }
-                h.Patch(init, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(InitPostfix)));
-                h.Patch(gen, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(GenPostfix)));
-                h.Patch(setColor, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(ColorPrefix)) { priority = Priority.Last });
-                h.Patch(setAlpha, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(AlphaPrefix)) { priority = Priority.Last });
+                h.Hook(init, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(InitPostfix)));
+                h.Hook(gen, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(GenPostfix)));
+                h.Hook(setColor, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(ColorPrefix)) { priority = Priority.Last });
+                h.Hook(setAlpha, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(AlphaPrefix)) { priority = Priority.Last });
                 // 이미 만들어진 판정 글자(모드를 다시 불러온 경우)
                 foreach (var m in UnityEngine.Object.FindObjectsOfType<scrHitTextMesh>(true)) if (m.text != null) hitTexts.Add(m.text);
                 Lg.I("[판정 글자] 사라질 때 색만 바꾸기 설치");

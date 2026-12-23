@@ -159,11 +159,11 @@ namespace StutterFix
             harmony = new Harmony(Owner);
             try
             {
-                harmony.Patch(AccessTools.Method(typeof(scrConductor), "PlayHitTimes"),
+                harmony.Hook(AccessTools.Method(typeof(scrConductor), "PlayHitTimes"),
                     prefix: new HarmonyMethod(typeof(HitSoundBatch), nameof(BeforePrepare)) { priority = Priority.First },
                     postfix: new HarmonyMethod(typeof(HitSoundBatch), nameof(AfterPrepare)) { priority = Priority.First },
                     transpiler: new HarmonyMethod(typeof(HitSoundBatch), nameof(OneLevelMaker)));
-                harmony.Patch(AccessTools.Method(typeof(scrConductor), "Update"),
+                harmony.Hook(AccessTools.Method(typeof(scrConductor), "Update"),
                     prefix: new HarmonyMethod(typeof(HitSoundBatch), nameof(BeforeUpdate)) { priority = Priority.First });
                 PatchStop(typeof(AudioManager), "StopAllSounds", nameof(StopPrefix));
                 PatchStop(typeof(scrConductor), "Rewind", nameof(StopPrefix));
@@ -179,7 +179,7 @@ namespace StutterFix
             }
             catch
             {
-                harmony.UnpatchAll(Owner);
+                harmony.Unhook(Owner);
                 SceneManager.activeSceneChanged -= SceneChanged;
                 AudioSettings.OnAudioConfigurationChanged -= AudioChanged;
                 throw;
@@ -190,7 +190,7 @@ namespace StutterFix
         {
             foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                 if (method.Name == name)
-                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(HitSoundBatch), prefix));
+                    harmony.Hook(method, prefix: new HarmonyMethod(typeof(HitSoundBatch), prefix));
         }
         // 죽음/다시 하기/나가기: 이 판은 끝났으므로 아직 안 들려준 히트음을 게임에 돌려주면 안 된다.
         // (돌려주면 게임이 5초 앞 예약 창을 다시 채우고, 상태가 Fail 로 바뀌기 전 한 프레임 사이에 예약돼 죽은 뒤에도 소리가 난다. 2.8.1 수정)
@@ -746,7 +746,7 @@ namespace StutterFix
             Compat.ReleaseHitSoundGuard();
             SceneManager.activeSceneChanged -= SceneChanged;
             AudioSettings.OnAudioConfigurationChanged -= AudioChanged;
-            harmony?.UnpatchAll(Owner);
+            harmony?.Unhook(Owner);
             installed = false;
         }
 

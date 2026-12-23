@@ -43,7 +43,7 @@ namespace StutterFix
                     {
                         var m = t.GetMethod(mn, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
                         if (m == null || m.IsAbstract) continue;
-                        try { h.Patch(m, prefix: pre, postfix: post); idx[m] = names.Count; names.Add(t.Name + "." + mn + " [" + an + "]"); } catch { }
+                        try { h.Hook(m, prefix: pre, postfix: post); idx[m] = names.Count; names.Add(t.Name + "." + mn + " [" + an + "]"); } catch { }
                     }
                 }
             }
@@ -51,20 +51,20 @@ namespace StutterFix
             // 지휘자 안쪽: 소리 예약(AudioManager.Play*)·박자 알림(PropagateOnBeat) 을 프레임마다 합쳐 잰다
             int cp = 0;
             foreach (var m in typeof(AudioManager).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                if (m.Name.StartsWith("Play") && !m.ContainsGenericParameters && !m.IsAbstract) { try { h.Patch(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPostPlay))); cp++; } catch { } }
+                if (m.Name.StartsWith("Play") && !m.ContainsGenericParameters && !m.IsAbstract) { try { h.Hook(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPostPlay))); cp++; } catch { } }
             foreach (var n in new[] { "PropagateOnBeat", "PlayWithEndTime" })
                 foreach (var m in typeof(scrConductor).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                    if (m.Name == n) { try { h.Patch(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), n == "PropagateOnBeat" ? nameof(CPostBeat) : nameof(CPostPlay))); cp++; } catch { } }
+                    if (m.Name == n) { try { h.Hook(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(CPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), n == "PropagateOnBeat" ? nameof(CPostBeat) : nameof(CPostPlay))); cp++; } catch { } }
             // 입력·판정 쪽: 이름별로 프레임마다 합친다
             foreach (var pr in new[] { "scrController.UpdateInput", "scrController.Hit", "scrPlanet.MoveToNextFloor", "scrHitTextManager.ShowHitText", "scrHitTextMesh.Show", "scrPlanet.SwitchChosen", "scrController.OnLandOnPortal", "scrFloor.LightUp", "scrMistakesManager.AddHit", "UnityEngine.Physics2D.OverlapPointAll", "UnityEngine.Physics2D.OverlapCircleAll", "UnityEngine.Physics2D.SyncTransforms", "scrFailBar.DidFail", "scrFlash.Flash", "scrMarginTracker.AddHit", "scrPlayer.OnDamage" })
             {
                 int dot = pr.LastIndexOf('.');
                 var parts = new[] { pr.Substring(0, dot), pr.Substring(dot + 1) };
-                var t = AccessTools.TypeByName(parts[0]);
+                var t = TypeNames.Find(parts[0]);
                 if (t == null) continue;
                 foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                     if (m.Name == parts[1] && !m.IsAbstract && !m.ContainsGenericParameters)
-                    { try { h.Patch(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(NPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), nameof(NPost))); cp++; } catch { } }
+                    { try { h.Hook(m, prefix: new HarmonyMethod(typeof(ScriptProbe), nameof(NPre)), postfix: new HarmonyMethod(typeof(ScriptProbe), nameof(NPost))); cp++; } catch { } }
             }
             Lg.I("[스크립트 측정] 지휘자 안쪽 " + cp + "개 감쌈");
             Lg.I(string.Format("[스크립트 측정] Update/LateUpdate {0}개 감쌈 {1}ms, 기준 {2}ms", names.Count, sw.ElapsedMilliseconds, threshold));

@@ -61,9 +61,9 @@ namespace StutterFix
             FastJsonParser.Progress = TickEvery;
             DecodeFix.Progress = TickEvery;
             var reset = HarmonyLib.AccessTools.Method(typeof(scrLevelMaker), "ResetFloor");
-            if (reset != null) h.Patch(reset, prefix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(TickEvery)));
+            if (reset != null) h.Hook(reset, prefix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(TickEvery)));
             var core = HarmonyLib.AccessTools.Method(typeof(scnGame), "ApplyCoreEventsToFloors");
-            if (core != null) h.Patch(core, prefix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(Tick)), postfix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(Tick)));
+            if (core != null) h.Hook(core, prefix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(Tick)), postfix: new HarmonyLib.HarmonyMethod(typeof(WindowGhost), nameof(Tick)));
         }
 
         // 긴 프레임 안에서 자주 불리는 곳에서 부른다. 짧은 프레임에서는 시각 비교만 한다.

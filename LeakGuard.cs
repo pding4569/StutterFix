@@ -41,9 +41,9 @@ namespace StutterFix
                 // UpdateCustomFrameRateScreen 이 없을 때만 만들고 재사용한다(게임이 직접 누수를 고침). 이 필드가 있으면 켤 때 개입하지 않는다.
                 pendingField = AccessTools.Field(typeof(scrCamera), "customFrameRateSnapshotPending");
                 if (m == null || frameRateField == null || m.GetParameters().Length != 2) { Lg.I("[누수] SetCustomFrameRate 모양이 달라 끔"); return; }
-                h.Patch(m, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(CfrPrefix)) { priority = Priority.First });
+                h.Hook(m, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(CfrPrefix)) { priority = Priority.First });
                 var st = AccessTools.Method(typeof(scnEditor), "Start");
-                if (st != null) h.Patch(st, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPrefix)), postfix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPostfix)));
+                if (st != null) h.Hook(st, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPrefix)), postfix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPostfix)));
                 Lg.I("[누수] 설치 (사용자 지정 FPS 화면 버퍼, 옛 편집기 종료 콜백)");
             }
             catch (Exception ex) { Lg.I("[누수] 설치 실패: " + ex.Message); }

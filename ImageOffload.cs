@@ -216,10 +216,10 @@ namespace StutterFix
         {
             var method = args == null ? AccessTools.Method(type, name) : AccessTools.Method(type, name, args);
             if (method == null) throw new MissingMethodException(type.Name + "." + name);
-            hooks.Patch(method, prefix: prefix == null ? null : new HarmonyMethod(typeof(ImageOffload), prefix) { priority = Priority.First, before = new[] { "StutterFix" } },
+            hooks.Hook(method, prefix: prefix == null ? null : new HarmonyMethod(typeof(ImageOffload), prefix) { priority = Priority.First, before = new[] { "StutterFix" } },
                 postfix: postfix == null ? null : new HarmonyMethod(typeof(ImageOffload), postfix) { priority = Priority.Last });
         }
-        static void Patch(MethodBase method, string prefix) => hooks.Patch(method,
+        static void Patch(MethodBase method, string prefix) => hooks.Hook(method,
             prefix: new HarmonyMethod(typeof(ImageOffload), prefix) { priority = Priority.First, before = new[] { "StutterFix" } });
         internal static void RecordUpload(Texture2D texture, ImageOffloadRecord record)
         { if (enabled && texture) records[texture] = record; }
@@ -1243,7 +1243,7 @@ namespace StutterFix
             bindings = default;
             Application.quitting -= Quitting;
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
-            hooks?.UnpatchAll(Owner); hooks = null; enabled = false; draining = false;
+            hooks?.Unhook(Owner); hooks = null; enabled = false; draining = false;
             force = verify = false;
             if (runner) UnityEngine.Object.Destroy(runner.gameObject); runner = null;
             dxgi?.Dispose(); dxgi = null; records?.Clear(); replacements.Clear();

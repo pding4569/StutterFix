@@ -234,7 +234,7 @@ namespace StutterFix
             var tr = new HarmonyMethod(typeof(FfxReuse), nameof(Transpiler));
             int n = 0;
             var aetf = AccessTools.Method(typeof(scnGame), "ApplyEventsToFloors", new[] { typeof(List<scrFloor>), typeof(LevelData), typeof(scrLevelMaker), typeof(List<LevelEvent>) });
-            h.Patch(aetf, prefix: new HarmonyMethod(typeof(FfxReuse), nameof(PassPrefix)), finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(PassFinalizer)), transpiler: tr); n++;
+            h.Hook(aetf, prefix: new HarmonyMethod(typeof(FfxReuse), nameof(PassPrefix)), finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(PassFinalizer)), transpiler: tr); n++;
             var targets = new List<MethodBase>
             {
                 AccessTools.Method(typeof(scnGame), "ApplyEvent", new[] { typeof(LevelEvent), typeof(float), typeof(float), typeof(List<scrFloor>), typeof(float), typeof(int?) }),
@@ -245,7 +245,7 @@ namespace StutterFix
                 AccessTools.Method(typeof(scrFloor), "Awake"), AccessTools.Method(typeof(scrFloor), "UpdateIconSprite"),
                 AccessTools.Method(typeof(scrConductor), "PlayHitTimes"), AccessTools.Method(typeof(scrPlanet), "MoveToNextFloor"), AccessTools.Method(typeof(scrPlanet), "Die"),
             };
-            var bf = AccessTools.TypeByName("scrButterfliesOnFail");
+            var bf = TypeNames.Find("scrButterfliesOnFail");
             if (bf != null) targets.Add(AccessTools.Method(bf, "Update"));
             // scrController.WaitForStartCo 는 코루틴이라 본문이 숨은 클래스의 MoveNext 에 있다
             foreach (var nt in typeof(scrController).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
@@ -261,9 +261,9 @@ namespace StutterFix
             if (local == 0) { Lg.I("[효과 재사용] ApplyEventsToFloors 안의 로컬 함수를 못 찾음 - 끔"); h.Unpatch(aetf, HarmonyPatchType.All, h.Id); return; }
             for (int i = 0; i < targets.Count; i++)
                 if (targets[i] == null) { Lg.I("[효과 재사용] 대상 함수 " + i + "번 없음 - 끔"); h.Unpatch(aetf, HarmonyPatchType.All, h.Id); return; }
-            foreach (var m in targets) { h.Patch(m, transpiler: tr); n++; }
+            foreach (var m in targets) { h.Hook(m, transpiler: tr); n++; }
             var pht = AccessTools.Method(typeof(scrConductor), "PlayHitTimes");
-            h.Patch(pht, prefix: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesPrefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesFinalizer)));
+            h.Hook(pht, prefix: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesPrefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(FfxReuse), nameof(HitTimesFinalizer)));
             installed = true;
             InstallSplit(h, tr);
             if (Edition.Dev) Lg.I("[효과 재사용] 함수 " + n + "개, 바꾼 호출 " + replaced + "개");
@@ -665,7 +665,7 @@ namespace StutterFix
         internal static void InstallMakeLevel(Harmony h)
         {
             if (!installed) return;
-            h.Patch(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: new HarmonyMethod(typeof(FfxReuse), nameof(MakeLevelPrefix)));
+            h.Hook(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: new HarmonyMethod(typeof(FfxReuse), nameof(MakeLevelPrefix)));
         }
 
         // ── (개발자용) 검증: 같은 프레임에 원래 방식으로 다시 해서 비교 ──

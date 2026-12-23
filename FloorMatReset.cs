@@ -38,8 +38,8 @@ namespace StutterFix
             {
                 var reset = AccessTools.Method(typeof(scrLevelMaker), "ResetFloor"); var loop = AccessTools.Method(typeof(scrLevelMaker), "InstantiateFloatFloors");
                 if (reset == null || loop == null) { Lg.I("[타일 재질] 대상 함수 없음 - 원래대로"); return; }
-                h.Patch(reset, transpiler: new HarmonyMethod(typeof(FloorMatReset), nameof(Il)));
-                h.Patch(loop, prefix: new HarmonyMethod(typeof(FloorMatReset), nameof(Pass)));
+                h.Hook(reset, transpiler: new HarmonyMethod(typeof(FloorMatReset), nameof(Il)));
+                h.Hook(loop, prefix: new HarmonyMethod(typeof(FloorMatReset), nameof(Pass)));
                 Lg.I("[타일 재질] 되돌리기 " + (installed ? "설치" : "모양이 달라 원래대로"));
             }
             catch (Exception ex) { Lg.I("[타일 재질] 설치 실패, 원래대로: " + ex.Message); }

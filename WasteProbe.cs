@@ -46,7 +46,7 @@ namespace StutterFix
                 for (int i = 0; i < Names.Length; i++)
                 {
                     int dot = Names[i].LastIndexOf('.');
-                    var type = AccessTools.TypeByName(Names[i].Substring(0, dot));
+                    var type = TypeNames.Find(Names[i].Substring(0, dot));
                     if (type == null) throw new MissingMemberException(Names[i]);
                     MethodInfo target = null;
                     foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
@@ -56,7 +56,7 @@ namespace StutterFix
                             target = method;
                         }
                     if (target == null) throw new MissingMethodException(Names[i]);
-                    harmony.Patch(target, new HarmonyMethod(typeof(WasteProbe), "Before" + i), new HarmonyMethod(typeof(WasteProbe), "After" + i));
+                    harmony.Hook(target, new HarmonyMethod(typeof(WasteProbe), "Before" + i), new HarmonyMethod(typeof(WasteProbe), "After" + i));
                 }
                 enabled = true;
                 Reset();

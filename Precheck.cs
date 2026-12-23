@@ -73,13 +73,13 @@ namespace StutterFix
             try
             {
                 versionRef = AccessTools.FieldRefAccess<List<scrDecoration>, int>("_version");
-                h.Patch(AccessTools.Method(typeof(scrVfxPlus), "Update"), postfix: new HarmonyMethod(typeof(Precheck), nameof(VfxPost)));
-                h.Patch(AccessTools.Method(typeof(scrDecoration), "SetPlacementType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchPlacementPre)));
-                h.Patch(AccessTools.Method(typeof(scrVisualDecoration), "SetMaskingType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchMaskingPre)));
-                var sp = AccessTools.TypeByName("ffxSetParticlePlus");
+                h.Hook(AccessTools.Method(typeof(scrVfxPlus), "Update"), postfix: new HarmonyMethod(typeof(Precheck), nameof(VfxPost)));
+                h.Hook(AccessTools.Method(typeof(scrDecoration), "SetPlacementType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchPlacementPre)));
+                h.Hook(AccessTools.Method(typeof(scrVisualDecoration), "SetMaskingType"), prefix: new HarmonyMethod(typeof(Precheck), nameof(DecoTouchMaskingPre)));
+                var sp = (TypeNames.Find("ADOFAI.FloorFX.ffxSetParticlePlus") ?? TypeNames.Find("ffxSetParticlePlus"));
                 if (sp != null) foreach (var m in sp.GetMethods(AccessTools.all))
                     if (m.Name == "StartEffect" && m.DeclaringType == sp && !m.IsAbstract)
-                        h.Patch(m, prefix: new HarmonyMethod(typeof(Precheck), nameof(ParticlePre)));
+                        h.Hook(m, prefix: new HarmonyMethod(typeof(Precheck), nameof(ParticlePre)));
                 Lg.I("[미리 확인] 설치" + (sp == null ? " (파티클 설정 효과 못 찾음 - 끔)" : ""));
                 if (sp == null) Enabled = false;   // 애니메이션 사전을 바꾸는 길 하나를 못 막으면 쓰지 않는다
             }

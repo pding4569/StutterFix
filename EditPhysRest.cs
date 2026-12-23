@@ -28,9 +28,9 @@ namespace StutterFix
             owned = playing = false;
             if (play == null || edit == null) { Lg.I("[편집기 물리 쉬기] 게임 코드 모양이 달라 끔"); Enabled = false; return; }
             Enabled = true;   // 모드를 껐다 켜면(Shutdown 이 끈 값) 다시 켠다
-            h.Patch(play, prefix: new HarmonyMethod(typeof(EditPhysRest), nameof(PlayPrefix)) { priority = Priority.First });
-            h.Patch(edit, postfix: new HarmonyMethod(typeof(EditPhysRest), nameof(EditPostfix)));
-            if (open != null) h.Patch(open, prefix: new HarmonyMethod(typeof(EditPhysRest), nameof(OpenPrefix)));
+            h.Hook(play, prefix: new HarmonyMethod(typeof(EditPhysRest), nameof(PlayPrefix)) { priority = Priority.First });
+            h.Hook(edit, postfix: new HarmonyMethod(typeof(EditPhysRest), nameof(EditPostfix)));
+            if (open != null) h.Hook(open, prefix: new HarmonyMethod(typeof(EditPhysRest), nameof(OpenPrefix)));
         }
 
         public static void PlayPrefix() { playing = true; Restore(); }

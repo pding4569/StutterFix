@@ -60,19 +60,19 @@ namespace StutterFix
                 var ac = AccessTools.Method(typeof(scrDecoration), "ApplyColor");
                 if (sw == null || rd == null || setup == null || ac == null) { Lg.I("[나가기] 게임 코드 모양이 달라 끔"); return; }
                 applyColor = AccessTools.MethodDelegate<Action<scrDecoration>>(ac);   // 가상 호출 (scrVisualDecoration.ApplyColor, 여기 붙은 패치 포함)
-                h.Patch(sw, prefix: new HarmonyMethod(typeof(ExitFix), nameof(SwitchPrefix)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(SwitchFinalizer)));
+                h.Hook(sw, prefix: new HarmonyMethod(typeof(ExitFix), nameof(SwitchPrefix)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(SwitchFinalizer)));
                 var play = AccessTools.Method(typeof(scnEditor), "Play", Type.EmptyTypes);
-                if (play != null) h.Patch(play, prefix: new HarmonyMethod(typeof(ExitFix), nameof(PlayPrefix)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(PlayFinalizer)));
+                if (play != null) h.Hook(play, prefix: new HarmonyMethod(typeof(ExitFix), nameof(PlayPrefix)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(PlayFinalizer)));
                 // 다른 앞 패치(LoadFix·TransitionFix 의 건너뛰기)가 정한 뒤에 본다
-                h.Patch(rd, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ResetPrefix)) { priority = Priority.Last }, postfix: new HarmonyMethod(typeof(ExitFix), nameof(ResetPostfix)));
+                h.Hook(rd, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ResetPrefix)) { priority = Priority.Last }, postfix: new HarmonyMethod(typeof(ExitFix), nameof(ResetPostfix)));
                 // 필드에 흔적이 안 남는 설정: 불리면 그 장식은 "바뀜"
                 var touch = new HarmonyMethod(typeof(ExitFix), nameof(Touch));
-                h.Patch(setup, prefix: touch);
+                h.Hook(setup, prefix: touch);
                 InstallCollider(h, setup);
                 InstallObject(h, touch);
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrVisualDecoration) && (m.Name == "SetDepth" || m.Name == "SetMaskingDepth" || m.Name == "UpdateHitbox"))
-                        h.Patch(m, prefix: touch);
+                        h.Hook(m, prefix: touch);
                 if (Edition.Dev)
                 {
                     Verify = System.IO.File.Exists(System.IO.Path.Combine(Main.Entry.Path, "exit-verify.txt"));
@@ -80,7 +80,7 @@ namespace StutterFix
                     if (Verify) Lg.I("[나가기] (개발자용) 나가기마다 원래 방식과 비교함");
                 }
                 foreach (var m in typeof(scnGame).GetMethods(AccessTools.all))
-                    if (m.Name == "LoadLevel" && m.DeclaringType == typeof(scnGame) && !m.IsAbstract) h.Patch(m, prefix: new HarmonyMethod(typeof(ExitFix), nameof(LoadLevelPrefix)));
+                    if (m.Name == "LoadLevel" && m.DeclaringType == typeof(scnGame) && !m.IsAbstract) h.Hook(m, prefix: new HarmonyMethod(typeof(ExitFix), nameof(LoadLevelPrefix)));
                 Lg.I("[나가기] 설치");
             }
             catch (Exception ex) { Lg.I("[나가기] 설치 실패: " + ex.Message); }
@@ -556,8 +556,8 @@ namespace StutterFix
                 if (sc == null) return;
                 activeColl = AccessTools.FieldRefAccess<scrObjectDecoration, Behaviour>("activeEditorCollider"); polyColl = AccessTools.FieldRefAccess<scrObjectDecoration, Behaviour>("polygonCollider");
                 editColl = AccessTools.FieldRefAccess<scrDecoration, Behaviour>("editorCollider");
-                h.Patch(sc, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ColliderPrefix)));
-                h.Patch(setup, prefix: new HarmonyMethod(typeof(ExitFix), nameof(SetupEnter)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(SetupLeave)));
+                h.Hook(sc, prefix: new HarmonyMethod(typeof(ExitFix), nameof(ColliderPrefix)));
+                h.Hook(setup, prefix: new HarmonyMethod(typeof(ExitFix), nameof(SetupEnter)), finalizer: new HarmonyMethod(typeof(ExitFix), nameof(SetupLeave)));
             }
             catch (Exception ex) { OneCollider = false; Lg.I("[나가기] 충돌체 한 번만 켜기 설치 실패: " + ex.Message); }
         }

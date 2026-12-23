@@ -21,7 +21,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (!File.Exists(Path.Combine(dir, "evalmemo-on")) || File.Exists(Path.Combine(dir, "evalmemo-off"))) return;
             // Even a mathematically pure original can have an impure external patch.
-            var t = AccessTools.TypeByName("DG.Tweening.Core.Easing.EaseManager");
+            var t = TypeNames.Find("DG.Tweening.Core.Easing.EaseManager");
             if (t == null) return;
             foreach (var m in t.GetMethods(AccessTools.all))
                 if (m.Name == "Evaluate")

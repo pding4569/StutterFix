@@ -66,7 +66,7 @@ namespace StutterFix
                             var m = AccessTools.Method(t, name);
                             if (m == null || m.IsAbstract || m.ContainsGenericParameters) continue;
                             if (!done.Add(m)) continue;   // 부모에게 물려받은 같은 함수는 한 번만
-                            harmony.Patch(m,
+                            harmony.Hook(m,
                                 prefix: new HarmonyMethod(typeof(AllocScan), nameof(Pre)),
                                 postfix: new HarmonyMethod(typeof(AllocScan), nameof(Post)));
                             patchedCount++;
@@ -116,7 +116,7 @@ namespace StutterFix
                         var m = AccessTools.DeclaredMethod(t, "MoveNext");
                         if (m == null || m.IsAbstract) continue;
                         if (!done.Add(m)) continue;
-                        harmony.Patch(m,
+                        harmony.Hook(m,
                             prefix: new HarmonyMethod(typeof(AllocScan), nameof(Pre)),
                             postfix: new HarmonyMethod(typeof(AllocScan), nameof(Post)));
                         count++;

@@ -35,13 +35,13 @@ namespace StutterFix
                 var inst = AccessTools.Method(typeof(scrLevelMaker), "InstantiateFloatFloors");
                 var make = AccessTools.Method(typeof(scrLevelMaker), "MakeLevel");
                 if (inst == null || make == null) { Lg.I("[큰 맵] 게임 코드 모양이 달라 끔"); return; }
-                h.Patch(inst, prefix: new HarmonyMethod(typeof(BigLevel), nameof(InstPrefix)), transpiler: new HarmonyMethod(typeof(BigLevel), nameof(InstTranspiler)),
+                h.Hook(inst, prefix: new HarmonyMethod(typeof(BigLevel), nameof(InstPrefix)), transpiler: new HarmonyMethod(typeof(BigLevel), nameof(InstTranspiler)),
                         finalizer: new HarmonyMethod(typeof(BigLevel), nameof(InstFinalizer)));
-                if (Edition.Dev) h.Patch(make, finalizer: new HarmonyMethod(typeof(BigLevel), nameof(MakeFinalizer)));
+                if (Edition.Dev) h.Hook(make, finalizer: new HarmonyMethod(typeof(BigLevel), nameof(MakeFinalizer)));
                 foreach (var name in new[] { "DrawFloorNums", "Play" })
                 {
                     var m = AccessTools.Method(typeof(scnEditor), name, Type.EmptyTypes);
-                    if (m != null) h.Patch(m, transpiler: new HarmonyMethod(typeof(BigLevel), nameof(NumTranspiler)));
+                    if (m != null) h.Hook(m, transpiler: new HarmonyMethod(typeof(BigLevel), nameof(NumTranspiler)));
                     else Lg.I("[큰 맵] scnEditor." + name + " 없음");
                 }
             }
@@ -53,7 +53,7 @@ namespace StutterFix
             {
                 try
                 {
-                    var m = AccessTools.Method(typeof(scnEditor), name); parents = 0; if (m != null) h.Patch(m, transpiler: new HarmonyMethod(typeof(BigLevel), nameof(ParentTranspiler)));
+                    var m = AccessTools.Method(typeof(scnEditor), name); parents = 0; if (m != null) h.Hook(m, transpiler: new HarmonyMethod(typeof(BigLevel), nameof(ParentTranspiler)));
                     if (parents != want) { guarded = false; Lg.I("[타일 각자] scnEditor." + name + " 모양이 달라 편집기에서는 쓰지 않음 (" + parents + "곳)"); }
                 }
                 catch (Exception ex) { guarded = false; Lg.I("[타일 각자] scnEditor." + name + ": " + ex.Message); }

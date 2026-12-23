@@ -24,18 +24,18 @@ namespace StutterFix
         {
             try
             {
-                var t = AccessTools.TypeByName("scrTextDecoration");
+                var t = TypeNames.Find("scrTextDecoration");
                 if (t == null) return;
                 foreach (var m in t.GetMethods(AccessTools.all))
                 {
                     if (m.Name != "SetText" || m.DeclaringType != t || m.IsAbstract) continue;
-                    try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(ParticleTextWatch), nameof(CountSetText))); }
+                    try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(ParticleTextWatch), nameof(CountSetText))); }
                     catch { }
                 }
                 // 모드를 다 꺼도 박자 끊김은 남고 오히려 커졌다(75ms -> 115ms). 효과를 줄여 주는 모드가
                 // 덜어 주던 것이 원인이라는 뜻이다. 박자마다 장식을 수백 개씩 켜고 끄면, 유니티는 다음
                 // 그리기에서 그려야 할 목록을 다시 짠다. 장식이 켜지고 꺼지는 횟수를 센다.
-                var deco = AccessTools.TypeByName("scrDecoration");
+                var deco = TypeNames.Find("scrDecoration");
                 if (deco != null)
                 {
                     foreach (var dt in deco.Assembly.GetTypes())
@@ -44,7 +44,7 @@ namespace StutterFix
                         foreach (var m in dt.GetMethods(AccessTools.all))
                         {
                             if (m.Name != "SetVisible" || m.DeclaringType != dt || m.IsAbstract) continue;
-                            try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(ParticleTextWatch), nameof(CountVisible))); }
+                            try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(ParticleTextWatch), nameof(CountVisible))); }
                             catch { }
                         }
                     }

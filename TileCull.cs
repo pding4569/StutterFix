@@ -118,7 +118,7 @@ namespace StutterFix
             foreach (var n in new[] { "TweenRotation", "SetRotation", "ResetToLevelStart" })
             {
                 var m = AccessTools.Method(typeof(scrFloor), n);
-                if (m != null) h.Patch(m, prefix: patchMover);
+                if (m != null) h.Hook(m, prefix: patchMover);
             }
             // 타일 스크립트(Update/LateUpdate)는 위치·회전·크기·메시를 바꾸지 않는다(IL 확인: 색·투명도·아이콘·발광만).
             // 예전에는 스크립트가 돌면 관리에서 뺐는데(켜진 타일마다 매 프레임 2번 gameObject 읽기), 지금은 미뤄 둔 색 바꾸기만 먼저 적용한다.
@@ -126,28 +126,28 @@ namespace StutterFix
             foreach (var n in new[] { "LateUpdate", "Update" })
             {
                 var m = AccessTools.Method(typeof(scrFloor), n);
-                if (m != null) h.Patch(m, prefix: script);
+                if (m != null) h.Hook(m, prefix: script);
             }
-            var fm = AccessTools.TypeByName("FloorMesh");
-            if (fm != null) foreach (var n in new[] { "GenerateMesh", "UpdateMesh" }) { var m = AccessTools.Method(fm, n); if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinComp))); }
+            var fm = TypeNames.Find("FloorMesh");
+            if (fm != null) foreach (var n in new[] { "GenerateMesh", "UpdateMesh" }) { var m = AccessTools.Method(fm, n); if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinComp))); }
             foreach (var tn in new[] { "ffxFloorAppearPlus", "ffxFloorDisappearPlus" })
             {
-                var t = AccessTools.TypeByName(tn);
+                var t = TypeNames.Find(tn);
                 if (t == null) continue;
-                foreach (var n in new[] { "StartEffect", "ScrubToTime", "FloorSetup" }) { var m = AccessTools.DeclaredMethod(t, n); if (m != null) h.Patch(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinFx))); }
+                foreach (var n in new[] { "StartEffect", "ScrubToTime", "FloorSetup" }) { var m = AccessTools.DeclaredMethod(t, n); if (m != null) h.Hook(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinFx))); }
             }
             foreach (var m in typeof(ffxMoveFloorPlus).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
-                if (m.Name.Contains("TweenFloor")) h.Patch(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinArg)));
+                if (m.Name.Contains("TweenFloor")) h.Hook(m, prefix: new HarmonyMethod(typeof(TileCull), nameof(PinArg)));
             var manual = AccessTools.Method(typeof(scrCamera), "UpdateCustomFrameRateScreen");
-            if (manual != null) h.Patch(manual, prefix: new HarmonyMethod(typeof(TileCull), nameof(BeforeManualRender)));
+            if (manual != null) h.Hook(manual, prefix: new HarmonyMethod(typeof(TileCull), nameof(BeforeManualRender)));
             // 타일이 다시 만들어지거나 장면이 초기화되면 전부 켜고 멈춘다
             // 타일 다시 만들기·장면 초기화: 하는 동안만 전부 켜 두고, 끝나면 새 상태로 다시 시작
             var pause = new HarmonyMethod(typeof(TileCull), nameof(PauseHook));
             var resume = new HarmonyMethod(typeof(TileCull), nameof(ResumeHook));
-            h.Patch(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: pause, finalizer: resume);
-            h.Patch(AccessTools.Method(typeof(scnGame), "ResetScene"), prefix: pause, finalizer: resume);
+            h.Hook(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"), prefix: pause, finalizer: resume);
+            h.Hook(AccessTools.Method(typeof(scnGame), "ResetScene"), prefix: pause, finalizer: resume);
             var sw = AccessTools.Method(typeof(scnEditor), "SwitchToEditMode");
-            if (sw != null) h.Patch(sw, prefix: new HarmonyMethod(typeof(TileCull), nameof(ExitHook)), finalizer: new HarmonyMethod(typeof(TileCull), nameof(ExitDone)));
+            if (sw != null) h.Hook(sw, prefix: new HarmonyMethod(typeof(TileCull), nameof(ExitHook)), finalizer: new HarmonyMethod(typeof(TileCull), nameof(ExitDone)));
             new System.Threading.Thread(Scan) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
         }
 
@@ -282,15 +282,20 @@ namespace StutterFix
             var psw = Stopwatch.StartNew();
             // 맵을 불러오는 중에만 한다(한 번에 0.7초쯤, 큰 함수 하나가 90ms): 메뉴·편집 화면에서 끊기지 않게
             if (!PerfOverlay.InLoading && gen == 1 && !Reloaded) return;   // 다시 켠 직후에는 바로 한다: 지금 열려 있는 맵에서도 돌아오게
+            PatchTurbo.On();   // 함수 약 200개를 다시 만드는 동안만
+            try
+            {
             for (; patchAt < list.Count && psw.ElapsedMilliseconds < 1000; patchAt++)
             {
                 var m = list[patchAt];
                 if (m == null || m.ContainsGenericParameters || (m.DeclaringType != null && m.DeclaringType.ContainsGenericParameters)) continue;
                 // Also reject stale/cached own entries at the final patch boundary.
                 if (OwnAssembly(m.DeclaringType?.Assembly.GetName().Name)) continue;
-                try { harmony.Patch(m, transpiler: new HarmonyMethod(typeof(TileCull), nameof(Transpiler))); }
+                try { harmony.Hook(m, transpiler: new HarmonyMethod(typeof(TileCull), nameof(Transpiler))); }
                 catch (Exception ex) { patchFail++; if (Edition.Dev) Lg.I("[화면 밖 타일] 바꿔 끼우기 실패 " + m.DeclaringType + "." + m.Name + ": " + ex.Message); }
             }
+            }
+            finally { PatchTurbo.Off(); }
             patchMs += psw.ElapsedMilliseconds; patchFrames++; if (psw.ElapsedMilliseconds > patchWorst) patchWorst = psw.ElapsedMilliseconds;
             if (patchAt >= list.Count)
             {

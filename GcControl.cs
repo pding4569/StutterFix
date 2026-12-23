@@ -91,17 +91,17 @@ namespace StutterFix
                 var harmony = new Harmony("StutterFix.GcControl");
 
                 // 맵 파일 읽기(LevelData.LoadLevel: 파일 전체를 문자열로 읽고 JSON 해석, 이벤트 수만 개 만들기) 동안 GC 멈추기
-                var levelData = AccessTools.TypeByName("ADOFAI.LevelData") ?? AccessTools.TypeByName("LevelData");
+                var levelData = TypeNames.Find("ADOFAI.LevelData") ?? TypeNames.Find("LevelData");
                 if (levelData != null) foreach (var m in levelData.GetMethods(AccessTools.all))
                     if (m.Name == "LoadLevel" && !m.IsAbstract && m.DeclaringType == levelData)
-                        harmony.Patch(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(ParsePrefix)), finalizer: new HarmonyMethod(typeof(GcControl), nameof(ParseFinalizer)));
+                        harmony.Hook(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(ParsePrefix)), finalizer: new HarmonyMethod(typeof(GcControl), nameof(ParseFinalizer)));
 
-                var scnGame = AccessTools.TypeByName("scnGame");
+                var scnGame = TypeNames.Find("scnGame");
                 if (scnGame != null)
                 {
                     var load = AccessTools.Method(scnGame, "LoadLevel");
                     if (load != null)
-                        harmony.Patch(load, postfix: new HarmonyMethod(typeof(GcControl), nameof(AfterLoad)));
+                        harmony.Hook(load, postfix: new HarmonyMethod(typeof(GcControl), nameof(AfterLoad)));
                 }
 
                 // 상태값을 지켜보는 대신 "끝나는 순간에 불리는 함수"를 직접 가로챈다.
@@ -134,13 +134,13 @@ namespace StutterFix
                 {
                     try
                     {
-                        var type = AccessTools.TypeByName(e[0]);
+                        var type = TypeNames.Find(e[0]);
                         if (type == null) continue;
                         foreach (var m in type.GetMethods(AccessTools.all))
                         {
                             if (m.Name != e[1] || m.IsAbstract || m.ContainsGenericParameters) continue;
                             bool exit = e[1] == "SwitchToEditMode";
-                            harmony.Patch(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(OnSongEnd)), finalizer: exit ? new HarmonyMethod(typeof(GcControl), nameof(ExitFinalizer)) : null);
+                            harmony.Hook(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(OnSongEnd)), finalizer: exit ? new HarmonyMethod(typeof(GcControl), nameof(ExitFinalizer)) : null);
                             if (exit) exitFinalizer = true;
                             Lg.I("end hook: " + e[0] + "." + e[1]);
                         }
@@ -155,12 +155,12 @@ namespace StutterFix
                 {
                     try
                     {
-                        var type = AccessTools.TypeByName(e[0]);
+                        var type = TypeNames.Find(e[0]);
                         if (type == null) continue;
                         foreach (var m in type.GetMethods(AccessTools.all))
                         {
                             if (m.Name != e[1] || m.IsAbstract || m.ContainsGenericParameters) continue;
-                            harmony.Patch(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(OnSongRestart)));
+                            harmony.Hook(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(OnSongRestart)));
                             Lg.I("restart hook: " + e[0] + "." + e[1]);
                         }
                     }
@@ -176,7 +176,7 @@ namespace StutterFix
                     {
                         var m = AccessTools.Method(scnGame, name);
                         if (m == null) continue;
-                        try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(PartPre)), finalizer: new HarmonyMethod(typeof(GcControl), name == "Play" ? nameof(PlayPost) : nameof(ScenePost))); } catch { }
+                        try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(PartPre)), finalizer: new HarmonyMethod(typeof(GcControl), name == "Play" ? nameof(PlayPost) : nameof(ScenePost))); } catch { }
                     }
 
                 // 나가는 길은 종류가 많아 다 잡기 어렵다. 씬이 바뀌는 것은 무조건 끝난 것이므로
@@ -1010,16 +1010,16 @@ namespace StutterFix
             reflectionReady = true;
             try
             {
-                var adoBase = AccessTools.TypeByName("ADOBase");
+                var adoBase = TypeNames.Find("ADOBase");
                 controllerProp = AccessTools.Property(adoBase, "controller");
 
-                var ctrl = AccessTools.TypeByName("scrController");
+                var ctrl = TypeNames.Find("scrController");
                 gameworldField = AccessTools.Field(ctrl, "gameworld");
                 pausedProp = AccessTools.Property(ctrl, "paused");
                 stateField = AccessTools.Field(ctrl, "currentState");
                 floorField = AccessTools.Field(ctrl, "currentFloorID");
 
-                var editor = AccessTools.TypeByName("scnEditor");
+                var editor = TypeNames.Find("scnEditor");
                 if (editor != null)
                 {
                     editorInstanceField = AccessTools.Field(editor, "instance");

@@ -71,15 +71,15 @@ namespace StutterFix
             hooks = new Harmony(Owner);
             try
             {
-                hooks.Patch(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"),
+                hooks.Hook(AccessTools.Method(typeof(scrLevelMaker), "MakeLevel"),
                     finalizer: new HarmonyMethod(typeof(FloorLoadAudit), nameof(AfterMake)) { priority = Priority.Last });
-                hooks.Patch(LoadYProfile.ApplyFloors,
+                hooks.Hook(LoadYProfile.ApplyFloors,
                     finalizer: new HarmonyMethod(typeof(FloorLoadAudit), nameof(AfterAef))
                     {
                         priority = Priority.Last,
                         after = new[] { Main.Entry.Info.Id }
                     });
-                hooks.Patch(LoadYProfile.Prep,
+                hooks.Hook(LoadYProfile.Prep,
                     finalizer: new HarmonyMethod(typeof(FloorLoadAudit), nameof(AfterPrep))
                     {
                         priority = Priority.Last,

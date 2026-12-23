@@ -113,7 +113,7 @@ namespace StutterFix
             {
                 if (!baseline)
                 {
-                    harmony.Patch(CreateMethod, transpiler: Patch(nameof(TranspileCreate), Priority.Last));
+                    harmony.Hook(CreateMethod, transpiler: Patch(nameof(TranspileCreate), Priority.Last));
                     if (!cloneInstrumented) throw new InvalidOperationException("blendbench: 프리팹 복제 호출 위치를 확인하지 못함");
                     Hook(SetupMethod, nameof(BeginSetup), nameof(EndSetup));
                     Hook(EffectMethod("Awake"), nameof(BeginAwake), nameof(EndCallback));
@@ -139,7 +139,7 @@ namespace StutterFix
         private static MethodInfo EffectMethod(string name) => AccessTools.Method(typeof(BlendModeEffect), name);
         private static HarmonyMethod Patch(string name, int priority) => new HarmonyMethod(typeof(BlendBench), name) { priority = priority };
         private static void Hook(MethodBase method, string prefix, string finalizer) =>
-            harmony.Patch(method, prefix: Patch(prefix, Priority.First), finalizer: Patch(finalizer, Priority.Last));
+            harmony.Hook(method, prefix: Patch(prefix, Priority.First), finalizer: Patch(finalizer, Priority.Last));
 
         internal static void Stop()
         {
@@ -409,7 +409,7 @@ namespace StutterFix
             watchCalls = watchEnables = 0;
             watchManager = game.decManager;
             harmony = new Harmony(Owner);
-            try { harmony.Patch(BlendMethod, prefix: Patch(nameof(WatchBlend), Priority.First)); }
+            try { harmony.Hook(BlendMethod, prefix: Patch(nameof(WatchBlend), Priority.First)); }
             catch { Stop(); throw; }
         }
 

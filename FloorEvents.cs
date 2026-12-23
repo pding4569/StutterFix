@@ -29,8 +29,8 @@ namespace StutterFix
             var get = AccessTools.Method(typeof(scnEditor), "GetFloorEvents", new[] { typeof(int), typeof(LevelEventType) });
             if (show == null || get == null || AccessTools.Field(typeof(List<LevelEvent>), "_version") == null) { Lg.I("[타일 이벤트 찾기] 대상 없음 - 원래대로"); return; }
             versionRef = AccessTools.FieldRefAccess<List<LevelEvent>, int>("_version");
-            h.Patch(show, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Enter)), finalizer: new HarmonyMethod(typeof(FloorEvents), nameof(Leave)));
-            h.Patch(get, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Find)));
+            h.Hook(show, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Enter)), finalizer: new HarmonyMethod(typeof(FloorEvents), nameof(Leave)));
+            h.Hook(get, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Find)));
         }
 
         public static void Enter() { depth++; }

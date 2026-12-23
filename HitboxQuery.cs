@@ -22,8 +22,8 @@ namespace StutterFix
         internal static void Install(Harmony h)
         {
             // scrController 가 매 프레임 AudioListener.volume 에 같은 값을 다시 쓴다(HELLO 프로파일 메인 스레드 1.0%). 값이 같으면 건너뛴다.
-            try { h.Patch(AccessTools.Method(typeof(scrController), "UpdateListenerVolume"), prefix: new HarmonyMethod(typeof(HitboxQuery), nameof(ListenerPrefix))); } catch (System.Exception e) { Lg.I("[소리 크기] 설치 실패: " + e.Message); }
-            h.Patch(AccessTools.Method(typeof(scrPlanet), "Update"), transpiler: new HarmonyMethod(typeof(HitboxQuery), nameof(Transpiler)));
+            try { h.Hook(AccessTools.Method(typeof(scrController), "UpdateListenerVolume"), prefix: new HarmonyMethod(typeof(HitboxQuery), nameof(ListenerPrefix))); } catch (System.Exception e) { Lg.I("[소리 크기] 설치 실패: " + e.Message); }
+            h.Hook(AccessTools.Method(typeof(scrPlanet), "Update"), transpiler: new HarmonyMethod(typeof(HitboxQuery), nameof(Transpiler)));
         }
 
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)

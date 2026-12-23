@@ -48,7 +48,7 @@ namespace StutterFix
         internal static void Shutdown()
         {
             if (Enabled) { Enabled = false; Camera.onPreCull -= PreCull; }
-            ReleaseAll(); try { harmony?.UnpatchAll("StutterFix.tileghost"); } catch { }
+            ReleaseAll(); try { harmony?.Unhook("StutterFix.tileghost"); } catch { }
             harmony = null; spriteDefault.Clear();
         }
         private static bool Install()
@@ -64,15 +64,15 @@ namespace StutterFix
                 if (vis == null || invis == null || gvis == null || ginvis == null || reset == null) throw new MissingMethodException("보임 알림 함수");
                 tileGone = (Action<scrFloor>)Delegate.CreateDelegate(typeof(Action<scrFloor>), invis); glowGone = (Action<ToggleVisible>)Delegate.CreateDelegate(typeof(Action<ToggleVisible>), ginvis);
                 harmony = new Harmony("StutterFix.tileghost");
-                harmony.Patch(vis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(Visible)) { priority = Priority.First });
-                harmony.Patch(invis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(Invisible)) { priority = Priority.First });
-                harmony.Patch(gvis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(GlowVisible)) { priority = Priority.First });
-                harmony.Patch(ginvis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(GlowInvisible)) { priority = Priority.First });
-                harmony.Patch(reset, prefix: new HarmonyMethod(typeof(TileGhost), nameof(BeforeReset)) { priority = Priority.First });
+                harmony.Hook(vis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(Visible)) { priority = Priority.First });
+                harmony.Hook(invis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(Invisible)) { priority = Priority.First });
+                harmony.Hook(gvis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(GlowVisible)) { priority = Priority.First });
+                harmony.Hook(ginvis, prefix: new HarmonyMethod(typeof(TileGhost), nameof(GlowInvisible)) { priority = Priority.First });
+                harmony.Hook(reset, prefix: new HarmonyMethod(typeof(TileGhost), nameof(BeforeReset)) { priority = Priority.First });
                 idAlpha = Shader.PropertyToID("_Alpha");
                 return true;
             }
-            catch (Exception e) { failed = true; Lg.I("[안 보이는 타일] 설치 안 함: " + e.Message); try { harmony?.UnpatchAll("StutterFix.tileghost"); } catch { } harmony = null; return false; }
+            catch (Exception e) { failed = true; Lg.I("[안 보이는 타일] 설치 안 함: " + e.Message); try { harmony?.Unhook("StutterFix.tileghost"); } catch { } harmony = null; return false; }
         }
 
         // ---------- 유니티 알림 ----------

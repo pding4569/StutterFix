@@ -38,7 +38,7 @@ namespace StutterFix
             if (target == null || startupMode == null || fromAllowed == null) { Lg.I("[흔들기] 게임 코드 모양이 달라 적용 안 함"); return; }
             shakeMode = Enum.Parse(startupMode.FieldType, "SetShake");
             UnityRandom.Check();
-            h.Patch(target, prefix: new HarmonyMethod(typeof(ShakeFast), nameof(ShakePrefix)));
+            h.Hook(target, prefix: new HarmonyMethod(typeof(ShakeFast), nameof(ShakePrefix)));
             ready = true;
         }
 

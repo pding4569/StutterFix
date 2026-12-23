@@ -39,7 +39,7 @@ namespace StutterFix
             {
                 foreach (var m in typeof(scrObjectDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrObjectDecoration) && !m.IsAbstract && m.ReturnType == typeof(void) && (m.Name.StartsWith("SetFloor", StringComparison.Ordinal) || m.Name == "SetType" || m.Name == "SetDepth") && m.Name != "SetFloorOpacity" && m.Name != "SetFloorGlowColor")
-                        h.Patch(m, prefix: touch);   // SetFloorOpacity·SetFloorGlowColor 는 색 다시 넣기(ApplyColor)마다 불리고 값이 필드에 남는다
+                        h.Hook(m, prefix: touch);   // SetFloorOpacity·SetFloorGlowColor 는 색 다시 넣기(ApplyColor)마다 불리고 값이 필드에 남는다
                 InstallPoints(h);
                 opacityLast = AccessTools.FieldRefAccess<scrFloor, float>("opacityLastFrame");
             }
@@ -64,8 +64,8 @@ namespace StutterFix
         private static void InstallPoints(Harmony h)
         {
             var tr = new HarmonyMethod(typeof(ExitFix), nameof(PointsIl));
-            h.Patch(AccessTools.Method(typeof(scrObjectDecoration), "SetScale"), transpiler: tr);
-            h.Patch(AccessTools.Method(typeof(FloorMesh), "GenerateCollider"), transpiler: tr);
+            h.Hook(AccessTools.Method(typeof(scrObjectDecoration), "SetScale"), transpiler: tr);
+            h.Hook(AccessTools.Method(typeof(FloorMesh), "GenerateCollider"), transpiler: tr);
         }
         public static IEnumerable<CodeInstruction> PointsIl(IEnumerable<CodeInstruction> il)
         {

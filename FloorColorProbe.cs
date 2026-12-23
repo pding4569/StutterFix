@@ -32,7 +32,7 @@ namespace StutterFix
                     if (a.Length > 1 && a[1] == "on")
                     {
                         same = diff = 0; Array.Clear(byType, 0, 16); Array.Clear(sameByType, 0, 16);
-                        h.Patch(AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), prefix: new HarmonyMethod(typeof(FloorColorProbe), nameof(SetPrefix)));
+                        h.Hook(AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), prefix: new HarmonyMethod(typeof(FloorColorProbe), nameof(SetPrefix)));
                         Lg.I("[floorcolor] same on");
                     }
                     else

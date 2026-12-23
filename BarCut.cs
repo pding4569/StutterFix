@@ -124,8 +124,8 @@ namespace StutterFix
             if (!on || ready && wanted.Count == 0 || !Hitch.Calm || Time.realtimeSinceStartup < nextTry || !SfNative.BarReady) return; nextTry = Time.realtimeSinceStartup + 0.05f; if (!scrCamera.instance) return;
             try
             {
-                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) { failed = true; return; } if (harmony == null) { harmony = new Harmony(Id); For(typeof(BarCut)); foreach (var r in Reaches) if (r.Bar) Want(AccessTools.TypeByName(r.Type)); }
-                var clock = System.Diagnostics.Stopwatch.StartNew(); while (wanted.Count > 0 && clock.ElapsedMilliseconds < 3) { var t = wanted.Dequeue(); harmony.Patch(AccessTools.DeclaredMethod(t, "OnRenderImage"), prefix: new HarmonyMethod(typeof(BarCut), nameof(Stage)) { priority = Priority.First }); patched++; } patchMs += clock.Elapsed.TotalMilliseconds; if (wanted.Count > 0 || ready) return;   // 곡 밖에서 조금씩
+                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) { failed = true; return; } if (harmony == null) { harmony = new Harmony(Id); For(typeof(BarCut)); foreach (var r in Reaches) if (r.Bar) Want(TypeNames.Find(r.Type)); }
+                var clock = System.Diagnostics.Stopwatch.StartNew(); while (wanted.Count > 0 && clock.ElapsedMilliseconds < 3) { var t = wanted.Dequeue(); harmony.Hook(AccessTools.DeclaredMethod(t, "OnRenderImage"), prefix: new HarmonyMethod(typeof(BarCut), nameof(Stage)) { priority = Priority.First }); patched++; } patchMs += clock.Elapsed.TotalMilliseconds; if (wanted.Count > 0 || ready) return;   // 곡 밖에서 조금씩
                 var rt = RenderTexture.GetTemporary(8, 8, 0); rt.Create(); var cb = new CommandBuffer { name = "StutterFix.BarCut" }; cb.IssuePluginEventAndData(sf_bar_event(), 0, rt.GetNativeTexturePtr()); Graphics.ExecuteCommandBuffer(cb); cb.Release(); RenderTexture.ReleaseTemporary(rt);
                 set = sf_bar_set(); Camera.onPreRender += PreRender; ready = true;
             }
@@ -137,7 +137,7 @@ namespace StutterFix
         internal static void Shutdown()
         {
             Enabled = Window = false; if (ready) { Close(); Camera.onPreRender -= PreRender; var cb = new CommandBuffer { name = "StutterFix.BarCut" }; cb.IssuePluginEventAndData(sf_bar_event(), 3, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); cb.Release(); }
-            ready = false; patched = 0; try { harmony?.UnpatchAll(Id); } catch { } harmony = null; wanted.Clear(); asked.Clear(); bars = 0;
+            ready = false; patched = 0; try { harmony?.Unhook(Id); } catch { } harmony = null; wanted.Clear(); asked.Clear(); bars = 0;
         }
         // 그리기 단계의 앞뒤(FilterRest 가 PlayerLoop 에 끼운 자리에서 부른다)
         internal static void Begin() { Window = true; planned = false; bars = 0; atBack = atMain = 0; current = -1; Frames++; }
@@ -263,7 +263,7 @@ namespace StutterFix
             const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic; float U(float a, float b) => a + (float)rng.NextDouble() * (b - a);
             foreach (var pair in new List<KeyValuePair<string, Reach>>(table))
             {
-                var t = AccessTools.TypeByName(pair.Key); var r = t == null ? null : For(t); if (r == null || r.Type == "CameraMotionBlur") { log.Append(" [").Append(pair.Key).Append(r == null ? " 필드 다름]" : " 건너뜀]"); if (r == null) bad++; continue; }
+                var t = TypeNames.Find(pair.Key); var r = t == null ? null : For(t); if (r == null || r.Type == "CameraMotionBlur") { log.Append(" [").Append(pair.Key).Append(r == null ? " 필드 다름]" : " 건너뜀]"); if (r == null) bad++; continue; }
                 var statics = new List<KeyValuePair<FieldInfo, object>>(); foreach (var f in t.GetFields(all)) if (f.IsStatic && !f.IsLiteral && !f.IsInitOnly) statics.Add(new KeyValuePair<FieldInfo, object>(f, f.GetValue(null)));
                 var go = new GameObject("StutterFix.BarCut"); int n = 0, whole = 0; long wrong = 0; int most = 0; string first = "";
                 try

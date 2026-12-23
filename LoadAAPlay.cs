@@ -45,16 +45,16 @@ namespace StutterFix
             if (Finish == null || Reset == null || OpenDecorations == null || CreateDecoration == null || EditorRefresh == null ||
                 save == null || undo == null || edit == null || quit == null)
                 throw new MissingMethodException("LoadAAPlay 진입점");
-            harmony.Patch(Finish, transpiler: Hook(nameof(FinishCalls)));
-            harmony.Patch(Reset, transpiler: Hook(nameof(ResetBody)));
-            harmony.Patch(save, prefix: Hook(nameof(BeforeSaveState)));
-            harmony.Patch(undo, prefix: Hook(nameof(BeforeUndoOrRedo)));
-            harmony.Patch(edit, prefix: Hook(nameof(BeforeDecorationEdit)));
-            harmony.Patch(EditorRefresh, prefix: Hook(nameof(BeforeRefresh)), finalizer: Hook(nameof(AfterRefresh)));
-            harmony.Patch(quit, prefix: Hook(nameof(Forget)));
-            harmony.Patch(OpenDecorations, finalizer: Hook(nameof(AfterGameOpen)));
+            harmony.Hook(Finish, transpiler: Hook(nameof(FinishCalls)));
+            harmony.Hook(Reset, transpiler: Hook(nameof(ResetBody)));
+            harmony.Hook(save, prefix: Hook(nameof(BeforeSaveState)));
+            harmony.Hook(undo, prefix: Hook(nameof(BeforeUndoOrRedo)));
+            harmony.Hook(edit, prefix: Hook(nameof(BeforeDecorationEdit)));
+            harmony.Hook(EditorRefresh, prefix: Hook(nameof(BeforeRefresh)), finalizer: Hook(nameof(AfterRefresh)));
+            harmony.Hook(quit, prefix: Hook(nameof(Forget)));
+            harmony.Hook(OpenDecorations, finalizer: Hook(nameof(AfterGameOpen)));
             var finishUpdate = AccessTools.DeclaredMethod(typeof(scrDecorationManager), "FinishUpdateDecorations", Type.EmptyTypes);
-            if (finishUpdate != null) harmony.Patch(finishUpdate, finalizer: Hook(nameof(AfterFinishUpdate)));
+            if (finishUpdate != null) harmony.Hook(finishUpdate, finalizer: Hook(nameof(AfterFinishUpdate)));
             installed = true;
         }
 
