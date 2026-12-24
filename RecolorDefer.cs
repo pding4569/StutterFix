@@ -29,6 +29,7 @@ namespace StutterFix
         internal static long Deferred, FlushedFloors, Fallbacks, Skipped, Drained;
         internal static double FlushMs, FlushWorstMs;
         internal static int Count { get { return pending.Count; } }
+        internal static bool Waiting(scrFloor f) { return pending.Count > 0 && pending.ContainsKey(f); }
 
         private struct ColorReq { public TrackColorType Type; public Color C1, C2; public int Start; public float Dur; public Ease Ease; public float Time; }
         private sealed class Pending

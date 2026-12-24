@@ -6,14 +6,15 @@
 #include <intrin.h>
 
 namespace {
-enum { CACHED, OPACITY, OPACITY_LAST, GLOW, GLOW_LAST, COLOR, ICON, LINE, NEXT, STARTED };
+enum { CACHED, OPACITY, OPACITY_LAST, GLOW, GLOW_LAST, COLOR, ICON, LINE, NEXT, STARTED, HOLD };
 inline float F(const char* p, int o) { return *reinterpret_cast<const float*>(p + o); }
 inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
 inline const char* P(const char* p, int o) { return *reinterpret_cast<const char* const*>(p + o); }
 }
 
 // late = 0: tiles whose Update can do something (moving colour, moving icon, not started yet)
-// late = 1: tiles whose LateUpdate can do something (opacity or glow differs from the last frame, multi-planet line, no next tile)
+// late = 1: tiles whose LateUpdate can do something (opacity or glow differs from the last frame, multi-planet line, no next tile and
+//           holdLength not -1 yet: for a tile without a next one the game only stores -1 there, every frame. Free-roam tiles have no next tile.)
 // out: index, or ~index for a tile the engine has destroyed. Returns how many were written.
 extern "C" int __stdcall sf_tile_poll(const char* const* tile, int n, const int* off, int late, int* out)
 {
@@ -26,7 +27,7 @@ extern "C" int __stdcall sf_tile_poll(const char* const* tile, int n, const int*
             if (late) { _mm_prefetch(a + off[OPACITY], _MM_HINT_T0); _mm_prefetch(a + off[OPACITY_LAST], _MM_HINT_T0); _mm_prefetch(a + off[GLOW], _MM_HINT_T0); _mm_prefetch(a + off[LINE], _MM_HINT_T0); _mm_prefetch(a + off[NEXT], _MM_HINT_T0); }
             else { _mm_prefetch(a + off[COLOR], _MM_HINT_T0); _mm_prefetch(a + off[ICON], _MM_HINT_T0); _mm_prefetch(a + off[STARTED], _MM_HINT_T0); }
         }
-        if (late && i + 5 < n) { const char* b = P(tile[i + 5], off[NEXT]); if (b) _mm_prefetch(b + off[CACHED], _MM_HINT_T0); }
+        if (late && i + 5 < n) { const char* b = P(tile[i + 5], off[NEXT]); _mm_prefetch(b ? b + off[CACHED] : tile[i + 5] + off[HOLD], _MM_HINT_T0); }
         const char* t = tile[i];
         if (!P(t, off[CACHED])) { out[count++] = ~i; continue; }
         bool need;
@@ -34,7 +35,7 @@ extern "C" int __stdcall sf_tile_poll(const char* const* tile, int n, const int*
         {
             // the same comparisons as the game (NaN counts as changed); anything unusual goes to the game's own function
             const char* next = P(t, off[NEXT]);
-            need = F(t, off[OPACITY_LAST]) != F(t, off[OPACITY]) || F(t, off[GLOW_LAST]) != F(t, off[GLOW]) || P(t, off[LINE]) || !next || !P(next, off[CACHED]);
+            need = F(t, off[OPACITY_LAST]) != F(t, off[OPACITY]) || F(t, off[GLOW_LAST]) != F(t, off[GLOW]) || P(t, off[LINE]) || ((!next || !P(next, off[CACHED])) && I(t, off[HOLD]) != -1);
         }
         else
         {
@@ -44,6 +45,63 @@ extern "C" int __stdcall sf_tile_poll(const char* const* tile, int n, const int*
         if (need) out[count++] = i;
     }
     return count;
+}
+
+// ObjFloorBatch: which members of a batch need a look this frame. When the managed loop has gone through a member without finding anything left
+// to do, it marks it: 1 = outside the view and not drawn, 2 = well inside the view and drawn. As long as nothing the loop looks at has changed,
+// going through it again does nothing, so it is left out here:
+//   both: the renderer still exists (its managed object still points at the same engine object) and the transform's "changed" bit is clear
+//   1: its circle is still outside the view
+//   2: its circle is still well inside the view of the only camera, the renderer is enabled and hidden (forceRenderingOff), its object is active,
+//      its sorting order and layer are the batch's. Colours, alpha, style: the hooks that report such a change clear the mark.
+// Everything else, and anything near the edge, is returned, in order. *inside: how many of kind 2 were left out. Read only; engine memory is
+// read only after the managed renderer has been checked.
+struct BatchView { float cx, cy, cs, sn, hw, hh, hw0, hh0; int cached, bit, order, layer; };
+extern "C" int __stdcall sf_batch_quiet(const char* const* look, const char* const* native, const char* const* trans, const char* const* object,
+    const float* x, const float* y, const float* rad, const unsigned char* mark, int n, const BatchView* v, int* out, int* inside)
+{
+    enum { STEP = 32, HIERARCHY = 0x28, INDEX = 0x30, BUSY = 0, CHANGED = 0x48, HIDDEN = 0x138, ORDER = 0x1B4, LAYER = 0x1B6, ENABLED = 0x1BC, ACTIVE = 0x47 };
+    const float hw = v->hw + 0.01f, hh = v->hh + 0.01f, hw0 = v->hw0 - 0.01f, hh0 = v->hh0 - 0.01f; int count = 0, in = 0;
+    for (int from = 0; from < n; from += STEP)
+    {
+        const int m = n - from < STEP ? n - from : STEP; bool need[STEP]; const char* at[STEP];
+        for (int k = 0; k < m; k++)
+        {
+            const int i = from + k; at[k] = nullptr; need[k] = true; if (!mark[i]) continue;
+            const float dx = x[i] - v->cx, dy = y[i] - v->cy, lx = dx * v->cs + dy * v->sn, ly = -dx * v->sn + dy * v->cs, r = rad[i];
+            if (mark[i] == 1) { if (!(lx > hw + r || lx < -hw - r || ly > hh + r || ly < -hh - r)) continue; }
+            else
+            {
+                if (!(lx + r < hw0 && r - lx < hw0 && ly + r < hh0 && r - ly < hh0)) continue;
+                _mm_prefetch(native[i] + HIDDEN, _MM_HINT_T0); _mm_prefetch(native[i] + ORDER, _MM_HINT_T0); _mm_prefetch(native[i] + ENABLED, _MM_HINT_T0); _mm_prefetch(object[i] + ACTIVE, _MM_HINT_T0);
+            }
+            need[k] = false; _mm_prefetch(look[i] + v->cached, _MM_HINT_T0); _mm_prefetch(trans[i] + HIERARCHY, _MM_HINT_T0); _mm_prefetch(trans[i] + INDEX, _MM_HINT_T0);
+        }
+        for (int k = 0; k < m; k++) if (!need[k])
+        {
+            const int i = from + k; if (P(look[i], v->cached) != native[i]) { need[k] = true; continue; }
+            at[k] = P(trans[i], HIERARCHY); if (!at[k]) { need[k] = true; continue; }
+            _mm_prefetch(at[k], _MM_HINT_T0); _mm_prefetch(at[k] + CHANGED, _MM_HINT_T0);
+        }
+        for (int k = 0; k < m; k++) if (!need[k])
+        {
+            if (P(at[k], BUSY)) { need[k] = true; continue; }
+            at[k] = P(at[k], CHANGED) + 8ull * *reinterpret_cast<const unsigned*>(trans[from + k] + INDEX); _mm_prefetch(at[k], _MM_HINT_T0);
+        }
+        for (int k = 0; k < m; k++)
+        {
+            const int i = from + k; bool look_at = need[k] || (*reinterpret_cast<const unsigned long long*>(at[k]) >> v->bit & 1);
+            if (!look_at && mark[i] != 1)
+            {
+                const char* r = native[i]; const unsigned char active = static_cast<unsigned char>(object[i][ACTIVE]);
+                look_at = !r[ENABLED] || !r[HIDDEN] || !active || active == 0xFF
+                    || *reinterpret_cast<const short*>(r + ORDER) != v->order || *reinterpret_cast<const short*>(r + LAYER) != v->layer;
+                if (!look_at) in++;
+            }
+            if (look_at) out[count++] = i;
+        }
+    }
+    *inside = in; return count;
 }
 
 // brings memory that is about to be used into the cache, many lines at once; a hint only, bad addresses are harmless

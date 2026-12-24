@@ -14,7 +14,8 @@ namespace StutterFix
     // 측정: 엔진이 스크립트 하나를 부르는 절차(객체 확인, 메모리 기다림)와 "바뀐 게 없음" 확인만으로 프레임당 Exit 466us(20%), Lost 435us(13%), HELLO 게임 화면 302us(10%).
     // 게임 코드로 확인한 것 (scrFloor):
     //   Update 가 일하는 때: 색이 움직이는 종류(Glow, Blink, Switch, Rainbow, Volume), 움직이는 아이콘, 아직 시작 안 함. 나머지는 아무것도 바꾸지 않는다.
-    //   LateUpdate 가 일하는 때: 투명도·발광 배수가 지난 프레임과 다름, 다중 행성 선, 다음 타일 없음. 나머지는 아무도 읽지 않는 필드만 쓴다(FloorLateFix 참고).
+    //   LateUpdate 가 일하는 때: 투명도·발광 배수가 지난 프레임과 다름, 다중 행성 선, 다음 타일이 없는데 holdLength 가 아직 -1 이 아님. 나머지는 아무도 읽지 않는 필드만 쓴다(FloorLateFix 참고).
+    //   다음 타일이 없는 타일(자유 이동 칸)은 게임이 매 프레임 holdLength 에 -1 을 다시 넣을 뿐이다. 이미 -1 이면 부르지 않는다(12-24, Lost Requiem 프레임당 0.15ms).
     //   켜고 끄는 곳: scrFloor.Start/OnBecameVisible/OnBecameInvisible, ToggleVisible 의 두 함수뿐. 켜짐 상태를 읽는 게임 코드는 없다.
     // 그래서 켜라는 요청을 받아 목록에 적어 두고 엔진의 켜짐은 끈 채로 둔다. 매 프레임 네이티브 함수가 목록의 필드 몇 개만 훑어, 할 일이 있는 타일만 원래 함수를 부른다.
     // 차례: 프로파일 표본에서 타일 Update 는 Update 단계의 맨 끝, 타일 LateUpdate 는 LateUpdate 단계의 맨 앞이었다(세 맵, 반대 0번). 부르는 자리도 그 두 곳이다.
@@ -43,7 +44,7 @@ namespace StutterFix
         private static Rec[] list = new Rec[256]; private static long[] addr = new long[256], goAt = new long[256]; private static int[] slotAt = new int[256];   // list 와 같은 자리: 관리 객체, 게임 객체(엔진), 번갈아 쓰기 번호
         private static int[] hit = new int[256]; private static int count;
         private static readonly List<Rec> fresh = new List<Rec>(); private static Rec[] work = new Rec[256];
-        private static readonly int[] off = new int[10];
+        private static readonly int[] off = new int[11];
         private static Harmony harmony; private static bool want, failed, foreign; private static int lastPass = -1; private static string why = "";
         private static Action<scrFloor> update, late;
         private struct TileRestUpdate { } private struct TileRestLate { }
@@ -69,10 +70,10 @@ namespace StutterFix
             {
                 if (!EngineRead.Ok) throw new InvalidOperationException("엔진 읽기 " + EngineRead.Why);
                 var t = typeof(scrFloor); int i = 0;
-                foreach (var name in new[] { null, "opacity", "opacityLastFrame", "glowMultiplier", "glowMultiplierLastFrame", "specialColorType", "floorIcon", "multiplanetLine", "nextfloor", "didRunStart" })
+                foreach (var name in new[] { null, "opacity", "opacityLastFrame", "glowMultiplier", "glowMultiplierLastFrame", "specialColorType", "floorIcon", "multiplanetLine", "nextfloor", "didRunStart", "holdLength" })
                 {
                     var f = name == null ? AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr") : AccessTools.Field(t, name); if (f == null) throw new MissingFieldException("scrFloor." + name);
-                    var want = i == 0 ? typeof(IntPtr) : i <= 4 ? typeof(float) : i == 5 ? typeof(TrackColorType) : i == 6 ? typeof(FloorIcon) : i == 7 ? typeof(LineRenderer) : i == 8 ? typeof(scrFloor) : typeof(bool);
+                    var want = i == 0 ? typeof(IntPtr) : i <= 4 ? typeof(float) : i == 5 ? typeof(TrackColorType) : i == 6 ? typeof(FloorIcon) : i == 7 ? typeof(LineRenderer) : i == 8 ? typeof(scrFloor) : i == 9 ? typeof(bool) : typeof(int);
                     if (f.FieldType != want) throw new InvalidOperationException("형식 " + name + " " + f.FieldType.Name); off[i++] = UnsafeUtility.GetFieldOffset(f);
                 }
                 if ((int)TrackColorType.Single != 0 || (int)TrackColorType.Stripes != 1 || (int)FloorIcon.AnimatedSnail != 19 || (int)FloorIcon.AnimatedDoubleRabbit != 22) throw new InvalidOperationException("열거 값");
@@ -97,6 +98,7 @@ namespace StutterFix
                 if (Probe(a, 0) != -1000 || Probe(a, 1) != -1000) bad = "쉬는 타일";
                 a.opacity = 0.75f; if (Probe(a, 1) != 0) bad = "투명도"; a.opacity = 0.5f; a.glowMultiplier = 1f; if (Probe(a, 1) != 0) bad = "발광"; a.glowMultiplier = 0.25f;
                 a.nextfloor = null; if (Probe(a, 1) != 0) bad = "다음 타일"; a.nextfloor = b; ptr.SetValue(b, IntPtr.Zero); if (Probe(a, 1) != 0) bad = "없앤 다음 타일";
+                a.holdLength = -1; if (Probe(a, 1) != -1000) bad = "길이 -1, 없앤 다음 타일"; a.nextfloor = null; if (Probe(a, 1) != -1000) bad = "길이 -1"; a.opacity = 0.75f; if (Probe(a, 1) != 0) bad = "길이 -1 투명도"; a.opacity = 0.5f; a.holdLength = 0;
                 a.specialColorType = TrackColorType.Rainbow; if (Probe(a, 0) != 0) bad = "색"; a.specialColorType = TrackColorType.Stripes; a.floorIcon = FloorIcon.AnimatedRabbit; if (Probe(a, 0) != 0) bad = "아이콘"; a.floorIcon = FloorIcon.None;
                 run.SetValue(a, false); if (Probe(a, 0) != 0) bad = "시작"; run.SetValue(a, true); if (Probe(a, 0) != -1000) bad = "되돌림";
             }
@@ -289,7 +291,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
         private static string[] Seen(int k) { var a = new string[k]; for (int i = Time.frameCount % Math.Max(1, k / 3); i < k; i += Math.Max(1, k / 3)) a[i] = Shot(owner[i].F); return a; }   // 프레임당 서너 개만: 다 하면 느려져서 그리는 쪽이 따라잡고, 바꿀 일이 없어진다
         // 대조: 쉬게 둔 타일 몇 개를 뽑아 원래 함수 두 개를 불러 보고, 보이는 상태가 하나라도 바뀌는지 센다(안 바뀌어야 건너뛴 것이 옳다)
-        internal static bool Verify; internal static long Checks, Wrong; private static uint pick = 7; private static readonly HashSet<Rec> busy = new HashSet<Rec>(); private static string first = "";
+        internal static bool Verify; internal static long Checks, Wrong, WaitSeen, WaitDiff, WaitBusy; private static uint pick = 7; private static readonly HashSet<Rec> busy = new HashSet<Rec>(); private static string first = "";
         private static string Shot(scrFloor f)
         {
             var fr = f.floorRenderer; var m = fr.material; var sb = new System.Text.StringBuilder(256);
@@ -305,6 +307,10 @@ namespace StutterFix
             for (int k = 0; k < 6 && count > 0; k++)
             {
                 pick = unchecked(pick * 1664525u + 1013904223u); var r = list[(int)((pick >> 8) % (uint)count)]; if (busy.Contains(r) || !Active(r)) continue;
+                // 화면 밖 타일에 미뤄 둔 색·스타일(RecolorDefer)은 원래 함수가 불리기 직전에 적용된다(TileCull.ScriptPrefix). 쉬기와 상관없는 변화라 먼저 적용하고 따로 센다(12-24 scam 1번).
+                if (RecolorDefer.Waiting(r.F)) { string w = Shot(r.F); RecolorDefer.FlushFloor(r.F); WaitSeen++; if (w != Shot(r.F)) WaitDiff++;
+                    // 적용하면서 움직이는 색이 됐으면 이제 할 일이 있는 타일이다(다음 프레임부터 원래 함수를 부른다). 네이티브에 다시 물어 그렇다고 하면 비교하지 않는다
+                    if (Probe(r.F, 0) != -1000 || Probe(r.F, 1) != -1000) { WaitBusy++; continue; } }
                 string a = Shot(r.F); update(r.F); late(r.F); string b = Shot(r.F); Checks++; if (a == b) continue;
                 Wrong++; if (first == "") first = r.F.seqID + " " + a + " -> " + b; if (Wrong < 6) Lg.I("[타일 쉬기] 다름: " + r.F.seqID + " " + a + " -> " + b);
             }
@@ -323,8 +329,9 @@ namespace StutterFix
         internal static string Command(string a)
         {
             if (a == "kinds") return Kinds(); if (a == "anim") return FloorAnim.Kinds(); if (a.StartsWith("glow")) return TileGlow.Command(a.Substring(4).Trim());
-            if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "swap on") Swapping = true; else if (a == "swap off") { Swapping = false; for (int i = 0; i < count; i++) Let(list[i]); } else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
-            return State() + " | 대조 " + Checks + " 다름 " + Wrong + " " + first;
+            if (a == "next off") off[10] = off[5]; else if (a == "next on") off[10] = UnsafeUtility.GetFieldOffset(AccessTools.Field(typeof(scrFloor), "holdLength"));   // 다음 타일이 없는 타일 건너뛰기만 끄고 비교
+            else if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "swap on") Swapping = true; else if (a == "swap off") { Swapping = false; for (int i = 0; i < count; i++) Let(list[i]); } else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
+            return State() + " | 대조 " + Checks + " 다름 " + Wrong + " (밀린 색이 있던 타일 " + WaitSeen + ", 적용하니 바뀐 것 " + WaitDiff + ", 그 뒤 할 일이 생긴 것 " + WaitBusy + ") " + first;
         }
 #endif
     }

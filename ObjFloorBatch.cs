@@ -374,7 +374,7 @@ namespace StutterFix
             internal MeshRenderer R; internal GameObject Go; internal Material M; internal int Slot;
             internal Matrix4x4 L2W; internal bool Vis; internal int Crc; internal Transform T; internal bool Touched;
             internal scrObjectDecoration D; internal scrFloor Fl; internal FloorRenderer FR; internal bool PropDirty; internal bool Out; internal int Seq; internal bool InView; internal float Cx, Cy, Rad; internal bool WouldVis; internal bool OnCache;
-            internal Color C, IC; internal Vector4 U; internal float A, F; internal bool AlphaDirty = true, FlashWatch;
+            internal Color C, IC; internal Vector4 U; internal float A, F; internal bool AlphaDirty = true, FlashWatch; internal byte[] Marks;   // 묶음의 Quiet 배열(Slot 번째가 내 것)
             internal long PT, PR, PG; internal bool NOk;   // 엔진 객체 주소(EngineRead 로 바로 읽기), 쓸 수 있으면 NOk
         }
         sealed class Group
@@ -382,6 +382,8 @@ namespace StutterFix
             internal Member[] Ms; internal int Layer, SortLayer, SortOrder, Queue; internal Mesh Base; internal string Key;
             internal GameObject Go; internal MeshRenderer CR; internal Mesh Mesh; internal Material Mat; internal GraphicsBuffer MBuf, PBuf; internal float[] MData, PData;
             internal int Lo = int.MaxValue, Hi = -1; internal float Flash; internal int AuditPos; internal bool Active; internal float Z, ZT; internal Camera Cam; internal Vector3 LocalCenter; internal float LocalRad; internal int LowFrames, InViewCount; internal int Side; internal int FloorShader; internal float MinGap; internal bool ConflictDirty = true; internal int ConflictUntil; internal int SortLayerRaw;
+            // 가만히 있는 장식 거르기(QuietPass): 할 일 없이 지나간 장식의 주소와 원. Quiet 가 0 이 아닌 칸만 맞는 값이다(1 화면 밖, 2 화면 안)
+            internal long[] QLook, QNative, QTrans, QGo; internal float[] QX, QY, QRad; internal byte[] Quiet; internal int[] Todo;
         }
 
         internal static void SetEnabled(bool on)
@@ -747,6 +749,7 @@ namespace StutterFix
         // (예전: 957개 모두 재질 해시·값을 다시 읽어 약 3ms, Lost 280~300초 주차/켜기 반복에서 손해).
         static bool Activate(Group g, int index)
         {
+            if (g.Quiet != null) Array.Clear(g.Quiet, 0, g.Quiet.Length);
             foreach (var m in g.Ms)
             {
                 if (m.Out) continue;
@@ -1009,12 +1012,12 @@ namespace StutterFix
             TileGhost.AlphaSet(f);
             if (groups.Count == 0 || (object)f == null) return;
             AlphaSets++;
-            Member m; if (byId.TryGetValue(f.GetInstanceID(), out m)) m.AlphaDirty = true;
+            Member m; if (byId.TryGetValue(f.GetInstanceID(), out m)) { m.AlphaDirty = true; Wake(m); }
         }
         public static void FlashTouch(FloorRenderer __instance)
         {
             if (groups.Count == 0 || (object)__instance == null) return;
-            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) m.FlashWatch = true;
+            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) { m.FlashWatch = true; Wake(m); }
         }
         static void ReadProps(Member m)
         {
@@ -1063,6 +1066,66 @@ namespace StutterFix
             }
         }
 #endif
+        // 지난번에 살펴본 뒤로 달라진 것이 없는 장식은 아래 반복문이 확인만 하고 지나간다(Lost Requiem 957개, 프레임당 0.2ms, 대부분 메모리 기다림).
+        // 반복문을 끝까지 지나며 남은 일이 없던 장식에 표시를 해 두고(Rest), 네이티브가 같은 확인을 한꺼번에 해서 볼 것만 차례대로 돌려준다. 조건은 tilerest.cpp 의 sf_batch_quiet.
+        // 엔진 메모리로 알 수 없는 바뀜(색·투명도·스타일·번쩍임)은 그것을 알리는 후처리가 표시를 지운다(Wake).
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct BatchView { internal float Cx, Cy, Cs, Sn, Hw, Hh, Hw0, Hh0; internal int Cached, Bit, Order, Layer; }
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)]
+        static extern unsafe int sf_batch_quiet(long* look, long* native, long* trans, long* go, float* x, float* y, float* rad, byte* mark, int n, BatchView* view, int* outIndex, int* inside);
+        internal static bool QuietOn = true; static int cachedAt = -1; internal static long QuietSkipped, QuietInside, QuietSeen;
+        static int CountInside(Group g, int upTo) { int n = 0; for (int i = 0; i < upTo; i++) if (g.Ms[i].InView && !g.Ms[i].Out) n++; return n; }
+        static void Wake(Member m) { var q = m.Marks; if (q != null) q[m.Slot] = 0; }
+        static void Rest(Group g, Member m, MeshRenderer r, int i, byte kind)
+        {
+            if (g.Quiet == null) return;
+            g.QLook[i] = TileRest.Address(r); g.QNative[i] = m.PR; g.QTrans[i] = m.PT; g.QGo[i] = m.PG; g.QX[i] = m.Cx; g.QY[i] = m.Cy; g.QRad[i] = m.Rad; g.Quiet[i] = kind;
+        }
+        static unsafe int QuietPass(Group g, BatchView v, out int inside)
+        {
+            int n = g.Ms.Length;
+            if (g.Quiet == null)
+            {
+                g.QLook = new long[n]; g.QNative = new long[n]; g.QTrans = new long[n]; g.QGo = new long[n]; g.QX = new float[n]; g.QY = new float[n]; g.QRad = new float[n]; g.Todo = new int[n]; g.Quiet = new byte[n];
+                for (int i = 0; i < n; i++) { if (g.Ms[i].Slot != i) throw new InvalidOperationException("칸 번호"); g.Ms[i].Marks = g.Quiet; }
+            }
+            if (cachedAt < 0) cachedAt = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr"));
+            v.Cached = cachedAt; v.Bit = EngineRead.ChangedBit; v.Order = g.SortOrder; v.Layer = g.SortLayerRaw; int todo, got;
+            fixed (long* a = g.QLook, b = g.QNative, c = g.QTrans, d = g.QGo) fixed (float* x = g.QX, y = g.QY, r = g.QRad) fixed (byte* q = g.Quiet) fixed (int* o = g.Todo)
+                todo = sf_batch_quiet(a, b, c, d, x, y, r, q, n, &v, o, &got);
+            inside = got; QuietSkipped += n - todo; QuietInside += got; QuietSeen += todo;
+#if DEV || AUTOTEST
+            if (QuietVerify) QuietCheck(g, v, todo, got);
+#endif
+            return todo;
+        }
+#if DEV || AUTOTEST
+        internal static bool QuietVerify; internal static long QuietChecks, QuietWrong; static string quietFirst = "";
+        // 거른 장식마다 원래 API 로 다시 확인: 반복문이 보는 것이 정말 하나도 안 바뀌었나 (비용 큼, 측정 판에서는 쓰지 않는다)
+        static void QuietCheck(Group g, BatchView v, int todo, int inside)
+        {
+            int at = 0, seen = 0;
+            for (int i = 0; i < g.Ms.Length; i++)
+            {
+                if (at < todo && g.Todo[at] == i) { at++; continue; }
+                var m = g.Ms[i]; float dx = m.Cx - v.Cx, dy = m.Cy - v.Cy, lx = dx * v.Cs + dy * v.Sn, ly = -dx * v.Sn + dy * v.Cs; QuietChecks++; string bad = null;
+                if (m.Out || !m.NOk || !m.R || !m.Go || m.T.hasChanged || EngineRead.Ptr(m.T) != m.PT || EngineRead.Ptr(m.R) != m.PR || EngineRead.Ptr(m.Go) != m.PG) bad = "객체";
+                else if (m.R.localToWorldMatrix != m.L2W) bad = "위치";
+                else if (g.Quiet[i] == 1) { if (m.InView || m.WouldVis || !(lx > v.Hw + m.Rad || lx < -v.Hw - m.Rad || ly > v.Hh + m.Rad || ly < -v.Hh - m.Rad)) bad = "화면 밖"; }
+                else
+                {
+                    seen++; var M = m.M;
+                    if (!m.InView || !m.Vis || !m.WouldVis || m.Touched || m.AlphaDirty || m.PropDirty || m.FlashWatch) bad = "표시";
+                    else if (!m.R.enabled || !m.Go.activeInHierarchy || !m.R.forceRenderingOff || m.R.sortingOrder != g.SortOrder || m.R.sortingLayerID != g.SortLayer) bad = "렌더러";
+                    else if (!WouldBeVisible(m, 1 << m.Go.layer)) bad = "보임";
+                    else if (!Same(M.GetFloat(idF), g.Flash) || !Same(M.GetFloat(idA), m.A) || !Same(M.GetColor(idC), m.C) || !Same(M.GetColor(idI), m.IC) || !Same(M.GetVector(idU), m.U)) bad = "재질";
+                }
+                if (bad != null) { QuietWrong++; if (quietFirst == "") quietFirst = bad + " " + i + "@" + Time.frameCount; }
+            }
+            if (at != todo || seen != inside) { QuietWrong++; if (quietFirst == "") quietFirst = "개수"; }
+        }
+        internal static string QuietState() { string s = "켬 " + QuietOn + " 준비 " + SfNative.BatchReady + " 묶음 " + groups.Count + " 건너뜀 " + QuietSkipped + " (화면 안 " + QuietInside + ") 살펴봄 " + QuietSeen + " | 대조 " + QuietChecks + " 다름 " + QuietWrong + " " + quietFirst; QuietSkipped = QuietInside = QuietSeen = 0; return s; }
+#endif
         static void Sync(Group g, int index)
         {
             if (Solo.Count > 0) return;   // 진단 중에는 버퍼를 건드리지 않는다
@@ -1081,8 +1144,11 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (NatVerify) VerifyNative(g);
 #endif
-            for (int i = 0; i < ms.Length; i++)
+            bool few = haveCam && QuietOn && !NatOff && alphaHooked && g.SortLayerRaw != int.MinValue && SfNative.BatchReady && EngineRead.Ok; int todo = ms.Length;
+            if (few) { int inside; todo = QuietPass(g, new BatchView { Cx = cx, Cy = cy, Cs = cs, Sn = sn, Hw = hw, Hh = hh, Hw0 = singleCam ? hw0 : -1f, Hh0 = singleCam ? hh0 : -1f }, out inside); inView = inside; }
+            for (int q = 0; q < todo; q++)
             {
+                int i = few ? g.Todo[q] : q; if (g.Quiet != null) g.Quiet[i] = 0;
                 var m = ms[i]; var r = m.R;
                 if (m.Out)
                 {
@@ -1098,7 +1164,7 @@ namespace StutterFix
                 // 파괴 확인은 렌더러 하나로: 게임오브젝트가 파괴되면 그 렌더러·변환도 함께 파괴되어 렌더러의 m_CachedPtr 가 0 이 된다(변환만 따로 파괴할 수 없다).
                 if (nat ? EngineRead.Ptr(r) != m.PR : (!r || !m.Go)) { if (!r || !m.Go) { Dissolve(index, "gone"); return; } m.NOk = false; nat = false; }
                 // 위치(바뀐 표시만 확인, 화면 안/밖 판단에 필요)
-                bool poseDirty = false;
+                bool poseDirty = false, deepIn = false;
                 int hc = nat ? EngineRead.HasChanged(m.PT) : -1;
                 if (hc == 1 || (hc == -1 && m.T.hasChanged))
                 {
@@ -1117,15 +1183,20 @@ namespace StutterFix
                         deep = singleCam && Math.Abs(lx0) + m.Rad < hw0 && Math.Abs(ly0) + m.Rad < hh0;
                     }
                     if (near) NearN++; bool on = near && RenderOn(m, r, nat); m.OnCache = on;
-                    if (on && !deep) ExactTests++; else if (deep) DeepHits++;
+                    deepIn = deep; if (on && !deep) ExactTests++; else if (deep) DeepHits++;
                     bool wv = on && (deep || WouldBeVisible(m, 1 << m.Go.layer));
-                    if (wv != m.WouldVis) { m.WouldVis = wv; CallVis(m, wv); }
+                    if (wv != m.WouldVis) { m.WouldVis = wv; CallVis(m, wv); if (few) { few = false; inView = CountInside(g, i); todo = ms.Length; q = i; } }   // 게임 함수를 불렀으면 뒤의 장식은 거르지 않고 모두 본다
                 }
                 // 화면 밖 장식: 운반 렌더러가 그려도 픽셀이 없다(잘림). 들어올 때 모두 다시 읽는다.
                 if (haveCam)
                 {
                     float dx = m.Cx - cx, dy = m.Cy - cy; float lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
-                    if (lx > hw + m.Rad || lx < -hw - m.Rad || ly > hh + m.Rad || ly < -hh - m.Rad) { if (m.InView) { m.InView = false; g.ConflictDirty = true; } if (poseDirty) Write(g, m); continue; }
+                    if (lx > hw + m.Rad || lx < -hw - m.Rad || ly > hh + m.Rad || ly < -hh - m.Rad) 
+                    {
+                        if (m.InView) { m.InView = false; g.ConflictDirty = true; } if (poseDirty) Write(g, m);
+                        if (nat && !m.WouldVis) Rest(g, m, r, i, 1);
+                        continue;
+                    }
                 }
                 inView++;
                 bool entering = !m.InView; m.InView = true;
@@ -1159,6 +1230,7 @@ namespace StutterFix
                 }
                 else if (dirty) ReadProps(m);
                 if (dirty) Write(g, m);
+                if (nat && vis && deepIn && m.WouldVis && alphaHooked && !m.FlashWatch && !m.Touched && !m.AlphaDirty && !m.PropDirty) Rest(g, m, r, i, 2);
             }
 #if DEV || AUTOTEST
             // 감사: 매 프레임 몇 개씩 재질 해시를 확인해, 위에서 놓친 상수 변경 경로가 있으면 기록한다(제품 빌드에는 없음).
@@ -1194,7 +1266,7 @@ namespace StutterFix
         {
             TrackFloorBatch.Touch(__instance);
             if (groups.Count == 0 || (object)__instance == null) return;
-            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) { m.Touched = true; m.PropDirty = true; }
+            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) { m.Touched = true; m.PropDirty = true; Wake(m); }
         }
         static HarmonyLib.Harmony touchHarmony;
         static void InstallTouch()
@@ -1350,7 +1422,7 @@ namespace StutterFix
         {
             TrackFloorBatch.PropTouch(__instance);
             if (groups.Count == 0 || (object)__instance == null) return;
-            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) m.PropDirty = true;
+            Member m; if (byId.TryGetValue(__instance.GetInstanceID(), out m)) { m.PropDirty = true; Wake(m); }
         }
 
         static void Dissolve(int index, string why)

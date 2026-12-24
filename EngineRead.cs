@@ -61,6 +61,7 @@ namespace StutterFix
         }
 
         internal static long Module { get { return Ok ? mod : 0; } }
+        internal static int ChangedBit { get { return *(int*)(mod + SysIndexRva); } }   // HasChanged 가 보는 자리
         internal static bool MatchAt(int rva, byte[] b) { return Match(rva, b); }
         static bool Match(int rva, byte[] b) { byte* p = (byte*)(mod + rva); for (int i = 0; i < b.Length; i++) if (p[i] != b[i]) return false; return true; }
         static void Init()
