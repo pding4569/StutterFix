@@ -27,6 +27,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_count(int failed);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sf_ext_tiled_take(IntPtr job, int waitMs, int* state);
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_state(IntPtr job);
+        [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern int sf_ext_tiled_probe();   // 이 그래픽 카드에서 자체 시험: 0 아직, 1 맞음, -1 다름(보통 텍스처로)
         [DllImport("sfnative", CallingConvention = CallingConvention.Cdecl)] static extern void sf_ext_tiled_drop(IntPtr job);
         // 똑같은 64KB 칸 함께 쓰기 (2026-12-22): 압축 그림에서 내용이 같은 칸(대부분 완전히 투명한 곳)을 메모리 한 곳에 잇는다.
         // 읽히는 값은 비트까지 같고 VRAM 과 GPU 가 읽는 메모리만 준다. 줄어드는 칸이 MergeMin 보다 적으면 보통 텍스처로 만든다.
@@ -72,7 +73,7 @@ namespace StutterFix
             return n;
         }
         internal static void DropMerged(IntPtr job) { if (job != IntPtr.Zero) sf_ext_tiled_drop(job); }
-        internal static string MergeState() => MergedMade == 0 ? "" : ", 같은 칸 합침 " + MergedMade + "장(원본 " + MergedRgba + ") " + (MergedTiles / 16) + "->" + (MergedUnique / 16) + "MB(찾기 " + MergeMs.ToString("F0") + "ms, 기다림 " + MergeWaitMs.ToString("F0") + "ms, 만듦 " + sf_ext_tiled_count(0) + ", 실패 " + sf_ext_tiled_count(1) + ")";
+        internal static string MergeState() => MergedMade == 0 ? "" : ", 같은 칸 합침 " + MergedMade + "장(원본 " + MergedRgba + ") " + (MergedTiles / 16) + "->" + (MergedUnique / 16) + "MB(찾기 " + MergeMs.ToString("F0") + "ms, 기다림 " + MergeWaitMs.ToString("F0") + "ms, 만듦 " + sf_ext_tiled_count(0) + ", 실패 " + sf_ext_tiled_count(1) + ", 자체 시험 " + (sf_ext_tiled_probe() > 0 ? "맞음" : sf_ext_tiled_probe() < 0 ? "다름(안 씀)" : "아직") + ")";
         // 유니티에 넘기기: 감싼 직후 렌더 스레드 이벤트로 우리 참조를 놓는다. 유니티가 렌더 스레드에서 그 텍스처의 뷰(SRV)를 만들며 참조를 잡으므로
         // (참조 수 1 -> 2 확인) 그 뒤로는 유니티가 지울 때 원래 텍스처처럼 바로 풀린다. 맵을 바꿀 때 앞 맵 텍스처가 열기 프레임 동안 남는 일이 없다.
         // 놓을 때 참조가 0 이 되면(유니티가 잡지 않음) 그 텍스처는 이미 풀린 것이라 위험하다: 개수를 세어 로그에 남긴다(0 이어야 함)

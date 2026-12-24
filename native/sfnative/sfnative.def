@@ -181,3 +181,4 @@ EXPORTS
     sf_step_tiles @178
     sf_fx_map @179
     sf_fx_set @180
+    sf_ext_tiled_probe @181

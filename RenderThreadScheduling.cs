@@ -27,7 +27,7 @@ namespace StutterFix
         internal static void Tick()
         {
             if(!enabled&&lease==null&&pending==0)return;
-            int key=enabled&&Hitch.Playing?((mode==1?1:0)+(cores?4:0)+(avoidZero?8:0)):0;
+            int key=enabled&&Hitch.Playing?((mode==1&&!ThreadScheduling.FewCores?1:0)+(cores?4:0)+(avoidZero?8:0)+(mode==1&&ThreadScheduling.FewCores?16:0)):0;
             if(key==lastKey&&pending==0)return;
             float now=Time.unscaledTime;
             if(now<retry)return;
@@ -37,7 +37,7 @@ namespace StutterFix
                 {
                     if(!Release()){retry=now+1;Status="렌더 스레드 복구 재시도 대기";return;}
                     lastKey=key;
-                    if(key==0){Status=enabled&&mode==2?"오디오 예약은 메인 스레드만 적용":"꺼짐";return;}
+                    if((key&15)==0){Status=enabled&&mode==2?"오디오 예약은 메인 스레드만 적용":(key&16)!=0?"쉼(쓸 수 있는 코어 "+ThreadScheduling.Usable+"개)":"꺼짐";return;}
                     IntPtr callback=sf_render_thread_capture_event_ptr_v1();
                     if(callback==IntPtr.Zero)throw new InvalidOperationException("Native callback unavailable");
                     pending=sf_render_thread_capture_begin_v1();

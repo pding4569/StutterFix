@@ -1206,7 +1206,7 @@ namespace StutterFix
                 BeginGroup();
                 int threadMode = c.ThreadSchedulingMode == 0 ? 0 : 1;
                 if (Segment("threadmode", ref threadMode, new[] { T("끔", "Off"), T("우선순위", "Priority") })) { c.ThreadSchedulingMode = threadMode; ch = true; }
-                P(T("곡 중 메인·렌더 스레드 우선순위를 함께 높이면 끊김이 줄어듭니다. 곡 밖에서는 원래대로 복구합니다. 두 설정 모두 기본 켬이며 방송·녹화 프로그램이 CPU를 덜 받을 수 있습니다.", "Raising main and render thread priority together reduces hitches. Restores outside play. Both settings are on by default; streaming or recording apps may get less CPU time."), sDim);
+                P(T("곡 중 메인·렌더 스레드 우선순위를 함께 높이면 끊김이 줄어듭니다. 곡 밖에서는 원래대로 복구합니다. 두 설정 모두 기본 켬이며 방송·녹화 프로그램이 CPU를 덜 받을 수 있습니다. 쓸 수 있는 코어가 2개뿐인 PC에서는 오히려 느려져서 저절로 쉽니다.", "Raising main and render thread priority together reduces hitches. Restores outside play. Both settings are on by default and rest by themselves on PCs with only two usable cores, where they slow the game down; streaming or recording apps may get less CPU time."), sDim);
                 ch |= Option("threadrender",ref c.ThreadRenderScheduling,T("렌더 스레드도 적용","Also apply to render thread"),
                     T("위 우선순위·코어 선택을 렌더 스레드에도 적용하고 곡 밖·모드 내리기에서 복구합니다. 오디오 방식 예약은 메인 스레드에만 적용합니다. 우선순위와 함께 기본 켬입니다.","Applies the priority/core choices to the render thread; restores outside play and on unload. Audio-task registration applies to the main thread only. On by default together with priority."),null);
                 ch |= Option("playprio",ref c.PlayPriority,T("게임 전체도 함께 높이기","Raise the whole game too"),

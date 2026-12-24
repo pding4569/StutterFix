@@ -24,21 +24,33 @@ namespace StutterFix
         private static ulong oldMask,ownMask;
         private static float nextRestoreAttempt;
         internal static string Status="꺼짐";
+        // 쓸 수 있는 코어가 2개뿐이면 메인·렌더 스레드를 맨 앞에 두지 않는다(2026-12-24): 둘이 코어를 다 차지해서, 그 둘이 기다리는 작업 스레드가 못 돈다.
+        // 코어를 줄여 켠 게임, 켬 -> 끔: 2코어 HELLO 287 -> 385 FPS(작업 스레드 1개), 1분에 20ms 넘는 프레임 12 -> 0(작업 스레드 5개면 118 -> 0), DD 316 -> 463, Exit 408 -> 506.
+        // 3코어부터는 켬이 낫다: 3코어 HELLO 395 -> 515, DD 비슷. 4코어 HELLO 459 -> 516
+        internal static int Usable=int.MaxValue;
+        internal static bool FewCores{get{return Usable<=2;}}
+        internal static void CountCores()
+        {
+            UIntPtr mine,system;ulong m=GetProcessAffinityMask(GetCurrentProcess(),out mine,out system)?mine.ToUInt64():0;
+            if(m==0){Usable=Environment.ProcessorCount;return;}   // 프로세서 그룹이 여럿이면 0
+            int n=0;while(m!=0){m&=m-1;n++;}Usable=n;
+        }
         internal static void Configure(int value,bool performanceCores,bool avoidLogicalZero=false)
         {mode=value>=0&&value<=2?value:0;cores=performanceCores;avoidZero=avoidLogicalZero;}
         internal static void Tick()
         {
-            int key=Hitch.Playing?mode+(cores?4:0)+(avoidZero?8:0):0;
+            if(!Hitch.Playing)CountCores();
+            int use=mode==1&&FewCores?0:mode,key=Hitch.Playing?use+(cores?4:0)+(avoidZero?8:0)+(use!=mode?16:0):0;
             if(key==lastKey)return;
             if(UnityEngine.Time.unscaledTime<nextRestoreAttempt)return;
             try
             {
                 if(!Restore()){nextRestoreAttempt=UnityEngine.Time.unscaledTime+1f;return;}
                 nextRestoreAttempt=0;
-                lastKey=key;if(key==0){Status="꺼짐";return;}
+                lastKey=key;if((key&15)==0){Status=key!=0?"쉼(쓸 수 있는 코어 "+Usable+"개)":"꺼짐";return;}
                 owner=GetCurrentThreadId();var thread=GetCurrentThread();
                 Status="main="+owner;
-                if(mode==1)
+                if(use==1)
                 {
                     oldPriority=GetThreadPriority(thread);
                     if(oldPriority==int.MaxValue||!SetThreadPriority(thread,15))throw new InvalidOperationException("Thread priority unavailable");

@@ -176,6 +176,8 @@ METHOD=scrCamera bin/Release/net8.0/ILScan.exe <dll> ZZZ     # 타입의 메서�
 | 곡이 끝나는 순간(골인 프레임)과 그 뒤 연출의 끊김: 모드의 "멈췄을 때 하자"고 미룬 일(BarCut 이 곡 중 처음 본 필터에 Harmony 패치 붙이기 하나 4~10ms, HiddenHit 재확인 2ms)이 `Hitch.Playing` 이 꺼지는 바로 그 프레임에 몰림 + 게임 결과 화면(`DetailedResults`) 첫 컴파일 4ms | 곡 전체 두 판 모두 같은 자리: HELLO 185.04초 19ms, Lost 544.79초 16~18ms, Windflower 361.59초 18~20ms | `Hitch.Calm`(일시정지·편집 화면·곡 끝 3초 뒤)에서만 하고 `DetailedResults` 는 `JitWarm` 에. HELLO 12.4/7.3ms, Lost 4.5~4.9ms. 교훈: 미룬 일의 조건으로 `!Hitch.Playing` 만 쓰지 말 것 |
 | Arche 258.0초: 이미지 바꾸기 효과 하나에 장식 6,714개(6,526개는 투명). 투명한 장식은 이미지를 미루기만 하는데 그 전에 값 16개를 계산해 넣고 색·보임을 다시 맞췄음 | 프레임 19ms 중 이미지 효과 9ms | GPU 쪽 투명도가 0 이고 미룰 수 있으면 미룰 이미지만 바꿔 둠(`DeferGpuImageAgain`, 값은 이미지를 넣기 직전에 원래처럼 맞춤), 사전 확인·이미지 찾기·`ImageOffload.Ensure` 는 효과마다 한 번. 대조 5,859번 다름 0. 18.2→15.2ms |
 | Lost Requiem 528.4초: 타일 이동 효과 하나가 기록·표 4만 개를 새로 만듦 | 15.4~16.3ms | 1,500칸 넘는 이동 효과가 있는 맵에서만 가장 큰 효과 몫을 곡 준비 때 미리 만듦(`AnimPool.BigPlan`, 준비 13ms, 판마다 쓴 만큼만 채움). 12.9~14.2ms, 평균 FPS 같음(-0.1%) |
+| 소프트웨어 그래픽(WARP: 드라이버 없음·가상 PC)에서 재생을 시작하면 게임이 꺼짐 (12-24): 같은 64KB 칸 함께 쓰기. WARP 는 tiled resource 2단계를 할 수 있다고 하지만 BC7·BC1 을 칸으로 읽으면 d3d10warp 안에서 죽는다(칸을 합치지 않아도, 저장소를 잡고 있어도. RGBA 는 정상) | `tools/TileRace/warp.cpp warp 6` 로 게임 밖 재현. 게임은 `-force-d3d11 -force-driver-type-warp`, 기능을 나눠 끈 네 판 중 칸 함께 쓰기를 끈 판만 살아남음 | 제조사 0x1414 는 쓰지 않음 + 처음 쓸 때 렌더 스레드에서 자체 시험(섞어 이은 칸 3종을 복사해 읽고 한 바이트라도 다르면 끔, `sf_ext_tiled_probe`). WARP 다섯 맵 재생, 쌍둥이 그리기(자르기·움직임 흐림·필터 줄이기) 픽셀 차이 0. **가장자리의 잘린 칸과 안쪽 칸을 이으면 내용이 같아도 틀린 픽셀이 나온다**(warp.cpp loose): 덮는 크기가 같은 칸끼리만 |
+| 쓸 수 있는 코어가 2개면 메인·렌더 스레드 우선순위(2.8부터 기본 켬)가 해로움 (12-24): 두 스레드가 코어를 다 차지해 그 둘이 기다리는 작업 스레드가 못 돈다 | 코어를 줄여 켠 게임(safeprof `affinity`), 켬 → 끔: 2코어 HELLO 287 → 385 FPS(작업 스레드 1개, 1분에 20ms 넘는 프레임 12 → 0), DD 316 → 463, Exit 408 → 506. 3코어 HELLO 켬 515 / 끔 395, 4코어 516 / 459 | 쓸 수 있는 코어가 2개 이하면 저절로 쉼(`ThreadScheduling.FewCores`). 프로세스 우선순위(PlayPriority)는 2코어에서도 그대로 |
 
 ## 측정에서 배운 것 (반복하지 말 것)
 
@@ -402,6 +404,10 @@ HELLO86~89초4배 글로우끔/켬의 실제 그림 대조는 새 그림99/134·
 - **미리 설정 시각 도구의 적용/증거**: Preset 필드만 바꾸면 material ready=False·실행0인채 그림이 저장된다. 기존Main.ApplyConfig와 설정 원상복구를 함께 쓰고 실제ready/coordinator/frames 및각요청화면조건을 검증한다. retry의곡시작로그는1개일수있다. 요청곡20초±2.334ms는GPU캡처완료/완전히동일한그림시각의증명이아니다.2초뒤누적FX상태로캡처바로그프레임의글로우실행을확정하지않는다.8원본PNG는시각자료이며성능대조에넣지않는다(셰이더13장).
 - **표본 측정기는 메인 스레드를 멈춘 동안 관리 코드를 부르면 안 된다 (2026-12-24)**: 처음 지나는 호출 하나가 Mono 의 컴파일 잠금을 기다리는데, 멈춘 메인 스레드가 그 잠금을 쥐고 있어 게임이 켜지다 영영 멈췄다. 정지~재개는 시험용 `tools/jitlog/jitlog.cpp` 의 `prof_sample` 이 한다.
 - `VirtualQuery` 의 BaseAddress 는 영역의 시작이 아니라 물은 주소의 페이지다. 아래로 훑을 때는 AllocationBase 로 건너뛴다(4KB 씩 내려가 13초 걸린 적이 있다).
+
+- **측정 바탕 설정은 사용자 PC 의 Settings.xml 이다**(12-24에 알아챔): 실험 옵션(ThreadSchedulingMode 2, 0번 코어 제외, MoveEpsilon, TagIndex, PhysicsPause …)이 켜져 있어 새로 설치한 사용자와 다르다. HELLO·DD 에서는 FPS 가 같았지만(같은 곡 안 번갈아, 순서 바꿔 두 판), 출시 전 비교는 설정 묶음에 `__fresh__`(빈 설정 파일)를 넣어 기본값으로 잰다.
+- **같은 곡 안에서 설정을 번갈아 재면 앞 순서가 늘 빠를 수 있다**(HELLO 7%, DD 7%: 곡 구간 차이). 순서를 바꾼 판이 없으면 결론을 내지 않는다.
+- **이 PC 에 없는 조건을 흉내 낸다**: 소프트웨어 그래픽·D3D12(safeprof `args`), 적은 코어(`affinity` + `-job-worker-count 1`), 다른 윈도우 언어(모드 폴더 `culture-tr-TR.txt`: 작업 스레드는 윈도우 언어를 따르고 메인만 게임이 en-US 로 바꾼다), 꽉 찬 캐시(`tools/cachecheck`), 다른 프로그램의 부하(`tools/burst`). 이 게임은 Vulkan 을 지원하지 않는다.
 
 ## 설정 창 디자인 (2026-10-04, `SettingsWindow.cs`)
 

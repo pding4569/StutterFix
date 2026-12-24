@@ -76,6 +76,15 @@ namespace StutterFix
 
             Entry = modEntry;
 #if AUTOTEST
+            // 다른 언어의 윈도우 흉내(culture-tr-TR.txt): 작업 스레드는 윈도우 언어를 따르고, 메인 스레드는 게임이 en-US 로 바꾼다(ADOStartup.SetLocale)
+            foreach (var cf in System.IO.Directory.GetFiles(modEntry.Path, "culture-*.txt")) try
+            {
+                var ci = new System.Globalization.CultureInfo(System.IO.Path.GetFileNameWithoutExtension(cf).Substring(8)); string was = System.Globalization.CultureInfo.CurrentCulture.Name;
+                System.Globalization.CultureInfo.DefaultThreadCurrentCulture = ci; System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = ci; if (was != "en-US") System.Globalization.CultureInfo.CurrentCulture = ci;
+                string seen = ""; var ct = new System.Threading.Thread(() => seen = 1.5f.ToString()); ct.Start(); ct.Join();
+                UnityEngine.Debug.Log("[StutterFix] [자동 시험] 언어 흉내 " + ci.Name + ": 메인 " + was + " -> " + System.Globalization.CultureInfo.CurrentCulture.Name + ", 작업 스레드의 1.5 = " + seen);
+            }
+            catch (Exception ex) { UnityEngine.Debug.Log("[StutterFix] [자동 시험] 언어 흉내 실패 " + ex.Message); }
             bool startProf = System.IO.File.Exists(System.IO.Path.Combine(modEntry.Path, "startprof.txt"));   // 모드가 켜지는 동안의 표본(시험)
             if (startProf) try { UnityEngine.Debug.Log("[StutterFix] [startprof] " + ProfSamp.Begin("1000 native full max=60000")); } catch (Exception ex) { UnityEngine.Debug.Log("[StutterFix] [startprof] " + ex); }
 #endif

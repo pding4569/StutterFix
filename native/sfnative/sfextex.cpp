@@ -63,6 +63,7 @@ static std::condition_variable g_tdone;
 static std::vector<TiledJob*> g_tqueue;    // 렌더 스레드가 할 일: 만들기 또는(dropped) 버리기
 static volatile long g_tpending = 0, g_filled = 0, g_fillFailed = 0;
 static int g_tier = -1;
+static volatile long g_probe = 0;         // 처음 쓸 때 해 보는 시험: 0 아직, 1 맞음, -1 다름(이 기능만 끔)
 
 static int TiledTier()
 {
@@ -73,6 +74,14 @@ static int TiledTier()
         D3D11_FEATURE_DATA_D3D11_OPTIONS1 o = {};
         if (SUCCEEDED(d2->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS1, &o, sizeof(o)))) tier = (int)o.TiledResourcesTier;
         d2->Release();
+    }
+    // 소프트웨어 그래픽(WARP, 드라이버가 없거나 가상 PC)은 할 수 있다고 하지만 압축 텍스처를 칸으로 읽으면 죽는다
+    // (tools/TileRace/warp.cpp: 칸을 합치지 않은 표준 쓰임에서도, 저장소를 잡고 있어도 같은 자리. 윈도우 10 19041)
+    IDXGIDevice* xd = nullptr; IDXGIAdapter* xa = nullptr;
+    if (tier && SUCCEEDED(g_dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&xd))) && xd)
+    {
+        if (SUCCEEDED(xd->GetAdapter(&xa)) && xa) { DXGI_ADAPTER_DESC ad = {}; if (SUCCEEDED(xa->GetDesc(&ad)) && ad.VendorId == 0x1414) tier = 0; xa->Release(); }
+        xd->Release();
     }
     return g_tier = tier;
 }
@@ -107,7 +116,7 @@ extern "C" __declspec(dllexport) void* sf_ext_tiled_prepare(int w, int h, int fo
     const bool raw = blockBytes == 4;
     if (raw ? pitch != w * 4 : (w & 3) || (h & 3) || pitch != w / 4 * blockBytes) return nullptr;
     const UINT TB = raw ? 512 : 1024, TR = raw ? 128 : 64, tw = TB / (UINT)blockBytes * (raw ? 1 : 4), th = raw ? 128 : 256;   // 칸 한 줄 바이트, 칸의 블록 줄 수, 칸의 픽셀 크기
-    if ((UINT)w < tw || (UINT)h < th || TiledTier() < 2) return nullptr;
+    if ((UINT)w < tw || (UINT)h < th || TiledTier() < 2 || g_probe < 0) return nullptr;
     const UINT rows = raw ? (UINT)h : (UINT)h / 4, nx = ((UINT)pitch + TB - 1) / TB, ny = (rows + TR - 1) / TR, n = nx * ny;
     if (n < 2 || (int)n <= minSave || nx > 0xFFFF || ny > 0xFFFF) return nullptr;
     const uint8_t* src = static_cast<const uint8_t*>(data);
@@ -125,7 +134,7 @@ extern "C" __declspec(dllexport) void* sf_ext_tiled_prepare(int w, int h, int fo
             auto range = seen.equal_range(hv);
             for (auto it = range.first; it != range.second && found == 0xFFFFFFFFu; ++it)
             {
-                // 해시가 같아도 크기와 내용을 끝까지 비교한다
+                // 해시가 같아도 크기와 내용을 끝까지 비교한다. 크기가 다른 칸(가장자리의 잘린 칸과 안쪽 칸)을 이으면 내용이 같아도 틀린 픽셀이 나온다(tools/TileRace/warp.cpp loose)
                 const UINT j = first[it->second], jx = j % nx, jy = j / nx;
                 const UINT jb = (UINT)pitch - jx * TB < TB ? (UINT)pitch - jx * TB : TB, jr = rows - jy * TR < TR ? rows - jy * TR : TR;
                 if (jb != cb || jr != cr) continue;
@@ -192,6 +201,39 @@ static ID3D11Texture2D* MakeTiled(ID3D11Device2* d2, ID3D11DeviceContext2* c, Ti
     return tex;
 }
 
+// 드라이버마다 칸을 제대로 잇는지 한 번 해 본다(렌더 스레드, 맵을 여는 동안 몇 ms): 무작위 내용의 칸을 섞어 이은 텍스처를 보통 텍스처로 복사해 읽고,
+// 우리가 넣은 것과 한 바이트라도 다르면 이 기능을 쓰지 않는다(모두 보통 텍스처로).
+static bool ProbeFormat(ID3D11Device2* d2, ID3D11DeviceContext2* c, DXGI_FORMAT format, UINT w, UINT h, UINT blockBytes)
+{
+    TiledJob job; const bool raw = blockBytes == 4; const UINT TB = raw ? 512 : 1024, TR = raw ? 128 : 64, px = raw ? 1 : 4;
+    job.w = (int)w; job.h = (int)h; job.format = (int)format; job.bind = D3D11_BIND_SHADER_RESOURCE; job.misc = 0; job.tw = TB / blockBytes * px; job.th = TR * px; job.state = 0; job.dropped = false; job.tex = nullptr;
+    const UINT pitch = w / px * blockBytes, rows = h / px, n = (job.nx = (pitch + TB - 1) / TB) * (job.ny = (rows + TR - 1) / TR), u = 3;
+    if (pitch % TB || rows % TR || n < 6) return false;
+    job.data.resize(u * 65536); uint32_t r = 2463534242u; for (size_t i = 0; i < job.data.size(); i += 4) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; memcpy(&job.data[i], &r, 4); }
+    job.map.resize(n); for (UINT i = 0; i < n; i++) job.map[i] = i < u ? u - 1 - i : (i * 7 + i / job.nx) % u;
+    ID3D11Texture2D* t = MakeTiled(d2, c, &job); if (!t) return false;
+    D3D11_TEXTURE2D_DESC d = {}; d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = format; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* s = nullptr; bool ok = SUCCEEDED(d2->CreateTexture2D(&d, nullptr, &s)) && s;
+    if (ok)
+    {
+        c->CopyResource(s, t); D3D11_MAPPED_SUBRESOURCE m = {}; ok = SUCCEEDED(c->Map(s, 0, D3D11_MAP_READ, 0, &m));
+        if (ok)
+        {
+            for (UINT i = 0; ok && i < n; i++) for (UINT y = 0; y < TR && ok; y++)
+                ok = memcmp(static_cast<uint8_t*>(m.pData) + (size_t)(i / job.nx * TR + y) * m.RowPitch + (size_t)(i % job.nx) * TB, &job.data[(size_t)job.map[i] * 65536 + (size_t)y * TB], TB) == 0;
+            c->Unmap(s, 0);
+        }
+        s->Release();
+    }
+    t->Release(); return ok;
+}
+static bool Probe(ID3D11Device2* d2, ID3D11DeviceContext2* c)
+{
+    try { return ProbeFormat(d2, c, DXGI_FORMAT_BC7_UNORM, 1024, 512, 16) && ProbeFormat(d2, c, DXGI_FORMAT_BC1_UNORM, 1536, 512, 8) && ProbeFormat(d2, c, DXGI_FORMAT_R8G8B8A8_UNORM, 512, 256, 4); }
+    catch (...) { return false; }
+}
+extern "C" __declspec(dllexport) int sf_ext_tiled_probe() { return (int)g_probe; }
+
 static void __stdcall ext_tiled_event(int)
 {
     std::vector<TiledJob*> todo;
@@ -200,13 +242,14 @@ static void __stdcall ext_tiled_event(int)
     ID3D11Device2* d2 = nullptr; ID3D11DeviceContext* c0 = nullptr; ID3D11DeviceContext2* c = nullptr;
     g_dev->QueryInterface(__uuidof(ID3D11Device2), reinterpret_cast<void**>(&d2)); g_dev->GetImmediateContext(&c0);
     if (c0) c0->QueryInterface(__uuidof(ID3D11DeviceContext2), reinterpret_cast<void**>(&c));
+    if (!g_probe && d2 && c) g_probe = Probe(d2, c) ? 1 : -1;
     for (TiledJob* job : todo)
     {
         bool dropped; { std::lock_guard<std::mutex> g(g_tlock); dropped = job->dropped; }
         ID3D11Texture2D* tex = nullptr;
         if (!dropped)
         {
-            if (d2 && c) { try { tex = MakeTiled(d2, c, job); } catch (...) { tex = nullptr; } }
+            if (d2 && c && g_probe > 0) { try { tex = MakeTiled(d2, c, job); } catch (...) { tex = nullptr; } }
             InterlockedIncrement(tex ? &g_filled : &g_fillFailed);
             std::lock_guard<std::mutex> g(g_tlock);
             dropped = job->dropped;   // 만드는 사이에 버려졌으면 여기서 정리
