@@ -17,8 +17,37 @@ namespace StutterFix
         static AccessTools.FieldRef<long> userId; static AccessTools.FieldRef<string> branch; static AccessTools.FieldRef<long[]> devList;
         static bool has, val; static long kId; static string kBranch; static long[] kList;
 
+        // ---- 화면 필터가 매 프레임 묻는 "이 그래픽 카드가 이 렌더 텍스처 형식을 지원하나" ----
+        // PostEffectsBase.CheckSupport(두 번)·CameraMotionBlur.OnRenderImage(한 번)이 프레임마다 SystemInfo.SupportsRenderTextureFormat 을 부른다.
+        // 안에서 Enum.IsDefined(할당)로 이름 목록을 뒤지고 엔진에 묻는다. 답은 그래픽 장치에 달려 있어 게임이 켜져 있는 동안 같다.
+        // Timeline 프레임 1.25ms 중 0.011ms (12-24).
+        static readonly byte[] rtKnown = new byte[64]; internal static long RtHits; static int rtSwapped;
+        public static bool SupportsRt(UnityEngine.RenderTextureFormat f)
+        {
+            int i = (int)f; if (!Enabled || (uint)i >= 64u) return UnityEngine.SystemInfo.SupportsRenderTextureFormat(f);
+            byte v = rtKnown[i]; if (v == 0) rtKnown[i] = v = (byte)(UnityEngine.SystemInfo.SupportsRenderTextureFormat(f) ? 1 : 2); else RtHits++;
+            return v == 1;
+        }
+        public static System.Collections.Generic.IEnumerable<CodeInstruction> RtTranspiler(System.Collections.Generic.IEnumerable<CodeInstruction> code)
+        {
+            var ask = AccessTools.Method(typeof(UnityEngine.SystemInfo), "SupportsRenderTextureFormat"); var mine = AccessTools.Method(typeof(GameMemo), nameof(SupportsRt));
+            foreach (var c in code) { if (ask != null && c.Calls(ask)) { c.opcode = System.Reflection.Emit.OpCodes.Call; c.operand = mine; rtSwapped++; } yield return c; }
+        }
+        static void InstallRt(Harmony h)
+        {
+            try
+            {
+                var b = TypeNames.Find("UnityStandardAssets.ImageEffects.PostEffectsBase"); var m = TypeNames.Find("UnityStandardAssets.ImageEffects.CameraMotionBlur"); rtSwapped = 0;
+                var one = b == null ? null : AccessTools.DeclaredMethod(b, "CheckSupport", new[] { typeof(bool) }); var two = m == null ? null : AccessTools.DeclaredMethod(m, "OnRenderImage");
+                var t = new HarmonyMethod(typeof(GameMemo), nameof(RtTranspiler)); if (one != null) h.Hook(one, transpiler: t); if (two != null) h.Hook(two, transpiler: t);
+                Lg.I("[값 기억] 렌더 텍스처 형식 지원 묻기 " + rtSwapped + "곳");
+            }
+            catch (Exception e) { Lg.I("[값 기억] 형식 지원 기억 설치 실패, 원래대로: " + e.Message); }
+        }
+
         internal static void Install(Harmony h)
         {
+            InstallRt(h);
             var getter = AccessTools.PropertyGetter(typeof(GCS), "isDev");
             var fId = AccessTools.Field(typeof(DiscordController), "currentUserID");
             var fBr = AccessTools.Field(typeof(GCS), "steamBranchName");
@@ -41,7 +70,7 @@ namespace StutterFix
             if (!Enabled || has) return;
             Misses++; val = __result; kId = userId(); kBranch = branch(); kList = devList(); has = true;
         }
-        internal static string State() { return "enabled=" + Enabled + " isDev hits=" + Hits + " misses=" + Misses + " value=" + val + " | guiGate=" + GuiGate + " gated=" + gated + " gatedFrames=" + GatedFrames; }
+        internal static string State() { return "enabled=" + Enabled + " isDev hits=" + Hits + " misses=" + Misses + " value=" + val + " rtHits=" + RtHits + " | guiGate=" + GuiGate + " gated=" + gated + " gatedFrames=" + GatedFrames; }
 
         // ---- UMM 창이 닫혀 있을 때 유니티의 GUILayout 준비 건너뛰기 ----
         // UMM UI 컴포넌트에 OnGUI 가 있어 유니티가 프레임마다(Layout·Repaint 등 이벤트마다) GUILayoutUtility.Begin 으로 레이아웃 캐시를 만든다(할당).
