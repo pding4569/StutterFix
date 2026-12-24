@@ -407,6 +407,7 @@ HELLO86~89초4배 글로우끔/켬의 실제 그림 대조는 새 그림99/134·
 
 - **측정 바탕 설정은 사용자 PC 의 Settings.xml 이다**(12-24에 알아챔): 실험 옵션(ThreadSchedulingMode 2, 0번 코어 제외, MoveEpsilon, TagIndex, PhysicsPause …)이 켜져 있어 새로 설치한 사용자와 다르다. HELLO·DD 에서는 FPS 가 같았지만(같은 곡 안 번갈아, 순서 바꿔 두 판), 출시 전 비교는 설정 묶음에 `__fresh__`(빈 설정 파일)를 넣어 기본값으로 잰다.
 - **같은 곡 안에서 설정을 번갈아 재면 앞 순서가 늘 빠를 수 있다**(HELLO 7%, DD 7%: 곡 구간 차이). 순서를 바꾼 판이 없으면 결론을 내지 않는다.
+- **2.8.2 와 3.0.0 후보(6f044ea) 전체 비교 (12-24)**: 두 버전 모두 새 설치 기본값(`__fresh__`), 자동 해상도만 끔, 게임 r152. 표는 `docs/patch-notes-3.0.0.md`. 도구 `mkcmp282.py`(E:/StutterFixWork, 저장소 밖) + `cmploadread.py`. `[곡]` 줄의 '가장 긴 프레임'에는 키를 누르기 전 GPU 장식 준비가 들어가므로 비교에는 '곡 시작 연출 뒤'를 쓴다. Exit 66.3초 29ms 는 다섯 판 중 한 번(효과·장식 0, VRAM 3.3/8GB, 원인 미확인), 매 판 반복되는 것은 19.8초·69.9초 6~7ms 뿐.
 - **이 PC 에 없는 조건을 흉내 낸다**: 소프트웨어 그래픽·D3D12(safeprof `args`), 적은 코어(`affinity` + `-job-worker-count 1`), 다른 윈도우 언어(모드 폴더 `culture-tr-TR.txt`: 작업 스레드는 윈도우 언어를 따르고 메인만 게임이 en-US 로 바꾼다), 꽉 찬 캐시(`tools/cachecheck`), 다른 프로그램의 부하(`tools/burst`). 이 게임은 Vulkan 을 지원하지 않는다.
 
 ## 설정 창 디자인 (2026-10-04, `SettingsWindow.cs`)
