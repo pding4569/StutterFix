@@ -323,6 +323,10 @@ namespace StutterFix
                         deadMats = null; HeapPath.Exclude = null; HeapPath.SkipInto = null; 
                     }
         private static int openPhase, gamePhase; private static scnGame gameOld;
+#if AUTOTEST
+        private static bool optSaveOff;
+        public static bool NoSave() { return false; }
+#endif
         // 장면이 바뀔 때마다 누가 불렀는지 남긴다 (12-24: 연 맵이 한 프레임 만에 메뉴로 돌아간 판이 한 번 있었다)
         private static void SceneTrace()
         {
@@ -1043,6 +1047,20 @@ namespace StutterFix
                         return true;
                     }
 #if AUTOTEST
+                case "gameopt":   // gameopt <이름> <값> : 게임 자체 옵션을 이 실행에서만 바꾼다. 먼저 게임의 저장을 막아서 사용자의 저장 파일은 그대로다
+                {
+                    var go = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (go.Length != 2 || PlayerPrefsJson.nonSyncedKeys.Contains(go[0])) throw new Exception("gameopt <이름> <값> (레지스트리에 두는 옵션은 안 됨)");
+                    if (!optSaveOff)
+                    {
+                        new Harmony("StutterFix.autotest.gameopt").Patch(AccessTools.Method(typeof(PlayerPrefsJson), "Save"), prefix: new HarmonyMethod(typeof(AutoTest), nameof(NoSave)));
+                        optSaveOff = true;
+                    }
+                    var gp = PlayerPrefsJson.Get(PlayerPrefsJson.FileType.General); bool gb; int gi;
+                    if (bool.TryParse(go[1], out gb)) gp.SetBool(go[0], gb); else if (int.TryParse(go[1], out gi)) gp.SetInt(go[0], gi); else throw new Exception("값은 True/False 나 정수");
+                    Log("게임 옵션 " + go[0] + " = " + go[1] + " (이 실행만, 저장 막음) | 경쟁 모드 " + Persistence.enableCompetitiveMode + ", 최고 판정 글자 " + Persistence.hitMarginPerfectText + ", 오차 막대 " + Persistence.hitErrorMeterSize);
+                    return true;
+                }
                 case "hittexts": Log("[판정 글자] " + HitTextFade.Counts()); return true;
 #endif
                 case "game":

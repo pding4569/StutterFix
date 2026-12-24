@@ -76,6 +76,11 @@ namespace StutterFix
                 h.Hook(setAlpha, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(AlphaPrefix)) { priority = Priority.Last });
                 // 이미 만들어진 판정 글자(모드를 다시 불러온 경우)
                 foreach (var m in UnityEngine.Object.FindObjectsOfType<scrHitTextMesh>(true)) Add(m);
+                if (border != null)
+                {
+                    var show = AccessTools.Method(typeof(scrHitTextMesh), "Show");
+                    if (show != null) h.Hook(show, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(ShowPostfix)) { priority = Priority.Last });
+                }
                 Lg.I("[판정 글자] 사라질 때 색만 바꾸기 설치");
             }
             catch (Exception ex) { Enabled = false; Lg.I("[판정 글자] 설치 실패: " + ex.Message); }
@@ -85,7 +90,7 @@ namespace StutterFix
         internal static bool Verify; internal static long BorderChecks; internal static long GenAll, GenHit, GenBorder, GenFrames, SlowScale, SlowDirty; private static int genFrame, countFrom; private static float countSong;
         internal static string Counts()
         {
-            string s = "프레임 " + (Time.frameCount - countFrom) + ", 메시 새로 만듦 " + GenAll + " (본 글자 " + GenHit + ", 테두리 " + GenBorder + ") 프레임 " + GenFrames + "개, 색만 " + Fast + ", 원래 길 " + Slow + " (크기 다름 " + SlowScale + ", 이미 바뀜 " + SlowDirty + "), 전체 다시 만든 것과 비교 " + DevChecks + "(테두리 " + BorderChecks + ") 다름 " + DevDiff + (DevFirst != null ? " " + DevFirst : "");
+            string s = "숨은 테두리 멈춤 " + Hidden + ", 프레임 " + (Time.frameCount - countFrom) + ", 메시 새로 만듦 " + GenAll + " (본 글자 " + GenHit + ", 테두리 " + GenBorder + ") 프레임 " + GenFrames + "개, 색만 " + Fast + ", 원래 길 " + Slow + " (크기 다름 " + SlowScale + ", 이미 바뀜 " + SlowDirty + "), 전체 다시 만든 것과 비교 " + DevChecks + "(테두리 " + BorderChecks + ") 다름 " + DevDiff + (DevFirst != null ? " " + DevFirst : "");
             GenAll = GenHit = GenBorder = GenFrames = SlowScale = SlowDirty = Fast = Slow = SameColor = 0; countFrom = Time.frameCount; return s;
         }
 #endif
@@ -97,6 +102,17 @@ namespace StutterFix
             states.Remove(mesh.text);
             var b = border != null ? border(mesh) : null;
             if (!ReferenceEquals(b, null)) states.Remove(b);
+        }
+
+        // Show 는 테두리를 안 보여 줄 때(최고 판정이 아니거나 게임 옵션이 꺼짐)도 테두리의 DOFade 를 만들어 1.2초 동안 매 프레임 돌린다.
+        // 테두리는 Show 안에서만 켜지고 그때 색을 다시 넣으므로, 꺼진 테두리의 색은 화면에 나올 일이 없다. 바로 멈춘다.
+        internal static bool SkipHidden = true; internal static long Hidden;
+        public static void ShowPostfix(scrHitTextMesh __instance)
+        {
+            if (!Enabled || !SkipHidden || border == null) return;
+            var b = border(__instance);
+            if (ReferenceEquals(b, null) || b.gameObject.activeSelf) return;
+            DG.Tweening.DOTween.Kill(b); Hidden++;
         }
 
         public static void InitPostfix(scrHitTextMesh __instance)
