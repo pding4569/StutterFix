@@ -76,10 +76,24 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) { return TRUE; }
 // 표본 측정기(ProfSamp)의 정지~재개 구간. 관리 코드로 하면 정지한 동안 처음 지나는 호출 하나가 Mono 의 컴파일 잠금을 기다리다
 // 그 잠금을 쥔 채 멈춘 메인 스레드와 교착한다(2026-12-24 게임 시작 표본). 여기서는 관리 코드를 한 번도 부르지 않는다.
 struct Range { unsigned long long start, end; };
+// Mono 의 GC 가 세상을 멈추는 순간과 겹치면 서로를 멈춰 세운다(메인: SuspendThread(표본 스레드), 표본: SuspendThread(메인)). 2026-12-24 에 한 번 났다.
+// GC 가 모르는 네이티브 스레드가 200ms 넘게 멈춰 있는 메인을 풀어 준다. 그 표본은 버린다(-3).
+static volatile LONG64 sampleBegan; static volatile HANDLE sampleTarget; static volatile LONG guardStarted;
+static DWORD WINAPI SampleGuard(void*)
+{
+    for (;;)
+    {
+        Sleep(20); LONG64 at = sampleBegan;
+        if (at && (LONG64)GetTickCount64() - at > 200 && InterlockedCompareExchange64(&sampleBegan, 0, at) == at) ResumeThread(sampleTarget);
+    }
+}
+
 extern "C" __declspec(dllexport) int prof_sample(HANDLE thread, const Range* images, int count, unsigned long long* out, int depth, long long* stamp, long long* unwound)
 {
     alignas(16) CONTEXT c; c.ContextFlags = CONTEXT_FULL; int d = 0;
-    if (SuspendThread(thread) == (DWORD)-1) return -1;
+    if (InterlockedCompareExchange(&guardStarted, 1, 0) == 0) CreateThread(nullptr, 0, SampleGuard, nullptr, 0, nullptr);
+    sampleTarget = thread; LONG64 mine = (LONG64)GetTickCount64(); InterlockedExchange64(&sampleBegan, mine);
+    if (SuspendThread(thread) == (DWORD)-1) { InterlockedExchange64(&sampleBegan, 0); return -1; }
     if (!GetThreadContext(thread, &c)) d = -2;
     else
     {
@@ -110,6 +124,7 @@ extern "C" __declspec(dllexport) int prof_sample(HANDLE thread, const Range* ima
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
+    if (InterlockedCompareExchange64(&sampleBegan, 0, mine) != mine) return -3;   // 이미 풀렸다
     ResumeThread(thread);
     return d;
 }

@@ -102,6 +102,7 @@ namespace StutterFix
                 new Harmony(Main.Entry.Info.Id).Hook(endMethod,
                     prefix: new HarmonyMethod(typeof(AutoTest), nameof(MissionEndPrefix)) { priority = Priority.First },
                     finalizer: new HarmonyMethod(typeof(AutoTest), nameof(MissionEndFinalizer)) { priority = Priority.Last });
+            SceneTrace();
             // 측정 PC 에서 Steam 계정을 쓰지 않고 exe 로 바로 켤 때(같은 계정으로 다른 컴퓨터에서 게임 중): 모드 폴더에 nosteam.txt 가 있으면
             // SteamClient.Init 이 실패하게 한다. 게임 SteamController.Init 은 이 실패를 잡고 그대로 이어 간다(원래 Steam 없이 켜졌을 때와 같은 길).
             // 모드는 Steam 초기화보다 먼저 로드된다(Player.log: Loading mods → Startup: Initialize Steam SDK).
@@ -322,6 +323,25 @@ namespace StutterFix
                         deadMats = null; HeapPath.Exclude = null; HeapPath.SkipInto = null; 
                     }
         private static int openPhase, gamePhase; private static scnGame gameOld;
+        // 장면이 바뀔 때마다 누가 불렀는지 남긴다 (12-24: 연 맵이 한 프레임 만에 메뉴로 돌아간 판이 한 번 있었다)
+        private static void SceneTrace()
+        {
+            try
+            {
+                var h = new Harmony(Main.Entry.Info.Id); int n = 0;
+                foreach (var m in typeof(scrLoader).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))
+                    if (m.Name.StartsWith("LoadScene")) { h.Hook(m, prefix: new HarmonyMethod(typeof(AutoTest), nameof(SceneTracePrefix)) { priority = Priority.First }); n++; }
+                var q = AccessTools.Method(typeof(scrController), "QuitToMainMenu"); if (q != null) { h.Hook(q, prefix: new HarmonyMethod(typeof(AutoTest), nameof(SceneTracePrefix)) { priority = Priority.First }); n++; }
+                Lg.I("[장면 추적] " + n + "곳");
+            }
+            catch (Exception ex) { Lg.I("[장면 추적] 실패: " + ex.Message); }
+        }
+        private static void SceneTracePrefix(System.Reflection.MethodBase __originalMethod)
+        {
+            var sb = new System.Text.StringBuilder("[장면 추적] " + __originalMethod.Name + " 가려는 곳 " + GCS.sceneToLoad + ", 프레임 " + Time.frameCount + ", Esc " + Input.GetKey(KeyCode.Escape) + ", 창 앞 " + Application.isFocused + " <-");
+            var st = new System.Diagnostics.StackTrace(2, false); for (int i = 0; i < st.FrameCount && i < 14; i++) { var m = st.GetFrame(i).GetMethod(); if (m != null) sb.Append(" " + (m.DeclaringType != null ? m.DeclaringType.Name + "." : "") + m.Name + " |"); }
+            Lg.I(sb.ToString());
+        }
         private static bool endSeen; private static float endAt;
         private static Harmony pressHarmony; private static bool pressPending;
         public static bool PressPrefix(ref bool __result)
@@ -1022,6 +1042,9 @@ namespace StutterFix
                         Log(string.Format("Alt+Tab 예약: {0}초 뒤 나갔다가 {1}초 뒤 돌아옴", delay, hold));
                         return true;
                     }
+#if AUTOTEST
+                case "hittexts": Log("[판정 글자] " + HitTextFade.Counts()); return true;
+#endif
                 case "game":
                     {
                         // 커스텀 맵 목록에서 고른 것처럼 게임 화면(scnGame)으로 연다 (scrController.LoadCustomLevel). 에디터를 거치지 않는다.
@@ -1168,6 +1191,7 @@ namespace StutterFix
                         if (loadingField != null && (bool)loadingField.GetValue(ed)) return false;
                         if (!SamePath(ADOBase.levelPath, arg)) return false;
                         openPhase = 2; waitSec = now;
+                        Log(string.Format("열기만 {0:F0}ms, 편집기 들어가기 {1:F0}ms", (System.Diagnostics.Stopwatch.GetTimestamp() - RestartAdvisor.InvokedAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, RestartAdvisor.EditorMs));
                         return false;
                     }
                     if (now - waitSec < 2f) return false;   // 열린 뒤 2초 (이미지 결과 창 등 정리)

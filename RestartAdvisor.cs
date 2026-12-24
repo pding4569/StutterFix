@@ -132,6 +132,9 @@ namespace StutterFix
         internal static string RecentBlock() { return Time.realtimeSinceStartup - LastBlockAt < 6f ? LastBlock : null; }
 
         // (개발자용 자동 시험) 지금 실행에서 에디터로 가서 맵 열기 - 재시작 뒤 다시 열기와 같은 순서
+#if DEV || AUTOTEST
+        internal static long ToEditorAt, InvokedAt; internal static double EditorMs;   // 시험용 기다림(메뉴 2초 + 편집기 1초)을 뺀 진짜 시간
+#endif
         internal static void BeginOpen(string p)
         {
             reopenPath = p; lastEditorLevel = p; reopenStep = 1; reopenStart = Time.realtimeSinceStartup; reopenWait = 0f;
@@ -166,6 +169,9 @@ namespace StutterFix
                     if (reopenWait < 2f) return;
                     // ADOBase.GoToLevelEditor() 본문 그대로 (인스턴스 함수라 직접 부를 물체가 없다)
                     DG.Tweening.DOTween.KillAll(false);
+#if DEV || AUTOTEST
+                    ToEditorAt = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                     ADOBase.loader.LoadScene("scnEditor");
                     reopenStep = 2; reopenWait = 0f;
                 }
@@ -173,11 +179,17 @@ namespace StutterFix
                 {
                     var e = scene == "scnEditor" ? scnEditor.instance : null;
                     if (e == null) { reopenWait = 0f; return; }
+#if DEV || AUTOTEST
+                    if (ToEditorAt != 0) { EditorMs = (System.Diagnostics.Stopwatch.GetTimestamp() - ToEditorAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; ToEditorAt = 0; }
+#endif
                     reopenWait += Time.unscaledDeltaTime;
                     if (reopenWait < 1f) return;
                     reopenStep = 0;
                     var open = AccessTools.Method(typeof(scnEditor), "OpenLevel", new[] { typeof(string) });
                     if (open == null) { Lg.I("[재시작] scnEditor.OpenLevel(string) 없음"); return; }
+#if DEV || AUTOTEST
+                    InvokedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                     open.Invoke(e, new object[] { reopenPath });
                     Lg.I("[재시작] 에디터에서 맵 열기: " + reopenPath);
                 }

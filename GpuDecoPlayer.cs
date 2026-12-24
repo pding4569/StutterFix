@@ -145,12 +145,15 @@ namespace StutterFix
                 long heapBeforePrep = GC.GetTotalMemory(false) >> 20;
                 // 맵 내용으로 정해지는 거절(G2)은 같은 맵·같은 이미지 한도에서 다시 해도 같다. HELLO 2026·Windflower 는 텍스처 배열을
                 // 다 만든 뒤 마지막 검사(직접 텍스처 81 > 한도 48)에서 거절돼 다시 하기마다 1.5초 + 0.6초 프레임이 생겼다.
-                string failKey = scnEditor.instance != null ? null : ADOBase.levelPath + "|" + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : 0)
+                // 편집기(12-24): 재생할 때마다 끝까지 모으고 거절했다(DD 0.4~0.6초, HELLO 0.07초). 저장된 그대로면 파일 기록으로, 고치는 중이면 장식·이벤트 수가 같은 동안만 기억한다.
+                // 거절은 원래 경로로 도는 것이라 잘못 기억해도 화면은 같고, 저장하거나 수가 바뀌면 다시 해 본다.
+                bool editor = scnEditor.instance != null, unsaved = editor && Unsaved(scnEditor.instance);
+                string failKey = editor && !EditorFailMemo ? null : (editor ? "ed|" + (unsaved ? EventCount() + "|" : "") : "") + ADOBase.levelPath + "|" + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : 0)
                     + "|" + Main.Config.ImageMaxSide + "|" + VramGuard.CurrentCap + "|" + Screen.width + "x" + Screen.height
                     + "|" + Main.Config.GpuDecoImages + "|" + ImagePrefetch.FitActive + "|" + Main.Config.LoadBEarlyGpuCheck
                     + "|" + Main.Config.GpuDecoMinWorkPeak + "|" + Main.Config.GpuDecoMinOwnedPercent;
                 if (failKey != null && failKey == lastFailKey) throw new InvalidOperationException(lastFailReason + " (같은 맵 다시: 준비 건너뜀)");
-                string diskKey = failKey != null ? DiskFailKey(failKey) : null;
+                string diskKey = failKey != null && !unsaved ? DiskFailKey(failKey) : null;
                 string diskReason = diskKey != null ? DiskFailGet(diskKey) : null;
                 if (diskReason != null) { lastFailKey = failKey; lastFailReason = diskReason; throw new InvalidOperationException(diskReason + " (지난 실행에서 같은 맵·같은 설정 거절: 준비 건너뜀)"); }
                 try { DecoBake.PreparePlayer(__0); }
@@ -194,6 +197,13 @@ namespace StutterFix
         }
 
         static string lastFailKey, lastFailReason;
+        internal static bool EditorFailMemo = true;
+        static AccessTools.FieldRef<scnEditor, bool> unsavedRef;
+        static bool Unsaved(scnEditor e)
+        {
+            try { if (unsavedRef == null) unsavedRef = AccessTools.FieldRefAccess<scnEditor, bool>("_unsavedChanges"); return unsavedRef(e); } catch { return true; }
+        }
+        static int EventCount() { try { return ADOBase.customLevel.levelData.levelEvents.Count; } catch { return -1; } }
         // 맵 내용으로 정해지는 거절(G2)을 실행 사이에도 기억한다(12-14: 새로 켠 게임에서 처음 열 때마다 끝까지 준비하고 거절 - Arche 2.5초, DD 1.3초,
         // HELLO 0.75초). 키 = 위 failKey + 맵 파일 크기·수정 시각 + 모드 빌드(MVID). 맵을 고치거나 모드가 바뀌면 다시 해 본다.
         internal static bool DiskFailMemo = true;
