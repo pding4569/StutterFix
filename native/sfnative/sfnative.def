@@ -183,3 +183,5 @@ EXPORTS
     sf_fx_set @180
     sf_ext_tiled_probe @181
     sf_batch_quiet @182
+    sf_beh_move_before @183
+    sf_beh_listed @184

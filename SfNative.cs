@@ -122,7 +122,7 @@ namespace StutterFix
                 FxReady = GetProcAddress(mod, "sf_fx_map") != IntPtr.Zero && GetProcAddress(mod, "sf_fx_set") != IntPtr.Zero;
                 StepReady = GetProcAddress(mod, "sf_step_init") != IntPtr.Zero && GetProcAddress(mod, "sf_step_tiles") != IntPtr.Zero;
                 LateReady = GetProcAddress(mod, "sf_late_init") != IntPtr.Zero && GetProcAddress(mod, "sf_late_decos") != IntPtr.Zero;
-                BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;
+                BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_move_before") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_listed") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;
                 BatchReady = GetProcAddress(mod, "sf_batch_quiet") != IntPtr.Zero;
                 TileReady = GetProcAddress(mod, "sf_tile_poll") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_materials") != IntPtr.Zero;
                 BlurReady = GetProcAddress(mod, "sf_blur_event") != IntPtr.Zero && GetProcAddress(mod, "sf_blur_status") != IntPtr.Zero && GetProcAddress(mod, "sf_filter_status") != IntPtr.Zero;

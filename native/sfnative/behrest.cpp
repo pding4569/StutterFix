@@ -37,15 +37,29 @@ inline void Unlink(char* b, int node)
 }
 inline int Node(int which) { return which ? GUI : UPDATE; }
 
-// One script of a poll. false: gone (destroyed), nothing else is looked at.
-// seen: 0 = the engine calls it (or it is switched off), 1 = the engine has it and will have called it once by the next poll, 2 = ours.
-inline bool Ours(char* b, unsigned char& seen)
+// One script of a poll. false: nothing to do for it now.
+// There are two polls a frame: 0 = from our own script that stands in the update list right before the first of them (the ones the game calls before
+// scrController), 1 = after the whole update list. place says which one a script belongs to, 2 = to neither (the engine keeps it). The engine puts a
+// script that is switched on again at the end of its list, so once one has been off it belongs to poll 1.
+// seen: 0 = the engine calls it (or it is switched off), 1 = the engine has it and will have called it once by the next poll, 2 = ours,
+//       3 = found on the list when the map's scripts were collected: the engine calls it once more after the next poll 0
+inline bool Ours(char* b, unsigned char& seen, unsigned char& place, int which)
 {
-    if (!B(b, INLIST)) { seen = 0; return false; }                       // switched off or its object is inactive: the engine would not call it either
+    if (!B(b, INLIST)) { seen = 0; place = 1; return false; }            // switched off or its object is inactive: the engine would not call it either
+    if (place != which) return false;
     if (!Linked(b, UPDATE)) { if (seen == 2) return true; seen = 0; return false; }
+    if (which == 0)
+    {
+        if (seen == 3) { seen = 1; return false; }
+        if (seen == 1) { Unlink(b, UPDATE); seen = 2; return true; }     // its turn would have come right after this poll: ours from this frame on
+        seen = 0; place = 1; return false;                               // off and on again since the last poll: it stands at the end now
+    }
     if (seen == 1) { Unlink(b, UPDATE); seen = 2; return false; }        // the engine called it a moment ago; from the next frame on it is ours
     seen = 1; return false;                                              // new on the list: one full round by the engine first (Start, first Update)
 }
+
+// long tiles: handled when the first of them is called, by the rules of poll 1
+inline bool Ours(char* b, unsigned char& seen) { unsigned char place = 1; return Ours(b, seen, place, 1); }
 
 // Most entries of a map are switched off (DD: 119 of 1,874 on). Those are looked at every 16th frame only; one that is switched on meanwhile stays with the engine until then.
 inline int Next(const unsigned char* seen, int& at, int n, int turn, int* pick)
@@ -69,6 +83,16 @@ extern "C" int __stdcall sf_beh_on(char* behaviour, int which)
     if (!module_ || !behaviour || !B(behaviour, INLIST) || Linked(behaviour, Node(which))) return 0;
     if (which) { char* gui = C(module_, IMGUI_MODULE); if (!gui) return 0; reinterpret_cast<AddGui>(C(C(gui, 0), 0x10))(gui, behaviour + GUI); return 1; }
     const int order = reinterpret_cast<Order>(module_ + 0x7DFAD0)(behaviour + ORDER); reinterpret_cast<Add>(module_ + 0x3DF6C0)(C(module_, MANAGER), behaviour + UPDATE, order); return 1;
+}
+
+// 1 while the engine calls the script's Update (it stands on an update list), 0 when it is switched off
+extern "C" int __stdcall sf_beh_listed(char* behaviour) { return module_ && behaviour && B(behaviour, INLIST) && Linked(behaviour, UPDATE) ? 1 : 0; }
+
+// Our own script to the place right before another one in the update list. Outside the engine's walk only.
+extern "C" int __stdcall sf_beh_move_before(char* behaviour, char* target)
+{
+    if (!module_ || !behaviour || !target || behaviour == target || !B(behaviour, INLIST) || !Linked(behaviour, UPDATE) || !Linked(target, UPDATE)) return 0;
+    Unlink(behaviour, UPDATE); char *b = behaviour + UPDATE, *next = target + UPDATE, *prev = P(next, 0); P(b, 0) = prev; P(b, 8) = next; P(prev, 8) = b; P(next, 0) = b; return 1;
 }
 
 // Back into the update list right behind another script, so that the order stays what it was.
@@ -97,14 +121,14 @@ extern "C" int __stdcall sf_beh_places(char* const* behaviour, int n, int* place
 
 // BlendModeEffect.Update: if (isMaterialDirty) SetMaterialProperties(). o: 0 Object.m_CachedPtr, 1 isMaterialDirty.
 // hit: index of an effect whose Update has to run now, or ~index of one that no longer exists.
-extern "C" int __stdcall sf_beh_blend(char* const* effect, unsigned char* seen, int n, const int* o, int* hit)
+extern "C" int __stdcall sf_beh_blend(char* const* effect, unsigned char* seen, unsigned char* place, int which, int n, const int* o, int* hit)
 {
-    static int turn; int got = 0, at = 0, pick[16]; char* b[16]; turn++;
+    static int turns[2]; const int turn = turns[which & 1]++; int got = 0, at = 0, pick[16]; char* b[16];
     while (const int k = Next(seen, at, n, turn, pick))
     {
         for (int j = 0; j < k; j++) { Hint(effect[pick[j]] + o[0]); Hint(effect[pick[j]] + o[1]); }
         for (int j = 0; j < k; j++) { char* p = b[j] = C(effect[pick[j]], o[0]); if (p) { Hint(p + UPDATE); Hint(p + INLIST); } }
-        for (int j = 0; j < k; j++) { const int i = pick[j]; if (!b[j]) hit[got++] = ~i; else if (Ours(b[j], seen[i]) && B(effect[i], o[1])) hit[got++] = i; }
+        for (int j = 0; j < k; j++) { const int i = pick[j]; if (!b[j]) hit[got++] = ~i; else if (Ours(b[j], seen[i], place[i], which) && B(effect[i], o[1])) hit[got++] = i; }
     }
     return got;
 }
@@ -113,16 +137,16 @@ extern "C" int __stdcall sf_beh_blend(char* const* effect, unsigned char* seen, 
 // Nothing to do when both are still the same bits, nothing waits to be started (autoPlay) and the low-end pause has not touched the system.
 // force: the editor has just paused or resumed, every Update shows or hides its frame.
 // o: 0 Object.m_CachedPtr, 1 scale, 2 autoPlay, 3 simulationSpeed, 4 particleSystem | state: 5 Ps, 6 HasScale, 7 HasSpeed, 8 CullSet, 9 Scale, 10 Speed
-extern "C" int __stdcall sf_beh_particle(char* const* deco, char* const* state, unsigned char* seen, int n, const int* o, float pitch, int force, int* hit)
+extern "C" int __stdcall sf_beh_particle(char* const* deco, char* const* state, unsigned char* seen, unsigned char* place, int which, int n, const int* o, float pitch, int force, int* hit)
 {
-    static int turn; int got = 0, at = 0, pick[16]; char* b[16]; turn++;
+    static int turns[2]; const int turn = turns[which & 1]++; int got = 0, at = 0, pick[16]; char* b[16];
     while (const int c = Next(seen, at, n, turn, pick))
     {
         for (int j = 0; j < c; j++) { const int i = pick[j]; for (int k = 0; k < 5; k++) Hint(deco[i] + o[k]); if (state[i]) { Hint(state[i] + o[5]); Hint(state[i] + o[9]); } }
         for (int j = 0; j < c; j++) { char* p = b[j] = C(deco[pick[j]], o[0]); if (p) { Hint(p + UPDATE); Hint(p + INLIST); } }
         for (int j = 0; j < c; j++)
         {
-            const int i = pick[j]; if (!b[j]) { hit[got++] = ~i; continue; } if (!Ours(b[j], seen[i])) continue;
+            const int i = pick[j]; if (!b[j]) { hit[got++] = ~i; continue; } if (!Ours(b[j], seen[i], place[i], which)) continue;
             const char *d = deco[i], *s = state[i]; float speed = *reinterpret_cast<const float*>(d + o[3]) * pitch; unsigned bits; memcpy(&bits, &speed, 4);
             const bool idle = !force && s && !B(d, o[2]) && C(s, o[5]) == C(d, o[4]) && B(s, o[6]) && B(s, o[7]) && !B(s, o[8]) && D(s, o[9]) == D(d, o[1]) && D(s, o[9] + 4) == D(d, o[1] + 4) && D(s, o[9] + 8) == 0 && D(s, o[10]) == bits;
             if (!idle) hit[got++] = i;
