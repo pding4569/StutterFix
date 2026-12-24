@@ -37,12 +37,16 @@ const Twin* Find(ID3D11RasterizerState* s)
 }
 void Apply(bool state=true)
 {
-    auto rs=Orig<FRs>(43); auto sc=Orig<FScissor>(45); D3D11_RECT cut=bar;
+    auto rs=Orig<FRs>(43); auto sc=Orig<FScissor>(45); D3D11_RECT cut[16]={bar}; UINT n=1;
     if(active && full)
     {
         ID3D11RasterizerState* s=nullptr; if(!appRs) s=plain; else { const Twin* t=Find(appRs); if(t) s=t->scissor?appRs:t->to; appScissor=t && t->scissor; } if(!appRs) appScissor=false;
-        if(s) { if(appScissor && appCount) { cut.left=std::max(cut.left,appRects[0].left); cut.top=std::max(cut.top,appRects[0].top); cut.right=std::max(cut.left,std::min(cut.right,appRects[0].right)); cut.bottom=std::max(cut.top,std::min(cut.bottom,appRects[0].bottom)); }
-            if(state) rs(context,s); sc(context,1,&cut); return; }
+        if(s)
+        {
+            // 받은 네모를 모두 줄여서 모두 넘긴다. 첫 번째만 넘기면 뷰포트 여러 개로 나눠 그리는 쪽(CutDraw 의 열여섯 개씩 자르기)에서 1번부터가 통째로 안 그려진다(2026-12-25)
+            if(appScissor && appCount) for(n=0;n<appCount;n++) { const D3D11_RECT& a=appRects[n]; D3D11_RECT& c=cut[n]; c.left=std::max(bar.left,a.left); c.top=std::max(bar.top,a.top); c.right=std::max(c.left,std::min(bar.right,a.right)); c.bottom=std::max(c.top,std::min(bar.bottom,a.bottom)); }
+            if(state) rs(context,s); sc(context,n,cut); return;
+        }
         st.failed++;
     }
     rs(context,appRs); sc(context,appCount,appCount?appRects:nullptr);

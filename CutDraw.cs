@@ -24,7 +24,7 @@ namespace StutterFix
         // 번호는 네이티브(cutdraw.cpp)의 셰이더 종류와 같다. 뒤의 키워드 판은 같은 식이고 UV 를 텍셀 가운데로 맞추기만 한다
         private static readonly string[][] shaders = { new[] { "1", "Sprites/Default", "" }, new[] { "2", "Sprites/Tile", "" }, new[] { "2", "Sprites/Tile", "USE_POINT_SAMPLING" }, new[] { "3", "Legacy Shaders/Particles/Additive", "" }, new[] { "4", "Sprites/Mask", "" } };
         private static Camera camera; private static RenderTexture texture; private static int width, height; private static CommandBuffer begin, end; private static IntPtr callback, pinned; private static bool failed, learned; private static scnGame level;
-        internal static int Cell = 96, Merge = 24000, Most = 32, Mode = 1;   // Mode: 1 GPU 가 밀릴 때만, 2 늘(시험)
+        internal static int Cell = 64, Merge = 6000, Most = 64, Mode = 1;   // Mode: 1 GPU 가 밀릴 때만, 2 늘(시험)
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_cut_touch(IntPtr resource, int never);
         // 표를 만든 뒤 유니티가 같은 그림의 내용을 다시 올리면(다른 모드가 움직이는 그림을 만드는 등) 표를 버리고 다시 계산한다. 세 번 넘게 바뀌는 그림은 아예 자르지 않는다
         private static readonly Harmony harmony = new Harmony("StutterFix.cutdraw"); private static bool patched; private static readonly System.Collections.Generic.Dictionary<int, int> touched = new System.Collections.Generic.Dictionary<int, int>();
