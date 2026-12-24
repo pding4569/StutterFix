@@ -103,6 +103,13 @@ namespace StutterFix
             }
         }
 
+        internal static void LeaveLevel()   // 끝까지 보이지 않은 채 지워진 장식
+        {
+            if (pending.Count == 0) return;
+            var dead = new List<scrVisualDecoration>(); foreach (var k in pending.Keys) if (k == null) dead.Add(k);
+            foreach (var k in dead) pending.Remove(k);
+        }
+
         internal static void Flush(scrVisualDecoration v)
         {
             if (pending.Count == 0 || ReferenceEquals(v, null)) return;

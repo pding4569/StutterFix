@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -52,6 +53,50 @@ namespace StutterFix
         }
 #endif
 
+#if AUTOTEST
+        // 맵을 바꿀 때 비디오 메모리가 언제 비워지는지 (sfield SystemMonitor.Trace true -> vramtrace)
+        internal static volatile bool Trace; private static readonly List<KeyValuePair<long, string>> trace = new List<KeyValuePair<long, string>>();
+        internal static void Mark(string name) { if (Trace) lock (trace) trace.Add(new KeyValuePair<long, string>(System.Diagnostics.Stopwatch.GetTimestamp(), "m " + name)); }
+        internal static string TraceDump()
+        {
+            var sb = new System.Text.StringBuilder(); double f = System.Diagnostics.Stopwatch.Frequency / 1000.0; long zero = 0; float last = -9999; string held = null;
+            lock (trace)
+            {
+                foreach (var kv in trace)
+                {
+                    bool mark = kv.Value[0] == 'm'; if (mark && (kv.Value == "m leave" || zero == 0)) { zero = kv.Key; sb.Append("\n   "); }
+                    string at = ((kv.Key - zero) / f).ToString("F0") + "ms ";
+                    if (mark) { if (held != null) { sb.Append(" ").Append(held); held = null; } sb.Append(" [").Append(kv.Value.Substring(2)).Append(" ").Append(at.Trim()).Append("]"); last = -9999; continue; }
+                    float g = float.Parse(kv.Value.Split(' ')[2], System.Globalization.CultureInfo.InvariantCulture); if (Math.Abs(g - last) < 60) { held = at + g; continue; }
+                    last = g; held = null; sb.Append(" ").Append(at).Append(g).Append(";");
+                }
+                trace.Clear();
+            }
+            return sb.ToString();
+        }
+#endif
+
+        // 값은 1초마다 읽는다. 맵을 바꾼 직후에는 지난 맵이 올라와 있던 때의 값이 남아 있어 비어 있는 VRAM 을 3~4GB 적게 봤다.
+        // Poke 로 곧바로 다시 읽게 하고, 값을 쓸 자리에서 WaitFresh 로 그 결과를 기다린다 (읽기 한 번 몇 ms, 못 기다리면 있던 값 그대로)
+        private static readonly AutoResetEvent wake = new AutoResetEvent(false);
+        private static volatile bool poked; private static int begun, done;
+        internal static int Poke()
+        {
+            if (thread == null || !running) return 0;
+            int want = Volatile.Read(ref begun) + 1; poked = true; wake.Set(); return want;
+        }
+        internal static bool WaitFresh(int want, int maxMs)
+        {
+            if (want == 0) return false;
+            long end = System.Diagnostics.Stopwatch.GetTimestamp() + maxMs * System.Diagnostics.Stopwatch.Frequency / 1000;
+            while (Volatile.Read(ref done) - want < 0)
+            {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > end) return false;
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
         internal static void Start()
         {
             if (running) return;
@@ -82,8 +127,9 @@ namespace StutterFix
                 while (running)
                 {
                     // CPU
+                    bool quick = poked; poked = false; int turn = Interlocked.Increment(ref begun);   // 재촉받은 읽기는 메모리만 (사용률은 1초 간격의 차이로 잰다)
                     ulong idle, kernel, user;
-                    if (GetSystemTimes(out idle, out kernel, out user))
+                    if (!quick && GetSystemTimes(out idle, out kernel, out user))
                     {
                         ulong di = idle - lastIdle, dk = kernel - lastKernel, du = user - lastUser;
                         if (lastKernel != 0 && dk + du > 0) CpuTotal = Clamp100(100.0 * (dk + du - di) / (dk + du));
@@ -91,7 +137,7 @@ namespace StutterFix
                     }
                     ulong c, e, pk, pu;
                     long now = DateTime.UtcNow.Ticks;
-                    if (GetProcessTimes(GetCurrentProcess(), out c, out e, out pk, out pu))
+                    if (!quick && GetProcessTimes(GetCurrentProcess(), out c, out e, out pk, out pu))
                     {
                         ulong proc = pk + pu;
                         if (lastTicks != 0 && now > lastTicks)
@@ -112,7 +158,7 @@ namespace StutterFix
 #endif
                     if (gpuOk && pdh.Collect())
                     {
-                        if (EngineWanted && pdh.CollectEngine())
+                        if (!quick && EngineWanted && pdh.CollectEngine())
                         {
                             double total3d = 0, game3d = 0;
                             pdh.ForEach(pdh.Engine, (name, v) =>
@@ -136,12 +182,16 @@ namespace StutterFix
                         SharedGameMB = (float)(gsh / 1048576.0);
                         GpuAvailable = true;
                     }
+                    Volatile.Write(ref done, turn);
 
 #if AUTOTEST
                     if (TestInterval != 0 && testN < TestCap) { testA[testN] = testStart; testB[testN] = System.Diagnostics.Stopwatch.GetTimestamp(); Volatile.Write(ref testN, testN + 1); }
                     if (TestInterval > 0) { Thread.Sleep(TestInterval); continue; }
 #endif
-                    for (int i = 0; i < 10 && running; i++) Thread.Sleep(100);
+#if AUTOTEST
+                    if (Trace) { lock (trace) trace.Add(new KeyValuePair<long, string>(System.Diagnostics.Stopwatch.GetTimestamp(), "v " + VramUsedMB.ToString("F0") + " " + VramGameMB.ToString("F0"))); Thread.Sleep(5); continue; }
+#endif
+                    for (int i = 0; i < 10 && running; i++) if (wake.WaitOne(100)) break;
                 }
             }
             catch { }

@@ -1217,6 +1217,8 @@ namespace StutterFix
         // Entries that still hold an offer or discarded content stay: the guards need them.
         // 맵을 새로 읽으면 지난 맵의 효과·장식을 붙잡지 않게 바로 놓는다(LeakGuard 와 같은 이유).
         internal static void LevelLoaded() { LevelGen++; DropReuse(); }
+        // 맵의 장면이 지워진 뒤: 지난 맵의 효과·장식·재질 목록을 놓는다 (Boundary 와 같은 정리 뒤라 진행 중인 일은 없다)
+        internal static void LeaveLevel() { if (hooks != null || enabled) Boundary(); DropReuse(); bindings = default; }
         static void DropReuse() { ruGen = -1; ruFloors = null; ruAll = ruKeyed = null; ruEvents = null; ruTagged = null; ruDecos = null; ruMgr = null; }
         static void ClearPlan()
         {

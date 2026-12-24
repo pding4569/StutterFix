@@ -198,6 +198,7 @@ namespace StutterFix
             Hitch.Report();
             EffectBudget.Reset();   // 이전 씬의 밀린 효과는 버린다
             PerfOverlay.MarkLoading(SettingsWindow.T("화면 전환", "Scene change"));
+            LeakGuard.LeaveLevel();   // 유니티의 자산 정리보다 먼저
             Resume("씬 바뀜");
             LeakGuard.ScheduleCensus("장면 " + to.name, 2f);
         }

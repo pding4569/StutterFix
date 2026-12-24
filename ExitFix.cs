@@ -137,7 +137,25 @@ namespace StutterFix
             filled = 0; baseList = null; baseCount = 0; haveBase = baseFromOpen = false;
             touched.Clear(); ForgetObjects();
         }
-        public static void LoadLevelPrefix() { try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); FfxReuse.ForgetKept(); CutDraw.Forget(); TileRest.NewLevel(); FontFeat.Warm(); } catch { } try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } try { FfxSort.ForgetLevel(); } catch { } }
+#if AUTOTEST
+        internal static bool FlushOnLoad = true;
+#endif
+        public static void LoadLevelPrefix()
+        {
+#if AUTOTEST
+            SystemMonitor.Mark("load"); if (FlushOnLoad) GL.Flush();
+#endif
+            ForgetLevelRecords(false); try { CutDraw.Forget(); TileRest.NewLevel(); FontFeat.Warm(); } catch { } LeakGuard.NoteLevel(); }
+        // 지난 맵의 장식·타일·효과를 들고 있는 기록을 모두 놓는다. 맵 파일을 열 때와, 그 맵의 장면이 지워진 직후(left, LeakGuard.LeaveLevel)에 부른다
+        internal static void ForgetLevelRecords(bool left)
+        {
+            try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); FfxReuse.ForgetKept(); } catch { }
+            try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } try { FfxSort.ForgetLevel(); } catch { }
+#if DEV || AUTOTEST || GPUDECO
+            if (left) try { DecoBake.DropLeftLevel(); } catch { }
+#endif
+            if (left) { try { FastBlend.DropDead(); } catch { } try { FfxReuse.LeaveLevel(); } catch { } try { ImageOffload.LeaveLevel(); } catch { } try { Precheck.LeaveLevel(); } catch { } try { DecoTrim.LeaveLevel(); } catch { } try { LazySprite.LeaveLevel(); } catch { } try { TileCull.StopAll(); } catch { } }
+        }
 
         internal static bool CaptureOpen(scrDecorationManager mgr)
         {

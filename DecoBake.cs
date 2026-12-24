@@ -232,6 +232,12 @@ namespace StutterFix
             CancelBuild(); initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null; status = "새 맵 스냅샷 대기";
             setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1;
         }
+        // 맵의 장면이 지워진 뒤: 장식을 열쇠로 쓰는 기록까지 모두 놓는다 (다음 맵의 첫 Setup 이 어차피 새로 만든다)
+        internal static void DropLeftLevel()
+        {
+            ForgetLevel(); initial.Clear(); g1Initial.Clear(); manager = null;
+            g1EventGuards.Clear(); g1EventGuards.TrimExcess(); g1DepthSets.Clear(); g1EventDepths.Clear();
+        }
         internal static string CaptureSkip; internal static int CaptureSkipped;
         private static void SetupPostfix(scrDecoration __instance)
         {

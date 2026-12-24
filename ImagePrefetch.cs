@@ -215,6 +215,9 @@ namespace StutterFix
         {
             if (AfterLoadLogAt < 0 || Time.realtimeSinceStartup < AfterLoadLogAt) return;
             AfterLoadLogAt = -1f;
+#if AUTOTEST
+            SystemMonitor.Mark("afteropen");
+#endif
             try
             {
                 var holder = scnGame.instance != null ? scnGame.instance.imgHolder : null;
@@ -601,6 +604,7 @@ namespace StutterFix
             try { return PredictBody(g, dir, out why); }
             finally { AssetDiskCache.MemoEnd(); }
         }
+        internal static bool VramFresh = true;
         private static int PredictBody(scnGame g, string dir, out string why)
         {
             why = "";
@@ -611,18 +615,18 @@ namespace StutterFix
             {
                 long totalMB = SystemInfo.graphicsMemorySize;
                 if (totalMB <= 0) return 0;
-                float used = SystemMonitor.VramUsedMB;
+#if AUTOTEST
+                SystemMonitor.Mark("predict");
+#endif
                 // 내장 그래픽은 그림을 시스템 RAM 에 둔다. 보고되는 크기는 RAM 의 절반 넘게 잡힌 공유 한도(학교 PC: RAM 15.7GB 에 8,978MB)이고
                 // 전용 사용량은 0 으로 읽혀, 이미지 원본 4.9GB 맵을 "비어 있는 VRAM 6.6GB" 로 보고 원본 그대로 올렸다(게임 공유 3.7GB).
                 // 게임 힙·윈도우와 같은 RAM 을 나누므로 RAM 의 35% 를 그림 몫으로 보고, 사용량은 게임의 공유 메모리로 읽는다.
-                if (PcTune.Integrated)
+                bool integrated = PcTune.Integrated;
+                if (integrated)
                 {
                     long ramShare = SystemInfo.systemMemorySize * 35L / 100;
                     if (ramShare > 0 && ramShare < totalMB) totalMB = ramShare;
-                    used = SystemMonitor.SharedGameMB;
                 }
-                if (used <= 0) used = 1500f;   // 아직 못 읽었으면 게임 화면·메뉴 몫으로 어림
-                double freeMB = totalMB * 0.9 - used;
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var rawSeenP = new HashSet<string>(StringComparer.Ordinal);
                 long bytes = 0; int big = 0, count = 0;
@@ -663,6 +667,16 @@ namespace StutterFix
                 };
                 foreach (var img in ImageNames(g)) look(img);   // 노이펙 모드로 안 만들 장식은 빼고(ImageNames)
                 double needMB = bytes / 1048576.0;
+                int fresh = VramFresh ? SystemMonitor.Poke() : 0;   // 지난 맵이 비운 뒤의 값으로
+#if AUTOTEST
+                float stale = integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramUsedMB; var fsw = Stopwatch.StartNew(); bool gotFresh = SystemMonitor.WaitFresh(fresh, 60);
+                if (fresh != 0) Lg.I("[이미지] VRAM 다시 읽기 " + (gotFresh ? "됨" : "못 기다림") + ": 기다림 " + fsw.Elapsed.TotalMilliseconds.ToString("F1") + "ms, " + stale.ToString("F0") + " -> " + (integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramUsedMB).ToString("F0") + "MB");
+#else
+                SystemMonitor.WaitFresh(fresh, 60);
+#endif
+                float used = integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramUsedMB;
+                if (used <= 0) used = 1500f;   // 아직 못 읽었으면 게임 화면·메뉴 몫으로 어림
+                double freeMB = totalMB * 0.9 - used;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
                 lock (gate) { FitBumped = false; FitBumpNote = ""; fitFullMB = fitSeenMB = fitSeenSq = fitRejMB = 0; fitSeenN = 0; }

@@ -679,7 +679,7 @@ namespace StutterFix
             active = false;
             foreach (var kv in culled) { var r = kv.Key; int v = kv.Value; if (r != null && (v >= 0 ? want[v] : wantGlow[-v - 1])) r.enabled = true; }
             culled.Clear(); cells.Clear(); byGo.Clear(); floorIndex.Clear(); lazy.Clear(); lazyAdded = 0; haveRect = false;
-            fl = new scrFloor[0]; rend = new Renderer[0]; builtList = null;
+            fl = new scrFloor[0]; rend = new Renderer[0]; glowR = new Renderer[0]; builtList = null;
             if (Verify || Edition.Dev) Lg.I("[화면 밖 타일] 멈춤: 끔 " + Culls + "번, 켬 " + Unculls + "번, 움직여 뺌 " + Pins + "번, 게임의 enabled 읽기/쓰기 대신 " + ReadHits + "번"
                 + (Verify ? " | 검증: 화면과 겹친 꺼진 타일 " + Violations + "번, 꺼진 채 움직인 타일 " + Moved + "번, 천천히 켜는 중인 타일 확인 " + VerifyLazy + "번 | " + Counters : ""));
             Culls = Unculls = Pins = ReadHits = Violations = Moved = 0;

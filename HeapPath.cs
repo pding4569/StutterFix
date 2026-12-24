@@ -16,7 +16,17 @@ namespace StutterFix
             public int GetHashCode(object o) { return RuntimeHelpers.GetHashCode(o); }
         }
         private static readonly Dictionary<Type, FieldInfo[]> fieldCache = new Dictionary<Type, FieldInfo[]>();
-        private static bool Skip(Type ft) { var ns = ft.Namespace ?? ""; if (ns.StartsWith("System.Reflection") || ns.StartsWith("System.Runtime") || ns.StartsWith("Mono") || ns.StartsWith("System.Threading") || ns.StartsWith("Unity.Collections") || typeof(Type).IsAssignableFrom(ft) || typeof(System.Reflection.MemberInfo).IsAssignableFrom(ft)) return true; return ft.IsPrimitive || ft.IsEnum || ft == typeof(string) || ft.IsPointer || ft.IsByRef || ft == typeof(IntPtr) || ft == typeof(UIntPtr) || ft == typeof(TypedReference); }
+        // 참조가 하나도 없는 구조체(값만 있는 것)는 넣지 않는다: 배열에서 꺼낼 때마다 상자에 담겨 탐색 한도를 다 썼다
+        private static readonly Dictionary<Type, bool> skipCache = new Dictionary<Type, bool>();
+        private static bool Skip(Type ft)
+        {
+            bool r; if (skipCache.TryGetValue(ft, out r)) return r;
+            skipCache[ft] = false; r = SkipCore(ft);
+            if (!r && ft.IsValueType && !ft.ContainsGenericParameters)
+            { r = true; foreach (var fi in ft.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) if (!Skip(fi.FieldType)) { r = false; break; } }
+            skipCache[ft] = r; return r;
+        }
+        private static bool SkipCore(Type ft) { var ns = ft.Namespace ?? ""; if (ns.StartsWith("System.Reflection") || ns.StartsWith("System.Runtime") || ns.StartsWith("Mono") || ns.StartsWith("System.Threading") || ns.StartsWith("Unity.Collections") || typeof(Type).IsAssignableFrom(ft) || typeof(System.Reflection.MemberInfo).IsAssignableFrom(ft)) return true; return ft.IsPrimitive || ft.IsEnum || ft == typeof(string) || ft.IsPointer || ft.IsByRef || ft == typeof(IntPtr) || ft == typeof(UIntPtr) || ft == typeof(TypedReference); }
         private static FieldInfo[] Fields(Type t)
         {
             FieldInfo[] f;
@@ -33,12 +43,15 @@ namespace StutterFix
         internal static Func<object, bool> SkipInto;   // 이 객체 안으로는 들어가지 않는다 (살아 있는 타일 등, 탐색 한도 아끼기)
         private static Dictionary<object, KeyValuePair<object, string>> parent;
         private static Queue<object> queue;
+        internal static object Exclude;   // 찾는 것을 담아 둔 목록: 그것부터 발견돼 진짜 경로를 가리지 않게
+        private static Dictionary<object, string> rootOf;
 
         private static void Push(object v, object from, string how)
         {
-            if (v == null || parent.ContainsKey(v)) return;
+            if (v == null || ReferenceEquals(v, Exclude) || parent.ContainsKey(v)) return;
             if (Skip(v.GetType())) return;
             parent[v] = new KeyValuePair<object, string>(from, how);
+            string rt = how; if (from != null) rootOf.TryGetValue(from, out rt); rootOf[v] = rt ?? "?";
             queue.Enqueue(v);
         }
 
@@ -48,7 +61,7 @@ namespace StutterFix
         internal static string Find(Func<object, bool> isTarget, string what, int maxObjects, int maxHits, List<KeyValuePair<object, string>> roots, Func<Assembly, bool> asmFilter, bool alsoStatics = false)
         {
             parent = new Dictionary<object, KeyValuePair<object, string>>(RefEq.I);
-            queue = new Queue<object>();
+            queue = new Queue<object>(); rootOf = new Dictionary<object, string>(RefEq.I);
             if (roots != null) foreach (var r in roots) Push(r.Key, null, r.Value);
             if (roots == null || alsoStatics) foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
             {
@@ -68,7 +81,7 @@ namespace StutterFix
                     }
                 }
             }
-            var hitRoots = new Dictionary<string, int>();
+            var hitRoots = new Dictionary<string, int>(); var types2 = new Dictionary<Type, int>();
             int seen = 0;
             while (queue.Count > 0 && seen < maxObjects && hitRoots.Count < maxHits)
             {
@@ -76,7 +89,7 @@ namespace StutterFix
                 seen++;
                 try
                 {
-                    var t = o.GetType();
+                    var t = o.GetType(); int tc; types2.TryGetValue(t, out tc); types2[t] = tc + 1;
                     if (isTarget(o))
                     {
                         string norm = System.Text.RegularExpressions.Regex.Replace(Path(o), @"\[\d+\]", "[]");
@@ -106,7 +119,12 @@ namespace StutterFix
             }
             var sb = new System.Text.StringBuilder("살펴본 객체 " + seen + "개, " + what + " 경로 " + hitRoots.Count + "가지:");
             foreach (var kv in hitRoots) sb.Append("\n  ").Append(kv.Value).Append("개: ").Append(kv.Key);
-            parent = null; queue = null;
+            var tl = new List<KeyValuePair<Type, int>>(types2); tl.Sort((x, y) => y.Value.CompareTo(x.Value)); sb.Append("\n  [본 형식]");
+            for (int i = 0; i < tl.Count && i < 8; i++) sb.Append(' ').Append(tl[i].Key.Name).Append('=').Append(tl[i].Value);
+            var rc = new Dictionary<string, int>(); foreach (var v in rootOf.Values) { int c; rc.TryGetValue(v, out c); rc[v] = c + 1; }
+            var rl = new List<KeyValuePair<string, int>>(rc); rl.Sort((x, y) => y.Value.CompareTo(x.Value)); sb.Append("\n  [출발점]");
+            for (int i = 0; i < rl.Count && i < 10; i++) sb.Append(' ').Append(rl[i].Key).Append('=').Append(rl[i].Value);
+            parent = null; queue = null; rootOf = null;
             return sb.ToString();
         }
 

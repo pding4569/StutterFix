@@ -29,6 +29,8 @@ namespace StutterFix
         }
         internal static void Drop() { if (holder != null) UnityEngine.Object.Destroy(holder); holder = template = source = null; trimmed.RemoveWhere(d => d == null); }
 
+        internal static void LeaveLevel() { if (trimmed.Count > 0) trimmed.RemoveWhere(d => d == null); }   // 견본은 그대로 둔다
+
         internal static bool Wants(LevelEvent ev) { return Enabled && installed && ev["objectType"] is ObjectDecorationType t && t == ObjectDecorationType.Floor; }
 
         // 속을 비운 견본. 만들 수 없으면 null

@@ -44,11 +44,97 @@ namespace StutterFix
                 h.Hook(m, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(CfrPrefix)) { priority = Priority.First });
                 var st = AccessTools.Method(typeof(scnEditor), "Start");
                 if (st != null) h.Hook(st, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPrefix)), postfix: new HarmonyMethod(typeof(LeakGuard), nameof(EditorStartPostfix)));
+                var cd = AccessTools.Method(typeof(scrDecorationManager), "ClearDecorations");
+                if (cd != null) h.Hook(cd, prefix: new HarmonyMethod(typeof(LeakGuard), nameof(ClearDecoPrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(LeakGuard), nameof(ClearDecoPostfix)) { priority = Priority.Last });
                 Lg.I("[누수] 설치 (사용자 지정 FPS 화면 버퍼, 옛 편집기 종료 콜백)");
             }
             catch (Exception ex) { Lg.I("[누수] 설치 실패: " + ex.Message); }
         }
 
+        // 4) 지난 맵을 떠날 때(장면이 바뀐 직후, 유니티의 자산 정리보다 먼저) 이 모드가 들고 있던 지난 맵 기록을 놓는다.
+        //    예전에는 다음 맵 파일을 열 때(LoadLevelPrefix) 비워서 이미 자산 정리가 끝난 뒤였다: 지워진 장식 하나만 붙잡아도
+        //    장식 -> 장식 관리자 -> 장식 전부 -> 장식마다의 재질 3개로 이어져, 정리가 하나도 못 풀고 훑는 시간만 늘었다
+        //    (Arche 뒤 작은 맵: 재질 8만 6,800개와 힙 약 690MB 가 남고 정리 0.04 -> 0.8초). 메뉴로 나가면 다음 맵까지 계속 남았다.
+        //    붙잡는 곳은 우리 것만이 아니다: 지워진 타일 하나(행성의 지금 타일, 게임·다른 모드의 정적 필드)만 남아도 타일 -> scrVfxPlus.effects ->
+        //    효과 전부 -> 대상 장식으로 이어진다. 그래서 붙잡는 곳을 하나씩 막지 않고, 지워진 옛 scrVfxPlus·장식 관리자·scnGame 의 목록을 비워 사슬을 끊는다.
+        internal static bool SceneRelease = true;
+        internal static int LevelsReleased;
+        private static scnGame leaveGame; private static scrDecorationManager leaveMgr; private static scrVfxPlus leaveVfx; private static scrLevelMaker leaveMaker;
+        internal static void NoteLevel() { try { leaveGame = ADOBase.customLevel; leaveMgr = scrDecorationManager.instance; leaveVfx = scrVfxPlus.instance; leaveMaker = ADOBase.lm; } catch { } }
+        internal static void LeaveLevel()
+        {
+            if (!Enabled || !SceneRelease || (object)leaveMgr == null || leaveMgr != null) return;   // 옛 장면이 정말 지워졌을 때만
+            var sw = System.Diagnostics.Stopwatch.StartNew(); long mats0 = DecoMaterialsFreed; var game = leaveGame; var mgr = leaveMgr; var vfx = leaveVfx; var maker = leaveMaker; leaveMaker = null; leaveGame = null; leaveMgr = null; leaveVfx = null;
+#if AUTOTEST
+            SystemMonitor.Mark("leave");
+#endif
+            ExitFix.ForgetLevelRecords(true);
+            try { if ((object)game != null && game == null) game.levelData = null; } catch { }
+            try { if ((object)vfx != null && vfx == null && vfx.effects != null) vfx.effects.Clear(); } catch { }
+            DropMaterials(TakeMaterials(mgr));
+            // 타일마다 자기 장식 목록을 들고 있다. Quartz 의 MenuTweaks.lastMuteConductor 는 옛 지휘자 -> scnGame -> scrLevelMaker.listFloors 로 지난 맵 전체를 붙잡았다
+            try
+            {
+                if ((object)maker != null && maker == null && maker.listFloors != null)
+                {
+                    foreach (var f in maker.listFloors) if ((object)f != null && f == null) CutFloor(f);
+                    maker.listFloors.Clear();
+                }
+            }
+            catch { }
+            ClearLists(mgr); LevelsReleased++;
+#if AUTOTEST
+            if (AutoTest.RootsOnLeave) AutoTest.DeadRoots(AutoTest.RootsKind + " 떠난 순간");
+#endif
+            Lg.I("[누수] 지난 맵 기록을 놓음: 장식 재질 " + (DecoMaterialsFreed - mats0) + "개 지움 (" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms)");
+        }
+        // 지워진 타일이 들고 있는 효과·장식·움직임 목록 (타일 -> 효과 -> 원본 이벤트)
+        private static void CutFloor(scrFloor f)
+        {
+            f.targetDecorations?.Clear(); f.plusEffects?.Clear(); f.moveTweens?.Clear();
+            f.perfectEffects?.Clear(); f.earlyPerfectEffects?.Clear(); f.latePerfectEffects?.Clear(); f.veryEarlyEffects?.Clear(); f.veryLateEffects?.Clear();
+            f.tooEarlyEffects?.Clear(); f.tooLateEffects?.Clear(); f.lossEffects?.Clear(); f.onCheckpointEffects?.Clear();
+        }
+        // 5) 장식마다 만든 메시용 재질 (게임: scrVisualDecoration.SetBlendMode 가 HideAndDontSave 로 새로 만들어 자기 필드에만 두고, OnDestroy 에서 지우지 않는다)
+        //    이 속성의 재질은 유니티의 자산 정리도 건드리지 않아 게임을 끌 때까지 남았다: Arche 를 한 번 열 때마다 28,828개. 주인 장식이 지워지면 여기서 지운다.
+        internal static long DecoMaterialsFreed;
+        private static readonly AccessTools.FieldRef<scrDecorationManager, List<scrDecoration>> allDecos = AccessTools.FieldRefAccess<scrDecorationManager, List<scrDecoration>>("allDecorations");
+        private static readonly AccessTools.FieldRef<scrVisualDecoration, Material> decoMeshMat = AccessTools.FieldRefAccess<scrVisualDecoration, Material>("meshRendererMat");
+        private static List<KeyValuePair<scrVisualDecoration, Material>> TakeMaterials(scrDecorationManager mgr)
+        {
+            var list = new List<KeyValuePair<scrVisualDecoration, Material>>();
+            try
+            {
+                var all = allDecos(mgr); if (all == null) return list;
+                foreach (var d in all)
+                {
+                    var v = d as scrVisualDecoration; if ((object)v == null) continue;
+                    var m = decoMeshMat(v); if ((object)m != null) list.Add(new KeyValuePair<scrVisualDecoration, Material>(v, m));
+                }
+            }
+            catch { }
+            return list;
+        }
+        private static void DropMaterials(List<KeyValuePair<scrVisualDecoration, Material>> list)   // 주인이 정말 지워진 것만 (다른 모드가 지우기를 막았으면 그대로 둔다)
+        { foreach (var kv in list) try { if (kv.Key == null && kv.Value != null) { UnityEngine.Object.DestroyImmediate(kv.Value); DecoMaterialsFreed++; } } catch { } }
+        // 편집기가 장식을 전부 지우고 다시 만들 때
+        public static void ClearDecoPrefix(scrDecorationManager __instance, out List<KeyValuePair<scrVisualDecoration, Material>> __state) { __state = Enabled && SceneRelease ? TakeMaterials(__instance) : null; }
+        public static void ClearDecoPostfix(List<KeyValuePair<scrVisualDecoration, Material>> __state) { if (__state != null) DropMaterials(__state); }
+
+        // 지워진 장식 관리자의 목록·사전 필드를 모두 비운다 (allDecorations, taggedDecorations 등)
+        private static void ClearLists(scrDecorationManager mgr)
+        {
+            foreach (var fi in typeof(scrDecorationManager).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                try
+                {
+                    var v = fi.GetValue(mgr);
+                    if (v is System.Collections.IList l && !l.IsFixedSize && !l.IsReadOnly) l.Clear();
+                    else if (v is System.Collections.IDictionary dd && !dd.IsReadOnly) dd.Clear();
+                }
+                catch { }
+            }
+        }
         internal static int StaleQuitRemoved;
         private static scrDecorationManager prevMgr;
         public static void EditorStartPostfix() { if (Enabled) prevMgr = scrDecorationManager.instance; }
@@ -72,17 +158,7 @@ namespace StutterFix
                     }
                 }
                 // 지워진 옛 장식 관리자의 목록·사전 필드를 모두 비운다 (allDecorations, taggedDecorations 등)
-                if ((object)prevMgr != null && prevMgr == null)
-                    foreach (var fi in typeof(scrDecorationManager).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                    {
-                        try
-                        {
-                            var v = fi.GetValue(prevMgr);
-                            if (v is System.Collections.IList l && !l.IsFixedSize && !l.IsReadOnly) l.Clear();
-                            else if (v is System.Collections.IDictionary dd && !dd.IsReadOnly) dd.Clear();
-                        }
-                        catch { }
-                    }
+                if ((object)prevMgr != null && prevMgr == null) ClearLists(prevMgr);
                 prevMgr = null;
                 if (n > 0) { StaleQuitRemoved += n; Lg.I("[누수] 지워진 편집기의 종료 확인 콜백 " + n + "개 뺌 (지난 맵 데이터를 놓아 줌)"); }
             }

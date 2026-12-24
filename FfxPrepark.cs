@@ -294,6 +294,8 @@ namespace StutterFix
             PreparkDirect = PreparkHosted = 0;
         }
 
+        // 맵의 장면이 지워진 뒤: 지난 맵 효과의 준비 상태(풀어 둔 값 포함)와 순서 기록을 놓는다
+        internal static void LeaveLevel() { PreparkStop(); Prune(); CleanLogical(); if (logicalIndex.Count == 0) logicalIndex.TrimExcess(); }
         private static void PreparkStop() { prep = null; PreparkDirect = PreparkHosted = 0; MeshWarm.IdleCancel(); }
     }
 }

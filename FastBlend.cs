@@ -34,6 +34,7 @@ namespace StutterFix
         private static readonly HashSet<BlendModeEffect> swapped = new HashSet<BlendModeEffect>();
         private static readonly List<BlendModeEffect> queue = new List<BlendModeEffect>();
         internal static int Count { get { return swapped.Count; } }
+        internal static void DropDead() { if (swapped.Count > 0) swapped.RemoveWhere(b => b == null); for (int i = queue.Count - 1; i >= 0; i--) if (queue[i] == null) queue.RemoveAt(i); }
         internal static bool ObservesMaterialSetup => Enabled || active;
         internal static string Status = "";
 

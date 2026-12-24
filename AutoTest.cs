@@ -26,6 +26,7 @@ namespace StutterFix
     // 묶음을 하고 있지 않을 때는 1초마다 autotest.txt 를 다시 찾는다(켜 둔 게임에 새 묶음 넣기, sfmeasure sf_live).
     internal static class AutoTest
     {
+        private static Dictionary<string, int> objLast = new Dictionary<string, int>();
         private static List<string> steps;
         private static int idx;
         private static float stepStart, waitSec; private static double waitTarget;
@@ -296,6 +297,30 @@ namespace StutterFix
         private static int cullPhase, cullFrames; private static float cullAt; private static readonly List<Renderer> cullList = new List<Renderer>();
         private static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
         private static int clsPhase; private static float clsAt; private static string clsKey, clsPath;
+        // 떠난 맵의 장식 재질(지금 어떤 렌더러도 쓰지 않는 것)과 지워진 옛 장식 등을 누가 붙잡는지. LeakGuard.LeaveLevel 이 장면 전환 순간에도 부른다
+        internal static bool RootsOnLeave; internal static string RootsKind = "mat"; private static HashSet<Material> deadMats;
+        internal static void DeadRoots(string arg)
+        {
+            var usedM = new HashSet<Material>(); foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>()) { var sm = r.sharedMaterials; if (sm != null) foreach (var x in sm) if (x != null) usedM.Add(x); }
+            deadMats = new HashSet<Material>(); foreach (var m in Resources.FindObjectsOfTypeAll<Material>()) { if (usedM.Contains(m)) continue; string mn = m.name; if (mn.StartsWith("Hidden/BlendModes/") || mn == "Sprites/Default (Instance)") deadMats.Add(m); }
+            HeapPath.Exclude = deadMats;
+            Log("[deadroots] " + arg + ": 렌더러가 안 쓰는 장식 재질 " + deadMats.Count + "개");
+
+                        Func<object, bool> isT = arg.StartsWith("ev") ? (Func<object, bool>)(o => o is ADOFAI.LevelEvent) : arg.StartsWith("mat") ? (Func<object, bool>)(o => o is Material mt0 && deadMats.Contains(mt0)) : o => (o is scrDecoration || o is scrDecorationManager || o is scnGame || o is scnEditor || o is scrFloor || o is BlendModes.BlendModeEffect) && (UnityEngine.Object)o == null || o is Material mt && deadMats != null && deadMats.Contains(mt);
+                        HeapPath.SkipInto = o => (o is scrFloor || o is ffxPlusBase || o is FloorRenderer) && (UnityEngine.Object)o != null;
+                        string gameAsm = typeof(scrFloor).Assembly.GetName().Name, self = typeof(AutoTest).Assembly.GetName().Name;
+                        foreach (var grp in new[] { "self", "game", "mods", "scene" })
+                        {
+                            Func<System.Reflection.Assembly, bool> af = null; List<KeyValuePair<object, string>> roots = null;
+                            if (grp == "self") af = a => a.GetName().Name == self;
+                            else if (grp == "game") af = a => { var n = a.GetName().Name; return n == gameAsm || n.StartsWith("Assembly-CSharp") || n.StartsWith("DOTween"); };
+                            else if (grp == "mods") af = a => { if (a.GetName().Name == self) return false; string loc = ""; try { loc = a.Location ?? ""; } catch { } return loc.IndexOf("Mods", StringComparison.OrdinalIgnoreCase) >= 0; };
+                            else { roots = new List<KeyValuePair<object, string>>(); foreach (var mb in Resources.FindObjectsOfTypeAll<MonoBehaviour>()) if (mb != null && !(mb is scrFloor) && !(mb is ffxPlusBase) && !(mb is FloorRenderer)) roots.Add(new KeyValuePair<object, string>(mb, "살아 있는:" + mb.GetType().Name)); }
+                            var hsw = System.Diagnostics.Stopwatch.StartNew();
+                            try { Log("[deadroots " + grp + "] " + arg + ": " + HeapPath.Find(isT, "지워진 것", 9000000, 14, roots, af) + " (" + hsw.ElapsedMilliseconds + "ms)"); } catch (Exception ex) { Log("[deadroots " + grp + "] 실패 " + ex.Message); }
+                        }
+                        deadMats = null; HeapPath.Exclude = null; HeapPath.SkipInto = null; 
+                    }
         private static int openPhase, gamePhase; private static scnGame gameOld;
         private static bool endSeen; private static float endAt;
         private static Harmony pressHarmony; private static bool pressPending;
@@ -596,6 +621,60 @@ namespace StutterFix
                     }
                 case "whoholds":
                     { var wt = string.IsNullOrEmpty(arg) ? typeof(scrFloor) : TypeNames.Find(arg.Trim()); if (wt == null) { Log("whoholds: 형식 없음 " + arg); return true; } GC.Collect(); var hsw = System.Diagnostics.Stopwatch.StartNew(); Log("지워진 " + wt.Name + " 을 붙잡는 곳: " + HeapPath.Find(wt, 6000000, 12) + " (" + hsw.ElapsedMilliseconds + "ms)"); return true; }
+                case "deadroots": DeadRoots(arg); return true;   // 지워진 옛 장식 등에 닿는 경로를 출발점 묶음별로
+                case "redeco":   // 편집기에서 장식 전부 다시 만들기(실행 취소 등과 같은 길) <횟수>: 장식 재질이 쌓이는지
+                    {
+                        int times = int.TryParse(arg, out var tv) ? tv : 1; long freed = LeakGuard.DecoMaterialsFreed; var rsw = System.Diagnostics.Stopwatch.StartNew();
+                        int before = Resources.FindObjectsOfTypeAll<Material>().Length; for (int i = 0; i < times; i++) scnEditor.instance.UpdateDecorationObjects();
+                        Log("[redeco] " + times + "번 " + rsw.ElapsedMilliseconds + "ms, 재질 " + before + " -> " + Resources.FindObjectsOfTypeAll<Material>().Length + ", 장식 재질 지움 " + (LeakGuard.DecoMaterialsFreed - freed)); return true;
+                    }
+                case "menu": ADOBase.controller.QuitToMainMenu(); Log("메뉴로 나가기: " + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name); return true;   // 뒤에 wait
+                case "scenename": Log("[scenename] " + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + ", 떠난 맵 정리 " + LeakGuard.LevelsReleased + "번"); return true;
+                case "statcount":   // 정적 필드의 목록·사전·배열 가운데 500개 넘는 것과, 그중 지워진 유니티 물건이 몇 개인지 (모든 어셈블리)
+                    {
+                        var ssb = new System.Text.StringBuilder("[statcount] " + arg + ":"); int shownS = 0;
+                        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                        {
+                            if (asm.IsDynamic) continue; { string an = asm.GetName().Name, loc = ""; try { loc = asm.Location ?? ""; } catch { } if (!(an.StartsWith("StutterFix") || an.StartsWith("Assembly-CSharp") || an.StartsWith("DOTween") || loc.IndexOf("Mods", StringComparison.OrdinalIgnoreCase) >= 0)) continue; } Type[] ts; try { ts = asm.GetTypes(); } catch (System.Reflection.ReflectionTypeLoadException ex) { ts = ex.Types; } catch { continue; }
+                            foreach (var t in ts)
+                            {
+                                if (t == null || t.ContainsGenericParameters) continue; System.Reflection.FieldInfo[] sf; try { sf = t.GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly); } catch { continue; }
+                                foreach (var fi in sf)
+                                {
+                                    if (fi.IsLiteral || !typeof(System.Collections.IEnumerable).IsAssignableFrom(fi.FieldType) || fi.FieldType == typeof(string)) continue;
+                                    object v; try { v = fi.GetValue(null); } catch { continue; } if (v == null) continue;
+                                    int cnt = v is System.Collections.ICollection ic ? ic.Count : -1; if (cnt < 0) { try { cnt = (int)(v.GetType().GetProperty("Count")?.GetValue(v) ?? -1); } catch { } }
+                                    if (cnt < 500) continue; int dead = 0, live = 0;
+                                    var el = fi.FieldType.IsArray ? fi.FieldType.GetElementType() : null;
+                                    if (el == null || !el.IsPrimitive) try { foreach (var x in v is System.Collections.IDictionary d ? d.Keys : (System.Collections.IEnumerable)v) { if (x is UnityEngine.Object u) { if (u == null) dead++; else live++; } } if (v is System.Collections.IDictionary d2) foreach (var x in d2.Values) if (x is UnityEngine.Object u && u == null) dead++; } catch { }
+                                    ssb.Append("\n  ").Append(dead > 0 ? "** " : "").Append(t.FullName).Append('.').Append(fi.Name).Append(" 개수 ").Append(cnt).Append(" 지워진 것 ").Append(dead).Append(" 살아 있는 것 ").Append(live); if (++shownS > 400) break;
+                                }
+                            }
+                        }
+                        Log(ssb.ToString()); return true;
+                    }
+                case "objcount":   // objcount <이름>: 살아 있는 엔진 물건을 종류별로(지난번과의 차이), 장면 밖 것은 이름별로. 맵을 바꿀 때 쌓이는 것을 찾는다
+                    {
+                        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                        var by = new Dictionary<string, int>(); int total = 0;
+                        foreach (var o in Resources.FindObjectsOfTypeAll<UnityEngine.Object>())
+                        {
+                            if (o == null) continue;
+                            total++;
+                            var go = o as GameObject; if (go == null && o is Component cc) go = cc.gameObject;
+                            string where = go != null ? (go.scene.IsValid() ? (go.scene.name == "DontDestroyOnLoad" ? "유지:" : "장면:") : "프리팹:") : "에셋:";
+                            string k = where + o.GetType().Name;
+                            by.TryGetValue(k, out int c); by[k] = c + 1;
+                            if (go == null || where != "장면:") { string nm = k + "/" + System.Text.RegularExpressions.Regex.Replace(o.name ?? "", @"\d+", "#"); if (nm.Length > 70) nm = nm.Substring(0, 70); by.TryGetValue(nm, out c); by[nm] = c + 1; }
+                        }
+                        var top = new List<KeyValuePair<string, int>>();
+                        foreach (var kv in by) { objLast.TryGetValue(kv.Key, out int was); top.Add(new KeyValuePair<string, int>(kv.Key + (objLast.Count > 0 ? " " + kv.Value + "개 차이" : ""), objLast.Count > 0 ? kv.Value - was : kv.Value)); }
+                        top.Sort((x, y) => y.Value.CompareTo(x.Value));
+                        var osb = new System.Text.StringBuilder("[objcount] " + arg + ": 전체 " + total + "개, 관리 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB");
+                        for (int i = 0; i < top.Count && i < 45 && top[i].Value > 0; i++) osb.Append("\n  ").Append(top[i].Key).Append(' ').Append(top[i].Value);
+                        Log(osb.ToString()); if (objLast.Count == 0) objLast = by;
+                        return true;
+                    }
                 case "whoholdsmat":
                     {
                         var cur = new HashSet<Material>();
@@ -962,7 +1041,7 @@ namespace StutterFix
                         if (gamePhase == 1)
                         {
                             if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "scnGame" || ADOBase.customLevel == null || ReferenceEquals(ADOBase.customLevel, gameOld) || ADOBase.customLevel.isLoading) return false;
-                            gamePhase = 2; waitSec = now;
+                            gamePhase = 2; waitSec = now; gameOld = null;
                             return false;
                         }
                         if (now - waitSec < 2f) return false;
@@ -2251,6 +2330,9 @@ namespace StutterFix
                 case "canvaslist": Log("[canvaslist] " + EngineCensus.CanvasList()); return true;
                 case "canvasoff": Log("[canvasoff] " + EngineCensus.CanvasOff(arg)); return true;
                 case "canvasmove": Log("[canvasmove] " + EngineCensus.CanvasMove(arg)); return true;
+#if AUTOTEST
+                case "vramtrace": Log("[vramtrace]" + SystemMonitor.TraceDump()); return true;
+#endif
                 case "vram": Log(string.Format("[vram] total={0:F0}MB gameDedicated={1:F0}MB gameShared={2:F0}MB frame={3} realtime={4:F3} screen={5}x{6} song={7:F2}", SystemMonitor.VramUsedMB, SystemMonitor.VramGameMB, SystemMonitor.SharedGameMB, Time.frameCount, Time.realtimeSinceStartupAsDouble, Screen.width, Screen.height, scrConductor.instance != null ? scrConductor.instance.songposition_minusi : 0)); return true;
                 case "texwarm":   // 보이는 장식 텍스처를 작은 RT 로 Blit(진단: VRAM 밖 텍스처가 다시 올라오는지). arg: blit|copy
                     {
@@ -2853,7 +2935,7 @@ namespace StutterFix
                     if (gamePhase == 1)
                     {
                         if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "scnGame" || scnEditor.instance != null || ADOBase.customLevel == null || ReferenceEquals(ADOBase.customLevel, gameOld) || ADOBase.customLevel.isLoading) return false;
-                        gamePhase = 2; waitSec = now;
+                        gamePhase = 2; waitSec = now; gameOld = null;
                         return false;
                     }
                     if (now - waitSec < 2f) return false;
@@ -2900,7 +2982,7 @@ namespace StutterFix
                     if (gamePhase == 1)
                     {
                         if (scnEditor.instance == null || scnEditor.instance.playMode || now - openStartedAt < 2f) return false;
-                        gamePhase = 2; waitSec = now;
+                        gamePhase = 2; waitSec = now; gameOld = null;
                         return false;
                     }
                     if (now - waitSec < 2f) return false;

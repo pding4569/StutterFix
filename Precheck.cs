@@ -367,6 +367,17 @@ namespace StutterFix
             }
         }
 
+        // 맵의 장면이 지워진 뒤: 표시를 떼는 중이던 계획도 버린다 (표시를 단 장식이 모두 지워졌고, 다음 맵의 장식에는 표시가 없다).
+        // 예전에는 곡 도중에 나가면 떼는 일이 다음 곡까지 멈춘 채 계획이 대상 장식 수만 개를 붙잡았다
+        internal static void LeaveLevel()
+        {
+            ResetAll();
+#if AUTOTEST
+            int held = 0; foreach (var p in cleaning) held += p.Targets.Count; if (cleaning.Count > 0) Lg.I("[누수] 떼는 중이던 계획 " + cleaning.Count + "개, 대상 장식 " + held + "개를 버림");
+#endif
+            cleaning.Clear(); cleaning.TrimExcess(); cleanMask = 0; scanIdx = 0; lastCur = -1; ShownBefore.Clear();
+        }
+
         internal static void ResetAll()
         {
             bool any = Active != 0;
