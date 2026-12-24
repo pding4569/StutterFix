@@ -1061,7 +1061,7 @@ namespace StutterFix
                     Log("게임 옵션 " + go[0] + " = " + go[1] + " (이 실행만, 저장 막음) | 경쟁 모드 " + Persistence.enableCompetitiveMode + ", 최고 판정 글자 " + Persistence.hitMarginPerfectText + ", 오차 막대 " + Persistence.hitErrorMeterSize);
                     return true;
                 }
-                case "hittexts": Log("[판정 글자] " + HitTextFade.Counts()); return true;
+                case "hittexts": if (arg == "resend" || arg == "poke" || arg == "pokeloud") { Log("[판정 글자] " + arg + " " + HitTextFade.Resend(arg != "resend", arg == "pokeloud")); return true; } if (arg == "direct off") HitTextFade.Direct = false; else if (arg == "direct on") HitTextFade.Direct = true; else if (arg == "loud") HitTextFade.Quiet = false; else if (arg == "quiet") HitTextFade.Quiet = true; else if (arg == "old") HitTextFade.Direct = HitTextFade.Quiet = false; else if (arg == "new") HitTextFade.Direct = HitTextFade.Quiet = true; Log("[판정 글자] " + arg + " " + HitTextFade.Counts()); return true;
 #endif
                 case "game":
                     {

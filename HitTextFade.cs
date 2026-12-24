@@ -1,8 +1,17 @@
 using System;
 using System.Collections.Generic;
+using DG.Tweening;
+using DG.Tweening.Core;
+using DG.Tweening.Core.Enums;
+using DG.Tweening.Plugins;
+using DG.Tweening.Plugins.Core;
+using DG.Tweening.Plugins.Options;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
+using FadeTween = DG.Tweening.Core.TweenerCore<UnityEngine.Color, UnityEngine.Color, DG.Tweening.Plugins.Options.ColorOptions>;
+using FadePlug = DG.Tweening.Plugins.Core.ABSTweenPlugin<UnityEngine.Color, UnityEngine.Color, DG.Tweening.Plugins.Options.ColorOptions>;
 
 namespace StutterFix
 {
@@ -20,6 +29,12 @@ namespace StutterFix
     // 2026-12-24: 게임 r152 의 최고 판정(XPerfect)은 같은 글자를 테두리용(xPerfectBorder)으로 하나 더 겹쳐 띄우고 같은 DOFade 로 지운다. 이 표에 본 글자만
     // 있어서 테두리는 매 프레임 전체를 다시 만들었다: HELLO 2026 (게임 화면, 자동 플레이) 10초 3,919프레임에 146,384번, 그중 테두리 145,261번(프레임당 37개),
     // WillRenderCanvases 가 프레임당 0.62ms(메인 스레드의 21%). 테두리도 같은 조건(같은 글자·같은 크기·태그 없음)이라 같은 길로 보낸다.
+    //
+    // 2026-12-24 (2): 그 뒤에도 HELLO 2026 은 지우기가 프레임당 0.18ms 였다(떠 있는 글자 수십 개). 트윈마다 DOTween 이 색을 읽고(getter) 새 투명도를 계산해
+    // 넣으면(setter -> Harmony 를 거친 TMP color) 여기서 다시 표에서 글자를 찾는다. 시간·지연·차례·끝내기는 DOTween 에 그대로 두고, 마지막 "값 넣기" 단계(플러그인의
+    // EvaluateAndApply)만 글자마다 하나씩 둔 것으로 바꿔 그 왕복을 없앤다. 식은 ColorPlugin·EaseManager 의 것 그대로다(OutQuad, 투명도만, 반복·묶음 아님일 때만. 아니면 원래 플러그인).
+    // DOTween 은 트윈을 돌려받을 때 플러그인의 Reset 을 부르므로 그때 원래 플러그인으로 되돌린다(다른 곳에서 다시 쓰여도 안전).
+    // 메시에 색을 넣을 때 "메시를 쓰는 쪽에 알리기"도 뺀다: 알림은 경계 상자가 달라졌을 때를 위한 것이고 정점은 그대로다.
     internal static class HitTextFade
     {
         internal static bool Enabled = true;
@@ -30,8 +45,51 @@ namespace StutterFix
         {
             internal bool Border, Ok;          // Ok: 재질 하나, 태그 없음, 색 글꼴 아님, 보이는 글자의 정점 색이 모두 같음
             internal float Lossy, W;           // 그때의 크기와 첫 정점의 선명도 값(uv0.w). 크기가 크게 바뀌면 TMP 가 이 값에 곱해 넣으므로 다르면 원래 길
-            internal Transform Tr; internal Mesh Mesh; internal Color32[] Colors; internal Color32 Now;
-            internal int[] Vert = new int[8], Char = new int[8]; internal int N, Count;
+            internal Transform Tr; internal Mesh Mesh; internal Color32[] Colors; internal Color32 Now, Last; internal Color LastF = new Color(-1f, -1f, -1f, -1f);
+            internal int[] Vert = new int[8]; internal int N, Count; internal FadePlugin Plug;
+        }
+
+        internal static bool Direct = true, Quiet = true; internal static long Plugged, Applied;
+        private static readonly AccessTools.FieldRef<FadeTween, FadePlug> plugin = AccessTools.FieldRefAccess<FadeTween, FadePlug>("tweenPlugin");
+        private static readonly AccessTools.FieldRef<Tween, Ease> easeType = AccessTools.FieldRefAccess<Tween, Ease>("easeType");
+        private static readonly AccessTools.FieldRef<Tween, LoopType> loopType = AccessTools.FieldRefAccess<Tween, LoopType>("loopType");
+        private static readonly AccessTools.FieldRef<Tween, bool> sequenced = AccessTools.FieldRefAccess<Tween, bool>("isSequenced");
+        private sealed class FadePlugin : ColorPlugin
+        {
+            private readonly TMP_Text text; private readonly State state; internal FadePlug Was;
+            internal FadePlugin(TMP_Text t, State s) { text = t; state = s; }
+#if AUTOTEST
+            private static Color Want(FadePlugin p, ColorOptions options, Tween t, bool rel, DOGetter<Color> getter, float elapsed, Color start, Color change, float duration, bool inverse, int steps, UpdateNotice notice) { Color got = default; p.Original(options, t, rel, getter, x => got = x, elapsed, start, change, duration, inverse, steps, notice); return got; }
+            private void Original(ColorOptions options, Tween t, bool rel, DOGetter<Color> getter, DOSetter<Color> setter, float elapsed, Color start, Color change, float duration, bool inverse, int steps, UpdateNotice notice) { base.EvaluateAndApply(options, t, rel, getter, setter, elapsed, start, change, duration, inverse, steps, notice); }
+#endif
+            public override void Reset(FadeTween t) { plugin(t) = Was; Was.Reset(t); }
+            public override void EvaluateAndApply(ColorOptions options, Tween t, bool isRelative, DOGetter<Color> getter, DOSetter<Color> setter, float elapsed, Color startValue, Color changeValue, float duration, bool usingInversePosition, int newCompletedSteps, UpdateNotice updateNotice)
+            {
+                if (!Direct || !Enabled || !options.alphaOnly || easeType(t) != Ease.OutQuad || loopType(t) == LoopType.Incremental || sequenced(t))
+                { base.EvaluateAndApply(options, t, isRelative, getter, setter, elapsed, startValue, changeValue, duration, usingInversePosition, newCompletedSteps, updateNotice); return; }
+#if AUTOTEST
+                Color want = default; if (Verify) want = Want(this, options, t, isRelative, getter, elapsed, startValue, changeValue, duration, usingInversePosition, newCompletedSteps, updateNotice);
+#endif
+                float num = (0f - (elapsed /= duration)) * (elapsed - 2f);   // EaseManager.Evaluate 의 OutQuad
+                Color c = fontColor(text); c.a = startValue.a + changeValue.a * num;
+#if AUTOTEST
+                if (Verify) { DevChecks++; if (!c.r.Equals(want.r) || !c.g.Equals(want.g) || !c.b.Equals(want.b) || !c.a.Equals(want.a)) { DevDiff++; if (DevFirst == null) DevFirst = "값 " + c.a.ToString("R") + "/" + want.a.ToString("R"); } }
+#endif
+                Applied++; if (!TryPut(text, state, c)) setter(c);
+            }
+        }
+        // 다른 모드가 TMP 의 색 넣기에 끼어들어 있으면 원래 길로 (그 모드의 코드가 불려야 한다). 장면이 바뀔 때 한 번 본다
+        private static bool foreignColor; private static int foreignScene = -1;
+        public static void FadePostfix(TMP_Text target, FadeTween __result)
+        {
+            State st; if (!Direct || !Enabled || __result == null || ReferenceEquals(target, null) || !states.TryGetValue(target, out st)) return;
+            if (foreignScene != lastScene)
+            {
+                foreignScene = lastScene; foreignColor = false; var info = Harmony.GetPatchInfo(AccessTools.PropertySetter(typeof(TMP_Text), "color"));
+                if (info != null) foreach (var o in info.Owners) if (!o.StartsWith("StutterFix", StringComparison.OrdinalIgnoreCase)) foreignColor = true;
+            }
+            if (foreignColor) return; var was = plugin(__result); if (was == null || was.GetType() != typeof(ColorPlugin)) return;
+            var p = st.Plug ?? (st.Plug = new FadePlugin(target, st)); p.Was = was; plugin(__result) = p; Plugged++;
         }
         private sealed class ByRef : IEqualityComparer<TMP_Text>
         {
@@ -74,6 +132,8 @@ namespace StutterFix
                 h.Hook(gen, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(GenPostfix)));
                 h.Hook(setColor, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(ColorPrefix)) { priority = Priority.Last });
                 h.Hook(setAlpha, prefix: new HarmonyMethod(typeof(HitTextFade), nameof(AlphaPrefix)) { priority = Priority.Last });
+                var tmpFade = TypeNames.Find("DG.Tweening.ShortcutExtensionsTMPText"); var fade = tmpFade == null ? null : AccessTools.Method(tmpFade, "DOFade", new[] { typeof(TMP_Text), typeof(float), typeof(float) });
+                if (fade != null) h.Hook(fade, postfix: new HarmonyMethod(typeof(HitTextFade), nameof(FadePostfix)));
                 // 이미 만들어진 판정 글자(모드를 다시 불러온 경우)
                 foreach (var m in UnityEngine.Object.FindObjectsOfType<scrHitTextMesh>(true)) Add(m);
                 if (border != null)
@@ -87,14 +147,24 @@ namespace StutterFix
         }
 
 #if AUTOTEST
+        // 화면 확인용(멈춘 화면): loud = 지금 색을 알림까지 넣어 다시, poke = 투명도를 반으로 바꿔 알림 없이. 메시 배열은 끝에 되돌린다
+        internal static string Resend(bool poke, bool loud = false)
+        {
+            int n = 0; foreach (var kv in states)
+            {
+                var t = kv.Key; var st = kv.Value; if (!st.Ok || !t || !t.isActiveAndEnabled || !st.Mesh) continue; n++; var c = (Color32[])st.Colors.Clone();
+                if (poke) { for (int i = 0; i < c.Length; i++) c[i].a = (byte)(c[i].a / 2); if (loud) { st.Mesh.colors32 = c; continue; } st.Mesh.SetColors(c, 0, c.Length, MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontRecalculateBounds); } else st.Mesh.colors32 = c;
+            }
+            return "다시 넣음 " + n + "개";
+        }
         internal static bool Verify; internal static long BorderChecks; internal static long GenAll, GenHit, GenBorder, GenFrames, SlowScale, SlowDirty; private static int genFrame, countFrom; private static float countSong;
         internal static string Counts()
         {
-            string s = "숨은 테두리 멈춤 " + Hidden + ", 프레임 " + (Time.frameCount - countFrom) + ", 메시 새로 만듦 " + GenAll + " (본 글자 " + GenHit + ", 테두리 " + GenBorder + ") 프레임 " + GenFrames + "개, 색만 " + Fast + ", 원래 길 " + Slow + " (크기 다름 " + SlowScale + ", 이미 바뀜 " + SlowDirty + "), 전체 다시 만든 것과 비교 " + DevChecks + "(테두리 " + BorderChecks + ") 다름 " + DevDiff + (DevFirst != null ? " " + DevFirst : "");
-            GenAll = GenHit = GenBorder = GenFrames = SlowScale = SlowDirty = Fast = Slow = SameColor = 0; countFrom = Time.frameCount; return s;
+            string s = "바로 넣기 " + (Direct ? "켬" : "끔") + (foreignColor ? "(다른 모드가 색에 끼어듦)" : "") + " 트윈 " + Plugged + " 값 " + Applied + ", 숨은 테두리 멈춤 " + Hidden + ", 프레임 " + (Time.frameCount - countFrom) + ", 메시 새로 만듦 " + GenAll + " (본 글자 " + GenHit + ", 테두리 " + GenBorder + ") 프레임 " + GenFrames + "개, 색만 " + Fast + ", 원래 길 " + Slow + " (크기 다름 " + SlowScale + ", 이미 바뀜 " + SlowDirty + "), 전체 다시 만든 것과 비교 " + DevChecks + "(테두리 " + BorderChecks + ") 다름 " + DevDiff + (DevFirst != null ? " " + DevFirst : "");
+            GenAll = GenHit = GenBorder = GenFrames = SlowScale = SlowDirty = Plugged = Applied = Fast = Slow = SameColor = 0; countFrom = Time.frameCount; return s;
         }
 #endif
-        internal static void Unload() { states.Clear(); lastScene = 0; }
+        internal static void Unload() { Direct = false; states.Clear(); lastScene = 0; }   // 돌고 있는 트윈은 원래 플러그인의 계산으로 끝난다
 
         internal static void Forget(scrHitTextMesh mesh)
         {
@@ -161,7 +231,7 @@ namespace StutterFix
                     || text != null && text.IndexOf('<') >= 0) return;
                 var colors = info.meshInfo[0].colors32; var uv = info.meshInfo[0].uvs0; var chars = info.characterInfo; int count = info.characterCount;
                 if (colors == null || uv == null) return;
-                if (st.Vert.Length < count) { st.Vert = new int[count * 2]; st.Char = new int[count * 2]; }
+                if (st.Vert.Length < count) st.Vert = new int[count * 2];
                 for (int i = 0; i < count; i++)
                 {
                     if (!chars[i].isVisible) continue;
@@ -169,7 +239,7 @@ namespace StutterFix
                     if (v < 0 || v + 3 >= colors.Length || v >= uv.Length) return;
                     if (st.N == 0) { st.Now = colors[v]; st.W = uv[v].w; }
                     for (int k = 0; k < 4; k++) if (!Same(colors[v + k], st.Now)) return;
-                    st.Vert[st.N] = v; st.Char[st.N++] = i;
+                    st.Vert[st.N++] = v;
                 }
                 if (st.N == 0) return;
                 st.Tr = t.transform; st.Lossy = st.Tr.lossyScale.y; st.Mesh = t.mesh; st.Colors = colors; st.Count = count;
@@ -192,6 +262,10 @@ namespace StutterFix
         {
             State st;
             if (!Enabled || ReferenceEquals(t, null) || !states.TryGetValue(t, out st)) return false;
+            return TryPut(t, st, value);
+        }
+        private static bool TryPut(TMP_Text t, State st, Color value)
+        {
 #if AUTOTEST
             if (!Border && st.Border) return false;
 #endif
@@ -211,22 +285,20 @@ namespace StutterFix
                 }
 
                 fontColor(t) = value; put = true;
-                Color32 c = value;
+                // Color -> Color32 는 네 값을 따로 반올림한다. 사라지는 동안 빨강·초록·파랑은 그대로라 투명도만 같은 식으로 바꾼다
+                Color32 c; if (value.r == st.LastF.r && value.g == st.LastF.g && value.b == st.LastF.b) { c = st.Last; c.a = (byte)Mathf.Round(Mathf.Clamp01(value.a) * 255f); } else { c = value; st.LastF = value; }
+                st.Last = c;
                 fontColor32(t) = c;
                 Fast++;
                 // 화면에 들어가는 값은 0~255 단계라 빠른 프레임에서는 바뀌지 않은 때가 많다. 같으면 메시도 그대로다
                 if (Same(c, st.Now)) { SameColor++; }
                 else
                 {
-                    var colors = st.Colors; var chars = info.characterInfo;
-                    for (int i = 0; i < st.N; i++)
-                    {
-                        int k = st.Char[i], v = st.Vert[i];
-                        chars[k].vertex_BL.color = c; chars[k].vertex_TL.color = c; chars[k].vertex_TR.color = c; chars[k].vertex_BR.color = c;
-                        colors[v] = c; colors[v + 1] = c; colors[v + 2] = c; colors[v + 3] = c;
-                    }
+                    // characterInfo 의 정점 색은 TMP 가 메시를 새로 만들 때 스스로 다시 쓰고 그 밖에는 아무도 읽지 않는다(TMP·게임 코드 확인). 글자마다 400바이트 가까운 구조체라 쓰는 것만으로 느리다
+                    var colors = st.Colors; var vert = st.Vert; for (int i = 0; i < st.N; i++) { int v = vert[i]; colors[v] = c; colors[v + 1] = c; colors[v + 2] = c; colors[v + 3] = c; }
                     st.Now = c;
-                    st.Mesh.colors32 = colors;   // UpdateVertexData 는 경계 상자까지 다시 재지만 정점이 그대로라 같은 값이다
+                    if (Quiet) st.Mesh.SetColors(colors, 0, colors.Length, MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontRecalculateBounds);
+                    else st.Mesh.colors32 = colors;   // UpdateVertexData 는 경계 상자까지 다시 재지만 정점이 그대로라 같은 값이다
                 }
                 if (Edition.Dev && (Fast & 63) == 0) DevCompare(t);
 #if AUTOTEST
