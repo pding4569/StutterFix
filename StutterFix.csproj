@@ -51,7 +51,9 @@
     <Compile Include="TwoScale.cs" />
     <Compile Include="ImageOffload.cs" />
     <Compile Include="MaskCacheFix.cs" />
+    <Compile Include="SpriteMaskRest.cs" />
     <Compile Include="LoadRAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
+    <Compile Include="DrawWho.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="HitTextPool.cs" />
     <Compile Include="HitTextPoolAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="ImageOffloadDxgi.cs" />

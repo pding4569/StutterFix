@@ -112,14 +112,14 @@ namespace StutterFix
             var result = new List<FrameCompareMetrics.Mask>();
             if (centerMask) result.Add(FrameCompareMetrics.Mask.Parse("maskpct=0.5,0.5,0.2,0.2"));
             for (int i = start; i < args.Length; i++)
-                if (args[i] != "png") result.Add(FrameCompareMetrics.Mask.Parse(args[i]));
+                if (args[i] != "png" && args[i] != "pngif") result.Add(FrameCompareMetrics.Mask.Parse(args[i]));
             return result.ToArray();
         }
         RenderTexture pendingTexture;
         AsyncGPUReadbackRequest pending;
         bool hasPending;
         Action restoreControl;
-        const int MaxShots = 8;
+        const int MaxShots = 16;
         internal static FrameCompareMetrics.Result GatePixel(out long restored, out bool stable, bool maskCenter = true)
         {
             var p = Get(); p.RequirePaused();
@@ -236,11 +236,11 @@ namespace StutterFix
             if (a.Length >= 3 && a[0] == "diff")
             {
                 int start = 3, threshold = 0;
-                if (a.Length > 3 && a[3] != "png" && !a[3].StartsWith("mask", StringComparison.Ordinal))
+                if (a.Length > 3 && a[3] != "png" && a[3] != "pngif" && !a[3].StartsWith("mask", StringComparison.Ordinal))
                 { threshold = int.Parse(a[3], Inv); start++; }
                 var result = p.Diff(a[1], a[2], threshold, p.Masks(a, start));
                 p.abOut = result.Changed.ToString(Inv);
-                if (Array.IndexOf(a, "png") >= 0) { p.Save(a[1]); p.Save(a[2]); }
+                if (Array.IndexOf(a, "png") >= 0 || result.Changed > 0 && Array.IndexOf(a, "pngif") >= 0) { p.Save(a[1]); p.Save(a[2]); }   // pngif: 다를 때만
                 return true;
             }
             if (a.Length == 2 && a[0] == "save") { p.Save(a[1]); return true; }

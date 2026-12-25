@@ -164,6 +164,30 @@ extern "C" void __stdcall sf_prefetch_decos(const char* const* entry, int n, con
     }
 }
 
+// Which of these renderers can draw at all right now (component enabled and object active)? Writes their indices. Read only.
+// obj: managed Renderer objects. clear (may be null): for a sprite, the id of its first material when that material draws nothing at colour alpha 0, else 0;
+// such a sprite is left out while its alpha is 0 and the material is still the same one.
+// o: 0 Object.m_CachedPtr, 1 Renderer enabled byte, 2 Component -> GameObject, 3 GameObject activeInHierarchy byte (0xFF = not computed yet, counted as on),
+//    4 SpriteRenderer colour alpha, 5 material count, 6 material id array.
+extern "C" int __stdcall sf_renderers_on(const char* const* obj, int n, const int* o, const int* clear, int* out)
+{
+    int k = 0;
+    for (int from = 0; from < n; from += 16)
+    {
+        const char *at[16], *mat[16]; const char* const* b = obj + from; const int* cl = clear ? clear + from : nullptr; const int c = n - from < 16 ? n - from : 16;
+        for (int i = 0; i < c; i++) _mm_prefetch(b[i] + o[0], _MM_HINT_T0);
+        for (int i = 0; i < c; i++) { at[i] = P(b[i], o[0]); if (!at[i]) continue; _mm_prefetch(at[i] + o[1], _MM_HINT_T0); if (cl && cl[i]) { _mm_prefetch(at[i] + o[4], _MM_HINT_T0); _mm_prefetch(at[i] + o[5], _MM_HINT_T0); } }
+        for (int i = 0; i < c; i++)
+        {
+            mat[i] = nullptr; if (!at[i]) continue; if (!at[i][o[1]]) { at[i] = nullptr; continue; }
+            if (cl && cl[i] && F(at[i], o[4]) == 0.0f && I(at[i], o[5]) > 0) { mat[i] = P(at[i], o[6]); _mm_prefetch(mat[i], _MM_HINT_T0); } else _mm_prefetch(at[i] + o[2], _MM_HINT_T0);
+        }
+        for (int i = 0; i < c; i++) if (at[i]) { if (mat[i] && I(mat[i], 0) == cl[i]) { at[i] = nullptr; continue; } at[i] = P(at[i], o[2]); _mm_prefetch(at[i] + o[3], _MM_HINT_T0); }
+        for (int i = 0; i < c; i++) if (at[i] && at[i][o[3]]) out[k++] = from + i;
+    }
+    return k;
+}
+
 // The same for the running decoration animations (DecoAnim): record -> decoration -> the child transform (position) or the sprite renderer (colour) -> engine object -> local TRS.
 // o: 0 Object.m_CachedPtr, 1 Rec.D, 2 Rec.Key, 3 childTransform, 4 spriteRenderer, 5 parallax, 6 count of record offsets, 7 count of decoration offsets, then both lists.
 extern "C" void __stdcall sf_prefetch_recs(const char* const* rec, int n, const int* o)

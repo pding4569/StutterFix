@@ -49,6 +49,7 @@ namespace StutterFix
         internal static bool StepReady;  // 애니메이션 한 번에(AnimStep.cs)
         internal static bool LateReady;  // 장식 위치 한 번에(LateBatch.cs)
         internal static bool BehReady;   // 할 일 없는 스크립트 쉬기(ScriptRest.cs)
+        internal static bool RenderersOnReady;   // 켜진 렌더러 골라내기(SpriteMaskRest.cs)
         internal static bool DecoPrefetchReady;   // 장식 위치 미리 당기기(TightLate.cs)
         internal static bool ShapeRowsReady;
         internal static IntPtr ShapeBegin(int w, int h, int ao, int fg, int margin) { return Use && ShapeRowsReady ? sf_shape_begin(w, h, ao, fg, margin) : IntPtr.Zero; }
@@ -118,6 +119,7 @@ namespace StutterFix
                 PresentReady = GetProcAddress(mod, "sf_present_rebind_count") != IntPtr.Zero;
                 FrameGenReady = GetProcAddress(mod, "sf_framegen_setup") != IntPtr.Zero;
                 TwoScaleReady = GetProcAddress(mod, "sf_ts_event") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_config") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_status") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_ts_prepare_texture") != IntPtr.Zero;
+                RenderersOnReady = GetProcAddress(mod, "sf_renderers_on") != IntPtr.Zero;
                 DecoPrefetchReady = GetProcAddress(mod, "sf_prefetch_decos") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_recs") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floors") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_floorrecs") != IntPtr.Zero;
                 FxReady = GetProcAddress(mod, "sf_fx_map") != IntPtr.Zero && GetProcAddress(mod, "sf_fx_set") != IntPtr.Zero;
                 StepReady = GetProcAddress(mod, "sf_step_init") != IntPtr.Zero && GetProcAddress(mod, "sf_step_tiles") != IntPtr.Zero;

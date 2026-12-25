@@ -2364,6 +2364,10 @@ namespace StutterFix
                 case "cachewriter": if (arg == "on" || arg == "off") CacheWriter.On = arg == "on"; Log("[cachewriter] 켬 " + CacheWriter.On + ", " + CacheWriter.State()); return true;
                 case "pixelpool": if (arg == "on" || arg == "off") PixelPool.On = arg == "on"; Log("[pixelpool] 켬 " + PixelPool.On + ", " + PixelPool.State()); return true;
                 case "pngrows": if (arg == "on" || arg == "off") PngDecoder.Rows = arg == "on"; else if (arg.StartsWith("verify")) PngDecoder.RowsVerify = arg.EndsWith("on"); Log("[pngrows] 켬 " + PngDecoder.Rows + " 대조 " + PngDecoder.RowsVerify + " " + PngDecoder.RowsChecked + "장 다름 " + PngDecoder.RowsDiffer); return true;
+                case "maskrest": Log("[쉬는 마스크] " + SpriteMaskRest.Command(arg.Trim())); return true;
+#if AUTOTEST
+                case "drawwho": DrawWho.Run(arg); return true;
+#endif
                 case "barcut": Log("[띠 아래] " + BarCut.Command(arg.Trim())); return true;
                 case "filterrest": Log("[쉬는 필터] " + FilterRest.Command(arg.Trim())); return true;
                 case "filterlean": Log("[필터 줄이기] " + FilterLean.Command(arg.Trim())); return true;
@@ -2530,7 +2534,7 @@ namespace StutterFix
                     }
 #if AUTOTEST
                 case "vanilla":   // 모드의 모든 기능·패치를 내린 기준 측정. 이 실행 끝(quit)까지 되돌리지 않는다.
-                    if (Main.UninstallForBaseline()) { Vanilla = true; Log("[vanilla] mod features uninstalled"); }
+                    if (Main.UninstallForBaseline()) { Vanilla = true; Log("[vanilla] mod features uninstalled"); } else throw new Exception("vanilla 거절됨: 재생 중에는 내릴 수 없다(맵을 연 뒤 재생 전에)");
                     return true;
 #endif
 #if AUTOTEST

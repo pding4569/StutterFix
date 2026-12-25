@@ -441,10 +441,15 @@ static int Batch(UINT n,UINT start,INT base,FIndexed draw,int kind,Open* vb,Open
     UINT from=0; auto plain=[&](UINT to) { if(to>from) { Flush(); Whole(); draw(context,(to-from)*6,start+from*6,base); } };
     for(UINT i=0;i<m;i++) if(how[i]) { plain(i); if(how[i]==2) Paint(*sheets[i],6,start+i*6,base,draw); from=i+1; } plain(m); return 1;
 }
+// 아무도 확인하지 않는 마스크(SpriteMaskRest.cs): 관리 쪽이 자르기 기준(_Cutoff)에 표시 값을 넣어 둔다. 색을 그리지 않고, 남기는 표시(스텐실)를 보는 그림도 없으므로 통째로 건너뛴다.
+// 엔진에서 끄면 앞뒤 그림의 묶음이 달라질 수 있다. 여기서 버리면 묶음은 그대로다
+static const uint32_t kMaskIdle=0x3F7F1235; static unsigned long long idleMasks;
+static bool MaskIdle() { Open* own=Find(sPCb); if(!own || !own->valid || own->size<64) return false; uint32_t u; memcpy(&u,static_cast<const char*>(static_cast<const void*>(own->shadow))+48,4); return u==kMaskIdle; }
 // 1 = 끝냄(잘라 그렸거나 그릴 것이 없음), 0 = 원래대로
 static int Try(UINT n,UINT start,INT base,FIndexed draw)
 {
     missing=0; const int kind=psKind==vsKind?psKind:0; if(!cBound || !kind) { cs_stat.why[0]++; return 0; }
+    if(kind==4 && MaskIdle()) { idleMasks++; return 1; }
     const bool many=n!=6; if(cfgOmit && ((cfgOmit&1 && kind==4) || (many && ((cfgOmit&2 && sStride==24) || (cfgOmit&4 && sStride==28))))) return 1;
     if(many) { auto x=current<0?nullptr:pictures[current]; if(x) x->used=cs_stat.scenes; if(n%6 || n>6*512 || kind==4 || !cfgBatch || !x || !sampler.ok || (warmOnly && x->state!=4) || x->state==3) { cs_stat.why[3]++; return 0; } if(x->rest) { x->rest--; cs_stat.why[3]++; return 0; } }
     if((kind!=4 && (!(bOk&(kind==3?2:1)) || !dOk)) || sTopo!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || (kind!=4 && sStride!=24) || sIbFmt!=DXGI_FORMAT_R16_UINT || sNvp!=1 || base<0) { cs_stat.why[1]++; return 0; }
@@ -656,6 +661,7 @@ int __stdcall sf_cut_notes(int on,char* out,int size)
     if(cfgBase==3 && cW && baseMapped) for(int y=0;y<36;y++) { char row[65]; const double full=static_cast<double>(cW)*cH/(64*36)*static_cast<double>(baseMapped); for(int x=0;x<64;x++) { const double v=1-baseMap[y*64+x]/full; row[x]=v>0.995?'#':v>0.9?'+':v>0.5?'-':v>0.1?'.':' '; } row[64]=0; at+=sprintf_s(out+at,size-at,"hidden map %02d |%s|\n",y,row); }
     for(uint32_t i=gateCount>64?gateCount-64:0;i<gateCount;i++) { const GateNote& g=gateNotes[i%64]; at+=sprintf_s(out+at,size-at,"gate %llu %c on %.0f off %.0f us tables %d streak %d\n",static_cast<unsigned long long>(g.turn),g.what,g.on,g.off,g.tables,g.streak); }
     for(int i=0;i<5;i++) at+=sprintf_s(out+at,size-at,"lap %d count %llu avg %.0f clk\n",i,lapCount[i],lapCount[i]?static_cast<double>(lapSum[i])/static_cast<double>(lapCount[i]):0.0);
+    at+=sprintf_s(out+at,size-at,"idle masks %llu\n",idleMasks);
     at+=sprintf_s(out+at,size-at,"bunches %llu, position error max %.4f px\nplanned %llu reused %llu ahead %llu missed %llu unready %llu wild %llu new %llu\nslip <.5 %llu <2 %llu <8 %llu <48 %llu more %llu | miss unset %llu version %llu gap %llu err %llu far %llu other %llu\n",static_cast<unsigned long long>(bunches),errMax,static_cast<unsigned long long>(planned),static_cast<unsigned long long>(reused),static_cast<unsigned long long>(ahead),static_cast<unsigned long long>(late),static_cast<unsigned long long>(unready),static_cast<unsigned long long>(wild),static_cast<unsigned long long>(fresh),tally[0],tally[1],tally[2],tally[3],tally[4],tally[5],tally[6],tally[7],tally[8],tally[9],tally[10]); memset(tally,0,sizeof(tally)); errMax=0; planned=reused=ahead=late=unready=wild=fresh=0;
     for(size_t i=0;i<notes.size() && at<size-160;i++) { auto& x=notes[i]; at+=sprintf_s(out+at,size-at,"%llu ps %p vs %p kind %d n %u stride %u bits %u\n",static_cast<unsigned long long>(x.count),x.k.ps,x.k.vs,x.k.kind,x.k.n,x.k.stride,x.k.bits); } if(rawAt && at+rawAt+2<size) at+=sprintf_s(out+at,size-at,"%s",rawNote); return at;
 }

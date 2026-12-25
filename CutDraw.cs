@@ -63,6 +63,18 @@ namespace StutterFix
         internal static bool Force;   // 시험: 멈춘 장면에서도 붙임
         private static bool Paused { get { var k = scrController.instance; return k && k.paused; } }   // 일시정지 중에는 붙은 채로 둔다(표를 다시 만들지 않게)
         internal static bool Attached { get { return begin != null; } }
+        // GPU 가 정말 밀려 있는가(SpriteMaskRest 는 이때만 일한다). hot 은 한 번 밀리면 300장면 이어지므로, 그 안에서 실제로 밀린 장면의 비율까지 32장면마다 본다
+        internal static float Behind; private static bool busy; private static ulong lastScenes, lastBehind;
+        internal static unsafe bool Busy
+        {
+            get
+            {
+                if (begin == null || !SfNative.CutReady) return busy = false; if (Mode == 2) return true; Status s; sf_cut_status(&s); if (s.hot == 0) { lastScenes = s.scenes; lastBehind = s.behind; Behind = 0; return busy = false; }
+                if (s.scenes < lastScenes || s.behind < lastBehind) { lastScenes = s.scenes; lastBehind = s.behind; }
+                if (s.scenes - lastScenes >= 32) { Behind = (s.behind - lastBehind) / (float)(s.scenes - lastScenes); busy = Behind > (busy ? 0.8f : 0.95f); lastScenes = s.scenes; lastBehind = s.behind; }
+                return busy;
+            }
+        }
 
         internal static void Tick()
         {
