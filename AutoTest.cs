@@ -1406,6 +1406,8 @@ namespace StutterFix
                 case "animstep": Log("[애니메이션 한 번에] " + AnimStep.Command(arg)); return true;
                 case "tilerest": Log("[타일 쉬기] " + TileRest.Command(arg)); return true;
 #if AUTOTEST
+                case "gcstate": GcControl.Trace(arg); return true;
+                case "wipe": ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight, arg.Trim()); return true;   // 화면 전환만(기다리지 않음)
                 case "gcmark":   // gcmark on|off|bench
                     if (arg.StartsWith("stress")) Log("[GC 표시] 시험 " + GcMark.Stress(int.Parse(arg.Substring(6)))); else if (arg.Trim() == "broken") Log("[GC 표시] " + GcMark.Break()); else if (arg.Trim() == "bench") { foreach (int t in new[] { 1, 2, 5 }) Log("[GC 표시] " + GcMark.Bench(t)); } else { GcMark.SetEnabled(arg.Trim() == "on"); Log("[GC 표시] " + GcMark.Active + " " + GcMark.Last); } return true;
 #endif

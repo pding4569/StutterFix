@@ -179,6 +179,14 @@ namespace StutterFix
                         try { harmony.Hook(m, prefix: new HarmonyMethod(typeof(GcControl), nameof(PartPre)), finalizer: new HarmonyMethod(typeof(GcControl), name == "Play" ? nameof(PlayPost) : nameof(ScenePost))); } catch { }
                     }
 
+                // 화면 전환 연출이 시작되는 자리(모든 장면 바꾸기가 지난다): 전환 도중에 편집 막기를 풀거나 치우지 않는다
+                try
+                {
+                    var wipe = TypeNames.Find("scrLoader") is Type lt ? AccessTools.DeclaredMethod(lt, "LoadSceneWithTransition") : null;
+                    if (wipe != null) harmony.Hook(wipe, prefix: new HarmonyMethod(typeof(GcControl), nameof(LeavePrefix)));
+                }
+                catch (Exception ex) { Lg.E("leave hook failed: " + ex.Message); }
+
                 // 나가는 길은 종류가 많아 다 잡기 어렵다. 씬이 바뀌는 것은 무조건 끝난 것이므로
                 // 마지막 그물로 걸어 둔다.
                 UnityEngine.SceneManagement.SceneManager.activeSceneChanged += OnSceneChanged;
@@ -200,6 +208,7 @@ namespace StutterFix
             PerfOverlay.MarkLoading(SettingsWindow.T("화면 전환", "Scene change"));
             LeakGuard.LeaveLevel();   // 유니티의 자산 정리보다 먼저
             Resume("씬 바뀜");
+            if (leaveHold) { leaveHold = leaveDrain = false; leaveUntil = -1f; carryUntil = Time.realtimeSinceStartup + CarrySeconds; }   // 다음 맵 열기로 넘긴다
             LeakGuard.ScheduleCensus("장면 " + to.name, 2f);
         }
 
@@ -208,7 +217,7 @@ namespace StutterFix
         {
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= OnSceneChanged;
             resumeCountdown = -1f;
-            EndLoadHold("모드 꺼짐"); Resume("모드 꺼짐");
+            EndLoadHold("모드 꺼짐"); Resume("모드 꺼짐"); leaveHold = leaveDrain = false; leaveUntil = carryUntil = -1f; FreeMode();
             patched = false;   // 다시 켜면 다시 건다
         }
 
@@ -227,23 +236,80 @@ namespace StutterFix
         // DD 나가기 0.43 -> 0.9초). 그래서 풀지 않고 계속 막아 두다가, 맵을 연 뒤 PrepHoldLeast 초가 지나고 손을 뗀 지 IdleSeconds 가 되면 한 번에 치운다(나갈 때와 같은 IdleStep).
         // 그 전에 재생하면 재생의 GC 멈춤이 이어받고, 쓰레기가 EditHoldMB 넘게 쌓이면 풀린다.
         internal static bool PrepHold = true; internal static float PrepHoldLeast = 8f; private static float prepHoldFrom = -1f; private static bool openClean;
+        // 편집기를 떠날 때는 풀지 않고 다음 맵 열기의 막기로 넘긴다. 점진적 GC 는 한 번 시작되면 나중에 막아도 그 바퀴를 끝까지 돈다: 떠나는 순간 풀면
+        // 거기서 시작된 GC 가 불러오기 내내 따라다녔다(Exit 게임 화면 불러오기 +0.15초, DD +0.43초). CarrySeconds 안에 맵을 열지 않으면(메뉴로 감) 푼다.
+        internal static bool CarryHold = true; private const float CarrySeconds = 5f; private static float carryUntil = -1f;
+        private static bool HeapSmall(long heapMB, int part = 6) { int ram = SystemInfo.systemMemorySize; return ram >= 12000 && heapMB < ram / part; }
+        // 지난 맵과 새 맵의 힙이 잠시 함께 있게 되므로 넘겨주기는 더 여유가 있을 때만(램의 1/8)
+        private const int CarryPart = 8;
+        // 전환 연출(약 3초) 도중에 400MB 를 넘겨 풀리면 GC 한 바퀴가 장면 바꾸기 안에서 한꺼번에 돌았다(DD 677ms). 떠나는 중에는 두 배까지 두고 치우지도 않는다.
+        private static float leaveUntil = -1f; private const float LeaveSeconds = 10f; private static bool leaveHold, leaveDrain;
+        // 유니티는 장면을 바꿀 때 전체 GC(GC_gcollect)를 부르고, 진행 중인 바퀴가 있으면 그것부터 끝낸다. 그래서 떠나기 시작할 때 새 바퀴를 막고, 있던 바퀴는 연출 동안 프레임마다 조금씩 끝낸다.
+        private static void LeavePrefix()
+        {
+            try
+            {
+                if (!CarryHold || !Enabled || Paused || startHold || parsePaused || loadHoldFrame >= 0 || !HeapSmall(GC.GetTotalMemory(false) >> 20, CarryPart)) return;
+                if (!editHoldOn && !leaveHold)
+                {
+                    if (GarbageCollector.GCMode != GarbageCollector.Mode.Enabled) return;
+                    GarbageCollector.GCMode = GarbageCollector.Mode.Manual; leaveHold = true;
+                }
+                leaveUntil = Time.realtimeSinceStartup + LeaveSeconds; leaveDrain = true;
+            }
+            catch { }
+        }
+        private static void LeaveStep()
+        {
+            if (leaveDrain) DrainCycle(LeaveDrainMs, out leaveDrain);
+            if (Enabled && Time.realtimeSinceStartup < leaveUntil) return;
+            leaveUntil = -1f; leaveDrain = false;
+            if (leaveHold) { leaveHold = false; FreeMode(); }
+        }
+        private static void CarryStep()
+        {
+            if (Enabled && Time.realtimeSinceStartup < carryUntil) return;
+            carryUntil = -1f; FreeMode();
+        }
+        // 다른 막기가 없을 때만 자동 GC 를 켠다
+        private static void FreeMode()
+        {
+            if (Paused || startHold || editHoldOn || leaveHold || parsePaused || loadHoldFrame >= 0) return;
+            try { if (GarbageCollector.GCMode == GarbageCollector.Mode.Manual) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
+        }
+        // 진행 중인 점진적 GC 한 걸음. 자동 GC 를 막은 상태(Manual)에서는 진행 중인 바퀴가 있을 때만 일하고 새로 시작하지 않는다(GC_should_collect 가 0). 돌려주는 값: 아직 진행 중인가.
+        // (GarbageCollector.CollectIncremental 은 없으면 새로 시작해서 쓸 수 없다)
+        [System.Runtime.InteropServices.DllImport("mono-2.0-bdwgc", EntryPoint = "mono_gc_collect_a_little")] private static extern int GcLittle();
+        private static bool littleBroken; private const double LeaveDrainMs = 2, ParseDrainMs = 250;
+        private static double DrainCycle(double ms, out bool more)
+        {
+            more = false; if (littleBroken) return 0;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                if (GarbageCollector.GCMode != GarbageCollector.Mode.Manual) return 0;
+                while (GcLittle() != 0) if (Ms(t0) >= ms) { more = true; break; }
+            }
+            catch { littleBroken = true; more = false; }
+            return Ms(t0);
+        }
         private static bool BeginPrepHold(long heapMB)
         {
             if (!PrepHold || !EditHold || Paused || startHold || editHoldOn) return false;
-            int ram = SystemInfo.systemMemorySize; if (ram < 12000 || heapMB >= ram / 6 || !FfxReuse.PrepPending) return false;
+            if (!HeapSmall(heapMB) || !FfxReuse.PrepPending) return false;
             BeginEditHold(heapMB); if (!editHoldOn) return false;
             prepHoldFrom = Time.realtimeSinceStartup; return true;
         }
-        private static void EndLoadHold(string why)
+        // keep: 부른 쪽이 바로 이어서 막는다. 그 사이 잠깐 켜면 거기서 시작된 바퀴가 재생 준비 내내 따라다닌다(Exit GPU 장식 준비 550 -> 700ms).
+        private static void EndLoadHold(string why, bool keep = false)
         {
-            if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1;
-            try { if (GarbageCollector.GCMode == GarbageCollector.Mode.Manual && !Paused && !startHold && !editHoldOn) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
+            if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1; if (!CarryHold) { keep = false; FreeMode(); }
             long heapNow = GC.GetTotalMemory(false), cleanMs = -1, after = heapNow;
             if (((heapNow - loadHoldHeap0) >> 20) >= LoadHoldCleanMB)
             {
                 try { var sw = System.Diagnostics.Stopwatch.StartNew(); GC.Collect(); sw.Stop(); cleanMs = sw.ElapsedMilliseconds; after = GC.GetTotalMemory(false); lastCleanMB = after >> 20; } catch { }
             }
-            if (why == "다음 프레임") BeginPrepHold(after >> 20);
+            if (!(why == "다음 프레임" && BeginPrepHold(after >> 20)) && !keep) FreeMode();
             Lg.I("[GC] 맵 열기 자동 GC 막기 끝(" + why + "): 프레임 " + (Time.frameCount - f) + "개 뒤, 힙 " + (loadHoldHeap0 >> 20) + "MB -> " + (heapNow >> 20) + "MB, 그 사이 GC " + (GC.CollectionCount(0) - loadHoldGc0) + "번" + (cleanMs >= 0 ? ", 한 번 정리 " + cleanMs + "ms -> " + (after >> 20) + "MB" : ""));
         }
         private static bool parsePaused;
@@ -254,24 +320,34 @@ namespace StutterFix
             KeyIntern.Ensure();   // 이벤트를 만들기 전에(맵 읽기 시작, 메인 스레드) 이벤트 사전 키를 글자 상수와 같은 문자열로
             // 편집 화면 자동 GC 막기는 프레임마다 확인해 푸는데, 맵 열기는 한 프레임이라 그동안 안 풀렸다.
             // 12-14: 에디터 Lost 재생->멈춤 뒤 DD 열기에서 GC 없이 힙 0.4->3.8GB, 곡 중 한계에 닿아 GC 405ms. DD 만 열면 힙 1.3GB·끊김 0.
-            EndEditHold("새 맵 열기");
+            EndEditHold("새 맵 열기", true);
+            bool carried = CarryHold && (carryUntil >= 0f || leaveHold) && !Paused && GarbageCollector.GCMode == GarbageCollector.Mode.Manual; carryUntil = -1f; leaveHold = false;
             // 주인 없는 수동 상태(곡 멈춤·편집 막기·맵 읽기 멈춤 어느 것도 아님)가 남아 있으면 새 맵을 읽기 전에 켠다
-            try { if (!Paused && !parsePaused && GarbageCollector.GCMode == GarbageCollector.Mode.Manual) { GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; Lg.I("[GC] 맵 읽기 전: 남아 있던 수동 GC 상태를 켬"); } } catch { }
-            if (!Enabled || !ParsePause || Paused || parsePaused) return;
+            try { if (!carried && !Paused && !parsePaused && GarbageCollector.GCMode == GarbageCollector.Mode.Manual) { GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; Lg.I("[GC] 맵 읽기 전: 남아 있던 수동 GC 상태를 켬"); } } catch { }
+            if (!TryParsePause(__args, carried)) FreeMode();
+        }
+        private static bool TryParsePause(object[] __args, bool carried)
+        {
+            if (!Enabled || !ParsePause || Paused || parsePaused) return false;
             try
             {
                 if (ramMB == 0) { try { ramMB = SystemInfo.systemMemorySize; } catch { ramMB = -1; } }
-                if (ramMB < 12000) return;
+                if (ramMB < 12000) return false;
                 string path = __args != null && __args.Length > 0 ? __args[0] as string : null;
                 long size = 0; try { if (path != null && System.IO.File.Exists(path)) size = new System.IO.FileInfo(path).Length; } catch { }
                 // Arche(42MB)에서 힙이 2.2GB(파일의 약 52배) 늘었다. 파일 x 60 이 RAM 의 4분의 1 을 넘으면 하지 않는다
-                if (size * 60 > (long)ramMB * 1048576 / 4) return;
-                if (GarbageCollector.GCMode != GarbageCollector.Mode.Enabled) return;
+                if (size * 60 > (long)ramMB * 1048576 / 4) return false;
+                if (GarbageCollector.GCMode != GarbageCollector.Mode.Enabled && !carried) return false;
+                // 이미 진행 중인 바퀴가 있으면 힙이 작은 지금 끝낸다. 그대로 두면 불러오기 내내 늘어나는 힙을 따라가며 다시 훑는다(DD 불러오기 +0.9초).
+                double drained = 0; bool more = false;
+                if (CarryHold && LoadHold) { GarbageCollector.GCMode = GarbageCollector.Mode.Manual; drained = DrainCycle(ParseDrainMs, out more); }
                 parseHeap0 = GC.GetTotalMemory(false); parseGc0 = GC.CollectionCount(0); parseT0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
                 parsePaused = true;
+                if (drained >= 1) Lg.I(string.Format("[GC] 맵 읽기 전: 진행 중이던 GC 를 {0:F0}ms 동안 {1}", drained, more ? "진행함(남음)" : "끝냄"));
+                return true;
             }
-            catch { }
+            catch { return parsePaused; }
         }
         public static Exception ParseFinalizer(Exception __exception)
         {
@@ -373,9 +449,12 @@ namespace StutterFix
             // 재시작은 어차피 화면이 바뀌는 순간이라 바로 치운다.
             // (재생 누르는 순간부터 GC 를 꺼 두는 것도 해 봤는데, 곡 시작 시간은 그대로였고 시작 직후
             //  "곡 아님" 으로 보이는 순간에 3초 뒤 정리가 예약되어 곡 초반에 끊겼다. 되돌렸다.)
-            Resume(__originalMethod.Name);
+            // Resume 이 켜고 StartHold 가 다시 막는 사이에 바퀴가 시작되면 재생 준비 내내, 나가기까지 따라다닌다(DD 첫 재생 0.80 -> 1.0초, 나가기 0.37 -> 0.76초).
+            // 그래서 치우지 않고 넘어가는 길에서는 켜지 않고 그대로 넘긴다.
+            handOver = CarryHold && Enabled;
+            try { Resume(__originalMethod.Name); } finally { handOver = false; }
             // 대신 자동 GC 만 막는다(Paused 로 두지 않으므로 위의 3초 뒤 정리 예약은 생기지 않는다). 아래 StartHold 설명.
-            StartHold();
+            StartHold(true);
             EffectBudget.Reset();
             EffectBudget.Suspend(3f);
             endedByHook = false;
@@ -412,7 +491,7 @@ namespace StutterFix
         // 끈 채로 곡을 시작했으면 true
         private static bool Pause()
         {
-            EndLoadHold("재생 준비");
+            EndLoadHold("재생 준비", PauseMode != "help");
             if (Paused) return true;
             if (lastCleanMB < 0) { try { lastCleanMB = GC.GetTotalMemory(false) / 1048576; } catch { } }   // 아직 치운 적이 없으면 곡 시작 때 힙이 기준
             if (PauseMode == "help" && IncrementalWorkLeft(pausePending))
@@ -563,11 +642,17 @@ namespace StutterFix
                 Lg.I("[GC] 편집 화면에서 자동 GC 막음 (기준 " + baseMB + "MB, " + EditHoldMB + "MB 넘게 쌓이면 풀어 줌)"); }
             catch { }
         }
-        private static void EndEditHold(string why)
+        private static void EndEditHold(string why, bool carry = false)
         {
             idlePending = openClean = false; prepHoldFrom = -1f;
             if (!editHoldOn) return;
+            leaveUntil = -1f; leaveDrain = false;
+#if AUTOTEST
+            Trace("편집 막기 끝(" + (why ?? "이유 없음") + ") 장면 " + LastScene);
+#endif
             editHoldOn = false;
+            if (handOver) return;   // 뒤의 재생 준비 막기가 이어받음
+            if (carry && CarryHold && !Paused && HeapSmall(GC.GetTotalMemory(false) >> 20, CarryPart)) { carryUntil = Time.realtimeSinceStartup + CarrySeconds; return; }
             try { if (!Paused) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
             if (why != null) Lg.I("[GC] 편집 화면 자동 GC 막기 끝: " + why);
         }
@@ -581,11 +666,13 @@ namespace StutterFix
 #endif
                 EndEditHold(null); return;
             }
-            if (prepHoldFrom >= 0f && Time.realtimeSinceStartup - prepHoldFrom >= PrepHoldLeast && !FfxReuse.PrepPending)
+            bool leaving = leaveUntil >= 0f;
+            if (!leaving && prepHoldFrom >= 0f && Time.realtimeSinceStartup - prepHoldFrom >= PrepHoldLeast && !FfxReuse.PrepPending)
             { prepHoldFrom = -1f; idlePending = openClean = IdleClean; idleSince = Time.realtimeSinceStartup; idleMouse = Input.mousePosition; }
-            if (idlePending) IdleStep();
+            if (idlePending && !leaving) IdleStep();
             long heap = GC.GetTotalMemory(false) / 1048576;
-            if (heap - editHoldBase > EditHoldMB) EndEditHold("쓰레기 " + (heap - editHoldBase) + "MB 쌓임");
+            // 맵을 연 뒤의 막기는 미리 붙인 효과만으로도 수백 MB 가 늘어(DD) 두 배까지 둔다
+            if (heap - editHoldBase > ((leaving || prepHoldFrom >= 0f) && HeapSmall(heap) ? EditHoldMB * 2 : EditHoldMB)) EndEditHold("쓰레기 " + (heap - editHoldBase) + "MB 쌓임");
         }
         private static bool bgActive;
         private static int bgFrames, bgCycles;
@@ -634,15 +721,29 @@ namespace StutterFix
         // (곡 1초 무렵) 돌아 0.2초 멈췄다(2.4.4 사용자 기록, 93858타일 맵 "메모리 정리 203ms"). 재생·다시 하기를 누른 순간부터 곡이 돌기 시작할
         // 때까지 자동 GC 만 막는다(Manual: GC.Collect 는 된다). 곡이 시작되면 곡 중 멈춤(Pause)이 이어받고, 쌓인 것은 다음 전환에서 치운다.
         // 30초 안에 곡이 안 돌면(불러오기 실패 등) 원래대로 켠다.
+#if AUTOTEST
+        // 시험 전용: 지금 GC 가 막혀 있는지, 무엇이 막고 있는지, 지금까지 몇 번 돌았는지
+        internal static void Trace(string where)
+        {
+            bool cyc = false; try { cyc = GarbageCollector.GCMode == GarbageCollector.Mode.Manual && GcLittle() != 0; } catch { }
+            Lg.I(string.Format("[GC 상태] {0}: 진행중 " + (cyc ? "예" : "아니오") + " 떠나기 " + leaveHold + " 넘기기 " + (carryUntil >= 0f) + " 방식 {1}, 곡멈춤 {2} 시작막기 {3} 편집막기 {4} 열기막기 {5} | GC {6}번 힙 {7}MB, 프레임 {8}", where, GarbageCollector.GCMode, Paused, startHold, editHoldOn, loadHoldFrame >= 0,
+                GC.CollectionCount(0), GC.GetTotalMemory(false) >> 20, Time.frameCount));
+        }
+#endif
         private static bool startHold;
         private static float startHoldAt;
-        private static void StartHold()
+        private static bool handOver;
+        private static void StartHold(bool keep = false)
         {
-            EndLoadHold("재생 준비");
-            if (!Enabled || Paused) return;
+            bool chained = CarryHold && (keep || loadHoldFrame >= 0 || leaveHold || carryUntil >= 0f);   // 앞의 막기를 켜지 않고 그대로 이어받는다
+            EndLoadHold("재생 준비", true);
+#if AUTOTEST
+            Trace("재생 준비 막기 직전");
+#endif
+            if (!Enabled || Paused) { FreeMode(); return; }
             try
             {
-                if (GarbageCollector.GCMode != GarbageCollector.Mode.Enabled) return;
+                if (GarbageCollector.GCMode != GarbageCollector.Mode.Enabled && !(chained && GarbageCollector.GCMode == GarbageCollector.Mode.Manual)) return;
                 GarbageCollector.GCMode = GarbageCollector.Mode.Manual;
                 startHold = true; startHoldAt = Time.realtimeSinceStartup;
             }
@@ -652,7 +753,7 @@ namespace StutterFix
         {
             if (!startHold) return;
             startHold = false;
-            if (Paused) return;   // 곡 중 멈춤이 이어받음
+            if (Paused || handOver) return;   // 곡 중 멈춤이나 뒤의 재생 준비 막기가 이어받음
             try { GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
             if (why != null) Lg.I("[GC] 재생 준비 중 자동 GC 막기 끝: " + why);
         }
@@ -661,7 +762,7 @@ namespace StutterFix
         {
             EndStartHold(null);
             // 곡 멈춤이 아니면 아래로 가지 않고 돌아가므로 여기서 켠다(표시만 지우면 수동 GC 가 남아 맵 열기 내내 GC 없음: 12-14 에디터 Lost->DD 곡 중 405ms)
-            EndEditHold(null);
+            EndEditHold(null, reason == "씬 바뀜");
             if (!Paused) return;
             try
             {
@@ -682,7 +783,7 @@ namespace StutterFix
                     bool defer = reason == "SwitchToEditMode" && debt >= need && CanDefer(debt, need, heap);
                     if (debt < need || defer)
                     {
-                        GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+                        GarbageCollector.GCMode = handOver ? GarbageCollector.Mode.Manual : GarbageCollector.Mode.Enabled;
                         Paused = false;
                         resumeCountdown = -1f;
                         SkippedCollects++;
@@ -742,6 +843,8 @@ namespace StutterFix
             // 전부 얼어붙어서, 플레이 중에 나가면 GC가 멈춘 채로 영영 남는다.
             dt = Time.unscaledDeltaTime;
             if (loadHoldFrame >= 0 && Time.frameCount > loadHoldFrame) EndLoadHold("다음 프레임");
+            if (leaveUntil >= 0f) LeaveStep();
+            if (carryUntil >= 0f) CarryStep();
 
             // 재생 상태와 곡 시작/끝 처리는 GC 정책과 독립이다. 기능을 꺼도
             // 자동 시험의 곡 시계 대기와 ShaderWarm/PhysicsPause 등의 수명 처리가 필요하다.

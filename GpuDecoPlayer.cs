@@ -162,6 +162,9 @@ namespace StutterFix
 #if AUTOTEST
                 {
                     long heap1 = GC.GetTotalMemory(false) / 1048576;
+#if AUTOTEST
+                GcControl.Trace("GPU 장식 준비 끝");
+#endif
                     Lg.I("[GPU 장식] 준비로 늘어난 관리 힙: " + heap0 + "MB -> " + heap1 + "MB (+" + (heap1 - heap0) + "MB) | 단계별: " + DecoBake.hpSb);
                 }
 #endif
@@ -670,6 +673,9 @@ namespace StutterFix
 #if AUTOTEST
             Lg.I("[GPU 장식] 메모리: 관리 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB, 프로세스 개인 " + (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20)
                 + "MB, 유니티 할당 " + (UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20) + "MB, 그래픽 드라이버 " + (UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20) + "MB");
+#if AUTOTEST
+                GcControl.Trace("GPU 장식 준비 시작");
+#endif
             Lg.I("[GPU 장식] 준비 시작: 처음 Setup 기록 " + initial.Count + "개 (파괴된 것 " + deadCount + "개 정리), 장식 " + (scrDecorationManager.instance ? scrDecorationManager.instance.allDecorations.Count : -1) + "개, enabled " + enabled + ", 관리자 같음 " + (manager == scrDecorationManager.instance) + ", 준비 결과 재사용 후보 " + cacheCandidate);
 #endif
             gpuImageCandidate = Main.Config.GpuDecoImages == 1;
