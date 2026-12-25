@@ -10,6 +10,7 @@
 #include <algorithm>
 #include "blurlean_shader_bytes.h"
 #include "superlean_shader_bytes.h"
+#include "hole_shader_bytes.h"
 
 namespace {
 template<class T> void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
@@ -19,14 +20,16 @@ ID3D11Resource *cleared, *empty; unsigned touched;   // empty: 이번 프레임�
 }
 struct SfBlurStatus { uint64_t depthPasses, emptyPasses, seen, swapped, notEmpty, twinChecked, twinBad, twinPixels; uint32_t twinMax, learned, bytes, format; };
 static_assert(sizeof(SfBlurStatus)==80,"관리 코드와 네이티브 상태 ABI");
-struct SfFilterStatus { uint64_t seen, swapped, twinChecked, twinBad, twinPixels; uint32_t twinMax, learned, begun, hooked, draws, other; };
-static_assert(sizeof(SfFilterStatus)==64,"관리 코드와 네이티브 상태 ABI");
+struct SfFilterStatus { uint64_t seen, swapped, twinChecked, twinBad, twinPixels; uint32_t twinMax, learned, begun, hooked, draws, other, two, rule; };
+static_assert(sizeof(SfFilterStatus)==72,"관리 코드와 네이티브 상태 ABI");
 namespace {
 SfBlurStatus st; volatile LONG twin;
 // 같은 결과를 더 적은 계산으로 내는 필터 셰이더. 게임 필터가 도는 동안에만 끼어들어 그 필터의 픽셀 셰이더 하나를 바꾼다.
 // 0 SuperComputer: 화면 전체가 난수 610개만 쓰는데 원본은 픽셀마다 90개를 다시 구한다 -> 표를 GPU 로 한 번 만들고 읽는다(superlean.hlsl)
-constexpr int FILTERS=1; struct Filter { ID3D11PixelShader *known, *lean; SfFilterStatus st; }; Filter filters[FILTERS]; int current;
+// 1 BlurHole: 흐림의 몫이 8비트 반 칸도 안 되는 가운데는 한 번만 읽고(holelean), 간격이 정수면 25번 읽기를 세로·가로 두 단계로 나눈다(holepre, holetwo)
+constexpr int FILTERS=2; struct Filter { ID3D11PixelShader *known, *lean; SfFilterStatus st; }; Filter filters[FILTERS]; int current;
 ID3D11DeviceContext1* context1; ID3D11ComputeShader* tableShader; ID3D11Buffer *table, *tableConst; ID3D11UnorderedAccessView* tableOut;
+ID3D11PixelShader *holePre, *holeTwo; bool two; ID3D11Texture2D* mid; ID3D11RenderTargetView* midOut; ID3D11ShaderResourceView* midIn; UINT midW, midH, midBad;   // 두 단계의 중간 그림(R32_UINT). midBad: 못 만든 너비(다시 시도하지 않는다)
 template<class F> F Orig(int slot) { return reinterpret_cast<F>(orig[slot]); }
 typedef void(STDMETHODCALLTYPE* FIndexed)(ID3D11DeviceContext*,UINT,UINT,INT);
 typedef void(STDMETHODCALLTYPE* FDraw)(ID3D11DeviceContext*,UINT,UINT);
@@ -46,7 +49,7 @@ template<class D,class S> void Twin(D draw,S swap,S back,uint64_t& checked,uint6
     ID3D11RenderTargetView* rt=nullptr; ID3D11DepthStencilView* ds=nullptr; context->OMGetRenderTargets(1,&rt,&ds); if(!rt) { Drop(ds); draw(); return; }
     ID3D11Resource* res=nullptr; rt->GetResource(&res); auto t=static_cast<ID3D11Texture2D*>(res); D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); D3D11_RENDER_TARGET_VIEW_DESC rd; rt->GetDesc(&rd); ID3D11Texture2D *other=nullptr, *read[2]={}; ID3D11RenderTargetView* ot=nullptr; st.format=rd.Format;
     bool ok=d.SampleDesc.Count==1 && SUCCEEDED(device->CreateTexture2D(&d,nullptr,&other)) && SUCCEEDED(device->CreateRenderTargetView(other,&rd,&ot)); auto sd=d; sd.Usage=D3D11_USAGE_STAGING; sd.BindFlags=0; sd.MiscFlags=0; sd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    for(auto& r:read) ok=ok && SUCCEEDED(device->CreateTexture2D(&sd,nullptr,&r)); draw();
+    for(auto& r:read) ok=ok && SUCCEEDED(device->CreateTexture2D(&sd,nullptr,&r)); if(ok) context->CopyResource(other,res); draw();   // 가위(검은 띠) 밖은 둘 다 안 그리므로 그리기 전의 내용을 똑같이 넣어 둔다. 그린 뒤에 베끼면 잘못 그린 자리가 가려진다
     if(ok)
     {
         context->OMSetRenderTargets(1,&ot,ds); 
@@ -86,9 +89,38 @@ bool Mine(Filter& f)
     ID3D11RenderTargetView* rt=nullptr; context->OMGetRenderTargets(1,&rt,nullptr); if(!rt) return false; D3D11_RENDER_TARGET_VIEW_DESC d; rt->GetDesc(&d); Drop(rt);
     return d.Format==DXGI_FORMAT_R8G8B8A8_UNORM || d.Format==DXGI_FORMAT_B8G8R8A8_UNORM;
 }
+void DropMid() { Drop(midIn); Drop(midOut); Drop(mid); midW=midH=midBad=0; }
+bool Mid(UINT w,UINT h)
+{
+    if(mid && midW==w && midH==h) return true; if(midBad==w*65536+h) return false; DropMid(); D3D11_TEXTURE2D_DESC d={w,h,1,1,DXGI_FORMAT_R32_UINT,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET,0,0};
+    if(FAILED(device->CreateTexture2D(&d,nullptr,&mid)) || FAILED(device->CreateRenderTargetView(mid,nullptr,&midOut)) || FAILED(device->CreateShaderResourceView(mid,nullptr,&midIn))) { DropMid(); midBad=w*65536+h; return false; } midW=w; midH=h; return true;
+}
+// 두 단계로 나눠도 되는가: 원본 그림이 그릴 그림과 같은 크기의 8비트 한 장이고, 밖을 가장자리 색으로 읽고, 섞지 않고 덮어쓴다. 간격이 정수인지는 관리 코드가 본다(two)
+bool TwoStep()
+{
+    if(!two || !holeTwo || !holePre) return false; UINT w=0,h=0; bool ok=false;
+    { ID3D11RenderTargetView* v=nullptr; context->OMGetRenderTargets(1,&v,nullptr); auto r=static_cast<ID3D11Texture2D*>(ResourceOf(v)); if(r) { D3D11_TEXTURE2D_DESC d; r->GetDesc(&d); w=d.Width; h=d.Height; ok=d.SampleDesc.Count==1; } Drop(v); } if(!ok || w>4096 || h>4096) return false;
+    { ID3D11ShaderResourceView* v=nullptr; context->PSGetShaderResources(0,1,&v); ok=false; if(v) { D3D11_SHADER_RESOURCE_VIEW_DESC k; v->GetDesc(&k); if(k.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D && (k.Format==DXGI_FORMAT_R8G8B8A8_UNORM || k.Format==DXGI_FORMAT_B8G8R8A8_UNORM)) { D3D11_TEXTURE2D_DESC d; static_cast<ID3D11Texture2D*>(ResourceOf(v))->GetDesc(&d); ok=d.Width==w && d.Height==h && d.MipLevels==1 && d.ArraySize==1; } } Drop(v); } if(!ok) return false;
+    { ID3D11SamplerState* s=nullptr; context->PSGetSamplers(0,1,&s); ok=false; if(s) { D3D11_SAMPLER_DESC d; s->GetDesc(&d); ok=d.AddressU==D3D11_TEXTURE_ADDRESS_CLAMP && d.AddressV==D3D11_TEXTURE_ADDRESS_CLAMP; } Drop(s); } if(!ok) return false;
+    { ID3D11BlendState* s=nullptr; float k[4]; UINT m=0; context->OMGetBlendState(&s,k,&m); if(s) { D3D11_BLEND_DESC d; s->GetDesc(&d); ok=!d.RenderTarget[0].BlendEnable && d.RenderTarget[0].RenderTargetWriteMask==15; } Drop(s); } return ok && Mid(w,h);
+}
+template<class D> void Hole(Filter& f,D draw)
+{
+    const bool split=TwoStep(); if(split) f.st.two++; ID3D11ShaderResourceView* was=nullptr;
+    const auto swap=[&](bool on)
+    {
+        if(!on) { context->PSSetShader(f.known,nullptr,0); if(split) { context->PSSetShaderResources(1,1,&was); Drop(was); } return; }
+        if(!split) { context->PSSetShader(f.lean,nullptr,0); return; }
+        ID3D11RenderTargetView* rt=nullptr; ID3D11DepthStencilView* ds=nullptr; const float none[4]={}; context->OMGetRenderTargets(1,&rt,&ds); context->PSGetShaderResources(1,1,&was);
+        context->ClearRenderTargetView(midOut,none); context->OMSetRenderTargets(1,&midOut,nullptr); context->PSSetShader(holePre,nullptr,0); draw();   // 0 으로 지운다: 검은 띠 가위 밖은 0 으로 남아 뒤 단계가 원본 식으로 센다
+        context->OMSetRenderTargets(1,&rt,ds); context->PSSetShaderResources(1,1,&midIn); context->PSSetShader(holeTwo,nullptr,0); Drop(rt); Drop(ds);
+    };
+    struct Call { const decltype(swap)& s; bool on; void operator()() const { s(on); } };
+    if(twin && f.st.swapped%8==0) Twin(draw,Call{swap,true},Call{swap,false},f.st.twinChecked,f.st.twinBad,f.st.twinPixels,f.st.twinMax); else { swap(true); draw(); swap(false); }
+}
 template<class D> void Swapped(D draw)
 {
-    Filter& f=filters[current]; if(!Mine(f)) { draw(); return; } f.st.swapped++; MakeTable(); ID3D11Buffer* b=nullptr; UINT first=0,count=0; context1->PSGetConstantBuffers1(1,1,&b,&first,&count);
+    Filter& f=filters[current]; if(!Mine(f)) { draw(); return; } f.st.swapped++; if(current==1) { Hole(f,draw); return; } MakeTable(); ID3D11Buffer* b=nullptr; UINT first=0,count=0; context1->PSGetConstantBuffers1(1,1,&b,&first,&count);
     const auto swap=[&](bool on) { if(on) { context->PSSetConstantBuffers(1,1,&tableConst); context->PSSetShader(f.lean,nullptr,0); } else { context->PSSetShader(f.known,nullptr,0); if(b && count) context1->PSSetConstantBuffers1(1,1,&b,&first,&count); else context->PSSetConstantBuffers(1,1,&b); } };
     struct Call { const decltype(swap)& s; bool on; void operator()() const { s(on); } };
     if(twin && f.st.swapped%8==0) Twin(draw,Call{swap,true},Call{swap,false},f.st.twinChecked,f.st.twinBad,f.st.twinPixels,f.st.twinMax); else { swap(true); draw(); swap(false); } Drop(b);
@@ -130,16 +162,42 @@ void Hook(int m)
     }
     orig=*o; mode=m; *o=mine;
 }
-void DropFilters() { for(auto& f:filters) { Drop(f.known); Drop(f.lean); f.st.learned=0; } Drop(tableOut); Drop(table); Drop(tableConst); Drop(tableShader); Drop(context1); }
+void DropFilters() { for(auto& f:filters) { Drop(f.known); Drop(f.lean); f.st.learned=0; } Drop(tableOut); Drop(table); Drop(tableConst); Drop(tableShader); Drop(context1); Drop(holePre); Drop(holeTwo); DropMid(); }
 // 그림의 장치가 지금 것과 다르면 갈아탄다
 bool Device(void* data)
 {
     auto res=static_cast<ID3D11Resource*>(data); if(!res) return false; Unhook(); ID3D11Device* d=nullptr; res->GetDevice(&d); if(!d) return false; if(d==device && context) { d->Release(); return true; }
     DropFilters(); Drop(known); Drop(lean); Drop(context); Drop(device); device=d; device->GetImmediateContext(&context); return context!=nullptr;
 }
+// 실수를 8비트 색으로 줄이는 규칙이 아는 두 가지 가운데 하나인가: 경계 255개의 바로 위와 아래를 그려 읽어 본다(곡 밖에서 한 번)
+bool Rule()
+{
+    ID3D11PixelShader* ps=nullptr; ID3D11VertexShader* vs=nullptr; ID3D11Texture2D *t=nullptr,*s=nullptr; ID3D11RenderTargetView* v=nullptr; D3D11_TEXTURE2D_DESC d={255,4,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0}, r=d; r.Usage=D3D11_USAGE_STAGING; r.BindFlags=0; r.CPUAccessFlags=D3D11_CPU_ACCESS_READ; bool same=false;
+    if(SUCCEEDED(device->CreatePixelShader(rop_rule,sizeof(rop_rule),nullptr,&ps)) && SUCCEEDED(device->CreateVertexShader(rop_cover,sizeof(rop_cover),nullptr,&vs)) && SUCCEEDED(device->CreateTexture2D(&d,nullptr,&t)) && SUCCEEDED(device->CreateTexture2D(&r,nullptr,&s)) && SUCCEEDED(device->CreateRenderTargetView(t,nullptr,&v)))
+    {
+        ID3D11RenderTargetView* rt[8]={}; ID3D11DepthStencilView* ds=nullptr; ID3D11VertexShader* ov=nullptr; ID3D11PixelShader* op=nullptr; ID3D11InputLayout* il=nullptr; ID3D11RasterizerState* rs=nullptr; ID3D11BlendState* bs=nullptr; float bf[4]; UINT bm=0,nv=16; D3D11_PRIMITIVE_TOPOLOGY pt; D3D11_VIEWPORT vp[16];
+        context->OMGetRenderTargets(8,rt,&ds); context->VSGetShader(&ov,nullptr,nullptr); context->PSGetShader(&op,nullptr,nullptr); context->IAGetInputLayout(&il); context->IAGetPrimitiveTopology(&pt); context->RSGetState(&rs); context->OMGetBlendState(&bs,bf,&bm); context->RSGetViewports(&nv,vp);
+        const D3D11_VIEWPORT all={0,0,255,4,0,1}; context->OMSetRenderTargets(1,&v,nullptr); context->RSSetViewports(1,&all); context->RSSetState(nullptr); context->OMSetBlendState(nullptr,nullptr,~0u); context->IASetInputLayout(nullptr); context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); context->VSSetShader(vs,nullptr,0); context->PSSetShader(ps,nullptr,0); context->Draw(3,0); context->CopyResource(s,t);
+        context->OMSetRenderTargets(8,rt,ds); context->RSSetViewports(nv,nv?vp:nullptr); context->RSSetState(rs); context->OMSetBlendState(bs,bf,bm); context->IASetInputLayout(il); context->IASetPrimitiveTopology(pt); context->VSSetShader(ov,nullptr,0); context->PSSetShader(op,nullptr,0);
+        for(auto& x:rt) Drop(x); Drop(ds); Drop(ov); Drop(op); Drop(il); Drop(rs); Drop(bs); D3D11_MAPPED_SUBRESOURCE m;
+        if(SUCCEEDED(context->Map(s,0,D3D11_MAP_READ,0,&m))) { int bad[2]={}; for(int y=0;y<4;y++) for(int k=0;k<255;k++) if(static_cast<const uint8_t*>(m.pData)[static_cast<size_t>(y)*m.RowPitch+k*4]!=(y&1?k:k+1)) bad[y/2]++; context->Unmap(s,0); same=!bad[0] || !bad[1]; filters[1].st.rule=same?(!bad[0]?1u:2u):0u; }
+    }
+    Drop(v); Drop(s); Drop(t); Drop(vs); Drop(ps); return same;
+}
+void LearnHole(Filter& f)
+{
+    context->PSGetShader(&f.known,nullptr,nullptr); if(!f.known || FAILED(device->CreatePixelShader(hole_lean,sizeof(hole_lean),nullptr,&f.lean))) { Drop(f.known); return; }
+    context->PSSetShader(f.lean,nullptr,0); context->Draw(3,0); Drop(holePre); Drop(holeTwo);
+    if(Rule() && SUCCEEDED(device->CreatePixelShader(hole_pre,sizeof(hole_pre),nullptr,&holePre)) && SUCCEEDED(device->CreatePixelShader(hole_two,sizeof(hole_two),nullptr,&holeTwo)) && Mid(8,8))
+    {   // 드라이버가 곡 중에 처음 준비하지 않도록 작은 그림에 한 번 그려 둔다
+        ID3D11RenderTargetView* rt=nullptr; ID3D11DepthStencilView* ds=nullptr; ID3D11ShaderResourceView* was=nullptr; context->OMGetRenderTargets(1,&rt,&ds); context->PSGetShaderResources(1,1,&was);
+        context->OMSetRenderTargets(1,&midOut,nullptr); context->PSSetShader(holePre,nullptr,0); context->Draw(3,0); context->OMSetRenderTargets(1,&rt,ds); context->PSSetShaderResources(1,1,&midIn); context->PSSetShader(holeTwo,nullptr,0); context->Draw(3,0); context->PSSetShaderResources(1,1,&was); Drop(was); Drop(rt); Drop(ds);
+    }
+    else { Drop(holePre); Drop(holeTwo); } context->PSSetShader(f.known,nullptr,0); f.st.learned=1;
+}
 void LearnFilter(int k,void* data)
 {
-    if(!Device(data) || k<0 || k>=FILTERS || device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0) return; Filter& f=filters[k]; Drop(f.known); Drop(f.lean); f.st.learned=0;
+    if(!Device(data) || k<0 || k>=FILTERS || device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0) return; Filter& f=filters[k]; Drop(f.known); Drop(f.lean); f.st.learned=0; if(k==1) { LearnHole(f); return; }
     if(!context1 && FAILED(context->QueryInterface(__uuidof(ID3D11DeviceContext1),reinterpret_cast<void**>(&context1)))) return;
     if(!tableOut)
     {
@@ -155,7 +213,7 @@ void Learn(void* data)
     context->PSGetShader(&known,nullptr,nullptr); if(!known || FAILED(device->CreatePixelShader(blur_lean,sizeof(blur_lean),nullptr,&lean))) { Drop(known); return; }
     context->PSSetShader(lean,nullptr,0); context->Draw(3,0); context->PSSetShader(known,nullptr,0); st.learned=1;   // 드라이버가 곡 중에 처음 준비하지 않도록 작은 그림에 한 번 그려 둔다
 }
-// 0 셰이더 기억, 1 깊이 그림 시작, 2 깊이 그림 끝, 3 본 장면 시작, 4 흐림 시작, 5 흐림 끝, 6 정리, 7 필터 끝, 8 필터 정리, 100+k 필터 셰이더 기억, 200+k 필터 시작
+// 9 중간 그림 버리기(곡 밖), 300+k 필터 시작(두 단계로 나눠도 되는 값). 0 셰이더 기억, 1 깊이 그림 시작, 2 깊이 그림 끝, 3 본 장면 시작, 4 흐림 시작, 5 흐림 끝, 6 정리, 7 필터 끝, 8 필터 정리, 100+k 필터 셰이더 기억, 200+k 필터 시작
 void __stdcall Event(int id,void* data)
 {
     if(id==0) Learn(data);
@@ -164,9 +222,10 @@ void __stdcall Event(int id,void* data)
     else if(id==3) { if(mode==1) { Unhook(); empty=nullptr; } if(context && empty) { ID3D11DepthStencilView* d=nullptr; context->OMGetRenderTargets(0,nullptr,&d); if(ResourceOf(d)==empty) empty=nullptr; Drop(d); } }   // 본 장면이 같은 깊이 그림에 쓰면 비어 있다고 볼 수 없다
     else if(id==4) Hook(2);
     else if(id==5) { Unhook(); empty=nullptr; }
-    else if(id==6 || id==8) { Unhook(); if(id==6) { Drop(known); Drop(lean); st.learned=0; } else DropFilters(); if(!known && !context1) { Drop(context); Drop(device); } }
+    else if(id==6 || id==8) { Unhook(); if(id==6) { Drop(known); Drop(lean); st.learned=0; } else DropFilters(); if(!known && !context1 && !filters[1].known) { Drop(context); Drop(device); } }
     else if(id==7) { if(mode==3) Unhook(); }
-    else if(id>=200 && id<200+FILTERS) { if(mode==1) return; current=id-200; Hook(3); filters[current].st.begun++; if(mode==3) filters[current].st.hooked++; }   // 깊이 그림을 세는 중이면(겹칠 일은 없지만) 건드리지 않는다
+    else if(id==9) DropMid();
+    else if((id>=200 && id<200+FILTERS) || (id>=300 && id<300+FILTERS)) { if(mode==1) return; two=id>=300; current=id%100; Hook(3); filters[current].st.begun++; if(mode==3) filters[current].st.hooked++; }   // 깊이 그림을 세는 중이면(겹칠 일은 없지만) 건드리지 않는다
     else if(id>=100 && id<100+FILTERS) LearnFilter(id-100,data);
 }
 }
