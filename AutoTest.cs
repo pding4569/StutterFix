@@ -1615,6 +1615,21 @@ namespace StutterFix
 #if AUTOTEST
                 case "spritesizes": Log("[spritesizes] " + PadCheck.DumpSizes(arg.Trim())); return true;
 #endif
+#if AUTOTEST
+                case "walltime": Log("[시계] " + arg + " " + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); return true;   // 바깥 기록과 맞추기
+                case "fxat":   // fxat <곡 초> <곡 초>: 그 사이에 시작하는 효과를 시각·종류·값으로
+                    {
+                        var ab = arg.Split(' '); double from = double.Parse(ab[0], System.Globalization.CultureInfo.InvariantCulture), to = double.Parse(ab[1], System.Globalization.CultureInfo.InvariantCulture); int shown = 0;
+                        foreach (var e in scrVfxPlus.instance.effects)
+                        {
+                            if (e == null || e.startTime < from || e.startTime > to) continue; if (++shown > 400) break;
+                            var ev = e.sourceLevelEvent; var sb = new System.Text.StringBuilder("[효과 목록] " + e.startTime.ToString("F3") + " " + e.GetType().Name + " 길이 " + e.duration.ToString("F2"));
+                            var evd = ev?.GetData(); if (evd != null) foreach (var kv in evd) { bool off; if (kv.Value == null || ev.disabled != null && ev.disabled.TryGetValue(kv.Key, out off) && off) continue; string v = kv.Value.ToString(); if (v.Length > 0) sb.Append(" ").Append(kv.Key).Append("=").Append(v.Length > 60 ? v.Substring(0, 60) : v); }
+                            Log(sb.ToString());
+                        }
+                        Log("[효과 목록] " + from + "~" + to + " " + shown + "개"); return true;
+                    }
+#endif
                 case "fxcount":
                     {
                         // 타일 오브젝트마다 붙은 컴포넌트 수(효과 붙이기 비용이 오브젝트당 개수에 비례하므로): 상위 타일, 개수 제곱 합
