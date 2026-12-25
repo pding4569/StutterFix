@@ -11,6 +11,7 @@
 #include "blurlean_shader_bytes.h"
 #include "superlean_shader_bytes.h"
 #include "hole_shader_bytes.h"
+#include "tablecopy.h"
 
 namespace {
 template<class T> void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
@@ -150,12 +151,10 @@ bool buried;
 void Unhook() { if(!context) return; void*** o=reinterpret_cast<void***>(context); if(orig && *o==mine) { *o=orig; buried=false; } else if(mode) buried=true; mode=0; }
 void Hook(int m)
 {
-    Unhook(); if(!context || (m==3?!filters[current].lean:!known || !lean)) return; void*** o=reinterpret_cast<void***>(context); if(buried) { if(*o!=orig) return; buried=false; } static void** copied;
-    if(copied!=*o)
+    Unhook(); if(!context || (m==3?!filters[current].lean:!known || !lean)) return; void*** o=reinterpret_cast<void***>(context); if(buried) { if(*o!=orig) return; buried=false; } static void** copied; static const bool own=TableOwn(mine,512); (void)own;
+    if(copied!=*o || TableIsOwn(*o))
     {
-        SIZE_T done=0; while(done<sizeof(mine)) { MEMORY_BASIC_INFORMATION i={}; auto p=reinterpret_cast<unsigned char*>(*o)+done; if(!VirtualQuery(p,&i,sizeof(i)) || i.State!=MEM_COMMIT || (i.Protect&(PAGE_GUARD|PAGE_NOACCESS))) break;
-            const SIZE_T n=std::min<SIZE_T>(sizeof(mine)-done,static_cast<SIZE_T>(static_cast<unsigned char*>(i.BaseAddress)+i.RegionSize-p)); memcpy(reinterpret_cast<unsigned char*>(mine)+done,p,n); done+=n; }
-        if(done<115*sizeof(void*)) { copied=nullptr; return; } copied=*o; orig=*o;
+        if(TableCopy(*o,mine,512)<115) { copied=nullptr; return; } copied=*o; orig=*o;
 #define SLOT(I,F) mine[I]=reinterpret_cast<void*>(&F)
         SLOT(12,HDrawIndexed); SLOT(13,HDraw); SLOT(20,HDrawII); SLOT(21,HDrawI); SLOT(38,HDrawAuto); SLOT(39,HDrawIIn); SLOT(40,HDrawIn); SLOT(46,HCopyRegion); SLOT(47,HCopy); SLOT(53,HClearDs);
 #undef SLOT
@@ -229,6 +228,7 @@ void __stdcall Event(int id,void* data)
     else if(id>=100 && id<100+FILTERS) LearnFilter(id-100,data);
 }
 }
+uint32_t BlurRule() { return filters[1].st.rule; }
 extern "C" {
 void* __stdcall sf_blur_event() { return reinterpret_cast<void*>(&Event); }
 void __stdcall sf_blur_status(SfBlurStatus* out) { if(out) *out=st; }   // 진단용: 렌더 스레드와 겹쳐 읽어 값이 조금 어긋나도 된다

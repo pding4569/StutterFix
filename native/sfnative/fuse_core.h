@@ -42,7 +42,7 @@ static size_t OperandStart(const Words& w,const Op& o) { size_t i=o.at; uint32_t
 template<class F> static bool Each(Words& w,const Op& o,F&& f) { size_t i=OperandStart(w,o); const size_t end=o.at+o.len; int n=0; while(i<end) { if(!Walk(w,end,i,[&](uint32_t type,size_t token,int64_t first) { f(n,type,token,first); })) return false; n++; } return i==end; }
 static bool IsDcl(uint32_t c) { return (c>=dclResource && c<=dclFlags) || c==opCustom; }
 
-static Shader Parse(const void* data,size_t size)
+inline Shader Parse(const void* data,size_t size)
 {
     Shader s; auto no=[&](const char* why) { s.ok=false; s.why=why; return s; }; auto b=static_cast<const uint8_t*>(data); auto u=[&](size_t at) { uint32_t v; memcpy(&v,b+at,4); return v; };
     if(size<32 || memcmp(b,"DXBC",4) || u(24)>size) return no("container"); const uint32_t chunks=u(28); if(chunks>32 || 32+chunks*4>size) return no("chunks");
@@ -75,7 +75,7 @@ static Shader Parse(const void* data,size_t size)
 // 이 셰이더가 텍스처 slot 을 같은 자리(v?.xy 그대로, 또는 v?.xy * cb[n].xy + cb[n].zw)에서만 읽는가
 struct Tap { bool ok=false; uint32_t input=0; bool scaled=false; uint32_t cb=0, row=0; };   // scaled 면 cb[row] 가 (1,1,0,0) 일 때만 같은 자리
 static bool Source(const Words& w,size_t token,uint32_t type,uint32_t swizzle2) { const uint32_t t=w[token]; return !(t>>31) && ((t>>12)&0xff)==type && (t&3)==2 && ((t>>2)&3)==1 && ((t>>4)&0xf)==swizzle2; }   // .xy 를 그대로 고름
-static Tap SamePlace(Shader& s,uint32_t slot)
+inline Tap SamePlace(Shader& s,uint32_t slot)
 {
     Tap r; if(!s.ok) return r; auto& w=s.words; bool any=false;
     for(size_t k=s.body;k<s.ops.size();k++)
@@ -104,7 +104,7 @@ static Tap SamePlace(Shader& s,uint32_t slot)
 }
 
 // 입력 서명: part 의 모든 칸이 big 에 같은 이름·번호·자리로 있는가
-static bool Inside(const std::vector<uint8_t>& part,const std::vector<uint8_t>& big)
+inline bool Inside(const std::vector<uint8_t>& part,const std::vector<uint8_t>& big)
 {
     auto u=[](const std::vector<uint8_t>& v,size_t at) { uint32_t x=0; if(at+4<=v.size()) memcpy(&x,&v[at],4); return x; }; auto name=[&](const std::vector<uint8_t>& v,uint32_t at) { std::vector<uint8_t> n; while(at<v.size() && v[at]) n.push_back(static_cast<uint8_t>(v[at]>='a' && v[at]<='z'?v[at]-32:v[at])),at++; return n; };
     const uint32_t a=u(part,0), b=u(big,0); if(8+a*24>part.size() || 8+b*24>big.size()) return false;
@@ -116,7 +116,7 @@ struct Slot { uint8_t part, slot; };
 struct Linked { bool ok=false; const char* why=""; std::vector<uint8_t> bytes; std::vector<Slot> cbs, srvs, samplers; };   // 새 번호 순서대로: 몇째 셰이더의 몇 번이었는지
 
 // 컨테이너 검사값(공개된 DXBC 검사값: 마지막 묶음의 길이 놓는 자리만 다른 MD5)
-static void Digest(const uint8_t* d,size_t size,uint32_t out[4])
+inline void Digest(const uint8_t* d,size_t size,uint32_t out[4])
 {
     static const uint32_t K[64]={0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391};
     static const int R[16]={7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21}; uint32_t s[4]={0x67452301,0xefcdab89,0x98badcfe,0x10325476};
@@ -135,7 +135,7 @@ static void Digest(const uint8_t* d,size_t size,uint32_t out[4])
 }
 
 // parts[0] 은 그대로, parts[i>0] 은 from[i] 번 텍스처가 앞 셰이더의 출력이다(SamePlace 확인은 부르는 쪽이). 모든 중간 그림은 8비트 UNORM
-static Linked Link(const std::vector<Shader*>& parts,const std::vector<uint32_t>& from)
+inline Linked Link(const std::vector<Shader*>& parts,const std::vector<uint32_t>& from,uint32_t salt=0)   // salt: 시험용. 결과에 안 쓰이는 명령 하나를 넣어 드라이버가 처음 보는 셰이더로 만든다
 {
     Linked r; auto no=[&](const char* why) { r.ok=false; r.why=why; return r; }; if(parts.size()<2) return no("one part"); Words dcl, code; uint32_t temps=0; const Shader* icb=nullptr; uint32_t version=0;
     struct In { uint32_t reg, mask, code, mode; }; std::vector<In> ins; const auto& sig=std::max_element(parts.begin(),parts.end(),[](Shader* a,Shader* b) { return a->isgn.size()<b->isgn.size(); })[0]->isgn; uint32_t link=0;
@@ -189,6 +189,7 @@ static Linked Link(const std::vector<Shader*>& parts,const std::vector<uint32_t>
             head(opMul,10,extra,link); four(1.0f/256.0f); head(opMad,12,link,link); four(static_cast<float>(1.0/255.0-1.0/256.0)); code.push_back(src); code.push_back(extra);
         }
     }
+    if(salt) { const Words junk={static_cast<uint32_t>(opMov)|8u<<24,0x001000f2u,temps++,0x00004002u,salt,salt,salt,salt}; code.insert(code.begin(),junk.begin(),junk.end()); }
     Words all; if(parts[0]->flags) all.push_back(parts[0]->flags); if(icb) for(auto& o:icb->ops) if(o.code==opCustom) all.insert(all.end(),icb->words.begin()+o.at,icb->words.begin()+o.at+o.len);
     // 선언 차례: 상수, 샘플러, 텍스처, 입력, 출력, 임시. (dcl 에는 셰이더 차례로 섞여 있어도 된다)
     Words output; { Words rest; for(size_t i=0;i<dcl.size();) { const uint32_t len=dcl[i]>>24&0x7f, c=dcl[i]&0x7ff; auto& to=c==dclOutput?output:rest; to.insert(to.end(),dcl.begin()+i,dcl.begin()+i+len); i+=len; } all.insert(all.end(),rest.begin(),rest.end()); }

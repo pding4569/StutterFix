@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <algorithm>
+#include "tablecopy.h"
 
 struct SfBarStatus { uint64_t windows, targets, cutTargets, states; uint32_t open, failed; int32_t l,t,r,b; };
 static_assert(sizeof(SfBarStatus)==56,"관리 코드와 네이티브 상태 ABI");
@@ -67,10 +68,8 @@ void STDMETHODCALLTYPE HGetScissor(ID3D11DeviceContext* c,UINT* n,D3D11_RECT* r)
 bool Table()
 {
     void*** o=reinterpret_cast<void***>(context); if(*o==mine) { buried=false; return true; } if(buried) { if(*o!=orig) return false; buried=false; }   // 우리 표 위에 다른 표가 얹힌 채면 다시 끼어들지 않는다(서로를 끝없이 부르게 된다)
-    if(copied==*o) { orig=*o; return true; }
-    SIZE_T done=0; while(done<sizeof(mine)) { MEMORY_BASIC_INFORMATION i={}; auto p=reinterpret_cast<unsigned char*>(*o)+done; if(!VirtualQuery(p,&i,sizeof(i)) || i.State!=MEM_COMMIT || (i.Protect&(PAGE_GUARD|PAGE_NOACCESS))) break;
-        const SIZE_T n=std::min<SIZE_T>(sizeof(mine)-done,static_cast<SIZE_T>(static_cast<unsigned char*>(i.BaseAddress)+i.RegionSize-p)); memcpy(reinterpret_cast<unsigned char*>(mine)+done,p,n); done+=n; }
-    if(done<115*sizeof(void*)) { copied=nullptr; return false; } copied=orig=*o;
+    static const bool own=TableOwn(mine,SLOTS); (void)own; if(copied==*o && !TableIsOwn(*o)) { orig=*o; return true; }
+    if(TableCopy(*o,mine,SLOTS)<115) { copied=nullptr; return false; } copied=orig=*o;
     mine[33]=reinterpret_cast<void*>(&HTargets); mine[34]=reinterpret_cast<void*>(&HTargetsUav); mine[43]=reinterpret_cast<void*>(&HRs); mine[45]=reinterpret_cast<void*>(&HScissor); mine[94]=reinterpret_cast<void*>(&HGetRs); mine[96]=reinterpret_cast<void*>(&HGetScissor); return true;
 }
 void Close()
@@ -96,6 +95,9 @@ void __stdcall Event(int id,void* data) { if(id==0) Learn(data); else if(id==3) 
 // 0 구간 끝, 그 밖: 구간 시작이나 직사각형 바꾸기. 띠는 늘 가운데 대칭이라 왼쪽 13비트, 위쪽 13비트면 된다
 void __stdcall Set(int id) { if(id==0) Close(); else Open(id&0x1fff,id>>13&0x1fff); }
 }
+// 필터 잇기(filterfuse.cpp)가 미뤄 둔 그리기를 그때의 직사각형으로 그리게
+bool BarNow(D3D11_RECT* r) { *r=bar; return active; }
+void BarPut(const D3D11_RECT& r) { if(!active || !memcmp(&r,&bar,sizeof(bar))) return; bar=r; if(full) Apply(); }
 extern "C" {
 void* __stdcall sf_bar_event() { return reinterpret_cast<void*>(&Event); }
 void* __stdcall sf_bar_set() { return reinterpret_cast<void*>(&Set); }

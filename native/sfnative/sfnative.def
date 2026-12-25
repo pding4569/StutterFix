@@ -186,3 +186,8 @@ EXPORTS
     sf_beh_move_before @183
     sf_beh_listed @184
     sf_renderers_on @185
+    sf_fuse_event @186
+    sf_fuse_status @187
+    sf_fuse_twin @188
+    sf_fuse_cold @189
+    sf_fuse_rest @190

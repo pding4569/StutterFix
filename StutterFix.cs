@@ -1379,6 +1379,7 @@ ParticleTextWatch.Install(harmony);
             Try(TwoScale.Shutdown);
             Try(CutDraw.Shutdown);
             Try(BlurLean.Shutdown);
+            Try(FilterFuse.Shutdown);
             Try(FilterLean.Shutdown);
             Try(BarCut.Shutdown);
             Try(FilterRest.Shutdown);
@@ -1680,7 +1681,7 @@ AutoTest.Tick();
 
 #endif
 
-} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.PriorityTick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterFuse.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.PriorityTick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -2844,6 +2845,7 @@ BlendProbe.Tick();
         public bool ObjFloorBatch = true;     // 타일 모양 오브젝트 장식(같은 메시·같은 상수)을 운반 렌더러 하나로 그리기(2026-12-09, Lost 41~62초 5.2ms 중 약 3ms). ObjFloorBatch.cs
         public bool BarCut = true;           // 검은 띠가 덮을 자리는 처음부터 그리지 않음. 화면은 그대로
         public bool FilterRest = true;       // 켜져 있지만 화면을 바꾸지 않는 필터(세기 0 등)를 그리는 동안 쉬게 함. 화면은 그대로
+        public bool FilterFuse = true;       // 연달아 놓인 화면 필터를 셰이더 하나로 이어 그림. 화면은 그대로
         public bool FilterLean = true;       // 무거운 화면 필터의 픽셀 셰이더를 같은 결과의 가벼운 것으로 바꿈(SuperComputer, BlurHole). 화면은 그대로
         public bool BlurLean = true;         // 움직임 흐림 필터에서 결과에 영향 없는 깊이 읽기를 뺌(깊이 그림이 비어 있음을 확인한 프레임만). 화면은 그대로. BlurLean.cs
         public bool CutDraw = true;          // 필요한 칸만 그리기: 스프라이트의 투명한 자리를 GPU 가 칠하지 않게(2026-12-22). GPU 가 한계일 때만. 화면은 그대로. docs/cut-draw-20261222.md

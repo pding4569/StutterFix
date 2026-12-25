@@ -99,7 +99,7 @@ namespace StutterFix
         internal static bool FrameGenReady;
         internal static bool TwoScaleReady;
         internal static bool CutReady;
-        internal static bool BlurReady, BarReady, PollReady, FxReady;
+        internal static bool JoinReady, BlurReady, BarReady, PollReady, FxReady;
         internal static IntPtr PresentEvent(IntPtr swapChain) { if (!Ready || !PresentReady) return IntPtr.Zero; sf_set_swapchain(swapChain); return sf_present_event_ptr(); }
         internal static int PresentCount { get { return Ready && PresentReady ? sf_present_count() : 0; } }
         internal static int PresentFails { get { return Ready && PresentReady ? sf_present_fail_count() : 0; } }
@@ -127,6 +127,7 @@ namespace StutterFix
                 BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_move_before") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_listed") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;
                 BatchReady = GetProcAddress(mod, "sf_batch_quiet") != IntPtr.Zero;
                 TileReady = GetProcAddress(mod, "sf_tile_poll") != IntPtr.Zero && GetProcAddress(mod, "sf_prefetch_materials") != IntPtr.Zero;
+                JoinReady = GetProcAddress(mod, "sf_fuse_event") != IntPtr.Zero && GetProcAddress(mod, "sf_fuse_status") != IntPtr.Zero;
                 BlurReady = GetProcAddress(mod, "sf_blur_event") != IntPtr.Zero && GetProcAddress(mod, "sf_blur_status") != IntPtr.Zero && GetProcAddress(mod, "sf_filter_status") != IntPtr.Zero;
                 PollReady = GetProcAddress(mod, "sf_filter_poll") != IntPtr.Zero; BarReady = GetProcAddress(mod, "sf_bar_event") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_set") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_size") != IntPtr.Zero && GetProcAddress(mod, "sf_bar_status") != IntPtr.Zero;
                 CutReady = GetProcAddress(mod, "sf_cut_event") != IntPtr.Zero && GetProcAddress(mod, "sf_cut_config") != IntPtr.Zero && GetProcAddress(mod, "sf_cut_status") != IntPtr.Zero;

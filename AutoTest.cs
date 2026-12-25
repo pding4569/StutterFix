@@ -2370,6 +2370,7 @@ namespace StutterFix
 #endif
                 case "barcut": Log("[띠 아래] " + BarCut.Command(arg.Trim())); return true;
                 case "filterrest": Log("[쉬는 필터] " + FilterRest.Command(arg.Trim())); return true;
+                case "filterfuse": Log("[필터 잇기] " + FilterFuse.Command(arg.Trim())); return true;
                 case "filterlean": Log("[필터 줄이기] " + FilterLean.Command(arg.Trim())); return true;
                 case "blurlean": Log("[움직임 흐림] " + BlurLean.Command(arg.Trim())); return true;
                 case "matcensus": Log("[matcensus] " + EngineCensus.VisibleMaterials()); return true;

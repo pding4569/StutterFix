@@ -107,8 +107,8 @@ namespace StutterFix
             var root = PlayerLoop.GetCurrentPlayerLoop(); var subs = root.subSystemList; for (int i = 0; i < subs.Length; i++) if (subs[i].subSystemList != null) subs[i].subSystemList = Array.FindAll(subs[i].subSystemList, s => s.type != typeof(FilterRestBegin) && s.type != typeof(FilterRestEnd));
             root.subSystemList = subs; PlayerLoop.SetPlayerLoop(root);
         }
-        private static int turn; private static void Begin() { turn++; if (count > 0) Wake(); if (!(Hitch.Playing || Force)) return; if (BarCut.Enabled) BarCut.Begin(); if (!Enabled) return; window = true; Frames++; }
-        private static void End() { window = false; if (count > 0) Wake(); if (BarCut.Window) BarCut.End(); }
+        private static int turn; private static bool fuse; private static void Begin() { turn++; if (count > 0) Wake(); if (!(Hitch.Playing || Force)) return; if (BarCut.Enabled) BarCut.Begin(); fuse = FilterFuse.On; if (!Enabled) return; window = true; Frames++; }
+        private static void End() { window = fuse = false; FilterFuse.End(); if (count > 0) Wake(); if (BarCut.Window) BarCut.End(); }
         private static void Wake()
         {
             for (int i = 0; i < count; i++) { var m = resting[i]; resting[i] = null; try { if (m) m.enabled = true; } catch (Exception e) { why = e.Message; } } count = 0;
@@ -116,8 +116,8 @@ namespace StutterFix
 
         private static void PreCull(Camera camera)
         {
-            if (BarCut.Window) BarCut.PreCull(camera); if (!window) return; var game = scrCamera.instance; if (!game) return; Cam c; if (ReferenceEquals(camera, game.camobj)) c = cams[0]; else if (ReferenceEquals(camera, game.BGcam)) c = cams[1]; else return;
-            long t0 = Timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; try { Rest(c, camera); } catch (MissingReferenceException) { c.Count = -1; c.Kept = false; } catch (Exception e) { Fail(e); } if (Timing) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            FilterFuse.End(); if (BarCut.Window) BarCut.PreCull(camera); if (!window && !fuse) return; var game = scrCamera.instance; if (!game) return; Cam c; if (ReferenceEquals(camera, game.camobj)) c = cams[0]; else if (ReferenceEquals(camera, game.BGcam)) c = cams[1]; else return;
+            long t0 = Timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; try { if (window) Rest(c, camera); if (fuse && (c.Turn == turn || Look(c, camera))) FilterFuse.PreCull(ReferenceEquals(c, cams[0]) ? 0 : 1, c); } catch (MissingReferenceException) { c.Count = -1; c.Kept = false; } catch (Exception e) { Fail(e); } if (Timing) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
         private static void Rest(Cam c, Camera camera)
         {

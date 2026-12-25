@@ -354,6 +354,7 @@ static void Put(const void* p,size_t n) { auto b=static_cast<const unsigned char
 static void DumpEnd() { if(!dumping) return; dumping=false; HANDLE f=CreateFileW(dumpPath,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,0,nullptr); if(f==INVALID_HANDLE_VALUE) return; DWORD w; WriteFile(f,&dumpCount,4,&w,nullptr); WriteFile(f,dumpData.data(),static_cast<DWORD>(dumpData.size()),&w,nullptr); CloseHandle(f); dumpData.clear(); }
 
 #include "cuttwin.h"
+#include "tablecopy.h"
 // 진단: 이어진 장면 몇 개의 사각형 자리(움직임이 짐작되는 것인지 보려고). 파일로 적으라는 요청이 있을 때만
 struct Step { int32_t scene,picture,turn,order; double box[4], at[2], grad[4], off[3]; }; static volatile LONG cfgSteps=0; static std::vector<Step> steps; static wchar_t stepPath[512];
 static void StepEnd() { if(cfgSteps<=0) return; if(InterlockedDecrement(&cfgSteps)>0) return; HANDLE f=CreateFileW(stepPath,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,0,nullptr); if(f!=INVALID_HANDLE_VALUE) { DWORD w; WriteFile(f,steps.data(),static_cast<DWORD>(steps.size()*sizeof(Step)),&w,nullptr); CloseHandle(f); } steps.clear(); }
@@ -613,9 +614,7 @@ static void Begin(void* data)
     c->RSGetState(&sRs); if(sRs) sRs->Release(); float bf[4]; UINT mask=0,ref; c->OMGetBlendState(&sBlend,bf,&mask); bOk=mask==0xffffffff?BlendOk(sBlend):0; if(sBlend) sBlend->Release(); c->OMGetDepthStencilState(&sDepth,&ref); dOk=DepthOk(sDepth); if(sDepth) sDepth->Release();
     c->IAGetVertexBuffers(0,1,&sVb,&sStride,&sVbOff); if(sVb) sVb->Release(); c->IAGetVertexBuffers(1,1,&sUv,&sUvStride,&sUvOff); if(sUv) sUv->Release(); c->IAGetIndexBuffer(&sIb,&sIbFmt,&sIbOff); if(sIb) sIb->Release(); c->IAGetPrimitiveTopology(&sTopo); c->VSGetConstantBuffers(0,4,sCb); for(auto b:sCb) if(b) b->Release(); c->PSGetConstantBuffers(0,1,&sPCb); if(sPCb) sPCb->Release();
     D3D11_VIEWPORT vps[16]; sNvp=16; c->RSGetViewports(&sNvp,vps); if(sNvp) sVp=vps[0]; sNsc=16; c->RSGetScissorRects(&sNsc,sSc); rsCut=scDirty=false; openCount=deferredCount=0; { ID3D11GeometryShader* g=nullptr; n=0; c->GSGetShader(&g,ci,&n); gsGame=g!=nullptr; if(g) g->Release(); gsOn=vpMany=false; }
-    void*** object=reinterpret_cast<void***>(context); cOrig=*object; memcpy(cMine,cOrig,115*sizeof(void*));
-    // 115 뒤(ID3D11DeviceContext1~4)는 읽을 수 있는 만큼만 옮긴다
-    static void** copied; if(copied!=cOrig) { copied=cOrig; SIZE_T done=115*sizeof(void*); while(done<sizeof(cMine)) { MEMORY_BASIC_INFORMATION m={}; auto p=reinterpret_cast<unsigned char*>(cOrig)+done; if(!VirtualQuery(p,&m,sizeof(m)) || m.State!=MEM_COMMIT || (m.Protect&(PAGE_GUARD|PAGE_NOACCESS))) break; SIZE_T k=std::min<SIZE_T>(sizeof(cMine)-done,reinterpret_cast<unsigned char*>(m.BaseAddress)+m.RegionSize-p); memcpy(reinterpret_cast<unsigned char*>(cMine)+done,p,k); done+=k; } }
+    void*** object=reinterpret_cast<void***>(context); cOrig=*object; { static const bool own=TableOwn(cMine,512); (void)own; } TableCopy(cOrig,cMine,512);
 #define SLOT(I,F) cMine[I]=reinterpret_cast<void*>(&F)
     SLOT(7,HVsCb); SLOT(8,HPsSrv); SLOT(9,HPs); SLOT(10,HSampler); SLOT(11,HVs); SLOT(12,HDrawIndexed); SLOT(13,HDraw); SLOT(14,HMap); SLOT(15,HUnmap); SLOT(16,HPsCb); SLOT(18,HVb); SLOT(19,HIb); SLOT(20,HDrawII); SLOT(21,HDrawI); SLOT(24,HTopo); SLOT(23,HGs);
     SLOT(33,HTargets); SLOT(34,HTargetsUav); SLOT(35,HBlend); SLOT(36,HDepth); SLOT(38,HDrawAuto); SLOT(39,HDrawIIn); SLOT(40,HDrawIn); SLOT(41,HDispatch); SLOT(42,HDispatchIn); SLOT(43,HRs); SLOT(44,HViewports); SLOT(45,HScissors);

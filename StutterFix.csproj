@@ -529,6 +529,7 @@
     <Compile Include="CutDraw.cs" />
     <Compile Include="BlurLean.cs" />
     <Compile Include="FilterLean.cs" />
+    <Compile Include="FilterFuse.cs" />
     <Compile Include="FilterRest.cs" />
     <Compile Include="BarCut.cs" />
     <Compile Include="FilterOrderProbe.cs" />
