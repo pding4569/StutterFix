@@ -32,6 +32,27 @@ namespace StutterFix
     internal sealed class FilterOrderC : MonoBehaviour { private void OnRenderImage(RenderTexture s, RenderTexture d) => FilterOrderProbe.Copy("C", s, d); }
 
     // 자동 시험용: 다음 한 번의 필터 호출에서 들어온 그림과 나간 그림, 설정값을 파일로 남긴다(계산을 줄일 여지를 바깥에서 재기 위해). 맵 그림이라 저장소에 올리지 않는다.
+    // 자동 시험용: 필터마다 나간 그림의 지문을 프레임별로 적는다. filterhash <프레임 수> <간격>, 읽기는 filterhash read
+    internal static class FilterHash
+    {
+        private static HarmonyLib.Harmony harmony; private static readonly System.Collections.Generic.HashSet<System.Type> hooked = new System.Collections.Generic.HashSet<System.Type>(); private static int left, gap, start; private static readonly System.Collections.Generic.SortedDictionary<long, string> rows = new System.Collections.Generic.SortedDictionary<long, string>(); private static int step, last = -1;
+        internal static string Run(string arg)
+        {
+            if (arg == "read") { left = 0; var sb = new StringBuilder(); lock (rows) { long f = -1; foreach (var r in rows) { if (r.Key / 1000 != f) { f = r.Key / 1000; sb.Append("\n[지문] ").Append(f).Append(':'); } sb.Append(' ').Append(r.Value); } rows.Clear(); } return sb.ToString(); }
+            var a = arg.Split(' '); var game = scrCamera.instance; if (!game) return "카메라 없음"; if (harmony == null) harmony = new HarmonyLib.Harmony("StutterFix.FilterHash");
+            foreach (var cam in new[] { game.camobj, game.BGcam, game.Bgcamstatic }) if (cam) foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m && hooked.Add(m.GetType())) { var d = HarmonyLib.AccessTools.DeclaredMethod(m.GetType(), "OnRenderImage"); if (d != null) harmony.Hook(d, new HarmonyLib.HarmonyMethod(typeof(FilterHash), nameof(Before)), new HarmonyLib.HarmonyMethod(typeof(FilterHash), nameof(After))); }
+            left = int.Parse(a[0]); gap = int.Parse(a[1]); start = Time.frameCount + 2; return "켬 " + hooked.Count;
+        }
+        private static bool Now() { int f = Time.frameCount; if (left <= 0 || f < start || (f - start) % gap != 0 || (f - start) / gap >= left) return false; if (f != last) { last = f; step = 0; } return true; }
+        private static void Take(RenderTexture r, string name)
+        {
+            long key = Time.frameCount * 1000L + step++;
+            if (!r) { lock (rows) rows[key] = name + "=화면"; return; }
+            UnityEngine.Rendering.AsyncGPUReadback.Request(r, 0, q => { string v = "실패"; if (!q.hasError) { var d = q.GetData<ulong>(); ulong h = 14695981039346656037UL; for (int i = 0; i < d.Length; i++) h = (h ^ d[i]) * 1099511628211UL; v = (h >> 40).ToString("X6"); } lock (rows) rows[key] = name + "=" + v; });
+        }
+        private static void Before(RenderTexture __0) { if (Now() && step == 0) Take(__0, "입력"); }
+        private static void After(MonoBehaviour __instance, RenderTexture __1) { if (Now()) Take(__1, __instance.GetType().Name.Replace("CameraFilterPack_", "")); }
+    }
     internal static class FilterDump
     {
         private static HarmonyLib.Harmony harmony; private static string file, state = "대기"; private static RenderTexture input; private const string Dir = "E:/StutterFixWork/filterdump/";
