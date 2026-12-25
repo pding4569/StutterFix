@@ -279,6 +279,9 @@ namespace StutterFix
         }
 
         internal static string BuildWhy = "", CaptureWhy = "", ForeignOwner = "";
+#if AUTOTEST
+        internal static bool SampleWorker;   // (시험) 이벤트를 만드는 스레드 하나를 표본으로 잰다: sfield 로 켜고 profsamp end 로 끝낸다
+#endif
         internal static Batch Build(Dictionary<string, object> dom, Context context, CancellationToken cancellation, bool allowModernTarget)
         {
             if (dom == null || context == null) { BuildWhy = "dom/context null " + (dom == null) + "/" + (context == null); return null; }
@@ -296,13 +299,16 @@ namespace StutterFix
             var copies = new Dictionary<string, object>[total];
             int next = 0, failed = 0;
             int lanes = Math.Max(1, Math.Min(MaxLanes, Environment.ProcessorCount - 1));
-            Parallel.For(0, lanes, new ParallelOptions { MaxDegreeOfParallelism = lanes, CancellationToken = cancellation }, _ =>
+            Parallel.For(0, lanes, new ParallelOptions { MaxDegreeOfParallelism = lanes, CancellationToken = cancellation }, lane =>
             {
                 var previousCulture = CultureInfo.CurrentCulture;
                 workerContext = context;
                 try
                 {
                     CultureInfo.CurrentCulture = context.Culture;
+#if AUTOTEST
+                    if (SampleWorker && lane == 0) Lg.I("[이벤트 표본] " + ProfSamp.Begin("2500 native full max=100000"));
+#endif
                     while (true)
                     {
                         cancellation.ThrowIfCancellationRequested();

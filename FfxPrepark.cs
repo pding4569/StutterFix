@@ -16,6 +16,18 @@ namespace StutterFix
     {
         internal static bool Prepark = true;
         internal static float PreparkBudgetMs = 3f;
+        // 맵이 열린 뒤 기다리는 시간. 예전 1초는 그대로 버려졌다(DD 는 붙이는 데 1.3초쯤 걸려 1초 뒤에 재생하면 절반만 돼 있었다, 2026-12-25)
+        internal static float PreparkWait = 0.2f;
+        // 지금 열린 맵의 미리 붙이기가 아직 남았나(GcControl 이 그동안 자동 GC 를 막아 둔다)
+        internal static bool PrepPending
+        {
+            get
+            {
+                if (!Prepark || !installed || !Enabled || ForceOff || !PrepEditing()) return false;
+                var p = prep; var floors = ADOBase.lm != null ? ADOBase.lm.listFloors : null;
+                return p != null && ReferenceEquals(p.Floors, floors) ? !p.Done : planJob != null;
+            }
+        }
         internal static long PreparkDirect, PreparkHosted;
         private static int passCount;
 
@@ -98,20 +110,56 @@ namespace StutterFix
                 Prune();   // 지난 맵의 것(지워진 물체)은 빼고 본다
                 if (pending.Count > 0 || parked.Count > 0) { p.Done = p.Logged = true; return; }
             }
-            if (Time.unscaledTime - p.Since < 1f || Time.unscaledDeltaTime > 0.1f) return;   // 맵 열기 바로 뒤·무거운 프레임은 건너뜀
-            if (p.Plan == null && !PrepPlan(p, game)) { p.Done = p.Logged = true; return; }
+#if AUTOTEST
+            PrepTrace.Tick(p);
+#endif
+            if (Time.unscaledTime - p.Since < PreparkWait || Time.unscaledDeltaTime > 0.1f) return;   // 맵 열기 바로 뒤·무거운 프레임은 건너뜀
+            if (p.Plan == null) { int r = PrepPlan(p, game, false); if (r == 0) return; if (r < 0) { p.Done = p.Logged = true; return; } }
             PrepRun(p);
+#if AUTOTEST
+            PrepTrace.Ran();
+#endif
         }
 
-        private static bool PrepPlan(PrepState p, scnGame game)
+        // ── 계획(어느 타일에 어떤 효과를 어떤 순서로 붙일지) ──
+        // 이벤트 목록만 읽는 계산이라 맵 파일을 읽은 직후 작업 스레드에서 해 둔다. 예전에는 맵이 열린 뒤 메인 스레드에서 해서 DD 는 0.15초 멈췄다(2026-12-25).
+        // 이벤트 목록이나 타일 수가 그 뒤 달라졌으면 다시 세운다. 계획이 틀려도 결과는 같다(모자란 것은 재생 때 새로 붙인다).
+        private sealed class PlanJob
         {
-            var events = game.levelData.levelEvents;
-            if (events == null) return false;
-            var map = PrepMap();
-            var lists = new List<Type>[p.FloorCount];
-            var evs = new List<LevelEvent>[p.FloorCount];
-            bool split = splitReady && Main.Config.SplitFloorEffects && KeepSplit && StayOff;
-            int n = 0;
+            public List<LevelEvent> Source; public LevelEvent[] Events; public int SourceCount, FloorCount; public Type[] Kind; public bool[] Solo;
+            public Type[][] Plan; public LevelEvent[][] Ev; public int Planned; public bool Custom; public string Error; public System.Threading.Tasks.Task Task; public double Ms;
+        }
+        private static PlanJob planJob;
+        internal static bool PlanWorker = true; internal static int PlanAheadUsed, PlanMade, PlanWaits;
+
+        // scnGame.LoadLevel 이 끝난 직후(메인 스레드)
+        internal static void PlanAhead(scnGame game, bool loaded)
+        {
+            planJob = null;
+            if (!loaded || !PlanWorker || !Prepark || !installed || !Enabled || ForceOff || game == null || game.levelData == null || game.levelData.levelEvents == null) return;
+            try
+            {
+                var data = game.levelData; int tiles = Math.Max(data.pathData != null ? data.pathData.Length : 0, data.angleData != null ? data.angleData.Count : 0) + 1;
+                planJob = PlanStart(data.levelEvents, tiles);
+            }
+            catch (Exception e) { planJob = null; Lg.I("[효과 미리 붙이기] 계획을 미리 세우지 않음: " + e.Message); }
+        }
+        private static PlanJob PlanMake(List<LevelEvent> events, int floorCount)
+        {
+            var map = PrepMap(); int max = 0; foreach (var k in map.Keys) max = Math.Max(max, (int)k);
+            var j = new PlanJob { Source = events, SourceCount = events.Count, Events = events.ToArray(), FloorCount = floorCount, Kind = new Type[max + 1], Solo = new bool[max + 1] };
+            foreach (var kv in map) if (GetInfo(kv.Value).ok) { j.Kind[(int)kv.Key] = kv.Value; j.Solo[(int)kv.Key] = EditorConstants.soloTypes.Contains(kv.Key); }
+            return j;
+        }
+        private static PlanJob PlanStart(List<LevelEvent> events, int floorCount)
+        {
+            var j = PlanMake(events, floorCount);
+            j.Task = System.Threading.Tasks.Task.Run(() => { try { PlanBuild(j); } catch (Exception e) { j.Error = e.GetType().Name + " " + e.Message; } });
+            return j;
+        }
+        private static void PlanBuild(PlanJob j)
+        {
+            var sw = Stopwatch.StartNew(); var events = j.Events; int fc = j.FloorCount, n = 0;
             // 되풀이(RepeatEvents): ApplyEventsToFloors 와 같이 타일마다 태그 -> (횟수, 간격, 지금 타일에서, 건너뜀)
             Dictionary<int, Dictionary<string, (int reps, float interval, bool cur, int gap)>> rep = null;
             foreach (var e in events)
@@ -123,36 +171,56 @@ namespace StutterFix
                 if (!rep.TryGetValue(e.floor, out var d)) rep[e.floor] = d = new Dictionary<string, (int, float, bool, int)>();
                 foreach (var tag in (e.GetString("tag") ?? "").Split(' ')) d[tag] = v;
             }
-            foreach (var e in events)
+            var count = new int[fc]; var at = new int[events.Length + 16]; var who = new int[events.Length + 16];
+            for (int x = 0; x < events.Length; x++)
             {
+                var e = events[x];
                 if (e == null || !e.active) continue;
-                if (e.eventType == LevelEventType.CallMethod || e.eventType == LevelEventType.AddComponent) split = false;   // FfxReuse 도 이때는 나눠 붙이지 않는다
-                if (!map.TryGetValue(e.eventType, out var t) || e.floor < 0 || e.floor >= p.FloorCount) continue;
-                if (!GetInfo(t).ok) continue;
+                int kind = (int)e.eventType;
+                if (e.eventType == LevelEventType.CallMethod || e.eventType == LevelEventType.AddComponent) j.Custom = true;   // FfxReuse 도 이때는 나눠 붙이지 않는다
+                if ((uint)kind >= (uint)j.Kind.Length || j.Kind[kind] == null || e.floor < 0 || e.floor >= fc) continue;
                 int reps = 0, gap = 1; float interval = 0f; bool cur = false;
                 if (rep != null && rep.TryGetValue(e.floor, out var d) && e.TryGet<string>("eventTag", out var et) && et != null)
                     foreach (var key in et.Split(' ')) if (d.TryGetValue(key, out var v)) { reps = v.reps; interval = v.interval; cur = v.cur; gap = v.gap; break; }
-                bool solo = EditorConstants.soloTypes.Contains(e.eventType);
                 for (int i = 0; i <= reps; i++)
                 {
-                    int at = e.floor + (interval > 0f ? 0 : i * gap);
-                    if (at >= p.FloorCount) break;
-                    int target = cur ? at : e.floor;
-                    (lists[target] ?? (lists[target] = new List<Type>())).Add(t);
-                    (evs[target] ?? (evs[target] = new List<LevelEvent>())).Add(e);
-                    n++;
-                    if (solo) break;
+                    int to = e.floor + (interval > 0f ? 0 : i * gap);
+                    if (to >= fc) break;
+                    if (n == at.Length) { Array.Resize(ref at, n * 2); Array.Resize(ref who, n * 2); }
+                    int target = cur ? to : e.floor; at[n] = target; who[n++] = x; count[target]++;
+                    if (j.Solo[kind]) break;
                 }
             }
-            if (n == 0) return false;
-            p.Planned = n;
-            p.Plan = new Type[p.FloorCount][]; p.Ev = new LevelEvent[p.FloorCount][];
-            for (int i = 0; i < lists.Length; i++) if (lists[i] != null) { p.Plan[i] = lists[i].ToArray(); p.Ev[i] = evs[i].ToArray(); }
-            p.Bpm = game.levelData.bpm;
+            var plan = new Type[fc][]; var ev = new LevelEvent[fc][];
+            for (int f = 0; f < fc; f++) if (count[f] > 0) { plan[f] = new Type[count[f]]; ev[f] = new LevelEvent[count[f]]; count[f] = 0; }
+            for (int i = 0; i < n; i++) { int f = at[i], k = count[f]++; var e = events[who[i]]; plan[f][k] = j.Kind[(int)e.eventType]; ev[f][k] = e; }
+            j.Plan = plan; j.Ev = ev; j.Planned = n; j.Events = null; j.Ms = sw.Elapsed.TotalMilliseconds;
+        }
+
+        // 1 = 계획이 섰다, 0 = 작업 스레드가 아직 세우는 중, -1 = 할 일이 없다
+        private static int PrepPlan(PrepState p, scnGame game, bool now)
+        {
+            var events = game.levelData.levelEvents; if (events == null) return -1;
+            var j = planJob; bool ahead = j != null;
+            if (j == null || !ReferenceEquals(j.Source, events) || j.FloorCount != p.FloorCount || j.SourceCount != events.Count)
+            { ahead = false; planJob = j = PlanWorker && !now ? PlanStart(events, p.FloorCount) : PlanMake(events, p.FloorCount); PlanMade++; }
+            if (j.Task != null && !j.Task.IsCompleted) { if (!now) { PlanWaits++; return 0; } j.Task.Wait(); }
+            planJob = null;
+            if (j.Plan == null)
+            {
+                if (j.Error != null) { Lg.I("[효과 미리 붙이기] 계획 다시: " + j.Error); j = PlanMake(events, p.FloorCount); }
+                try { PlanBuild(j); } catch (Exception e) { Lg.I("[효과 미리 붙이기] 계획 못 세움: " + e.Message); return -1; }
+            }
+            else if (ahead) PlanAheadUsed++;
+            if (j.Planned == 0) return -1;
+            p.Planned = j.Planned; p.Plan = j.Plan; p.Ev = j.Ev; p.Bpm = game.levelData.bpm;
             p.Pitch = scrConductor.instance != null && scrConductor.instance.song != null ? scrConductor.instance.song.pitch : 1f;
             if (GCS.speedTrialMode && GCS.editorQuickPitchedPlaying) p.Pitch *= GCS.currentSpeedTrial;
-            p.Split = split;
-            return true;
+            p.Split = splitReady && Main.Config.SplitFloorEffects && KeepSplit && StayOff && !j.Custom;
+#if AUTOTEST
+            Lg.I(string.Format("[효과 미리 붙이기] 계획 {0}개 {1:F0}ms ({2}, 기다린 프레임 {3})", j.Planned, j.Ms, j.Task == null ? "메인 스레드" : ahead ? "맵 읽은 뒤 작업 스레드" : "작업 스레드", PlanWaits)); PlanWaits = 0;
+#endif
+            return 1;
         }
 
         private static readonly Stopwatch prepSw = new Stopwatch();
@@ -174,9 +242,10 @@ namespace StutterFix
                 prep = p = new PrepState { Floors = floors, FloorCount = floors.Count, Path = path, Pass = passCount, Since = Time.unscaledTime };
                 Prune();
                 if (pending.Count > 0 || parked.Count > 0) { p.Done = p.Logged = true; return false; }
-                if (!PrepPlan(p, game)) { p.Done = p.Logged = true; return false; }
+                if (PrepPlan(p, game, true) < 0) { p.Done = p.Logged = true; return false; }
             }
             if (p.Done) return false;
+            if (p.Plan == null && PrepPlan(p, game, true) < 0) { p.Done = p.Logged = true; return false; }
             var sw = Stopwatch.StartNew();
             float keep = PreparkBudgetMs; PreparkBudgetMs = (float)budgetMs;
             try { PrepRun(p); } finally { PreparkBudgetMs = keep; }
@@ -291,9 +360,54 @@ namespace StutterFix
             if (p.Plan == null) return;
             if (GameWaitSteps > 0) { Lg.I(string.Format("[효과 미리 붙이기] 게임 화면 장식 복제 기다리는 동안 {0}번 {1:F0}ms, 기다릴 것 없이 복제 끝남 {2}번, 그중 이미지 기다림 {6}번 (계획 {3}개, 꺼진 타일이라 건너뜀 {4}개, 없는 타일 {5}개)", GameWaitSteps, GameWaitMs, GameWaitReady, p.Planned, p.SkipInactive, p.SkipNull, ImagePrefetch.WaitWorkSteps)); ImagePrefetch.WaitWorkSteps = 0; GameWaitSteps = GameWaitReady = 0; GameWaitMs = 0; }
             Lg.I("[효과 미리 붙이기] " + (p.Done ? "끝" : "재생이 먼저 시작됨") + ": 타일에 " + PreparkDirect + "개, 나눠 " + PreparkHosted + "개,  값 풀기 " + p.Decoded + "개, 등장·사라짐 " + p.Track + "개, " + p.Frames + "프레임 " + p.Ms.ToString("F0") + "ms");
+#if AUTOTEST
+            PrepTrace.Dump();
+#endif
             PreparkDirect = PreparkHosted = 0;
         }
 
+#if AUTOTEST
+        // 시험 전용: 미리 붙이기가 언제 얼마나 돌았는지 0.1초 단위로. 다른 스레드 몫 = 프로세스 전체 사이클 - 메인 스레드 사이클(이 스레드의 사이클/시간으로 ms 환산)
+        private static class PrepTrace
+        {
+            [System.Runtime.InteropServices.DllImport("kernel32")] private static extern bool QueryProcessCycleTime(IntPtr h, out ulong c);
+            [System.Runtime.InteropServices.DllImport("kernel32")] private static extern bool QueryThreadCycleTime(IntPtr h, out ulong c);
+            private struct F { public long T; public ulong Proc, Main; public double Run; public long Made, Heap; public int Gc, Mode; }
+            private static readonly List<F> list = new List<F>(4096); private static PrepState owner;
+            internal static void Tick(PrepState p)
+            {
+                if (!ReferenceEquals(owner, p)) { owner = p; list.Clear(); }
+                if (list.Count >= 4000) return;
+                var f = new F { T = Stopwatch.GetTimestamp(), Made = PreparkDirect + PreparkHosted, Heap = GC.GetTotalMemory(false), Gc = GC.CollectionCount(0), Mode = (int)UnityEngine.Scripting.GarbageCollector.GCMode };
+                QueryProcessCycleTime(new IntPtr(-1), out f.Proc); QueryThreadCycleTime(new IntPtr(-2), out f.Main); list.Add(f);
+            }
+            internal static void Ran() { if (list.Count == 0) return; var f = list[list.Count - 1]; f.Run = (Stopwatch.GetTimestamp() - f.T) * 1000.0 / Stopwatch.Frequency; list[list.Count - 1] = f; }
+            internal static void Dump()
+            {
+                if (list.Count < 3) return;
+                double q = 1000.0 / Stopwatch.Frequency; int a = 0; var sb = new System.Text.StringBuilder(); double ghz = 0;
+                for (int i = 1; i < list.Count; i++) { double d = (list[i].T - list[i - 1].T) * q; if (d > 0) ghz = Math.Max(ghz, (list[i].Main - list[i - 1].Main) / d); }
+                int firstRun = list.FindIndex(x => x.Run > 0);
+                sb.Append("[미리 붙이기 흐름] 첫 틱부터 첫 붙이기까지 ").Append(firstRun < 0 ? "없음" : ((list[firstRun].T - list[0].T) * q).ToString("F0") + "ms(" + firstRun + "프레임)").Append(" | 0.1초마다 프레임/만든 수/붙이기ms/긴프레임ms/다른스레드ms:");
+                while (a < list.Count - 1 && sb.Length < 3000)
+                {
+                    int b = a; double run = 0, big = 0;
+                    while (b < list.Count - 1 && (list[b].T - list[a].T) * q < 100) { run += list[b].Run; big = Math.Max(big, (list[b + 1].T - list[b].T) * q); b++; }
+                    double other = ghz > 0 ? ((list[b].Proc - list[a].Proc) - (double)(list[b].Main - list[a].Main)) / ghz : 0;
+                    sb.Append(" [").Append(((list[a].T - list[0].T) * q).ToString("F0")).Append("] ").Append(b - a).Append('/').Append(list[b].Made - list[a].Made).Append('/').Append(run.ToString("F0")).Append('/').Append(big.ToString("F0")).Append('/').Append(other.ToString("F0"));
+                    a = b;
+                }
+                sb.Append(" | 20ms 넘은 프레임:");
+                for (int i = Math.Max(1, firstRun); i < list.Count; i++)
+                {
+                    double d = (list[i].T - list[i - 1].T) * q; if (d < 20) continue;
+                    sb.Append(string.Format(" {0:F0}ms 자리 {1:F0}ms(붙이기 {2:F0}ms) GC {3}->{4}번 힙 {5}->{6}MB 방식 {7}->{8};", (list[i - 1].T - list[0].T) * q, d, list[i - 1].Run, list[i - 1].Gc, list[i].Gc, list[i - 1].Heap >> 20, list[i].Heap >> 20, list[i - 1].Mode, list[i].Mode));
+                }
+                int e = list.Count - 1; sb.Append(string.Format(" | 처음 GC {0}번 힙 {1}MB 방식 {2}, 끝 GC {3}번 힙 {4}MB 방식 {5}", list[0].Gc, list[0].Heap >> 20, list[0].Mode, list[e].Gc, list[e].Heap >> 20, list[e].Mode));
+                Lg.W(sb.ToString()); list.Clear(); owner = null;
+            }
+        }
+#endif
         // 맵의 장면이 지워진 뒤: 지난 맵 효과의 준비 상태(풀어 둔 값 포함)와 순서 기록을 놓는다
         internal static void LeaveLevel() { PreparkStop(); Prune(); CleanLogical(); if (logicalIndex.Count == 0) logicalIndex.TrimExcess(); }
         private static void PreparkStop() { prep = null; PreparkDirect = PreparkHosted = 0; MeshWarm.IdleCancel(); }

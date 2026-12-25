@@ -194,3 +194,4 @@ EXPORTS
     sf_threads_where @191
     sf_where_name @192
     sf_fuse_warms @193
+    sf_gcmark @194

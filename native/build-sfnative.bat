@@ -42,9 +42,9 @@ cl /nologo /c /std:c++17 /O2 /MT /Brepro /W4 /WX "%~dp0sfnative\offer.cpp" "%~dp
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX /utf-8 "%~dp0sfnative\twoscale.cpp"
 if errorlevel 1 exit /b 1
-cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX /utf-8 "%~dp0sfnative\sfextex.cpp" "%~dp0sfnative\cutdraw.cpp" "%~dp0sfnative\blurlean.cpp" "%~dp0sfnative\barcut.cpp" "%~dp0sfnative\filterfuse.cpp" "%~dp0sfnative\stuck.cpp"
+cl /nologo /c /std:c++17 /EHsc /O2 /MT /Brepro /W4 /WX /utf-8 "%~dp0sfnative\sfextex.cpp" "%~dp0sfnative\cutdraw.cpp" "%~dp0sfnative\blurlean.cpp" "%~dp0sfnative\barcut.cpp" "%~dp0sfnative\filterfuse.cpp" "%~dp0sfnative\stuck.cpp" "%~dp0sfnative\gcmark.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfextex.obj cutdraw.obj blurlean.obj barcut.obj filterfuse.obj stuck.obj tilerest.obj matswap.obj behrest.obj late.obj tileglow.obj animstep.obj gpufx.obj sfnative.obj sfbc7.obj sfbc7f.obj sfbc7fi.obj sfshape.obj sfshake.obj sfbc7i.obj sfbc7i_sse2.obj sfbc7i_sse4.obj sfbc7i_avx2.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj twoscale.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
+link /nologo /DLL /LTCG /Brepro /DEF:"%~dp0sfnative\sfnative.def" /OUT:sfnative.dll sfextex.obj cutdraw.obj blurlean.obj barcut.obj filterfuse.obj stuck.obj gcmark.obj tilerest.obj matswap.obj behrest.obj late.obj tileglow.obj animstep.obj gpufx.obj sfnative.obj sfbc7.obj sfbc7f.obj sfbc7fi.obj sfshape.obj sfshake.obj sfbc7i.obj sfbc7i_sse2.obj sfbc7i_sse4.obj sfbc7i_avx2.obj sfinflate.obj cpu_features.obj utils.obj sfdxt.obj sfdxt_sse2.obj sfdxt_sse4.obj sfdxt_avx2.obj sfmotion.obj sfmotion_sse2.obj sfmotion_sse4.obj sfmotion_avx2.obj sfmotion_avx512skx.obj framegen.obj decobatch.obj offer.obj direct_tracks.obj direct_renderer.obj dr2.obj twoscale.obj d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
 if errorlevel 1 exit /b 1
 if not "%~5"=="" goto :isolated
 copy /y sfnative.dll "%~dp0sfnative.dll" >nul

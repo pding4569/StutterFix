@@ -221,6 +221,19 @@ namespace StutterFix
         // (시험) 맵 파일 읽기 뒤에도 그 열기 프레임이 끝날 때까지 자동 GC 막기(Manual). 다음 프레임 Tick 에서 켠다.
         internal static long LoadHoldCleanMB = 600;
         internal static bool LoadHold; private static int loadHoldFrame = -1, loadHoldGc0; private static long loadHoldHeap0;
+        // ── 맵을 연 뒤 효과를 미리 붙이는 동안 자동 GC 막기 (2026-12-25) ──
+        // 열기가 끝나 자동 GC 를 풀면 점진적 GC 가 바로 시작돼 끝날 때까지 메인 스레드의 14%쯤을 가져갔다(DD 1초에 135~141ms). 그동안 미리 붙이기가 느려져
+        // 첫 재생이 판마다 1.0~1.2초 / 1.5~1.6초로 갈렸다. 풀린 직후 도는 GC 는 언제 풀어도 재생·나가기와 겹치면 느려진다(DD 재생 0.78 -> 1.1~1.4초, Arche 3.1 -> 3.7~4.0초,
+        // DD 나가기 0.43 -> 0.9초). 그래서 풀지 않고 계속 막아 두다가, 맵을 연 뒤 PrepHoldLeast 초가 지나고 손을 뗀 지 IdleSeconds 가 되면 한 번에 치운다(나갈 때와 같은 IdleStep).
+        // 그 전에 재생하면 재생의 GC 멈춤이 이어받고, 쓰레기가 EditHoldMB 넘게 쌓이면 풀린다.
+        internal static bool PrepHold = true; internal static float PrepHoldLeast = 8f; private static float prepHoldFrom = -1f; private static bool openClean;
+        private static bool BeginPrepHold(long heapMB)
+        {
+            if (!PrepHold || !EditHold || Paused || startHold || editHoldOn) return false;
+            int ram = SystemInfo.systemMemorySize; if (ram < 12000 || heapMB >= ram / 6 || !FfxReuse.PrepPending) return false;
+            BeginEditHold(heapMB); if (!editHoldOn) return false;
+            prepHoldFrom = Time.realtimeSinceStartup; return true;
+        }
         private static void EndLoadHold(string why)
         {
             if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1;
@@ -230,6 +243,7 @@ namespace StutterFix
             {
                 try { var sw = System.Diagnostics.Stopwatch.StartNew(); GC.Collect(); sw.Stop(); cleanMs = sw.ElapsedMilliseconds; after = GC.GetTotalMemory(false); lastCleanMB = after >> 20; } catch { }
             }
+            if (why == "다음 프레임") BeginPrepHold(after >> 20);
             Lg.I("[GC] 맵 열기 자동 GC 막기 끝(" + why + "): 프레임 " + (Time.frameCount - f) + "개 뒤, 힙 " + (loadHoldHeap0 >> 20) + "MB -> " + (heapNow >> 20) + "MB, 그 사이 GC " + (GC.CollectionCount(0) - loadHoldGc0) + "번" + (cleanMs >= 0 ? ", 한 번 정리 " + cleanMs + "ms -> " + (after >> 20) + "MB" : ""));
         }
         private static bool parsePaused;
@@ -514,13 +528,13 @@ namespace StutterFix
                     SettingsWindow.T("곡 중에 끊기지 않게 미뤄 둔 메모리 정리를 곡 밖에서 했습니다. 끊김으로 세지 않습니다",
                         "Memory cleanup postponed from gameplay ran outside play; not counted as a hitch"));
             long before = GC.GetTotalMemory(false) / 1048576; var sw = System.Diagnostics.Stopwatch.StartNew();
-            int rounds = CollectAll(before);
+            int rounds = CollectAll(before, openClean); openClean = false;
             lastCleanMB = editHoldBase = GC.GetTotalMemory(false) / 1048576;
             IdleCleans++; ForcedCollects++;
             ModCost.Add(SettingsWindow.T("메모리 정리 (모드)", "Memory cleanup (mod)"), sw.Elapsed.TotalMilliseconds);
             Lg.I(string.Format("[GC] 편집 화면에서 입력이 없는 동안 정리 {0}MB -> {1}MB, {2}ms ({3}번)", before, lastCleanMB, sw.ElapsedMilliseconds, rounds));
         }
-        private static int CollectAll(long before)
+        private static int CollectAll(long before, bool afterOpen = false)
         {
             // 유니티의 점진적 GC는 한 번 불러서는 한 주기를 끝내지 않는다.
             // 실제로 6001MB가 704ms 걸려 5671MB로만 줄었고, 4초 뒤 다시 불렀을 때 비로소 757MB가 됐다.
@@ -532,6 +546,8 @@ namespace StutterFix
                 GC.WaitForPendingFinalizers();
                 rounds++;
                 long now = GC.GetTotalMemory(false) / 1048576;
+                // 맵을 연 뒤의 정리는 견줄 지난 수준이 없다. 첫 정리로 30% 넘게 줄었으면 한 주기를 다 돈 것이다(덜 끝난 위의 경우는 5%). 한 번 더 돌면 같은 시간이 또 든다(DD 0.31초)
+                if (afterOpen && now < before * 7 / 10) break;
                 if (now > prev - 50) break;   // 50MB도 안 줄면 끝난 것이다
                 // 12-18: 첫 정리로 지난 정리 뒤 수준까지 돌아왔으면 다 치운 것이다. "더 줄었나" 보려고 한 번 더 도는 데 같은 시간(살아 있는 힙 훑기)이 또 든다.
                 // 위의 덜 끝난 경우(6001 -> 5671MB)는 지난 수준보다 훨씬 커서 그대로 이어 돈다.
@@ -549,7 +565,7 @@ namespace StutterFix
         }
         private static void EndEditHold(string why)
         {
-            idlePending = false;
+            idlePending = openClean = false; prepHoldFrom = -1f;
             if (!editHoldOn) return;
             editHoldOn = false;
             try { if (!Paused) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; } catch { }
@@ -565,6 +581,8 @@ namespace StutterFix
 #endif
                 EndEditHold(null); return;
             }
+            if (prepHoldFrom >= 0f && Time.realtimeSinceStartup - prepHoldFrom >= PrepHoldLeast && !FfxReuse.PrepPending)
+            { prepHoldFrom = -1f; idlePending = openClean = IdleClean; idleSince = Time.realtimeSinceStartup; idleMouse = Input.mousePosition; }
             if (idlePending) IdleStep();
             long heap = GC.GetTotalMemory(false) / 1048576;
             if (heap - editHoldBase > EditHoldMB) EndEditHold("쓰레기 " + (heap - editHoldBase) + "MB 쌓임");
@@ -960,7 +978,7 @@ namespace StutterFix
                 if (big) { lastBigMs = ms; if (more) BigUnfinished++; }
                 GarbageCollector.GCMode = PausedMode;
                 kicks++; kickAt = Time.realtimeSinceStartup; IncrementalSlices++;
-                if (Edition.Dev || big) Lg.I(string.Format("[GC] 점진적 GC 시작 {0}번째{4}: {1:F1}ms, 남은 일 {2}, 힙 {3}MB", kicks, ms, more, heapNow, big ? " (틈에서 한 번에)" : ""));
+                if (Edition.Dev || big) Lg.I(string.Format("[GC] 점진적 GC 시작 {0}번째{4}: {1:F1}ms, 남은 일 {2}, 힙 {3}MB, 지금까지 GC {5}번", kicks, ms, more, heapNow, big ? " (틈에서 한 번에)" : "", GC.CollectionCount(0)));
             }
             catch { }
         }

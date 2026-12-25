@@ -28,6 +28,7 @@ namespace StutterFix
 
         public static void BackdropPostfix(scnGame __instance, bool __result)
         {
+            FfxReuse.PlanAhead(__instance, __result);
             ImageOffload.LevelLoaded();   // 맵을 새로 읽음: 이미지 맡기기 계획 다시 하기 재사용 무효
             BackdropDrop();
             if (!Backdrop || !Enabled || swapped != 2 || !__result || __instance == null) return;

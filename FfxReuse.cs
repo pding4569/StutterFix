@@ -100,7 +100,11 @@ namespace StutterFix
         }
 
         // Info 객체 자체는 그대로 공유한다(SetKeepMove 등으로 ok가 바뀌어도 즉시 반영).
-        private static class TypeInfo<T> { internal static readonly Info Value = GetInfo(typeof(T)); }
+        private static class TypeInfo<T> { internal static readonly Info Value = GetInfo(typeof(T));
+#if AUTOTEST
+            internal static readonly string Name = typeof(T).Name, NameSplit = typeof(T).Name + "/나눔";   // 시험용 집계가 효과마다 이름을 새로 만들어 측정값을 부풀렸다(DD 약 80ms)
+#endif
+        }
 
         private static void Build(Type t, Info inf)
         {
@@ -418,7 +422,7 @@ namespace StutterFix
                     if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(s, host, r);
                     Fresh++;
 #if AUTOTEST
-                    { var k = typeof(T).Name + (ReferenceEquals(host, go) ? "" : "/나눔"); freshBy.TryGetValue(k, out int fv); freshBy[k] = fv + 1; }
+                    { var k = ReferenceEquals(host, go) ? TypeInfo<T>.Name : TypeInfo<T>.NameSplit; freshBy.TryGetValue(k, out int fv); freshBy[k] = fv + 1; }
 #endif
                 }
             }
@@ -551,7 +555,7 @@ namespace StutterFix
         public static void PassPrefix(List<scrFloor> floors, List<LevelEvent> events)
         {
             if (verifying) return;
-            passCount++;
+            passCount++; if (!PrepEditing()) planJob = null;   // 재생의 붙이기가 시작되면 계획은 쓸모없다(지난 맵 이벤트를 붙잡지 않게)
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
             try { var allFloors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (allFloors != null && floors != null && (ReferenceEquals(floors, allFloors) || floors.Count == allFloors.Count)) holdAdded = false; } catch { }
             inPass = Enabled && !ForceOff;

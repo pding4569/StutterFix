@@ -241,7 +241,7 @@ bool atFail = false; try { AutoTest.Init(modEntry.Path); } catch (Exception ex) 
         // 설치한 뒤에 켜는 것들. 시작할 때와 모드를 다시 켤 때 모두 부른다: 예전에는 시작할 때만 불러, 껐다 켜면 꺼진 채로 남았다.
         private static void AfterInstall(string path)
         {
-            StuckReport.Start();
+            GcMark.Ready(); StuckReport.Start();
             TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(path, "tightlate-off"));
 
             TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
@@ -1278,7 +1278,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
-            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
+            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(GcMark.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
             Try(TrackFloorBatch.Shutdown);
             Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
@@ -2354,7 +2354,7 @@ BlendProbe.Tick();
 #endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
-            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
+            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); GcMark.SetEnabled(E("GcMarkFast", Config.GcMarkFast)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
             TileGhost.SetEnabled(E("TileGhost", Config.TileGhost)); SpriteMaskRest.SetEnabled(E("SpriteMaskRest", Config.SpriteMaskRest));
@@ -2857,6 +2857,7 @@ BlendProbe.Tick();
         public bool ScriptRest = true;   // 할 일이 없는 스크립트(섞기 효과, 파티클 장식, 옛 GUI)를 엔진이 매 프레임 부르지 않게. ScriptRest.cs
         public bool TileRest = true;   // 보이는 타일의 Update/LateUpdate 를 엔진 대신 모드가, 할 일이 있는 타일만 부른다. TileRest.cs
         public bool LogThread = true;   // 곡 중 UMM 로그 파일 쓰기를 다른 스레드에서. LogFile.cs
+        public bool GcMarkFast = true;   // GC 쓰기 장벽: 이미 표시된 쪽에는 잠금 명령을 다시 쓰지 않기(결과 같음). GcMark.cs
         public bool FrameTax = true;   // 곡 중 매 프레임 고정 비용(조이스틱 없을 때 Rewired, 가만히 있는 마우스의 UI 검사) 줄이기. FrameTax.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔
