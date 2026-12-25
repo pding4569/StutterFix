@@ -26,4 +26,6 @@ namespace StutterFix
         }
     }
 }
+#else
+namespace StutterFix { internal static class LoadTrace { internal static string Last() { return ""; } } }
 #endif

@@ -867,11 +867,13 @@ namespace StutterFix
                         }
                         return true;
                     }
+#if AUTOTEST
                 case "loadtrace": Log("[열기 자리] " + (arg == "on" ? "켬" : LoadTrace.Dump(Path.Combine(Main.Entry.Path, "loadtrace.txt")))); if (arg == "on") LoadTrace.Start(); return true;   // on 하고 맵을 연 뒤 dump
                 case "decoonce": { var g = scnGame.instance; g.imgHolder.Unload(onlyIfUnused: false); g.UpdateDecorationObjects(); decoOnce++; if (decoOnce % 25 == 0) Log("[장식 단계만] " + decoOnce + "번"); return true; }   // 맵 열기의 장식 단계만 한 번(이미지도 처음부터)
                 case "pngcheck": Log("[PNG 대조] " + arg + ImagePrefetch.PngCheck(arg)); return true;
                 case "stuck": { long s0 = System.Diagnostics.Stopwatch.GetTimestamp(); string t = System.Threading.Tasks.Task.Run(() => StuckReport.Text()).Result; Log("[멈춤 기록 시험] " + ((System.Diagnostics.Stopwatch.GetTimestamp() - s0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + "ms" + t); if (arg.Length > 0) System.Threading.Thread.Sleep(int.Parse(arg) * 1000); return true; }   // 지금 자리 읽기, <초> 를 주면 그만큼 멈춰 감시가 적는지
                 case "waitrace": Log("[기다림 시험] " + arg + ": " + WaitRace.Run(arg)); return true;   // 맵 여는 동안의 기다림만 되풀이
+#endif
                 case "modtoggle":
                     {
                         // modtoggle: 모드를 껐다 켠다(UMM 의 켜기/끄기와 같은 함수). 끈 동안 이 모드의 패치가 하나라도 남으면 실패.
