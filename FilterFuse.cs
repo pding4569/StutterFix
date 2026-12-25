@@ -12,6 +12,11 @@ namespace StutterFix
         [DllImport("sfnative")] private static extern IntPtr sf_fuse_rest();
         [DllImport("sfnative")] private static extern void sf_fuse_status(out Status s);
         [DllImport("sfnative")] private static extern void sf_fuse_twin(int on);
+#if AUTOTEST
+        [DllImport("sfnative")] private static extern int sf_fuse_warms(double back, out double last);
+        // 시험: 끊긴 줄 옆에. 그 앞 3초 안에 처음 그린 이은 셰이더 수
+        internal static string Near() { if (!ready) return ""; int n = sf_fuse_warms(3e6, out double last); return last < 0 ? " | 이은 셰이더 없음" : " | 이은 셰이더 처음 그린 것 3초 안 " + n + "개, 마지막 " + (last / 1e6).ToString("F2") + "초 전"; }
+#endif
         [DllImport("sfnative")] private static extern void sf_fuse_cold(int seed);
         [StructLayout(LayoutKind.Sequential)] private struct Status { public ulong Regions, Draws, Held, Joined, Saved, Late, Miss, Spared, Copied, TwinChecked, TwinBad, TwinPixels; public uint TwinMax, Plans, Chains, Failed, Waiting, WarmUs, Made, On, Slow, CodeKb; }
         internal static bool Enabled; private static bool ready, failed; private static float nextTry; private static IntPtr call; private static unsafe int* rest; private static bool open, used; private static int gen; private static long skipped, opened;

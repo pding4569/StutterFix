@@ -127,6 +127,9 @@ namespace StutterFix
         {
             int i;
             cur = active && levelEvent != null && indexOf.TryGetValue(levelEvent, out i) ? i : -1;
+#if AUTOTEST
+            LoadTrace.At("장식", cur);
+#endif
         }
 
         public static GameObject Instantiate(GameObject original, Transform parent)
@@ -243,7 +246,13 @@ namespace StutterFix
                 if (op.IsWaitingForSceneActivation()) FfxReuse.GameWaitReady++;
                 op.allowSceneActivation = true;
             }
+#if AUTOTEST
+            LoadTrace.At("복제 기다림");
+#endif
             op.WaitForCompletion();
+#if AUTOTEST
+            LoadTrace.At("복제 끝");
+#endif
         }
 
         private static void PrepareAhead(int start, Transform parent)
@@ -277,6 +286,9 @@ namespace StutterFix
 
         private static void Discard(AsyncInstantiateOperation<GameObject> op)
         {
+#if AUTOTEST
+            LoadTrace.At("복제 취소");
+#endif
             if (!op.isDone) { op.Cancel(); return; }
             foreach (var obj in op.Result)
                 if (obj != null) UnityEngine.Object.DestroyImmediate(obj);
@@ -292,6 +304,9 @@ namespace StutterFix
 
         public static Exception UpdateFinalizer(Exception __exception)
         {
+#if AUTOTEST
+            LoadTrace.At("장식 단계 끝");
+#endif
             if (active)
             {
                 try { EndRun(); } catch { }

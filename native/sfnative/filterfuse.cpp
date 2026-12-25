@@ -234,11 +234,11 @@ bool Compare(ID3D11Texture2D* a,ID3D11Texture2D* b)
     Drop(r[0]); Drop(r[1]); return same;
 }
 // 새 셰이더는 만든 뒤 조금 두었다가 처음 한 번은 작은 그림에 그린다(드라이버의 첫 준비가 화면 그리기에 걸리지 않게). 상태도 입력도 진짜로 이어 그릴 때와 같아야 한다: 엉뚱한 정점 셰이더나 상수로 그리면 GPU 가 멈춘다
-ID3D11Texture2D* tiny; ID3D11RenderTargetView* tinyOut; uint32_t warmed;
+ID3D11Texture2D* tiny; ID3D11RenderTargetView* tinyOut; uint32_t warmed; double warmAt[256]; volatile LONG warmCount;   // 처음 그린 시각들(us): 끊김과 겹치는지 보려고
 bool Ripe(const Chain& c) { return c.warm || (warmed!=epoch && GetTickCount64()-c.at>400); }
 void Warm(Chain& c,const Part& cur)
 {
-    const double t=Now(); warmed=epoch; c.warm=true; if(!tiny) { const D3D11_TEXTURE2D_DESC d={8,8,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0}; if(FAILED(device->CreateTexture2D(&d,nullptr,&tiny)) || FAILED(device->CreateRenderTargetView(tiny,nullptr,&tinyOut))) { Drop(tiny); return; } }
+    const double t=Now(); warmAt[warmCount&255]=t; InterlockedIncrement(&warmCount); warmed=epoch; c.warm=true; if(!tiny) { const D3D11_TEXTURE2D_DESC d={8,8,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0}; if(FAILED(device->CreateTexture2D(&d,nullptr,&tiny)) || FAILED(device->CreateRenderTargetView(tiny,nullptr,&tinyOut))) { Drop(tiny); return; } }
     Trail("warm",reinterpret_cast<uintptr_t>(c.ps)); Run(c,cur,tinyOut,tinyOut); Put(cur,false); const uint32_t us=static_cast<uint32_t>(Now()-t); st.warmUs=std::max(st.warmUs,us); if(us>1000) st.slow++;
 }
 // 계획의 묶음 끝에 왔다. 조건이 하나라도 다르면 거짓(원래대로 그린다)
@@ -376,6 +376,8 @@ extern "C" {
 const volatile LONG* __stdcall sf_fuse_rest() { return rest; }
 void* __stdcall sf_fuse_event() { return reinterpret_cast<void*>(&Event); }
 void __stdcall sf_fuse_status(SfFuseStatus* out) { if(out) *out=st; }   // 진단용: 렌더 스레드와 겹쳐 읽어 값이 조금 어긋나도 된다
+// 지금부터 back us 안에 처음 그린 이은 셰이더 수. last: 마지막이 몇 us 전인지(없으면 -1)
+int __stdcall sf_fuse_warms(double within,double* ago) { const double at=Now(); const LONG n=warmCount; int k=0; double best=-1; for(LONG i=n>256?n-256:0;i<n;i++) { const double d=at-warmAt[i&255]; if(d<=within) k++; best=d; } if(ago) *ago=best; return k; }
 void __stdcall sf_fuse_cold(int seed) { salt=seed; st.warmUs=st.slow=0; replan=1; }   // 시험: 드라이버가 처음 보는 셰이더로 다시 만든다
 void __stdcall sf_fuse_twin(int on) { twin=on; if(on) { st.twinChecked=st.twinBad=st.twinPixels=0; st.twinMax=0; } }
 }

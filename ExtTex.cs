@@ -64,6 +64,9 @@ namespace StutterFix
             int st = sf_ext_tiled_state(job);
             if (st == 0) { PumpMerged(); GL.Flush(); }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+#if AUTOTEST
+            LoadTrace.At("칸 합친 것 받기", st);
+#endif
             IntPtr n = sf_ext_tiled_take(job, 5000, &st);
             MergeWaitMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             if (st == 0) { MergedLate++; Merge = false; Lg.E("[이미지] 같은 칸 합치기: 렌더 스레드가 5초 안에 만들지 못해 이번 실행에서는 끔"); }
@@ -165,7 +168,13 @@ namespace StutterFix
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Texture2D tex = null;
             int r0 = RefLog > 0 ? sf_ext_refs(n) : 0;
+#if AUTOTEST
+            LoadTrace.At("감싸기", w);
+#endif
             try { tex = Texture2D.CreateExternalTexture(w, h, f, false, false, n); } catch { tex = null; }
+#if AUTOTEST
+            LoadTrace.At("감쌈", w);
+#endif
             if (RefLog > 0 && tex != null) { RefLog--;  if (refSample == IntPtr.Zero) { refSample = n; refTex = tex; } Lg.I("[이미지] 외부 텍스처 참조 수: 만들기 전 " + r0 + ", 감싼 뒤 " + sf_ext_refs(n) + ", 유니티 포인터 같음 " + (tex.GetNativeTexturePtr() == n)); }
             if (tex == null) { ReleaseOnRender(n); Failed++; return null; }
 #if AUTOTEST

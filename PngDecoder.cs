@@ -87,7 +87,7 @@ namespace StutterFix
 
     internal static unsafe class PngDecoder
     {
-        internal static bool GrayVerified = Edition.Dev;   // 알파 없는 8비트 흑백: 유니티와 같음이 확인되면 모두에게 (원본 2.2.0)
+        internal static bool GrayVerified = true;   // 흑백·흑백+알파·RGB 의 1~16비트. 2026-12-25 시험 그림 225장(투명색·줄 엇갈림 포함)과 실제 맵 그림이 유니티와 바이트까지 같음
         // 해독하면서 만든 형태 칸(촘촘한 칸). 작업 스레드마다 마지막 그림 하나. TakeFusedShape 로 그림 주소·크기가 같을 때만 꺼낸다.
         internal static bool FuseShape = true;
         [ThreadStatic] static IntPtr fusedPx; [ThreadStatic] static int fusedW, fusedH; [ThreadStatic] static ulong[] fusedOut;
@@ -154,7 +154,9 @@ namespace StutterFix
             // (추가 형식, 원본 2.2.0: 유니티 결과와 바이트까지 같음을 개발자용 비교로 확인한 것만) 흑백+알파·16비트 RGBA -> ARGB32
             else if (extra && colorType == 4 && bitDepth == 8) { channels = 2; usedExtra = true; }
             else if (extra && colorType == 6 && bitDepth == 16) { channels = 4; usedExtra = true; }
-            else if (extra && GrayVerified && colorType == 0 && bitDepth == 8) { channels = 1; usedExtra = true; }   // 알파 없는 흑백은 아직 실제 파일로 확인 전
+            else if (extra && GrayVerified && colorType == 0 && (bitDepth == 1 || bitDepth == 2 || bitDepth == 4 || bitDepth == 8 || bitDepth == 16)) { channels = 1; usedExtra = true; }
+            else if (extra && GrayVerified && colorType == 2 && bitDepth == 16) { channels = 3; usedExtra = true; }
+            else if (extra && GrayVerified && colorType == 4 && bitDepth == 16) { channels = 2; usedExtra = true; }
             else return false;
 
             // RGB·흑백에 투명색이 지정돼 있으면 알파가 필요하다
@@ -552,17 +554,43 @@ namespace StutterFix
                     fixed (byte* s0 = cur) { byte* s = s0; for (int x = 0; x < count; x++, s += 4, dst += step) { dst[0] = s[0]; dst[1] = s[1]; dst[2] = s[2]; dst[3] = s[3]; } }
                     return;
                 case 2:
+                    if (cv.BitDepth == 16)
+                    {
+                        // 16비트 RGB -> ARGB32: 윗 바이트. 투명색은 16비트 값 전체로 비교
+                        fixed (byte* s0 = cur, k = cv.Trns)
+                        {
+                            byte* s = s0; bool key = cv.RgbKey;
+                            for (int x = 0; x < count; x++, s += 6, dst += step)
+                            {
+                                dst[0] = (byte)(key && s[0] == k[0] && s[1] == k[1] && s[2] == k[2] && s[3] == k[3] && s[4] == k[4] && s[5] == k[5] ? 0 : 255); dst[1] = s[0]; dst[2] = s[2]; dst[3] = s[4];
+                            }
+                        }
+                        return;
+                    }
                     if (cv.RgbKey) { RgbKey(cur, dst, count, cv.Trns, step); return; }
                     fixed (byte* s0 = cur) { byte* s = s0; for (int x = 0; x < count; x++, s += 3, dst += step) { dst[0] = s[0]; dst[1] = s[1]; dst[2] = s[2]; } }
                     return;
                 case 4:
                     // 흑백+알파 -> ARGB32: A, 밝기, 밝기, 밝기 (원본 2.2.0, 유니티와 같음)
+                    if (cv.BitDepth == 16) { fixed (byte* s0 = cur) { byte* s = s0; for (int x = 0; x < count; x++, s += 4, dst += step) { byte g = s[0]; dst[0] = s[2]; dst[1] = g; dst[2] = g; dst[3] = g; } } return; }
                     fixed (byte* s0 = cur) { byte* s = s0; for (int x = 0; x < count; x++, s += 2, dst += step) { byte g = s[0]; dst[0] = s[1]; dst[1] = g; dst[2] = g; dst[3] = g; } }
                     return;
                 case 0:
                     {
                         // 흑백 -> ARGB32: A(255, tRNS 투명색이면 0), 밝기 x 3
-                        int key = cv.GrayKey ? cv.Trns[1] : -1;   // 8비트면 16비트 값의 아래 바이트
+                        int key = cv.GrayKey ? cv.Trns[1] : -1;   // 8비트 이하면 16비트 값의 아래 바이트
+                        if (cv.BitDepth == 16)
+                        {
+                            int wide = cv.GrayKey ? cv.Trns[0] << 8 | cv.Trns[1] : -1;
+                            fixed (byte* s0 = cur) { byte* s = s0; for (int x = 0; x < count; x++, s += 2, dst += step) { byte g = s[0]; dst[0] = (byte)((s[0] << 8 | s[1]) == wide ? 0 : 255); dst[1] = g; dst[2] = g; dst[3] = g; } }
+                            return;
+                        }
+                        if (cv.BitDepth < 8)
+                        {
+                            int bits = cv.BitDepth, mask = (1 << bits) - 1, per = 8 / bits, up = 255 / mask;
+                            for (int x = 0; x < count; x++, dst += step) { int v = cur[x / per] >> 8 - bits * (x % per + 1) & mask; byte g = (byte)(v * up); dst[0] = (byte)(v == key ? 0 : 255); dst[1] = g; dst[2] = g; dst[3] = g; }
+                            return;
+                        }
                         fixed (byte* s0 = cur)
                         {
                             byte* s = s0;

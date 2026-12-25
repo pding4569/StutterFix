@@ -241,6 +241,7 @@ bool atFail = false; try { AutoTest.Init(modEntry.Path); } catch (Exception ex) 
         // 설치한 뒤에 켜는 것들. 시작할 때와 모드를 다시 켤 때 모두 부른다: 예전에는 시작할 때만 불러, 껐다 켜면 꺼진 채로 남았다.
         private static void AfterInstall(string path)
         {
+            StuckReport.Start();
             TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(path, "tightlate-off"));
 
             TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
@@ -1386,7 +1387,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(ParticleFix.Shutdown);
 
-            Try(Resilience.Shutdown);
+            Try(StuckReport.Stop); Try(Resilience.Shutdown);
 
             Try(Fsr.Shutdown);
 
@@ -1618,7 +1619,7 @@ Try(RenderCallbackScan.Shutdown);
 
         {
 
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); StuckReport.Beat();
 
             OnUpdateBody(modEntry, dt);
 

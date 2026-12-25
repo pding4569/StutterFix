@@ -70,7 +70,21 @@ namespace StutterFix
 
         private static readonly object gate = new object();
         private static List<Item> items = new List<Item>();
-        private static Dictionary<string, Item> byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, Item> byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase), byExact = new Dictionary<string, Item>(StringComparer.Ordinal);
+        // 끝의 빈칸은 윈도우가 파일을 열 때 버린다("a.png " 도 열린다: PLUM MEGAMIX)
+        private static bool ImageName(string path)
+        {
+            if (path[path.Length - 1] == ' ') path = path.TrimEnd(' ');
+            return path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || TurboJpeg.Available && (path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase));
+        }
+        // 게임은 이름 글자열마다 텍스처를 따로 만든다. 같은 파일을 대소문자만 다르게 부르면(HELLO "[p5]box.png" / "[P5]box.png") 두 번 불러오므로 우리도 두 번 준비한다.
+        // 파일 경로는 처음 나온 것을 함께 쓴다(캐시·압축 계획이 같은 것을 가리키게)
+        private static void Listed(List<Item> list, Dictionary<string, Item> seen, Dictionary<string, Item> exact, string path)
+        {
+            Item first; var it = new Item { Path = seen.TryGetValue(path, out first) ? first.Path : path.TrimEnd(' '), Index = list.Count };
+            if (first == null) seen[path] = it;
+            exact[path] = it; list.Add(it);
+        }
         private static int next;
         internal static int PassedIndex => running ? next - 1 : -1;   // 작업 스레드가 이미 손댄 마지막 이미지(잠그지 않고 대충 본다)
         private static long pendingBytes;
@@ -937,7 +951,7 @@ namespace StutterFix
                 }
                 if (Resilience.SafeMode && sideNow <= 0) { Lg.I("[이미지] 안전 모드: 줄일 필요가 없는 맵이라 원래 방식으로 불러옴"); return; }
                 var list = new List<Item>();
-                var seen = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
+                var seen = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase); var exact = new Dictionary<string, Item>(StringComparer.Ordinal);
                 var cached = spritesField != null ? spritesField.GetValue(__instance.imgHolder) as System.Collections.IDictionary : null;
                 if (cached != null && !string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase))
                     FreePreviousLevel(__instance.imgHolder, cached, dir);
@@ -962,13 +976,10 @@ namespace StutterFix
                     }
                     if (!rawSeenB.Add(img)) return;   // 같은 글자열이면 같은 경로 -> 아래에서 이미 본 것
                     string path = Path.Combine(dir, img);
-                    if (seen.ContainsKey(path)) return;
+                    if (exact.ContainsKey(path)) return;
                     // PNG 와 JPG 만 (어느 쪽으로 풀지는 파일 머리로 정한다. 이름만 .jpg 인 PNG 도 있다)
-                    bool jpgName = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
-                    if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !(jpgName && TurboJpeg.Available)) return;
-                    var it = new Item { Path = path, Index = list.Count };
-                    seen[path] = it;
-                    list.Add(it);
+                    if (!ImageName(path)) return;
+                    Listed(list, seen, exact, path);
                 };
                 if (unload == null && Main.Config?.LoadBImageNamesOnce != false)
                 {
@@ -978,12 +989,8 @@ namespace StutterFix
                         if (cached != null && cached.Contains(img)) continue;
                         if (!rawSeenB.Add(img)) continue;
                         string path = Path.Combine(dir, img);
-                        if (seen.ContainsKey(path)) continue;
-                        bool jpgName = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
-                        if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !(jpgName && TurboJpeg.Available)) continue;
-                        var it = new Item { Path = path, Index = list.Count };
-                        seen[path] = it;
-                        list.Add(it);
+                        if (exact.ContainsKey(path) || !ImageName(path)) continue;
+                        Listed(list, seen, exact, path);
                     }
                 }
                 else
@@ -995,7 +1002,7 @@ namespace StutterFix
                 if (LoadRAudit.Check && unload == null)
                 {
                     // 대조: 옛 방식(이벤트마다 ContainsKey + 인덱서, 같은 순서)으로 다시 모은 경로 목록과 같은지
-                    var oldList = new List<string>(); var oldSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var oldRaw = new HashSet<string>(StringComparer.Ordinal);
+                    var oldList = new List<string>(); var oldSeen = new HashSet<string>(StringComparer.Ordinal); var oldRaw = new HashSet<string>(StringComparer.Ordinal);
                     Action<ADOFAI.LevelEvent> old = ev =>
                     {
                         if (ev == null || !ev.ContainsKey("decorationImage")) return;
@@ -1005,14 +1012,13 @@ namespace StutterFix
                         if (!oldRaw.Add(img)) return;
                         string path = Path.Combine(dir, img);
                         if (!oldSeen.Add(path)) return;
-                        bool jpgName = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
-                        if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !(jpgName && TurboJpeg.Available)) return;
+                        if (!ImageName(path)) return;
                         oldList.Add(path);
                     };
                     foreach (var ev in __instance.decorations) if (!PlayTweaks.SkipDecoAtLoad(ev)) old(ev);
                     if (!PlayTweaks.SkipMoveImagesAtLoad) foreach (var ev in __instance.events) if ((int)ev.eventType == 29) old(ev);
                     int diff = oldList.Count == list.Count ? 0 : 1;
-                    for (int i = 0; i < Math.Min(oldList.Count, list.Count); i++) if (!string.Equals(oldList[i], list[i].Path, StringComparison.Ordinal)) diff++;
+                    for (int i = 0; i < Math.Min(oldList.Count, list.Count); i++) if (!string.Equals(oldList[i].TrimEnd(' '), list[i].Path, StringComparison.OrdinalIgnoreCase)) diff++;
                     Lg.I("[이미지] 이름 한 번 모으기 대조: 옛 " + oldList.Count + "장 / 새 " + list.Count + "장, 다름 " + diff);
                 }
 #endif
@@ -1025,7 +1031,7 @@ namespace StutterFix
 
                 lock (gate)
                 {
-                    items = list; byPath = seen; next = 0; pendingBytes = 0; PixelPool.Begin(); running = true; consumed = -1;
+                    items = list; byPath = seen; byExact = exact; next = 0; pendingBytes = 0; PixelPool.Begin(); running = true; consumed = -1;
                     used = fallback = notReady = 0; waitMs = 0; shrunkCount = 0; savedBytes = 0;
                     brokenThisLoad.Clear(); brokenSkipped = 0;
                     loadT0 = loadTicks = createTicks = 0; createDepth = createCount = 0;
@@ -1912,6 +1918,14 @@ namespace StutterFix
         // 원래 RDFile.ReadAllBytes(path, out 상태)와 같은 모양이어야 한다. 성공이면 상태 0(게임이 캐시에 넣는 조건).
         // 메인 스레드가 작업 스레드를 기다리는 동안(gate 를 잡은 채로 부름) 게임 화면의 효과 미리 붙이기를 조금 한다. 그동안은 잠금을 놓는다.
         internal static int WaitWorkSteps;
+        // 메인 스레드가 작업 스레드를 기다리는 한도. 보통은 길어야 몇 초라 여기 걸리면 무언가 잘못된 것이다: 영원히 멈추지 않고 이 그림만 원래 방식으로 간다(2026-12-25)
+        internal static double WaitLimitSec = 30; internal static int WaitGaveUp;
+        private static bool WaitedTooLong(long from, Item it, string what)
+        {
+            if (Stopwatch.GetTimestamp() - from < WaitLimitSec * Stopwatch.Frequency) return false;
+            if (WaitGaveUp++ < 10) Lg.W("[이미지] " + what + "를 " + WaitLimitSec.ToString("F0") + "초 넘게 기다려 원래 방식으로: " + it.Path);
+            return true;
+        }
         private static bool WorkWhileWaiting()
         {
             if (!FfxReuse.GameWait || !DecoBatch.Active) return false;
@@ -1930,16 +1944,19 @@ namespace StutterFix
             if (running)
             {
                 long t0 = Stopwatch.GetTimestamp();
+#if AUTOTEST
+            LoadTrace.At("그림 가져가기");
+#endif
                 lock (gate)
                 {
                     if (firstTakeTicks == 0) firstTakeTicks = t0;
-                    if (byPath.TryGetValue(path, out it))
+                    if (byExact.TryGetValue(path, out it) || byPath.TryGetValue(path, out it))
                     {
                         // 아직 시작 안 한 것은 기다리지 않는다(순서가 어긋났다는 뜻). 푸는 중이면 끝날 때까지 기다린다.
                         if (it.State == 0) { it.State = 3; notReady++; it = null; why = "순서 어긋남"; }
                         else
                         {
-                            while (it.State == 1 && running) { if (!WorkWhileWaiting()) Monitor.Wait(gate, 100); WindowGhost.Tick(); }
+                            while (it.State == 1 && running && !WaitedTooLong(t0, it, "풀기")) { if (!WorkWhileWaiting()) Monitor.Wait(gate, 100); WindowGhost.Tick(); }
                             // 압축이 절반 넘게 됐으면 모든 작업 스레드가 이것부터 마저 하도록 하고 기다린다. 절반도 안 됐으면 그만두고 원래대로(유니티 압축).
                             if (it.State == 2 && it.Blocks != IntPtr.Zero && !it.BlocksReady && !it.Abandoned)
                             {
@@ -1947,7 +1964,7 @@ namespace StutterFix
                                 {
                                     long w0 = Stopwatch.GetTimestamp();
                                     it.Urgent = true; Monitor.PulseAll(gate);
-                                    while (running && !it.BlocksReady && !it.Abandoned) { if (it.Bc7 && HelpCompress(it)) { WindowGhost.Tick(); continue; } Monitor.Wait(gate, 20); WindowGhost.Tick(); }
+                                    while (running && !it.BlocksReady && !it.Abandoned && !WaitedTooLong(w0, it, "압축")) { if (it.Bc7 && HelpCompress(it)) { WindowGhost.Tick(); continue; } Monitor.Wait(gate, 20); WindowGhost.Tick(); }
                                     compressWaitMs += (Stopwatch.GetTimestamp() - w0) * 1000.0 / Stopwatch.Frequency;
                                 }
                                 if (!it.BlocksReady) { it.Abandoned = true; lateCompress++; }
@@ -1963,7 +1980,11 @@ namespace StutterFix
 
             if (it == null)
             {
+#if AUTOTEST
+                if (running && fallbackNotes < 20)
+#else
                 if (running && Edition.Dev && fallbackNotes < 20)
+#endif
                 {
                     fallbackNotes++;
                     long len = -1; try { len = new FileInfo(path).Length; } catch { }
@@ -2071,8 +2092,16 @@ namespace StutterFix
             }
             markers.Remove(data);
             Texture2D key = tex;
+#if AUTOTEST
+            LoadTrace.At("그림 넣기", it.Index);
+#endif
             ExtTex.PumpMerged();
-            if (it.ExtTried) lock (gate) { while (it.ExtBusy) { if (!WorkWhileWaiting()) Monitor.Wait(gate); } }   // 외부 텍스처 스레드가 이 블록을 읽는 중
+            if (it.ExtTried)   // 외부 텍스처 스레드가 이 블록을 읽는 중
+            {
+                long b0 = Stopwatch.GetTimestamp(); bool stuck;
+                lock (gate) { while (it.ExtBusy && !WaitedTooLong(b0, it, "텍스처 만들기")) { if (!WorkWhileWaiting()) Monitor.Wait(gate, 100); } stuck = it.ExtBusy; }
+                if (stuck) { ExtTex.Enabled = false; fallback++; return ImageConversion.LoadImage(tex, File.ReadAllBytes(it.Path)); }   // 그 스레드가 아직 읽고 있을 수 있어 픽셀은 풀지 않고 둔다
+            }
             try
             {
                 if (it.Extra && Edition.Dev && !ExtraMatches(it))
@@ -2145,6 +2174,9 @@ namespace StutterFix
                 ShapeCellsCpu.Register(key, it.Cells);
                 ShapeCellsCpu.RegisterOpaque(key, it.Opaque);
                 used++;
+#if AUTOTEST
+            LoadTrace.At("그림 넣음", it.Index);
+#endif
                 putMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 return true;
             }
@@ -2204,6 +2236,28 @@ namespace StutterFix
         }
 
         // 같은 파일을 유니티 LoadImage 로 풀어 형식·크기·바이트 전체를 비교한다. 같으면 null, 다르면 까닭.
+#if AUTOTEST
+        // 시험: 폴더의 PNG 를 모두 우리 해독기와 유니티로 풀어 형식·크기·바이트를 비교한다(형식·비트마다 묶어서)
+        private static bool ByValue;
+        internal static string PngCheck(string dir)
+        {
+            ByValue = true;
+            var kinds = new SortedDictionary<string, int[]>(); var first = new Dictionary<string, string>(); byte[] buf = null; int max = SystemInfo.maxTextureSize; bool was = PngDecoder.GrayVerified; PngDecoder.GrayVerified = true;
+            try
+            {
+                foreach (var p in Directory.GetFiles(dir, "*.png"))
+                {
+                    var h = File.ReadAllBytes(p); string k = "색" + h[25] + " " + h[24] + "비트" + (Path.GetFileName(p).Contains("_t1") || p.Contains("_key") ? " 투명색" : ""); int[] n; if (!kinds.TryGetValue(k, out n)) kinds[k] = n = new int[3];
+                    DecodedImage d; string desc; if (!DecodeFile(p, ref buf, 0, max, true, out d, false)) { n[2]++; var u = new Texture2D(2, 2, TextureFormat.RGBA32, false); ImageConversion.LoadImage(u, h); if (!first.ContainsKey(k)) first[k] = "못 풂, 유니티 " + u.format; UnityEngine.Object.DestroyImmediate(u); continue; }
+                    string why = DiffFromUnity(new Item { Path = p, Width = d.Width, Height = d.Height, Format = d.Format, Pixels = d.Pixels, Size = d.Size }, out desc); PixelPool.Free(d.Pixels);
+                    if (why == null) n[0]++; else { n[1]++; if (!first.ContainsKey(k)) first[k] = Path.GetFileName(p) + " (" + desc + ") " + why; }
+                }
+            }
+            finally { PngDecoder.GrayVerified = was; ByValue = false; }
+            var sb = new System.Text.StringBuilder(); foreach (var kv in kinds) { string f; first.TryGetValue(kv.Key, out f); sb.Append("\n  ").Append(kv.Key).Append(": 같음 ").Append(kv.Value[0]).Append(" 다름 ").Append(kv.Value[1]).Append(" 못 풂 ").Append(kv.Value[2]).Append(f == null ? "" : " | " + f); }
+            return sb.ToString();
+        }
+#endif
         private static unsafe string DiffFromUnity(Item it, out string desc)
         {
             Texture2D u = null;
@@ -2214,6 +2268,14 @@ namespace StutterFix
                 ImageConversion.LoadImage(u, File.ReadAllBytes(it.Path));
                 desc = u.format + " " + u.width + "x" + u.height;
                 string why = null;
+#if AUTOTEST
+                if (ByValue && u.format != (TextureFormat)it.Format && u.width == it.Width && u.height == it.Height && (it.Format == (int)TextureFormat.RGBA32 || it.Format == (int)TextureFormat.RGB24))
+                {   // 바이트 순서만 다른 형식: 픽셀 값으로
+                    var c = u.GetPixels32(); byte* q = (byte*)it.Pixels; int st = it.Format == (int)TextureFormat.RGB24 ? 3 : 4;
+                    for (int i = 0; i < c.Length; i++, q += st) if (c[i].r != q[0] || c[i].g != q[1] || c[i].b != q[2] || c[i].a != (st == 4 ? q[3] : 255)) return "픽셀 " + i + " 부터 다름 (유니티 " + c[i] + ", 우리 " + q[0] + "," + q[1] + "," + q[2] + "," + (st == 4 ? q[3] : 255) + ")";
+                    return null;
+                }
+#endif
                 if (u.format != (TextureFormat)it.Format) why = "형식 " + u.format + " / 우리 " + (TextureFormat)it.Format;
                 else if (u.width != it.Width || u.height != it.Height) why = "크기 " + u.width + "x" + u.height + " / 우리 " + it.Width + "x" + it.Height;
                 else
@@ -2351,7 +2413,7 @@ namespace StutterFix
                     if (it.Blocks != IntPtr.Zero) { PixelPool.Free(it.Blocks); it.Blocks = IntPtr.Zero; }
                 }
                 items = new List<Item>();
-                byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
+                byPath = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase); byExact = new Dictionary<string, Item>(StringComparer.Ordinal);
                 pendingBytes = 0;
             }
             PixelPool.End(); PersistentBlobCache.IdentEnd();

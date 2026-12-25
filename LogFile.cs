@@ -57,7 +57,7 @@ namespace StutterFix
         {
             lock (gate)
             {
-                if (busy) { Waited++; while (busy) Monitor.Wait(gate); }
+                if (busy) { Waited++; for (int i = 0; busy && i < 100; i++) Monitor.Wait(gate, 100); if (busy) return; }   // 디스크가 10초 넘게 답이 없으면 기다리지 않는다(그 줄들은 그 스레드가 마저 쓴다)
                 if (waiting.Count == 0) { failed = false; return; }
                 var back = new List<string>(); while (waiting.Count > 0) back.AddRange(waiting.Dequeue()); buffer.InsertRange(0, back); failed = false;
             }

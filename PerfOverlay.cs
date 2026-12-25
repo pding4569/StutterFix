@@ -812,7 +812,11 @@ namespace StutterFix
             bool logIt = Edition.Dev || (ms >= (Main.AutoTestBuild ? 20f : 40f) && ++playerLogLines <= 300);   // 측정용 빌드는 20ms 부터
             if (logIt)
                 Lg.I(string.Format("[모니터] {0:F0}ms -> {1} / gpu {2:F1} cpu {3:F1} (수집 {4}번) 효과 {5:F1} 모드 {6:F1}({7}) gc {8}" + (p.SongT >= 0 ? " | 곡 {9:F1}초, 다시 보이게 된 장식 {10}개" : "") + " | 시각 {11}",
-                    ms, h.Cause, gpu, cpuMain, timingSamples, fx, mod, modWhat, gcDelta, p.SongT, p.Shown, DateTime.Now.ToString("HH:mm:ss.fff")));
+                    ms, h.Cause, gpu, cpuMain, timingSamples, fx, mod, modWhat, gcDelta, p.SongT, p.Shown, DateTime.Now.ToString("HH:mm:ss.fff"))
+#if AUTOTEST
+                    + FilterFuse.Near()
+#endif
+                    );
             if (logIt && gpu > ms * 0.7f)
             {
             string recentFilters="확인 안 됨";

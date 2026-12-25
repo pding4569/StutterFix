@@ -39,12 +39,21 @@ namespace StutterFix
         internal static void Put(Texture2D tex, int w, int h, TextureFormat f, IntPtr src, long size)
         {
             if (!Enabled || size < Small || !Ready()) { Slow++; tex.Reinitialize(w, h, f, false); tex.LoadRawTextureData(src, (int)size); return; }
+#if AUTOTEST
+            LoadTrace.At("빠른 넣기: 잡기", w);
+#endif
             long t0 = Stopwatch.GetTimestamp(); bool ok, off = EnginePatch.Swap(Rva, fill, noFill);
             try { ok = tex.Reinitialize(w, h, f, false); } finally { if (off && !EnginePatch.Swap(Rva, noFill, fill)) { state = -1; Lg.E("[이미지] 채우기 되돌리기 실패"); } }
             long t1 = Stopwatch.GetTimestamp(); InitMs += (t1 - t0) * 1000.0 / Stopwatch.Frequency;
             var raw = tex.GetRawTextureData<byte>();
             if (!ok || raw.Length != size) { if (Slow++ < 3) Lg.I("[이미지] 빠른 길을 못 씀: 다시 잡기 " + ok + " " + w + "x" + h + " " + f + " 텍스처 " + raw.Length + " 데이터 " + size + " 형식 " + tex.format + " " + tex.width + "x" + tex.height); if (off && raw.Length > 0) UnsafeUtility.MemSet(raw.GetUnsafePtr(), 0xCD, raw.Length); tex.LoadRawTextureData(src, (int)size); return; }
+#if AUTOTEST
+            LoadTrace.At("빠른 넣기: 복사", w);
+#endif
             byte* d = (byte*)raw.GetUnsafePtr(); Copy(d, (byte*)src, size);
+#if AUTOTEST
+            LoadTrace.At("빠른 넣기: 끝", w);
+#endif
             Fast++; Bytes += size; CopyMs += (Stopwatch.GetTimestamp() - t1) * 1000.0 / Stopwatch.Frequency;
             if (Verify || Edition.Dev && Fast % 64 == 1) { Checked++; if (memcmp(d, (byte*)src, (UIntPtr)(ulong)size) != 0 || tex.width != w || tex.height != h || tex.format != f) { Wrong++; Lg.I("[이미지] 넣은 값이 다름 " + tex.name + " " + w + "x" + h + " " + f); } }
         }

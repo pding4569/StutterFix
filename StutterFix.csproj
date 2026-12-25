@@ -192,6 +192,9 @@
     <Compile Include="TilePrep.cs" />
     <Compile Include="FontFeat.cs" />
     <Compile Include="TexPut.cs" />
+    <Compile Include="WaitRace.cs" />
+    <Compile Include="LoadTrace.cs" />
+    <Compile Include="StuckReport.cs" />
     <Compile Include="ExtTex.cs" />
     <Compile Include="JsonBench.cs" />
     <Compile Include="FastJsonTape.cs" />
