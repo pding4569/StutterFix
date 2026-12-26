@@ -49,6 +49,9 @@ namespace StutterFix
         }
 
 #if AUTOTEST
+        static long prepPaused;
+        internal static void PausePlayerPrepTiming() { prepPaused = Stopwatch.GetTimestamp(); }
+        internal static void ResumePlayerPrepTiming() { if (prepPaused == 0) return; long gap = Stopwatch.GetTimestamp() - prepPaused; prepPaused = 0; prepLast += gap; prepStart += gap; }
         static StringBuilder prepStages;
         static string prepPhase;
         static long prepStart, prepLast, prepHeap;

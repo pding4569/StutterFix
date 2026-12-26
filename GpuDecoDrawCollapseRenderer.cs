@@ -1,5 +1,6 @@
 ﻿#if DEV || AUTOTEST || GPUDECO
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -451,9 +452,9 @@ namespace StutterFix
                 if(!MergeHidden(item))gpuCollapsePendingFallback="visible_item_outside_prepared_window item="+item;
         }
         static bool DrawCollapseTextureFallback(int item)=>gpuCollapseTextureFallback!=null && gpuCollapseTextureFallback[item];
-        static void PrepareDrawCollapse(List<GpuLiveRow> masterRows)
+        static IEnumerator PrepareDrawCollapse(List<GpuLiveRow> masterRows)
         {
-            if(!gpuCollapsePrepare)return;
+            if(!gpuCollapsePrepare)yield break;
             PrepStage("collapse_checks_and_textures");
             RequireLive(!gpuRenderMergePrepare && gpuScope.WholeSong && gpuLiveSlices.Count==1
                 && gpuLiveSlices[0].Independent && (GpuPlaybackState.Paused || GpuDecoPlayer.Preparing),"drawcollapse needs independent paused song preparation");
@@ -505,6 +506,7 @@ namespace StutterFix
             var info=new Vector4[source.Data.Items.Length*2];var okMaterials=new HashSet<(int,int)>();   // 통과한 (재질, 섞기 모드). 통과 못 하면 바로 예외라 통과만 기억하면 된다
             for(int i=0;i<source.Data.Items.Length;i++)
             {
+                if((i&63)==0 && PrepDue())yield return null;
                 var row=gpuCollapseOwnedRows[i];var sprite=row?.R as SpriteRenderer;
                 bool seenMaterial=row!=null && row.M && okMaterials.Contains((row.M.GetInstanceID(),source.Data.Items[i].BlendMode));
                 RequireLive(sprite && sprite.sprite && row.M && (seenMaterial || row.M.shader.name=="Sprites/Tile" || (DrawCollapsePolicy.BlendModes && GpuDecoBlend.ShaderFits(row.M.shader,source.Data.Items[i].BlendMode)))
@@ -531,6 +533,7 @@ namespace StutterFix
                 Lg.I("[GPU 장식] 곡 전체 텍스처 "+all.Length+"개 (배열 후보 "+all.Count(t=>CollapseSize(t)>0)+", 직접 "+all.Count(t=>CollapseSize(t)==0)+", 배열 종류 "+all.Where(t=>CollapseSize(t)>0).Select(CollapseTier).Distinct().Count()+")");
             }
             var addresses=new Dictionary<int,Vector4>();long total=0;int copies=0;
+            if(PrepDue())yield return null;
             PrepStage("array_plan_and_coverage");
             RequireLive(SystemInfo.maxTextureArraySlices>0,"drawcollapse texture array slices unavailable");
             var texUsage=new Dictionary<int,int>();
@@ -639,6 +642,7 @@ namespace StutterFix
                 }
             }
             if(GpuDecoPlayer.Product && gpuCollapseDecoded>0)Lg.I("[GPU 장식] 압축된 그림 "+gpuCollapseDecoded+"장을 GPU 에서 풀어 배열에 넣음");
+            if(PrepDue())yield return null;
             PrepStage("array_addresses_and_shapes");
             foreach(var t in direct)
             {
@@ -663,7 +667,7 @@ namespace StutterFix
                 {
                     int ownerF=gpuLiveOwnedIndices[source.MasterItems[i]];
                     if(gpuImageTimeline==null || gpuImageVariants==null)gpuCollapseDirectSet[i]=null; // 알 수 없음 = 전체 변형
-                    else foreach(int evIdx in gpuImageTimeline.EventsForDecoration(ownerF))
+                    else foreach(int evIdx in gpuImageTimeline.EventsForDecoration(ownerF).ToArray())
                     {
                         var v=gpuImageVariants[gpuImageTimeline.Event(evIdx).Selector];
                         if(v.Status!=GpuDecoImageVariant.Kind.ReadyQuad)continue;
@@ -676,7 +680,7 @@ namespace StutterFix
                     int owner=gpuLiveOwnedIndices[source.MasterItems[i]];
                     bool allInArray=gpuImageTimeline!=null && gpuImageVariants!=null;
                     if(allInArray)
-                        foreach(int evIdx in gpuImageTimeline.EventsForDecoration(owner))
+                        foreach(int evIdx in gpuImageTimeline.EventsForDecoration(owner).ToArray())
                         {
                             var v=gpuImageVariants[gpuImageTimeline.Event(evIdx).Selector];
                             if(v.Status!=GpuDecoImageVariant.Kind.ReadyQuad)continue;
@@ -721,8 +725,10 @@ namespace StutterFix
                 gpuCollapseBarriers.Add(new GpuLiveRow{R=renderer,M=material,Key=key,Item=-1});
             }
             SaveCollapseBaseState();
+            if(PrepDue())yield return null;
             PrepStage("collapse_spans_and_uploads");
-            BuildDrawCollapseSpans();
+            {var spanSteps=BuildDrawCollapseSpansSteps();while(spanSteps.MoveNext())yield return null;}
+            if(PrepDue())yield return null;
             if (GpuDecoPlayer.Product && DrawCollapsePolicy.RecordedDispatch && DrawCollapsePolicy.GlobalVerts)
                 source.Gpu.RecordCollapseAll(gpuCollapseTexture,gpuCollapseAllVerts,gpuCollapseAllMap,gpuCollapseAllCount);
             GpuLog("DRAWCOLLAPSE_PREPARED spans="+gpuCollapseSpans.Count+" included="+gpuCollapseIncluded.Count(x=>x)
@@ -1342,8 +1348,11 @@ namespace StutterFix
             ExcludeCpuFallbackFromCollapse();
             RebuildDrawCollapse();
         }
-        static void BuildDrawCollapseSpans()
+        static void BuildDrawCollapseSpans() { var steps=BuildDrawCollapseSpansSteps(); while(steps.MoveNext()){} }
+        static IEnumerator BuildDrawCollapseSpansSteps()
         {
+            // 나눠 할 때 쉬는 사이에 바뀌었다고 표시된 것은 지우지 않는다(아래에서 표시를 비울 때 처음에 있던 것만 뺀다)
+            int[] dirtyAtStart=PrepSliced?gpuCollapseDirtyIds.ToArray():null;
 #if AUTOTEST
             if(singleTileFlags!=null)Array.Fill(singleTileFlags,-1);
 #endif
@@ -1405,6 +1414,7 @@ namespace StutterFix
             {
                 for(int i=0;i<gpuCollapseOwnedRows.Length;i++)
                 {
+                    if((i&63)==0 && PrepDue())yield return null;
                     var row=gpuCollapseOwnedRows[i];var material=DrawCollapseMaterial(row);
                     if(!row.R || !material)RequireLive(false,"drawcollapse replan owned renderer lost item="+i);
                     if(material!=row.M)RequireLive(false,"drawcollapse replan owned material changed item="+i);
@@ -1422,8 +1432,10 @@ namespace StutterFix
             var allBucketMin=new Dictionary<(int,int,int,float,int),long>();
             var allBucketMax=new Dictionary<(int,int,int,float,int),long>();
             int rereadBarriers=0;
-            foreach(var row in gpuCollapseBarriers)
+            for(int bi0=0;bi0<gpuCollapseBarriers.Count;bi0++)
             {
+                if((bi0&63)==0 && PrepDue())yield return null;
+                var row=gpuCollapseBarriers[bi0];
                 bool active=DrawCollapseBarrierActive(row);
                 bool tieBarrier=active && !(row.R is SpriteMask); // 스프라이트 마스크는 색을 그리지 않는다(활성 마스크가 있으면 기능을 쓰지 않음)
                 bool refresh=!keysValid || active || gpuCollapseDirtyIds.Contains(row.R.GetInstanceID());
@@ -1516,7 +1528,8 @@ namespace StutterFix
             gpuCollapseCameraPosition=gpuLiveCamera.transform.position;
             gpuCollapseCameraForward=gpuLiveCamera.transform.forward;gpuCollapseOwnedCursor=0;
             gpuCollapseKeyCamPos=gpuCollapseCameraPosition;gpuCollapseKeyFwd=gpuCollapseCameraForward;gpuCollapseKeysValid=DrawCollapsePolicy.KeyCache;
-            gpuCollapseDirtyIds.Clear();
+            if(dirtyAtStart!=null)gpuCollapseDirtyIds.ExceptWith(dirtyAtStart);else gpuCollapseDirtyIds.Clear();
+            if(PrepDue())yield return null;
             long dcT2=Stopwatch.GetTimestamp();
             // 혼합 모드 항목(화면 복사를 쓰는 항목) 표: 일반 항목 다음에 오면 구간을 끊는다
             {var src0=gpuLiveSlices[0].Data.Items;var gi=new bool[src0.Length+gpuInstRows.Count];for(int q=0;q<gi.Length;q++)gi[q]=DrawCollapsePolicy.BlendModes && GpuDecoBlend.NeedsGrab(src0[CR(q)].BlendMode);DrawCollapsePolicy.GrabItems=gi;}
@@ -1547,6 +1560,7 @@ namespace StutterFix
             }
             for(int planIndex=0;planIndex<plan.Count;planIndex++)
             {
+                if((planIndex&3)==0 && PrepDue())yield return null;
                 var items=plan[planIndex];
                 long dcL0=Stopwatch.GetTimestamp();
                 var first=CRow(items[0]);var last=CRow(items[items.Length-1]);

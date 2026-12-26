@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -68,6 +69,9 @@ namespace StutterFix
                     if (method == null) throw new MissingMethodException(pair.Item1.Name + "." + pair.Item2);
                     hooks.Hook(method, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(Ending)) { priority = Priority.First });
                 }
+                var ready = AccessTools.Method(typeof(scrCountdown), "ShowGetReady");
+                if (ready != null) hooks.Hook(ready, prefix: new HarmonyMethod(typeof(GpuDecoPlayer), nameof(StartKey)) { priority = Priority.First });
+                else WaitSlices = false;
                 UnityEngine.SceneManagement.SceneManager.activeSceneChanged += SceneChanged;
             }
             catch (Exception e) { Skip(e.Message); Shutdown(); }
@@ -104,6 +108,7 @@ namespace StutterFix
         {
             if (!Product || Main.Config.GpuDeco != 1) return;
             // A new PrepVfx is the sole retry boundary. Nothing may prepare during play.
+            CancelPending("새 준비");
             if (!lifetime.TryPrepare()) return;
             reported = orderReported = cleanupPending = false;
             Preparing = true;
@@ -156,6 +161,15 @@ namespace StutterFix
                 string diskKey = failKey != null && !unsaved ? DiskFailKey(failKey) : null;
                 string diskReason = diskKey != null ? DiskFailGet(diskKey) : null;
                 if (diskReason != null) { lastFailKey = failKey; lastFailReason = diskReason; throw new InvalidOperationException(diskReason + " (지난 실행에서 같은 맵·같은 설정 거절: 준비 건너뜀)"); }
+                if (CanSlice(level, failKey, editor))
+                {
+                    pending = DecoBake.PreparePlayerSteps(__0); pendingKey = failKey; pendingHeap = heapBeforePrep; pendingFrames = 0; pendingWorst = 0;
+#if AUTOTEST
+                    pendingFrom = prepStart;
+#endif
+                    Lg.I("[GPU 장식] 준비를 시작 키 화면 뒤에서 나눠 함");
+                    return;
+                }
                 try { DecoBake.PreparePlayer(__0); }
                 catch (Exception pe) when (failKey != null && pe.Message.Contains("G2:")) { lastFailKey = failKey; lastFailReason = pe.Message; DiskFailPut(diskKey, pe.Message); throw; }
                 lastFailKey = null;
@@ -168,14 +182,7 @@ namespace StutterFix
                     Lg.I("[GPU 장식] 준비로 늘어난 관리 힙: " + heap0 + "MB -> " + heap1 + "MB (+" + (heap1 - heap0) + "MB) | 단계별: " + DecoBake.hpSb);
                 }
 #endif
-                {
-                    DecoBake.PrepStage("post_prepare_gc");
-                    long grown = (GC.GetTotalMemory(false) >> 20) - heapBeforePrep;
-                    lifetime.Ready();
-                    GcControl.CleanAfterPrepare(grown);
-                    DecoBake.PrepStage("adoption_hook");
-                    DecoBake.EnsureNativeAdoptionHook();
-                }
+                Finished(heapBeforePrep);
 #if AUTOTEST
                 ready = lifetime.Prepared && !lifetime.Blocked;
                 Lg.I("[GPU 장식] 준비 완료 (막힘 " + lifetime.Blocked + ", 준비됨 " + lifetime.Prepared + ")");
@@ -193,10 +200,92 @@ namespace StutterFix
             {
                 Preparing = false;
 #if AUTOTEST
-                DecoBake.EndPlayerPrepTiming(ready);
+                if (pending == null) DecoBake.EndPlayerPrepTiming(ready); else DecoBake.PausePlayerPrepTiming();
+                if (pending == null)
                 Lg.I(FormattableString.Invariant($"LOADB_GPU fit={ImagePrefetch.FitActive} ready={lifetime.Prepared} blocked={lifetime.Blocked} ms={(Stopwatch.GetTimestamp() - prepStart) * 1000.0 / Stopwatch.Frequency:F3}"));
 #endif
             }
+        }
+
+        static void Finished(long heapBefore)
+        {
+            DecoBake.PrepStage("post_prepare_gc");
+            long grown = (GC.GetTotalMemory(false) >> 20) - heapBefore;
+            lifetime.Ready();
+            GcControl.CleanAfterPrepare(grown);
+            DecoBake.PrepStage("adoption_hook");
+            DecoBake.EnsureNativeAdoptionHook();
+        }
+
+        // ── 준비를 시작 키 화면 뒤에서 나눠 하기 (2026-12-26) ──
+        // 게임 화면에서는 이 준비(Arche 2.3초, Exit 0.6초)가 끝나야 "아무 키나 누르기" 화면이 나왔다. 준비가 하는 일은 맵 내용과 장식의 처음 상태를
+        // 읽어 표와 버퍼를 만드는 것이라, 화면을 먼저 보여 주고 키를 기다리는 동안 프레임마다 조금씩 한다. 키를 먼저 누르면 남은 것을 그 자리에서
+        // 끝내고(곡 시계가 시작되기 전) 바로 켠다: 지금보다 늦어지는 경우는 없다. 지난번에 끝까지 준비된 맵만 나눈다(처음 보는 맵은 거절될 수 있고
+        // 거절은 기록해야 하므로 원래대로 한 번에).
+        internal static bool WaitSlices = true; internal static float WaitSliceMs = 20f;
+        static IEnumerator pending; static string pendingKey, sliceFailedKey; static long pendingHeap; static int pendingFrames; static double pendingWorst; static bool stepping;
+#if AUTOTEST
+        static long pendingFrom;
+#endif
+        internal static bool Pending => pending != null;
+        static bool CanSlice(string level, string failKey, bool editor)
+        {
+            if (!WaitSlices || editor || scnEditor.instance || !ADOBase.isScnGame || failKey == null || failKey == sliceFailedKey || DecoBake.PlayerPrepLikelyKept || !DrawCollapsePolicy.PreStartActivate) return false;
+            var c = ADOBase.controller; var song = scrConductor.instance;
+            return c && c.gameworld && song && !song.hasSongStarted && ImagePrefetch.GpuMapState(level) == 1;
+        }
+        static void CancelPending(string why)
+        {
+            if (pending == null) return;
+            var p = pending; pending = null;
+            try { (p as IDisposable)?.Dispose(); } catch { }
+            DecoBake.PrepSliced = false;
+#if AUTOTEST
+            DecoBake.EndPlayerPrepTiming(false);
+#endif
+            Lg.I("[GPU 장식] 나눠 하던 준비 취소: " + why);
+            try { DecoBake.ReleasePlayerLevel(); } catch (Exception e) { Skip("준비 취소: " + e.Message); }
+        }
+        // 한 프레임 몫. whole 이면 끝까지
+        static void StepPending(bool whole)
+        {
+            if (pending == null) return;
+            long from = Stopwatch.GetTimestamp(); bool done = false;
+            Preparing = stepping = true;
+#if AUTOTEST
+            DecoBake.ResumePlayerPrepTiming();
+#endif
+            try
+            {
+                DecoBake.PrepSliced = !whole; DecoBake.PrepSliceEnd = from + (long)(WaitSliceMs * Stopwatch.Frequency / 1000);
+                bool more = pending.MoveNext();
+                while (whole && more) more = pending.MoveNext();
+                if (lifetime.Blocked) throw new InvalidOperationException("준비하는 동안 제외됨");
+                if (!more) { pending = null; done = true; Finished(pendingHeap); }
+            }
+            catch (Exception e)
+            {
+                pending = null; sliceFailedKey = pendingKey;   // 다음에는 한 번에 한다: 맵 때문에 거절된 것이면 그때 기록된다
+                DecoBake.PrepStage("failure_cleanup");
+#if AUTOTEST
+                Lg.I("[GPU 장식] 준비 예외: " + e);
+#endif
+                Skip(e.Message); DecoBake.ReleasePlayerLevel(); cleanupPending = false;
+            }
+            finally { Preparing = stepping = false; DecoBake.PrepSliced = false; }
+            pendingFrames++; pendingWorst = Math.Max(pendingWorst, (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency);
+#if AUTOTEST
+            if (pending != null) { DecoBake.PausePlayerPrepTiming(); return; }
+            DecoBake.EndPlayerPrepTiming(done && lifetime.Prepared && !lifetime.Blocked);
+            Lg.I(FormattableString.Invariant($"[GPU 장식] 나눠 한 준비 끝: {pendingFrames}프레임, 한 번에 가장 오래 {pendingWorst:F0}ms, 시작부터 {(Stopwatch.GetTimestamp() - pendingFrom) * 1000.0 / Stopwatch.Frequency:F0}ms, 키로 끝냄 {whole}, 준비됨 {lifetime.Prepared} 막힘 {lifetime.Blocked}"));
+#endif
+        }
+        // 시작 키가 눌렸다(scrCountdown.ShowGetReady: 곡 시계를 다시 맞추기 직전). 남은 준비를 끝내고 곡 전에 켠다
+        static void StartKey()
+        {
+            if (pending == null) return;
+            try { StepPending(true); TryStart(); }
+            catch (Exception e) { Skip("시작 키: " + e.Message); }
         }
 
         static string lastFailKey, lastFailReason;
@@ -302,6 +391,12 @@ namespace StutterFix
             if (!Product || !RuntimeInitialized) return;
             if (cleanupPending) { cleanupPending=false; DecoBake.ReleasePlayerLevel(); }
             if (lifetime.Blocked) return;
+            if (pending != null)
+            {
+                var song = scrConductor.instance;
+                if (!song || !song.hasSongStarted) { StepPending(false); return; }
+                CancelPending("곡이 이미 시작됨");   // 곡 중에는 준비하지 않는다(시작 키를 거치지 않은 경우)
+            }
             TryStart();
             if (lifetime.Blocked) return;
             if (lifetime.Attempted && !DecoBake.GpuLiveActive) { Skip("원본 장식 처리로 복귀함"); DecoBake.ReleasePlayerLevel(); return; }
@@ -309,6 +404,7 @@ namespace StutterFix
         }
         internal static void Skip(string reason)
         {
+            if (pending != null && !stepping) CancelPending(reason);   // 나눠 하는 중에 제외로 정해지면 StepPending 이 마무리한다
             lifetime.Fail();
             cleanupPending = RuntimeInitialized;
             if (reported) return;
@@ -343,6 +439,7 @@ namespace StutterFix
 #endif
                 return;
             }
+            CancelPending(reason);
             lifetime.NewRound();
             cleanupPending=false;
             // 맵을 벗어나거나 새로 불러올 때만 준비 결과를 버린다. 다시 하기·죽음·편집기 정지 등은 원본으로 되돌리기만 하고 GPU 준비를 남긴다.
@@ -368,6 +465,7 @@ namespace StutterFix
             }
             UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
             hooks?.Unhook(Owner); hooks = null;
+            CancelPending("끄기");
             try { if (RuntimeInitialized) { DecoBake.ReleasePlayerLevel(); DecoBake.Shutdown(); } }
             finally
             {
@@ -656,7 +754,10 @@ namespace StutterFix
 #else
         static void HpMark(string n){}
 #endif
-        internal static void PreparePlayer(List<scrFloor> floors)
+        internal static void PreparePlayer(List<scrFloor> floors) { var steps = PreparePlayerSteps(floors); while (steps.MoveNext()) { } }
+        // 다시 하기처럼 앞 준비를 그대로 쓰는 경우인가(그러면 나눌 것이 없다)
+        internal static bool PlayerPrepLikelyKept => gpuLivePrepared;
+        internal static IEnumerator PreparePlayerSteps(List<scrFloor> floors)
         {
             PrepStage("prep_reuse_check");
             long p0 = Stopwatch.GetTimestamp();
@@ -690,13 +791,14 @@ namespace StutterFix
                 ClearPlayerPrepSnapshot();
                 BeginPrepCollection(floors, true);
                 CollectWhole = true;
-                try { while (collector != null) { if (!collector.MoveNext()) collector = null; } } finally { CollectWhole = false; tagTargets.Clear(); }
+                try { while (collector != null) { if (!collector.MoveNext()) collector = null; else yield return null; } } finally { CollectWhole = false; tagTargets.Clear(); }
             }
             long p1 = Stopwatch.GetTimestamp();HpMark("수집");
             if (!prepReuse)
             {
                 PrepStage("early_trim_submit"); StartEarlyTrim();
                 PrepStage("bake_wait_publish");
+                while (PrepSliced && job != null && !job.IsCompleted) yield return null;   // 나눠 할 때는 작업 스레드를 기다리지 않고 화면을 돌린다
                 if (job != null) job.GetAwaiter().GetResult();
                 Tick();
             }
@@ -750,10 +852,26 @@ namespace StutterFix
                 if (reuse) gpuLiveBaseline = baselineObjects; // 같은 객체·같은 순서라 새 배열로 바꿔 끼운다
                 else { DisposeGpuLive(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
             }
+            if (PrepDue()) yield return null;
             PrepStage("image_timeline");
             if (!reuse && gpuImageCandidate) CompilePlayerImages(); // 재사용이면 남겨 둔 이미지 계획(같은 내용)을 그대로 쓴다
             long p3 = Stopwatch.GetTimestamp();HpMark("이미지계획");
-            PrepareGpuLive();HpMark("GPU준비");   // 재사용이면 준비 결과가 그대로라 바로 돌아온다
+            {
+                var live = PrepareGpuLiveSteps();
+                try
+                {
+                    while (true)
+                    {
+                        bool more;
+                        try { more = live.MoveNext(); } catch { DisposeGpuLive(); throw; }
+                        if (!more) break;
+                        yield return null;
+                    }
+                }
+                finally { (live as IDisposable)?.Dispose(); }   // 도중에 취소되면 안쪽 마무리도 돌게
+            }
+            HpMark("GPU준비");   // 재사용이면 준비 결과가 그대로라 바로 돌아온다
+            if (PrepDue()) yield return null;
             PrepStage("workload_and_save_state");
             // 시험 빌드에서만 늘 돌던 계산이라 준비 시간을 부풀렸다(Arche 약 0.43초). 연구 명령으로 켰을 때만 한다(12-22). 켤지 말지는 EstimateWork 가 정한다.
             if(gpuWorkloadGate)
@@ -769,6 +887,7 @@ namespace StutterFix
                 gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
             }
             HpMark("재사용 기록");
+            if (PrepDue()) yield return null;
             gpuReusedRound = reuse;
             // 구간 계획 재구성(약 200ms)과 전수 검증(약 35~150ms)은 곡 시작 순간의 장식 상태와 상관없는 장면 구조 계산이라 로딩 때 미리 해 둔다.
             // 곡 중간 시작·CPU 처리 장식·동적 제외 흔적이 있으면 StartPlayer 가 다시 한다. 미리 하다 실패해도 시작 때 하는 길로 간다.

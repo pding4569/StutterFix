@@ -55,7 +55,7 @@ namespace StutterFix
         {
             if (!Enabled || !CpuEnabled || (object)p == null) { CpuLost(); return; }
 #if DEV || AUTOTEST || GPUDECO
-            if (GpuDecoPlayer.Active) return;   // GPU 장식이 켜져 있으면 그쪽(ActiveTick)이 맡는다
+            if (GpuDecoPlayer.Active || GpuDecoPlayer.Pending) return;   // GPU 장식이 켜져 있으면 그쪽(ActiveTick)이 맡는다
 #endif
             if (total < CpuMinDecos || !identity) { CpuLost(); return; }
             int before = mode;

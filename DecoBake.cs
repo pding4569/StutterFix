@@ -99,6 +99,10 @@ namespace StutterFix
         // 제품 준비는 한 프레임 안에서 끝까지 돌아 그동안 태그 사전이 바뀌지 않는다. 같은 태그를 쓰는 효과는
         // 게임의 태그 찾기(LINQ, 중복 없애기)를 처음 한 번만 부르고 그 결과를 함께 쓴다. 나눠서 도는 연구용 길은 효과마다 다시 찾는다.
         internal static bool CollectWhole, TagCache = true;
+        // 게임 화면의 GPU 장식 준비를 "아무 키나 누르기" 화면 뒤에서 나눠 할 때(GpuDecoPlayer.WaitSlices): 이번 프레임 몫을 다 썼는가
+        internal static bool PrepSliced; internal static long PrepSliceEnd;
+        static bool PrepDue() => PrepSliced && Stopwatch.GetTimestamp() >= PrepSliceEnd;
+        static bool CollectPause(Stopwatch slice) => CollectWhole ? PrepDue() : slice.Elapsed.TotalMilliseconds >= 4;
         private sealed class TagTargets { internal scrDecoration[] Decos; internal int[] Ids; }
         private static readonly Dictionary<string, TagTargets> tagTargets = new Dictionary<string, TagTargets>(StringComparer.Ordinal);
         private static TagTargets TargetsOf(ffxMoveDecorationsPlus f, Dictionary<scrDecoration, int> ids, string missing)
@@ -468,7 +472,7 @@ namespace StutterFix
                 if (d.hitboxEvents.Count != 0 || d.hasConditionalChange) row.Reasons.Add("히트박스/조건 연결");
                 if (d is scrVisualDecoration v && v.spriteRenderer != null && v.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) row.Reasons.Add("마스크 대상");
                 decs[i] = row;
-                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                if (CollectPause(slice)) { yield return null; slice.Restart(); }
             }
             foreach (var fx in schedule)
                 if (fx is ffxMoveDecorationsPlus fi && fi.imageFilenameUsed)
@@ -501,7 +505,7 @@ namespace StutterFix
                         }
                         if (valueReasons) AddG1ValueReasons(f,d,decs[id],visNow,imageWrites[id]);
                         else if (!g1Initial.ContainsKey(d)) decs[id].Reasons.Add("초기 부가 상태 없음");
-                        if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                        if (CollectPause(slice)) { yield return null; slice.Restart(); }
                     }
                     e.Targets = hits.Ids; events.Add(e);   // 읽기만 하는 배열이라 같은 태그끼리 함께 쓴다
 #if AUTOTEST || GPUDECO
@@ -511,8 +515,8 @@ namespace StutterFix
                     Stage(1);
                 }
                 else if (UnknownWriter(fx))
-                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
-                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (CollectPause(slice)) { yield return null; slice.Restart(); } }
+                if (CollectPause(slice)) { yield return null; slice.Restart(); }
             }
             // Conditional/manual effects are omitted by PrepVfx. Include their possible targets in exclusion counts.
             Stage(3);
@@ -524,12 +528,12 @@ namespace StutterFix
                     foreach (int id in TargetsOf(f, ids, "조건 대상 불일치").Ids)
                     {
                         decs[id].Reasons.Add("예약 목록 밖/조건/수동/타격");
-                        if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                        if (CollectPause(slice)) { yield return null; slice.Restart(); }
                     }
                 }
                 else if (UnknownWriter(fx))
-                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); } }
-                if (!CollectWhole && slice.Elapsed.TotalMilliseconds >= 4) { yield return null; slice.Restart(); }
+                    foreach (var d in decs) { d.Reasons.Add("다른 장식 효과/태그 변경 가능"); if (CollectPause(slice)) { yield return null; slice.Restart(); } }
+                if (CollectPause(slice)) { yield return null; slice.Restart(); }
             }
             if (epoch != generation || manager.allDecorations.Count != count || effectList != scrVfxPlus.instance.effects) throw new DecoBakeCore.SnapshotChangedException();
             Stage(4);

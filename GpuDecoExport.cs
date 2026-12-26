@@ -1,5 +1,6 @@
 #if DEV || AUTOTEST || GPUDECO
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -1194,6 +1195,13 @@ namespace StutterFix
         static bool gpuLivePreparedFast;
         static void PrepareGpuLive()
         {
+            var steps = PrepareGpuLiveSteps();
+            try { while (steps.MoveNext()) { } }
+            catch { DisposeGpuLive(); throw; }
+        }
+        // 나눠 하지 않을 때(PrepSliced 꺼짐)는 한 번에 끝까지 간다. 실패하면 부른 쪽이 DisposeGpuLive 를 부른다(반복기는 catch 안에서 쉴 수 없다)
+        static IEnumerator PrepareGpuLiveSteps()
+        {
             PrepStage("gpu_reuse_check");
             bool fast = GpuDecoPlayer.Product && Main.Config.GpuDecoFastPrepare;
             CheckGpuPrepareBudget();
@@ -1205,7 +1213,7 @@ namespace StutterFix
                 CompleteGpuLivePreparationBudget();
                 GpuLog("prepare_ms=" + gpuLivePrepareMs.ToString("F6", Inv) + " phase=live_prepare_cached slices=" + gpuLiveSlices.Count
                     + " owned_union=" + gpuLiveOwnedRenderers.Length);
-                return;
+                yield break;
             }
             PrepStage("gpu_reset");
             DisposeGpuLive();
@@ -1225,7 +1233,6 @@ namespace StutterFix
                 : cam.transform.forward;
             RequireLive(Mathf.Abs(axis.x) < 1e-6f && Mathf.Abs(axis.y) < 1e-6f && Mathf.Abs(axis.z) > 0, "Z sorting axis required");
             RequireLive(manager.transform.position == Vector3.zero && manager.transform.rotation == Quaternion.identity && manager.transform.lossyScale == Vector3.one, "manager transform must be identity");
-            try
             {
                 PrepStage("bundle_and_compute");
                 gpuLiveBundle = GpuDecoPlayer.Product ? TakeEarlyBundle() ?? LoadPlayerGpuBundle() : AssetBundle.LoadFromFile(Path.GetFullPath(gpuBundlePath));
@@ -1258,6 +1265,7 @@ namespace StutterFix
                 var candidateByRenderer = new Dictionary<int, int>();
                 var rejectCounts = new SortedDictionary<string, int>();
                 int sliceCount = gpuScope.Starts.Length, windowCandidates = 0;
+                if (PrepDue()) yield return null;
                 PrepStage("image_admission_and_trim");
 #if AUTOTEST || GPUDECO
                 PrepareGpuImageAdmission();
@@ -1269,11 +1277,13 @@ namespace StutterFix
                         && baselineObjects.Length < DrawCollapsePolicy.SplitAllDecos;   // 이벤트 대상 수는 DD(20.8만)·Exit(17.1만)도 커서 기준에서 뺐다
                     if (DrawCollapsePolicy.RunLodSplit && Main.Config.RunLod) Lg.I("[GPU 장식] RunLod 와 나눠 맡기: " + (DrawCollapsePolicy.SplitNow ? "나눔" : "전부 맡음") + " (장식 " + baselineObjects.Length + "개, 이벤트 대상 " + refs + ")");
                 }
+                if (PrepDue()) yield return null;
                 PrepStage("candidate_admission");
                 var spriteQuads = new Dictionary<int, SpriteQuad>();   // 같은 그림을 쓰는 장식이 많다: 꼭짓점·UV·면 배열을 장식마다 새로 받지 않는다
                 var repeats = new Dictionary<int, Vector2>();
                 for (int index = 0; index < baselineObjects.Length; index++)
                 {
+                    if ((index & 63) == 0 && PrepDue()) yield return null;
                     if (table.Decorations[index].Reasons.Count != 0) continue;
 #if AUTOTEST || GPUDECO
                     if(!GpuImageAdmit(index))continue;
@@ -1355,6 +1365,7 @@ namespace StutterFix
                     candidateByRenderer.Add(r.GetInstanceID(), index);
                 }
 
+                if (PrepDue()) yield return null;
                 PrepStage("renderer_scan_and_signatures");
                 // Native independent runs have one item. Only multi-item runs and
                 // research render merging compare material signatures.
@@ -1373,8 +1384,10 @@ namespace StutterFix
                 }
                 var masterRows = new List<GpuLiveRow>();
                 var sceneRenderers = Resources.FindObjectsOfTypeAll<Renderer>();
+                int scanned = 0;
                 foreach (var r in sceneRenderers)
                 {
+                    if ((++scanned & 63) == 0 && PrepDue()) yield return null;
                     // Merged runs must also respect currently hidden barriers:
                     // a CPU decoration can wake later inside this time window.
                     if (!r || !r.gameObject.scene.IsValid() || (!(gpuRenderMergePrepare || gpuCollapsePrepare) && (!r.enabled || !r.gameObject.activeInHierarchy))
@@ -1411,15 +1424,17 @@ namespace StutterFix
                             AuxiliaryOwner = auxiliaryOwner, Key = key, Signature = sig });
                     }
                 }
+                if (PrepDue()) yield return null;
                 PrepStage("painter_sort");
                 masterRows.Sort((a, b) => a.Key.CompareTo(b.Key));
+                if (PrepDue()) yield return null;
                 PrepStage("row_demotions_and_compaction");
                 if(gpuCollapsePrepare && DrawCollapsePolicy.PartialMaskAdmit)
                 {
-                    DemotePerItemPrepareRows(masterRows,protoItems,null);
-                    DemoteTieExcludedRows(masterRows);
-                    DemoteSharedGrabRows(masterRows,protoItems);
-                    DemoteDirectTextureOverflowRows(masterRows,null);
+                    DemotePerItemPrepareRows(masterRows,protoItems,null); if (PrepDue()) yield return null;
+                    DemoteTieExcludedRows(masterRows); if (PrepDue()) yield return null;
+                    DemoteSharedGrabRows(masterRows,protoItems); if (PrepDue()) yield return null;
+                    DemoteDirectTextureOverflowRows(masterRows,null); if (PrepDue()) yield return null;
                 }
                 var collapseRows=gpuCollapsePrepare?new List<GpuLiveRow>(masterRows):null;
                 if(gpuRenderMergePrepare)for(int i=1;i<masterRows.Count;i++)
@@ -1438,11 +1453,12 @@ namespace StutterFix
                 GpuLog("live_prepare_candidates window_visible=" + windowCandidates + " admitted=" + protoItems.Count
                     + " rejects=" + (rejectCounts.Count == 0 ? "none" : string.Join(",", rejectCounts.Select(kv => kv.Key + ":" + kv.Value))));
 
-                if(!AcceptGpuOwnedCount(masterRows.Count(r=>r.Item>=0)))return;
+                if(!AcceptGpuOwnedCount(masterRows.Count(r=>r.Item>=0)))yield break;
 #if AUTOTEST || GPUDECO
                 if(collapseRows!=null)PreflightPlayerImageCoverage(collapseRows);
 #endif
                 PrepStage("texture_coverage");
+                if (PrepDue()) yield return null;
                 PrepStage("master_arrays");
                 var ownedIndices = new List<int>();
                 var ownedRenderers = new List<SpriteRenderer>();
@@ -1491,6 +1507,7 @@ namespace StutterFix
                 int totalRuns = 0, totalSubmeshes = 0;
                 for (int s = 0; s < sliceCount; s++)
                 {
+                    if (PrepDue()) yield return null;
                     PrepStage("slice_items");
                     int bit = 1 << s;
                     var sliceRows = new List<GpuLiveRow>();
@@ -1533,6 +1550,7 @@ namespace StutterFix
                     // GPU constructor or mesh build before native registration.
                     gpuLiveSlices.Add(slice);
                     slice.InitChannels(sliceItems.Count * 16);
+                    if (PrepDue()) yield return null;
                     if (sliceItems.Count > 0)
                     {
                         slice.Data = new GpuDecoData
@@ -1567,12 +1585,14 @@ namespace StutterFix
                         if (GpuDecoCopy.Enabled && !deferNativeCopy) PrepareLiveNativeCopy(slice, false);
                     }
                 }
+                if (PrepDue()) yield return null;
                 PrepStage("merge_setup");
                 PrepareGpuMerge(masterRows);
                 if (collapseRows != null)
                 {
                     prepSceneRenderers = sceneRenderers;
-                    try { PrepareDrawCollapse(collapseRows); } finally { prepSceneRenderers = null; }
+                    try { var collapse = PrepareDrawCollapse(collapseRows); while (collapse.MoveNext()) yield return null; } finally { prepSceneRenderers = null; }
+                    if (PrepDue()) yield return null;
                     if (gpuLiveSlices[0].SpareRows != null) { PrepStage("spare_renderers"); PrepareSpares(); }
                     else if (deferNativeCopy) PrepareLiveNativeCopy(gpuLiveSlices[0], gpuCollapseTextureFallbackCount > 0);
                     else if (GpuDecoPlayer.Product) ReorderCopyForFallback();
@@ -1600,14 +1620,6 @@ namespace StutterFix
                     + " live_kernel=" + (gpuLiveSlices.Count > 0 && gpuLiveSlices[0].Gpu != null && gpuLiveSlices[0].Gpu.HasNativeLiveKernel ? "EvaluateLive_sourceE" : "Evaluate_anchored_no_bsearch")
                     +" native_sort="+gpuLivePreparedNative+" native_copy="+gpuLivePreparedCopy+" eight_uav="+gpuLivePreparedEight+" static_batch="+gpuLivePreparedStatic
                     +" scope="+(gpuScope.WholeSong?"song_union":"reference")+" item_limit="+GpuDecoScopePlan.SongItemLimit+" masked_copy="+gpuLivePreparedMasked);
-            }
-            catch
-            {
-#if AUTOTEST
-                if (GpuDecoPlayer.Product) Lg.I("LOADB_GPU_PREP failed stages=(see PREP_STAGES) elapsed_ms=" + timer.Elapsed.TotalMilliseconds.ToString("F1", Inv));
-#endif
-                DisposeGpuLive();
-                throw;
             }
         }
 
