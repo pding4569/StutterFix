@@ -99,7 +99,7 @@ namespace StutterFix
                 if (src != null) foreach (var o in src) list.Add(o as LevelEvent);
                 if (imagePrefab == null || list == null || list.Count < MinRun) return;
                 indexOf = new Dictionary<LevelEvent, int>(list.Count);
-                kind = new byte[list.Count];
+                kind = new byte[list.Count]; events = list;
                 bool prefabAllowed = ADOBase.isUnityEditor || ADOBase.isOfficialLevel;
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -151,7 +151,7 @@ namespace StutterFix
                 pending = null;
                 try
                 {
-                    var clone = LoadWBlendLazy.BeginClone(original, parent, batch: true);
+                    var clone = LoadWBlendLazy.BeginClone(original, parent, batch: true, plan: LoadWBlendLazy.WantsPlan ? BlendPlan(cur, n) : null);
                     try
                     {
                         op ??= UnityEngine.Object.InstantiateAsync(original, n, parent);
@@ -224,6 +224,16 @@ namespace StutterFix
             for (int i = start; i < kind.Length && kind[i] < 2; i++)
                 if (kind[i] == 1) return i;
             return -1;
+        }
+
+        // RunSize 와 같은 순서로, 그 장식이 블렌드를 쓰는가
+        private static List<LevelEvent> events;
+        private static bool[] BlendPlan(int start, int n)
+        {
+            var plan = new bool[n]; int at = 0;
+            for (int i = start; i < kind.Length && kind[i] < 2 && at < n; i++)
+                if (kind[i] == 1 || i == start) plan[at++] = !events[i].TryGet<DecorationBlendMode>("blendMode", out var mode) || mode != DecorationBlendMode.None;
+            return at == n ? plan : null;
         }
 
         private static int RunSize(int start, int limit, out int next)
@@ -329,7 +339,7 @@ namespace StutterFix
                 try { EndRun(); }
                 finally
                 {
-                    pool = null; poolPos = 0; indexOf = null; kind = null; mgr = null; imagePrefab = null; cur = -1;
+                    pool = null; poolPos = 0; indexOf = null; kind = null; events = null; mgr = null; imagePrefab = null; cur = -1;
                     DecoLoadBlend.Stop();
                 }
             }

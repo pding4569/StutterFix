@@ -109,7 +109,7 @@ namespace StutterFix
                 foreach (var d in all)
                 {
                     var v = d as scrVisualDecoration; if ((object)v == null) continue;
-                    var m = decoMeshMat(v); if ((object)m != null) list.Add(new KeyValuePair<scrVisualDecoration, Material>(v, m));
+                    var m = decoMeshMat(v); if ((object)m != null && !DecoMeshMat.IsShared(m)) list.Add(new KeyValuePair<scrVisualDecoration, Material>(v, m));
                 }
             }
             catch { }

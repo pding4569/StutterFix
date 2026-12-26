@@ -205,6 +205,7 @@ namespace StutterFix
         internal static void Tick()
         {
 #if AUTOTEST
+            DrawJoin.Tick();
             TexUseProbe.Sample();
 #endif
             { var ct = CamCensus.Poll(); if (ct != null) Log(ct); }
@@ -2049,6 +2050,11 @@ namespace StutterFix
                     {var input=arg.Split(new[]{' '},2);if(input.Length!=2)throw new Exception("fxinput <slider key> <text>");SettingsWindow.InputFxForTest(input[0],input[1]);return true;}
                 case "tileghost": if (arg == "verify") TileGhost.Verify = true; if (arg == "noverify") TileGhost.Verify = false; Log("[안 보이는 타일] " + (arg == "audit" ? TileGhost.Audit() : TileGhost.State())); return true;
                 case "cutdraw": Log("[필요한 칸만] " + CutDraw.Command(arg)); return true;
+#if AUTOTEST
+                case "drawjoin": Log("[재질 묶기] " + DrawJoin.Command(arg)); return true;
+                case "grabsplit": Log("[그리기 나누기] " + GrabSplit.Command(arg)); return true;
+                case "grabcut": Log("[화면 복사] " + GrabCut.Command(arg)); return true;
+#endif
                 case "savecheck": Log("[설정 저장] " + SettingsStore.Check()); return true;
                 case "fxpersist":
                     {
@@ -2397,6 +2403,7 @@ namespace StutterFix
                 case "maskrest": Log("[쉬는 마스크] " + SpriteMaskRest.Command(arg.Trim())); return true;
 #if AUTOTEST
                 case "drawwho": DrawWho.Run(arg); return true;
+                case "decomeshmat": Log("[메시 재질] " + DecoMeshMat.Command()); return true;
 #endif
                 case "barcut": Log("[띠 아래] " + BarCut.Command(arg.Trim())); return true;
                 case "filterrest": Log("[쉬는 필터] " + FilterRest.Command(arg.Trim())); return true;

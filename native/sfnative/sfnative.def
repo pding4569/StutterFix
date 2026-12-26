@@ -195,3 +195,14 @@ EXPORTS
     sf_where_name @192
     sf_fuse_warms @193
     sf_gcmark @194
+    sf_join_hook @195
+    sf_join_mode @196
+    sf_join_status @197
+    sf_join_trace @198
+    sf_join_math @199
+    sf_split_hook @200
+    sf_split_mode @201
+    sf_split_status @202
+    sf_grab_event @203
+    sf_grab_mode @204
+    sf_grab_status @205

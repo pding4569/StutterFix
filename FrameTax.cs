@@ -22,6 +22,8 @@ namespace StutterFix
     //   키 검사(RDInputType_Keyboard.CountSpecialInput)의 ADOBase.sceneName.StartsWith("scnTaroMenu"): 활성 장면이 그대로면 답도 같다(약 10us, 글자 할당도 없어짐).
     //     키를 읽는 코드는 그대로다. 로딩 장면이 활성일 때는 게임이 다른 장면 이름을 보므로 그때는 기억하지 않는다.
     //   scrController.GetDestinationState: 리플렉션으로 읽던 필드를 바로 읽는다(약 2us).
+    //   Amplitude.LateUpdate(지휘자에 붙은 음악 세기 재기, 12~15us): 매 프레임 주파수 분석을 한다. 그 값(sample, average)을 읽는 곳은 게임 전체에서 막대 배경(scrBgbar)뿐이다
+    //     (게임 코드 확인, 2026-12-27). 막대가 하나도 없으면 쉰다. 막대가 깨어나면 바로 원래대로. 곡 밖에서는 늘 원래대로.
     // 일시정지, 설정 창이 열려 있을 때, 곡 밖에서는 전부 원래대로 매 프레임 돈다.
     internal static class FrameTax
     {
@@ -63,10 +65,31 @@ namespace StutterFix
                 if (get != null && get.IsStatic && get.ReturnType == typeof(States)) harmony.Hook(get, prefix: new HarmonyMethod(typeof(FrameTax), nameof(StateBefore)));
             }
             catch (Exception e) { Lg.I("[고정 비용] 상태 읽기: " + e.Message); }
+            HookAmplitude();
         }
-        internal static void Shutdown() { Enabled = false; RestoreGui(); if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
+        // 음악 세기 재기
+        internal static bool AmplitudeRest = true; internal static long AmpRun, AmpSkip; private static readonly List<scrBgbar> bars = new List<scrBgbar>(); private static bool ampOk;
+        private static void HookAmplitude()
+        {
+            ampOk = false; bars.Clear();
+            try
+            {
+                var late = AccessTools.DeclaredMethod(typeof(CrazyMinnow.AmplitudeWebGL.Amplitude), "LateUpdate"); var awake = AccessTools.DeclaredMethod(typeof(scrBgbar), "Awake"); if (late == null || awake == null) throw new MissingMethodException("Amplitude/scrBgbar");
+                harmony.Hook(awake, postfix: new HarmonyMethod(typeof(FrameTax), nameof(BarAwake)));
+                foreach (var b in Resources.FindObjectsOfTypeAll<scrBgbar>()) if (b && b.gameObject.scene.IsValid()) bars.Add(b);   // 모드를 켜기 전에 깨어난 막대. 켤 때 한 번뿐이다
+                harmony.Hook(late, prefix: new HarmonyMethod(typeof(FrameTax), nameof(AmplitudeBefore))); ampOk = true;
+            }
+            catch (Exception e) { Lg.I("[고정 비용] 음악 세기: " + e.Message); }
+        }
+        private static void BarAwake(scrBgbar __instance) { bars.Add(__instance); }
+        private static bool AmplitudeBefore()
+        {
+            if (!ampOk || !AmplitudeRest || !Enabled || !Hitch.Playing || bars.Count != 0) { AmpRun++; return true; }
+            AmpSkip++; return false;
+        }
+        internal static void Shutdown() { Enabled = false; ampOk = false; bars.Clear(); RestoreGui(); if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
-        internal static string State() { return "enabled=" + Enabled + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planetSame=" + PlanetSame + " wrong=" + Wrong + "/" + Checked + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
+        internal static string State() { return "enabled=" + Enabled + " amplitude=" + AmpRun + "/" + AmpSkip + " bars=" + bars.Count + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planetSame=" + PlanetSame + " wrong=" + Wrong + "/" + Checked + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 
         // FindFirstObjectByType 은 모든 스크립트를 훑어 DD 에서 80~95ms 다(곡 첫머리). 게임이 가진 참조를 읽는다
         private static readonly FieldInfo inputField = AccessTools.Field(typeof(AsyncInputManager), "_instance");
@@ -74,7 +97,7 @@ namespace StutterFix
         // 곡이 시작될 때 한 번: Rewired 를 직접 쓰는 다른 모드가 있으면 그 모드는 키보드도 물을 수 있으므로 손대지 않는다
         private static void Started()
         {
-            noPads = false; foreign = false;
+            noPads = false; foreign = false; bars.RemoveAll(b => !b);
             foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
             {
                 string n = a.GetName().Name; if (a.IsDynamic || n == "Assembly-CSharp" || n.StartsWith("Rewired")) continue;

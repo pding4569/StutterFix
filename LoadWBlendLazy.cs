@@ -60,7 +60,9 @@ namespace StutterFix
             internal readonly Dictionary<BlendModeEffect, Deferred> Pending = new Dictionary<BlendModeEffect, Deferred>();
             internal string Block;
             internal scrVisualDecoration LastUsed;
-            internal int Samples, Awake, Enable, Used, NonNone, Recovered, PrivateMaterials;
+            internal int Samples, Awake, Enable, Used, NonNone, Recovered, PrivateMaterials, Skipped, Late;
+            internal bool[] Plan;     // 이번 묶음의 순서대로 블렌드를 쓰는 장식인가 (없으면 모두 만든다)
+            internal int PlanAt;
         }
 
         internal sealed class Template
@@ -79,6 +81,24 @@ namespace StutterFix
             internal Material Material;
             internal SpriteRenderer Renderer;
             internal bool Enabled;
+            internal bool Unused;     // 블렌드 없는 장식이라 블렌드용 재질을 만들지 않았다
+        }
+
+        // 블렌드 없는 장식의 블렌드용 재질(게임은 복제할 때 하나씩 만들고 다시 쓰지 않는다, Arche 28,808개 약 0.16초)을 만들지 않는다.
+        // 나중에 블렌드가 켜지면 게임의 SetMaterialProperties 가 재질이 없는 것을 보고 새로 만든다. 다만 그때는 재질 번호(같은 깊이의 그리기 순서)가
+        // 원래보다 뒤가 되므로, 사용자가 블렌드를 바꿀 수 있는 편집기에서는 하지 않는다. 맵 이벤트가 블렌드를 바꾸는 맵은 CheckEvents 가 이미 뺀다.
+        internal static bool SkipUnused = true;
+        internal static bool WantsPlan => SkipUnused && load != null && load.Block == null && !ADOBase.isLevelEditor;
+        private static Material MakePrivate(Template sample)
+        {
+            var m = createMaterial(sample.Shader);
+            m.CopyPropertiesFromMaterial(sample.Material);
+            return m;
+        }
+        private static void Ensure(Scope scope, ref Deferred entry)
+        {
+            if (!entry.Unused) return;
+            entry.Unused = false; entry.Material = MakePrivate(entry.Sample); scope.PrivateMaterials++; scope.Late++;
         }
 
         internal static void Configure(bool enabled)
@@ -286,11 +306,12 @@ namespace StutterFix
             return null;
         }
 
-        internal static Scope BeginClone(GameObject prefab, Transform parent, bool batch)
+        internal static Scope BeginClone(GameObject prefab, Transform parent, bool batch, bool[] plan = null)
         {
             var previous = cloning;
             cloning = null;
             var scope = load;
+            if (scope != null) { scope.Plan = plan; scope.PlanAt = 0; }
             if (scope == null || scope.Block != null) return previous;
             // Each batch starts with vanilla writes. Other prefab types can also touch shared state.
             if (batch || prefab != scope.Prefab || previous != null) scope.Sample = null;
@@ -314,6 +335,7 @@ namespace StutterFix
                 return;
             }
 
+            int at = scope.PlanAt++;
             var sample = scope.Sample;
             if (sample == null)
             {
@@ -349,14 +371,15 @@ namespace StutterFix
                 return;
             }
             var retained = sample.Material;
-            if (!sample.Shared)
+            bool unused = !sample.Shared && scope.Plan != null && at < scope.Plan.Length && !scope.Plan[at];
+            if (unused) { retained = null; scope.Skipped++; }
+            else if (!sample.Shared)
             {
                 // Preserve the allocation site and the number/order of private Unity material IDs.
-                retained = createMaterial(sample.Shader);
-                retained.CopyPropertiesFromMaterial(sample.Material);
+                retained = MakePrivate(sample);
                 scope.PrivateMaterials++;
             }
-            scope.Pending.Add(effect, new Deferred { Sample = sample, Material = retained, Renderer = visual.spriteRenderer });
+            scope.Pending.Add(effect, new Deferred { Sample = sample, Material = retained, Renderer = visual.spriteRenderer, Unused = unused });
             scope.Awake++;
         }
 
@@ -372,6 +395,7 @@ namespace StutterFix
                     scope.Enable++;
                     return;
                 }
+                Ensure(scope, ref entry);
                 var extension = Restore(scope, effect, entry);
                 extension.SetRenderMaterial(entry.Material);
                 scope.Recovered++;
@@ -397,9 +421,11 @@ namespace StutterFix
             if (!effect || !scope.Pending.TryGetValue(effect, out var entry)) return;
 
             var sample = entry.Sample;
+            bool full = __0 != DecorationBlendMode.None || !entry.Enabled || scope.Block != null || !entry.Unused && !entry.Material
+                || sample.DefaultMaterial != defaultMaterialRef() || !effect.isActiveAndEnabled || !__instance.spriteRenderer;
+            if (full) Ensure(scope, ref entry);
             var extension = Restore(scope, effect, entry);
-            if (__0 != DecorationBlendMode.None || !entry.Enabled || scope.Block != null || !entry.Material
-                || sample.DefaultMaterial != defaultMaterialRef() || !effect.isActiveAndEnabled || !__instance.spriteRenderer)
+            if (full)
             {
                 extension.SetRenderMaterial(entry.Material);
                 // The material and extension from Awake already exist. The full OnEnable path can reuse both.
@@ -433,6 +459,7 @@ namespace StutterFix
         private static void Replay(Scope scope, BlendModeEffect effect, Deferred entry)
         {
             if (!effect) { scope.Pending.Remove(effect); return; }
+            Ensure(scope, ref entry);
             Restore(scope, effect, entry).SetRenderMaterial(entry.Material);
             if (entry.Enabled) effect.InitializeComponentExtension();
         }
@@ -459,7 +486,7 @@ namespace StutterFix
             }
             string block = scope.Block ?? (scope.Samples == 0 ? "no_clone_sample" : scope.Used == 0 ? "no_none_used" : "-");
             int lastUsed = scope.LastUsed && scope.Manager ? scope.Manager.allDecorations.IndexOf(scope.LastUsed) : -1;
-            lastUsage = $"used={scope.Used} block={block} samples={scope.Samples} deferred_awake={scope.Awake} deferred_enable={scope.Enable} private_materials={scope.PrivateMaterials} replay_non_none={scope.NonNone} recovered={scope.Recovered} last_used={lastUsed}";
+            lastUsage = $"used={scope.Used} block={block} samples={scope.Samples} deferred_awake={scope.Awake} deferred_enable={scope.Enable} private_materials={scope.PrivateMaterials} skipped={scope.Skipped} late={scope.Late} replay_non_none={scope.NonNone} recovered={scope.Recovered} last_used={lastUsed}";
             Report();
             if (failure != null) throw failure;
         }

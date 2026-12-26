@@ -381,6 +381,10 @@
     <Compile Include="SetupCfpFix.cs" />
     <Compile Include="LoadWSetupFast.cs" />
     <Compile Include="LoadWBlendLazy.cs" />
+    <Compile Include="DecoMeshMat.cs" />
+    <Compile Include="DrawJoin.cs" />
+    <Compile Include="GrabSplit.cs" />
+    <Compile Include="GrabCut.cs" />
     <Compile Include="LoadAAPlay.cs" />
     <Compile Include="FloorLoadAudit.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="LoadYProfile.cs" Condition="'$(AutoTestBuild)' == '1'" />
