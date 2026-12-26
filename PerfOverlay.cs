@@ -383,10 +383,12 @@ namespace StutterFix
 #endif
             wasPlaying = playing;
             if (!playing) SongBucket = -1;
-            EffectBudget.FrameDone(playing, ms, lastWait);
+            // 키 화면 뒤에서 나눠 하는 GPU 장식 준비 프레임은 곡의 프레임이 아니다(예전에는 불러오기 멈춤 안에 있었다): 곡 평균·효과 나누기 기준에 넣지 않는다
+            bool preparing = GpuDecoPlayer.Pending || wasPreparing; wasPreparing = GpuDecoPlayer.Pending;
+            if (!preparing) EffectBudget.FrameDone(playing, ms, lastWait);
             PresentWatch.Frame(playing, ms, lastWait);
             if (GcControl.RestartAt != 0 && ms > GcControl.RestartMaxMs) GcControl.RestartMaxMs = ms;
-            if (playing && ms < 1500f)
+            if (playing && !preparing && ms < 1500f)
             {
                 int b = (int)(songMs / (BucketSec * 1000.0));
                 SongBucket = b < MaxBuckets ? b : -1;
@@ -468,6 +470,7 @@ namespace StutterFix
         private class Pending { public float Ms, Time, Fx, Mod, Gpu, Cpu, SongT; public int Gc, Frame, Shown; public string ModWhat; }
         private readonly List<Pending> pending = new List<Pending>();
         private float lastGpu, lastCpu;
+        private bool wasPreparing;
 
         // ── 계속 느린 상태 ────────────────────────────────────────────
         // 순간 끊김이 아니라 프레임이 계속 낮은 경우(평균 40fps 아래가 1초 넘게)는 한 번만 알린다.
@@ -476,7 +479,7 @@ namespace StutterFix
 
         private void CheckSlow()
         {
-            if (startup || InLoading || ImagePrefetch.Running) { slowSince = -1f; return; }
+            if (startup || InLoading || ImagePrefetch.Running || GpuDecoPlayer.Pending) { slowSince = -1f; return; }
             bool low = avgMs > 25f;
             if (!low) { if (slow && avgMs < 20f) slow = false; slowSince = -1f; return; }
             if (slow) return;

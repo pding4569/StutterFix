@@ -229,6 +229,8 @@ namespace StutterFix
             float dt = (now - lastT) * 1000f; lastT = now;
             if (!AutoRes || !Hitch.Playing || !RenderScaleReady) { if (autoActive) { autoActive = false; ResetAuto(); } else AutoPct = RenderScalePct; return; }
             autoActive = true;
+            // GPU 장식 준비를 키 화면 뒤에서 나눠 하는 동안은 준비 때문에 느린 것이지 화면이 무거운 것이 아니다. 이때 재면 Arche 가 85% 로 내려갔다가 곡 시작 무렵 되돌아왔다.
+            if (GpuDecoPlayer.Pending) { winN = 0; winMs = winMax = 0f; if (skipWin < 1) skipWin = 1; return; }
             if (!(dt > 0f) || dt > 250f) return;   // 일시정지·불러오기 틈
             if (winN == 0) winStart = now;
             winMs += dt; winN++; if (dt > winMax) winMax = dt;
