@@ -61,9 +61,42 @@ namespace StutterFix
             var game = ADOBase.customLevel;
             var loader = scrLoader.instance;
             if (game && game.isLoading || SceneManager.sceneCount != 1 || UnityEngine.AudioListener.pause
-                || loader && loader.transitionPanel && loader.transitionPanel.isActiveAndEnabled) return;
+                || loader && loader.transitionPanel && Wiping(loader.transitionPanel)) return;
+            Slice(Math.Min(8f, Main.Config.JitWarmBudgetMs));
+        }
+
+        // 화면을 닫거나 여는 중인가. 게임(scrLoader.WipeFromBlack)은 다 연 뒤에도 검은 판을 끄지 않고 크기만 0 으로 둔다.
+        // 켜져 있는지만 보던 때는 화면을 한 번 바꾼 뒤(목록 화면) 미리 컴파일이 영영 멈춰, 남은 0.25~0.35초가 맵에 들어갈 때 몰렸다.
+        internal static bool PanelByScale = true;
+        static bool Wiping(UnityEngine.UI.Graphic panel)
+        {
+            if (!panel.isActiveAndEnabled) return false;
+            if (!PanelByScale) return true;
+            var size = panel.rectTransform.localScale;
+            return size.x > 0.0001f && size.y > 0.0001f;
+        }
+
+        // 맵 파일을 푸는 작업 스레드를 기다리는 동안 메인 스레드는 잠만 잤다(DD·Arche 0.65~0.71초). 게임을 켜자마자 맵에 들어가면
+        // 재생 직전에 몰아서 할 컴파일(0.26~0.35초)이 남아 있으므로 그동안 한다. 남은 것이 없으면 false(부른 쪽이 원래대로 기다린다)
+        internal static bool WhileWaiting = true;
+        internal static bool WaitStep(float ms)
+        {
+            if (!WhileWaiting || !MainThread || finishing || idleFailed || !(Main.Config?.JitWarmBudgetMs > 0)
+                || !(StartupEnabled && !startupFinished || PlayEnabled && !idlePlayFinished)) return false;
+#if AUTOTEST
+            int before = attempts; long from = Stopwatch.GetTimestamp();
+#endif
+            Slice(ms);
+#if AUTOTEST
+            waitAttempts += attempts - before; waitMs += LoadBMilliseconds(from);
+#endif
+            return true;
+        }
+
+        static void Slice(float ms)
+        {
             long from = Stopwatch.GetTimestamp();
-            long limit = from + Math.Max(1L, (long)(Math.Min(8f, Main.Config.JitWarmBudgetMs) * Stopwatch.Frequency / 1000f));
+            long limit = from + Math.Max(1L, (long)(ms * Stopwatch.Frequency / 1000f));
 #if AUTOTEST
             int before = attempts;
 #endif
@@ -156,15 +189,15 @@ namespace StutterFix
             startupFinished = idlePlayFinished = finishing = idleFailed = false;
             mainThread = attempts = failures = 0;
 #if AUTOTEST
-            idleAttempts = fallbackAttempts = 0; maxSliceMs = fallbackMs = 0;
+            idleAttempts = fallbackAttempts = waitAttempts = 0; maxSliceMs = fallbackMs = waitMs = 0;
 #endif
         }
 
 #if AUTOTEST
-        static int idleAttempts, fallbackAttempts;
+        static int idleAttempts, fallbackAttempts, waitAttempts; static double waitMs;
         static double maxSliceMs, fallbackMs;
         static double LoadBMilliseconds(long from) => (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency;
-        internal static string Status => FormattableString.Invariant($"idle={idleAttempts} fallback={fallbackAttempts} failed={failures} max_slice_ms={maxSliceMs:F3} fallback_ms={fallbackMs:F3} startup_done={startupFinished} play_snapshot_done={idlePlayFinished} patch_delta={harmonyState != null} resolve_fast={HarmonyResolve.Fast} resolve_slow={HarmonyResolve.Slow}");
+        internal static string Status => FormattableString.Invariant($"idle={idleAttempts} wait={waitAttempts} wait_ms={waitMs:F1} fallback={fallbackAttempts} failed={failures} max_slice_ms={maxSliceMs:F3} fallback_ms={fallbackMs:F3} startup_done={startupFinished} play_snapshot_done={idlePlayFinished} patch_delta={harmonyState != null} resolve_fast={HarmonyResolve.Fast} resolve_slow={HarmonyResolve.Slow}");
 #endif
 
         static Type[] Types(Assembly assembly)

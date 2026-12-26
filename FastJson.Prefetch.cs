@@ -469,6 +469,7 @@ namespace StutterFix
             while (!work.IsCompleted)
             {
                 WindowGhost.Tick();
+                if (JitWarm.WaitStep(2f)) continue;
                 if (QuietWait) ((IAsyncResult)work).AsyncWaitHandle.WaitOne(5);   // Task.Wait 는 매번 먼저 헛돌아서, 일하는 스레드가 쓸 코어를 뺏는다
                 else work.Wait(5);
             }

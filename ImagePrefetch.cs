@@ -436,18 +436,31 @@ namespace StutterFix
             var readAll = AccessTools.Method(typeof(RDFile), "ReadAllBytes");
             var loadImage = AccessTools.Method(typeof(ImageConversion), nameof(ImageConversion.LoadImage), new[] { typeof(Texture2D), typeof(byte[]) });
             var code = new List<CodeInstruction>(instructions);
-            int a = -1, b = -1;
+            var exists = AccessTools.Method(typeof(RDFile), "Exists", new[] { typeof(string) });
+            int a = -1, b = -1, e = -1;
             for (int i = 0; i < code.Count; i++)
             {
-                if (readAll != null && code[i].Calls(readAll)) a = i;
+                if (exists != null && code[i].Calls(exists)) e = i;
+                else if (readAll != null && code[i].Calls(readAll)) a = i;
                 else if (loadImage != null && code[i].Calls(loadImage)) b = i;
             }
             swapped = 0;
             if (a < 0 || b < 0 || a > b) return code;
             code[a].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(ReadAllBytes));
             code[b].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(LoadImage));
+            if (e >= 0 && e < a) code[e].operand = AccessTools.Method(typeof(ImagePrefetch), nameof(FileExists));
             swapped = 2;
             return code;
+        }
+
+        // LoadTexture 의 "파일이 있나" 를 대신한다. 이번 불러오기에서 작업 스레드가 방금 다 읽어 푼 파일은 디스크에 다시 묻지 않는다(DD 2,735장 71ms)
+        internal static bool SkipExists = true; internal static int ExistsSkipped;
+        public static bool FileExists(string path)
+        {
+            if (SkipExists && running && path != null)
+                lock (gate)
+                    if ((byExact.TryGetValue(path, out var it) || byPath.TryGetValue(path, out it)) && it.State == 2) { ExistsSkipped++; return true; }
+            return RDFile.Exists(path);
         }
 
         // ── 첫 판부터 VRAM 부족 막기 ───────────────────────────────────

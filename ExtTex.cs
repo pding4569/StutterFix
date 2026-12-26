@@ -59,10 +59,18 @@ namespace StutterFix
             GL.IssuePluginEvent(tiledFunc, 0);
         }
         // 메인 스레드: 만들어진 텍스처. 아직이면 렌더 스레드를 잠깐 기다린다. 실패하면 0(호출한 쪽이 원래 길로)
+        internal static bool WorkInWait = true; internal static int WaitSteps; internal static double WaitWorkMs;
         internal static IntPtr TakeMerged(IntPtr job)
         {
             int st = sf_ext_tiled_state(job);
             if (st == 0) { PumpMerged(); GL.Flush(); }
+            // 렌더 스레드가 만드는 동안 자지 않고 뒤에 할 효과 붙이기를 당겨 한다(게임 화면으로 들어갈 때만, DD 0.23초를 기다렸다)
+            if (st == 0 && WorkInWait)
+            {
+                long w0 = System.Diagnostics.Stopwatch.GetTimestamp(), end = w0 + System.Diagnostics.Stopwatch.Frequency * 4;
+                while (System.Diagnostics.Stopwatch.GetTimestamp() < end && FfxReuse.GameWaitStep(0.3)) { WaitSteps++; if (sf_ext_tiled_state(job) != 0) break; }
+                WaitWorkMs += (System.Diagnostics.Stopwatch.GetTimestamp() - w0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
 #if AUTOTEST
             LoadTrace.At("칸 합친 것 받기", st);
@@ -76,7 +84,7 @@ namespace StutterFix
             return n;
         }
         internal static void DropMerged(IntPtr job) { if (job != IntPtr.Zero) sf_ext_tiled_drop(job); }
-        internal static string MergeState() => MergedMade == 0 ? "" : ", 같은 칸 합침 " + MergedMade + "장(원본 " + MergedRgba + ") " + (MergedTiles / 16) + "->" + (MergedUnique / 16) + "MB(찾기 " + MergeMs.ToString("F0") + "ms, 기다림 " + MergeWaitMs.ToString("F0") + "ms, 만듦 " + sf_ext_tiled_count(0) + ", 실패 " + sf_ext_tiled_count(1) + ", 자체 시험 " + (sf_ext_tiled_probe() > 0 ? "맞음" : sf_ext_tiled_probe() < 0 ? "다름(안 씀)" : "아직") + ")";
+        internal static string MergeState() => MergedMade == 0 ? "" : ", 같은 칸 합침 " + MergedMade + "장(원본 " + MergedRgba + ") " + (MergedTiles / 16) + "->" + (MergedUnique / 16) + "MB(찾기 " + MergeMs.ToString("F0") + "ms, 기다림 " + MergeWaitMs.ToString("F0") + "ms, 기다리며 효과 붙이기 " + WaitSteps + "번 " + WaitWorkMs.ToString("F0") + "ms, 만듦 " + sf_ext_tiled_count(0) + ", 실패 " + sf_ext_tiled_count(1) + ", 자체 시험 " + (sf_ext_tiled_probe() > 0 ? "맞음" : sf_ext_tiled_probe() < 0 ? "다름(안 씀)" : "아직") + ")";
         // 유니티에 넘기기: 감싼 직후 렌더 스레드 이벤트로 우리 참조를 놓는다. 유니티가 렌더 스레드에서 그 텍스처의 뷰(SRV)를 만들며 참조를 잡으므로
         // (참조 수 1 -> 2 확인) 그 뒤로는 유니티가 지울 때 원래 텍스처처럼 바로 풀린다. 맵을 바꿀 때 앞 맵 텍스처가 열기 프레임 동안 남는 일이 없다.
         // 놓을 때 참조가 0 이 되면(유니티가 잡지 않음) 그 텍스처는 이미 풀린 것이라 위험하다: 개수를 세어 로그에 남긴다(0 이어야 함)

@@ -261,6 +261,17 @@ namespace StutterFix
             || ADOBase.isFreeroamScene || ADOBase.isCLS;
         internal static bool PlanSkip = true;
         internal static long PlansSkipped;
+        // 내려놓을 수 있는 이미지가 조금뿐이면 계획을 세우지 않는다 (2026-12-26). 같은 칸을 합친 그림은 내려놓기 대상이 아니라서, 합치기를 놓친 몇 장만
+        // 대상으로 남는다. 그 몇 장 때문에 효과·장식·장면 훑기가 통째로 돌았다: DD 2,735장 중 1~4장 때문에 매번 233ms, Arche 301장 중 1장이 남는 판만 215ms.
+        internal static int PlanMinMB = 128;
+        internal static long PlansSmall; static int smallCount; static double smallMB;
+        static bool TooSmall()
+        {
+            smallCount = 0; smallMB = 0; double bytes = 0;
+            foreach (var e in entries.Values) if (e.Excluded == null && e.Texture) { smallCount++; bytes += 4.0 * e.Width * e.Height; }
+            smallMB = bytes / 1048576;
+            return smallCount > 0 && smallMB < PlanMinMB;
+        }
         static readonly Bindings noBindings = new Bindings
         { Sprites = new SpriteRenderer[0], Masks = new SpriteMask[0], Materials = new Material[0], Renderers = new Renderer[0], Visuals = new scrVisualDecoration[0] };
         static void ApplySceneExclusions()
@@ -541,6 +552,7 @@ namespace StutterFix
                 // 편집기에서는 마지막에 모든 이미지를 빼므로(SceneNever) 이벤트 계획과 장면 전체 훑기를 아무도 쓰지 않는다.
                 // 맵의 이미지가 모두 대상 밖(압축본 등)일 때도 같다. 재생할 때마다 DD 335ms, Lost Requiem 233ms 였다(2026-12-20 표본).
                 if (PlanSkip && !audit && SceneNever()) foreach (var e in entries.Values) Exclude(e, "editor-bundle-GPU-renderer");
+                if (TooSmall() && PlanSkip && !audit) { PlansSmall++; foreach (var e in entries.Values) Exclude(e, "too-few-to-matter"); }
                 bool skipPlan = PlanSkip && !audit && !entries.Values.Any(e => e.Excluded == null && e.Texture);
 #if AUTOTEST
                 if (LoadRAudit.Check) skipPlan = false;
@@ -581,7 +593,7 @@ namespace StutterFix
                 // nothing and must not leave the offload gate latched closed.
                 gpuBlocked = GpuOwns;
                 prepared = !gpuBlocked; nextPoll = 0; reason = "prepared";
-                Lg.I("[offload] " + Status());
+                Lg.I("[offload] " + (skipPlan ? "계획 건너뜀 " : "계획 세움 ") + "대상 " + smallCount + "장 " + smallMB.ToString("F0") + "MB, " + Status());
             }
             catch (Exception e) { Fail(e); }
 #if AUTOTEST
