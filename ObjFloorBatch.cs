@@ -410,7 +410,7 @@ namespace StutterFix
         internal static string State()
         {
             int members = 0, act = 0; foreach (var g in groups) { members += g.Ms.Length; if (g.Active) act++; }
-            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " alphaHooked=" + alphaHooked + " alphaSets=" + AlphaSets + " conflicts=" + Conflicts + "/" + ConflictChecks + " nat=" + EngineRead.Why + " natFallback=" + EngineRead.Fallbacks + NatState() + " perSync(members=" + Per(MembersN) + " hasChanged=" + Per(HasChangedHits) + " poseDirty=" + Per(PoseDirtyN) + " near=" + Per(NearN) + " inView=" + Per(InViewN) + ") | " + LastBuild;
+            return "enabled=" + Enabled + " groups=" + groups.Count + " activeNow=" + act + " members=" + members + " builds=" + Builds + " dissolves=" + Dissolves + " rekeys=" + Rekeys + " ejects=" + Ejects + " parks=" + Parks + " activations=" + Activations + " intrude=" + IntrudeCalls + " most=" + IntrudeMost + "/" + IntrudeUnique + " visCalls=" + VisCalls + " visBlocked=" + VisBlocked + " intrudeCalls=" + IntrudeCalls + " intrudeMs=" + (IntrudeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " exact=" + ExactTests + " deep=" + DeepHits + " syncFrames=" + SyncFrames + " singleCam=" + SingleCamFrames + " slotWrites=" + SlotWrites + " crcAudits=" + CrcChecks + " auditMiss=" + AuditMiss + " alphaHooked=" + alphaHooked + " alphaSets=" + AlphaSets + " conflicts=" + Conflicts + "/" + ConflictChecks + " nat=" + EngineRead.Why + " natFallback=" + EngineRead.Fallbacks + NatState() + " perSync(members=" + Per(MembersN) + " hasChanged=" + Per(HasChangedHits) + " poseDirty=" + Per(PoseDirtyN) + " near=" + Per(NearN) + " inView=" + Per(InViewN) + ") | " + LastBuild;
         }
 
         static Shader LoadShader()
@@ -459,7 +459,7 @@ namespace StutterFix
 #endif
                 // 편집 화면: 재생을 멈춘 직후에는 장식 값이 잠깐 서로 달라 묶음을 풀어 버리고, 맵을 다시 열 때까지 다시 묶지 않았다(Lost 342초: 두 번째 재생부터 840 -> 612 FPS, 2026-12-27).
                 // 편집 중에는 원래 렌더러가 그리고, 값은 재생이 시작된 뒤 화면에 들어올 때 다시 읽는다. 곡 중에 풀렸으면 다음 재생 시작 때 다시 묶는다.
-                if (editing || (!playing && !paused)) { for (int i = 0; i < groups.Count; i++) Park(groups[i]); if (editing && dissolved && groups.Count == 0) triedThisSong = false; started = true; return; }
+                if (editing || (!playing && !paused)) { for (int i = 0; i < groups.Count; i++) Park(groups[i]); if (!editing && TileCull.ReadyNow && groups.Count > 0) CheckIntruders(); if (editing && dissolved && groups.Count == 0) triedThisSong = false; started = true; return; }
                 if (playing && !triedThisSong) { triedThisSong = true; dissolved = false; if (groups.Count == 0) Build(); }
                 bool first = started; started = false;
                 CheckIntruders();
@@ -1384,6 +1384,7 @@ namespace StutterFix
             pendingIntruders.Add(__instance); IntrudeCalls++;
         }
         static readonly List<Component> pendingIntruders = new List<Component>();
+        static readonly HashSet<int> intrSeen = new HashSet<int>(); internal static int IntrudeMost, IntrudeUnique;
         static readonly List<Renderer> intrBuf = new List<Renderer>();
         internal static long IntrudeCalls, IntrudeTicks;
         static void CheckIntruders()
@@ -1394,9 +1395,10 @@ namespace StutterFix
         }
         static void CheckIntrudersCore()
         {
+            bool many = pendingIntruders.Count > 64; if (many) intrSeen.Clear();   // 재생 준비는 타일 1만 5천 개를 여러 번 알린다(Lost 첫 프레임 33ms): 하나는 한 번만
             foreach (var c in pendingIntruders)
             {
-                if (!c) continue;
+                if (!c || many && !intrSeen.Add(c.GetInstanceID())) continue;
                 intrBuf.Clear(); c.GetComponentsInChildren(true, intrBuf);
                 foreach (var o in intrBuf)
                 {
@@ -1423,6 +1425,7 @@ namespace StutterFix
                     }
                 }
             }
+            if (many && pendingIntruders.Count > IntrudeMost) { IntrudeMost = pendingIntruders.Count; IntrudeUnique = intrSeen.Count; }
             pendingIntruders.Clear();
         }
 

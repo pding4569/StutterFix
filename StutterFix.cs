@@ -1278,7 +1278,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
-            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(UiRest.Shutdown); Try(GcMark.Shutdown); Try(GrabCut.Shutdown); Try(GrabSplit.Shutdown); Try(DrawJoin.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
+            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(SongWait.Shutdown); Try(UiRest.Shutdown); Try(GcMark.Shutdown); Try(GrabCut.Shutdown); Try(GrabSplit.Shutdown); Try(DrawJoin.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
             Try(TrackFloorBatch.Shutdown);
             Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
@@ -2356,7 +2356,7 @@ BlendProbe.Tick();
 #endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
-            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); UiRest.SetEnabled(E("UiRest", Config.UiRest)); GcMark.SetEnabled(E("GcMarkFast", Config.GcMarkFast)); DrawJoin.SetEnabled(E("DrawJoin", Config.DrawJoin)); GrabSplit.SetEnabled(E("GrabSplit", Config.GrabSplit)); GrabCut.SetEnabled(E("GrabCut", Config.GrabCut)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
+            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); SongWait.SetEnabled(E("SongWait", Config.SongWait)); UiRest.SetEnabled(E("UiRest", Config.UiRest)); GcMark.SetEnabled(E("GcMarkFast", Config.GcMarkFast)); DrawJoin.SetEnabled(E("DrawJoin", Config.DrawJoin)); GrabSplit.SetEnabled(E("GrabSplit", Config.GrabSplit)); GrabCut.SetEnabled(E("GrabCut", Config.GrabCut)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
             TileGhost.SetEnabled(E("TileGhost", Config.TileGhost)); SpriteMaskRest.SetEnabled(E("SpriteMaskRest", Config.SpriteMaskRest));
@@ -2865,6 +2865,7 @@ BlendProbe.Tick();
         public bool GrabCut = true;   // 화면을 읽는 장식(혼합 모드)이 화면 전체 대신 덮는 자리만 복사하기. GrabCut.cs, native/sfnative/grabcut.cpp
         public bool GcMarkFast = true;   // GC 쓰기 장벽: 이미 표시된 쪽에는 잠금 명령을 다시 쓰지 않기(결과 같음). GcMark.cs
         public bool FrameTax = true;   // 곡 중 매 프레임 고정 비용(조이스틱 없을 때 Rewired, 가만히 있는 마우스의 UI 검사) 줄이기. FrameTax.cs
+        public bool SongWait = true;   // 노래를 걸 때 소리 엔진이 읽기를 기다리는 간격 10 -> 1ms. SongWait.cs
         public bool SkipClearFlash = true;    // 번쩍임 사각형(전체 화면 두 장)을 재질 알파 0 이하인 프레임에는 안 그린다. FlashSkip.cs
         public bool GpuDecoLean = false;      // GPU 장식 가벼운 셰이더(SF_LEAN, 같은 그림). 2026-12-09 Arche 250~274초 ABBA 8구간 모두 -1.28%(느림) -> 기본 끔
         public bool GpuDecoDetach = true;     // GPU 장식이 켜져 있는 동안 장식 루트를 관리자에서 뗀다(Transform 계층 훑기 줄임, Arche 메인 -0.2~0.3ms). DecoDetach.cs

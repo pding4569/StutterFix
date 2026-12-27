@@ -35,9 +35,10 @@ namespace StutterFix
 
         // 곡 시작 때. 맵을 불러올 때(AfterLoad) 이미 다 했으면 새로 할 것이 없다.
         // 에디터에서 필터 이벤트를 새로 넣은 경우만 여기서 그 필터를 데운다(맵 이벤트를 훑는 것뿐이라 가볍다).
+        private static int doneFrame = -9;
         internal static void MaybeRun()
         {
-            if (!Enabled) return;
+            if (!Enabled || Time.frameCount - doneFrame <= 3) return; doneFrame = Time.frameCount;   // 편집기 재생 준비 끝에서 방금 했다
             if (LevelChanged) { Run("곡 시작"); return; }
             long t0 = Stopwatch.GetTimestamp();
             int n = 0;

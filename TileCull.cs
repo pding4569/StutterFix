@@ -354,6 +354,11 @@ namespace StutterFix
             finally { early = false; earlyPainted = false; }
         }
 
+        // 편집기 재생 준비가 막 끝났다: 타일 등록과 첫 숨기기(HELLO 32ms, 7777 21ms, DD 13ms)를 이미 멈춰 있는 이 프레임의 끝에서 한다.
+        // 예전에는 재생이 시작된 첫 프레임에 해서, 화면이 움직이기 시작한 뒤에 한 번 더 멈췄다.
+        internal static bool Early = true; private static int readyFrame = -1; internal static bool ReadyNow { get { return readyFrame == Time.frameCount; } }
+        internal static void PlayReady() { var e = scnEditor.instance; if (Early && e != null && e.playMode) readyFrame = Time.frameCount; }
+
         private static void Step()
         {
             lastStep = Time.frameCount;
@@ -362,7 +367,7 @@ namespace StutterFix
                 if (!Hitch.Playing) blocked = needReset = false;
                 // 곡이 끝나도(완주·실패) 바로 전부 켜지 않는다: 큰 맵에서 수만 개 렌더러를 한 프레임에 켜면 곡 끝 순간 끊겼다(2.4.4).
                 // 이미 돌던 것은 카메라를 따라 계속 돌리고, 다시 켜기는 멈추는 순간(타일 다시 만들기·장면 초기화·편집으로 나가기·장면 바뀜)에 한다.
-                bool want = !shut && !blocked && !needReset && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
+                bool want = !shut && !blocked && !needReset && pauseDepth == 0 && Enabled && !ForceOff && Ready && !loopLost && (Hitch.Playing || active || readyFrame == Time.frameCount) && ADOBase.customLevel != null && ADOBase.lm != null && ADOBase.lm.listFloors != null
                     && ADOBase.lm.listFloors.Count >= MinFloors && ADOBase.controller != null && ADOBase.controller.camy != null
                     && (!active || Hitch.Playing || (ReferenceEquals(ADOBase.lm.listFloors, builtList) && builtList.Count == fl.Length));   // 곡 뒤에 계속 돌 때: 같은 타일 목록일 때만 (장면이 바뀌면 멈춤)
                 if (!want) { if (active) { StopReason("조건", Hitch.Playing + "/" + (ADOBase.lm != null && ADOBase.lm.listFloors != null ? ADOBase.lm.listFloors.Count : -1) + "/" + ReferenceEquals(ADOBase.lm?.listFloors, builtList) + "/" + pauseDepth + "/" + blocked); StopAll(); } return; }

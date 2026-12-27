@@ -296,7 +296,7 @@ namespace StutterFix
             }
             catch (Exception ex) { EarlyToggle = false; Lg.I("[로딩] 충돌 상자 먼저 끄기 실패 - 끔: " + ex.Message); }
         }
-        public static void PlayPostfix() { if (Edition.Dev) VerifyAfterPlay(); }
+        public static void PlayPostfix() { if (Edition.Dev) VerifyAfterPlay(); try { TileCull.PlayReady(); if (TileCull.Early && !Hitch.Playing && scnEditor.instance != null && scnEditor.instance.playMode) ShaderWarm.MaybeRun(); } catch (Exception ex) { Lg.I("[로딩] 재생 준비 끝 처리 실패: " + ex.Message); } }
         public static Exception PlayFinalizer(Exception __exception)
         {
             inEditorPlay = false; inReload = false; skipping = false;
