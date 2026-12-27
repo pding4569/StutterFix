@@ -586,12 +586,13 @@ namespace StutterFix
             Lg.I("[tightlate] mismatch=" + mismatches + " decoration=" + e.D.name + "; fallback for this decoration; first=" + first);
         }
         // 네이티브가 한 번에 놓은 장식 가운데 몇 개를 골라, 원래 UpdatePosition 을 바로 이어 불러도 엔진이 가진 48바이트(자리·회전·크기)와 시차 값이 그대로인지 본다
-        private static uint pickBatch = 1; private static long batchChecks, batchWrong, batchLocked, batchOther; private static string batchFirst = "";
+        private static uint pickBatch = 1; private static long batchChecks, batchWrong, batchLocked, batchStick, batchOther; private static string batchFirst = "";
         private static unsafe void CompareBatch(List<scrDecoration> list, int count, int left)
         {
             for (int q = 0; q < 24; q++)
             {
                 pickBatch = unchecked(pickBatch * 1664525u + 1013904223u); int i = (int)((pickBatch >> 8) % (uint)count); var d = list[i]; if (q < 12) for (int k = 0; k < 200 && ((object)d == null || d.GetType() == typeof(scrVisualDecoration)); k++) { i = (i + 1) % count; d = list[i]; }   // 절반은 이미지가 아닌 장식에서
+                if (q >= 20) { i = LateBatch.StickAt(list, count, i); d = list[i]; }   // 타일에 붙은 것도 꼭 본다
                 if ((object)d == null || !LateBatch.Ours(i, d) || Array.BinarySearch(LateBatch.Rest, 0, left, i) >= 0) continue;
                 if (d.GetType() != typeof(scrVisualDecoration))
                 {
@@ -600,15 +601,16 @@ namespace StutterFix
                 }
                 if (d.lockRotation || d.lockScale || LateBatch.Clamped(d)) batchLocked++;
                 var pivot = d.pivotTrans; var p = d.parallax; int* a = stackalloc int[12]; int* f = (int*)EngineRead.Trs(pivot); if (f == null) continue; for (int k = 0; k < 12; k++) a[k] = f[k];
+                var sr = ((scrVisualDecoration)d).spriteRenderer; var k0 = rendererColor(d); var k1 = sr.color; if (d.stickToFloor) batchStick++;
                 var s0 = start(p); var c0 = p.posCamAtStart; var e0 = end(p); d.UpdatePosition(); f = (int*)EngineRead.Trs(pivot); string w = ""; for (int k = 0; k < 12; k++) if (k != 3 && k != 11 && a[k] != f[k]) w += " " + k + ":" + a[k].ToString("x8") + "/" + f[k].ToString("x8");
-                if (!Bit(s0, start(p)) || !Bit(c0, p.posCamAtStart) || !Bit(e0, end(p))) w += " 시차"; batchChecks++; if (w.Length == 0) continue;
+                if (!Bit(s0, start(p)) || !Bit(c0, p.posCamAtStart) || !Bit(e0, end(p))) w += " 시차"; if (!k0.Equals(rendererColor(d)) || !k1.Equals(sr.color)) w += " 색"; batchChecks++; if (w.Length == 0) continue;
                 batchWrong++; if (batchFirst.Length == 0) batchFirst = d.name + w; if (records.TryGetValue(d, out var e)) e.Rejected = true; LateBatch.Note(i, d, false, true);
             }
         }
         internal static string Command(string arg)
         {
             if (arg == "left") return LateBatch.Leftover(Dormancy.List(completedOwner));
-            if (arg.StartsWith("batch")) { if (arg == "batch on") LateBatch.Enabled = true; if (arg == "batch off") LateBatch.Enabled = false; if (arg == "batch sizes on") LateBatch.Sizes = true; if (arg == "batch sizes off") LateBatch.Sizes = false; string r = LateBatch.State() + ", 대조 " + batchChecks + " (화면에 묶인 것 " + batchLocked + ", 글자·타일·파티클 " + batchOther + ") 다름 " + batchWrong + " " + batchFirst; if (arg == "batch general on") LateBatch.General = true; if (arg == "batch general off") LateBatch.General = false; if (arg == "batch reset") { LateBatch.Reset(); batchChecks = batchWrong = batchLocked = batchOther = 0; batchFirst = ""; } return r; }
+            if (arg.StartsWith("batch")) { if (arg == "batch on") LateBatch.Enabled = true; if (arg == "batch off") LateBatch.Enabled = false; if (arg == "batch stick on") LateBatch.Stick = true; if (arg == "batch stick off") LateBatch.Stick = false; if (arg == "batch sizes on") LateBatch.Sizes = true; if (arg == "batch sizes off") LateBatch.Sizes = false; string r = LateBatch.State() + ", 대조 " + batchChecks + " (화면에 묶인 것 " + batchLocked + ", 타일에 붙은 것 " + batchStick + ", 글자·타일·파티클 " + batchOther + ") 다름 " + batchWrong + " " + batchFirst; if (arg == "batch general on") LateBatch.General = true; if (arg == "batch general off") LateBatch.General = false; if (arg == "batch reset") { LateBatch.Reset(); batchChecks = batchWrong = batchLocked = batchOther = 0; batchFirst = ""; } return r; }
             if (arg == "prefetch on" || arg == "prefetch off") { Prefetch = arg == "prefetch on"; return "prefetch " + Prefetch + " 자리 " + aheadState + "; " + State(); }
             if (arg == "verify") { Verify = true; return "verify on (1/64); " + State(); }
             if (arg.StartsWith("fx")) { string r = FxReport(); if (arg == "fx on") FxMode = 0; else if (arg == "fx off") FxMode = 1; else if (arg == "fx even") FxMode = 2; else if (arg == "fx odd") FxMode = 3; Array.Clear(fxTicks, 0, fxTicks.Length); Array.Clear(fxCount, 0, fxCount.Length); Array.Clear(fxTurn, 0, fxTurn.Length); return r; }

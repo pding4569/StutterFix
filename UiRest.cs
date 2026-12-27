@@ -72,6 +72,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_text_look(long list, int n, long kind, int* off, int* run);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_text_note(long text, int i, long kind, int* off);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_text_clear();
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] internal static extern void sf_text_ahead(int on);   // 시험: 글자 확인의 미리 부르기 끄고 켜기
         private static void TextPlaces()
         {
             Func<Type, string, Type, int> at = (t, name, want) => { var f = AccessTools.Field(t, name); if (f == null || f.IsStatic || (want.IsValueType ? f.FieldType != want : f.FieldType.IsValueType)) throw new MissingFieldException(name); return Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(f); };

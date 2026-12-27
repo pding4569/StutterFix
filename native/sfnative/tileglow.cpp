@@ -10,6 +10,7 @@
 #include <string.h>
 #include <xmmintrin.h>
 #include <emmintrin.h>
+#include "codeledger.h"
 
 namespace {
 typedef unsigned long long u64;
@@ -116,7 +117,7 @@ extern "C" int __stdcall sf_glow_init(char* module, const float* a, const float*
 {
     for (int i = 0; i < static_cast<int>(sizeof(CODE) / sizeof(CODE[0])); i++)
     {
-        u64 h = 0xCBF29CE484222325ull; const unsigned char* p = reinterpret_cast<unsigned char*>(module) + CODE[i].rva; for (unsigned k = 0; k < CODE[i].size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+        const u64 h = CodeHash(module + CODE[i].rva, CODE[i].size);
         if (h != CODE[i].hash) return i + 1;
     }
     wide_ = -1;

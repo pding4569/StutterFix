@@ -216,3 +216,13 @@ EXPORTS
     sf_text_clear @213
     sf_sprite_ahead @214
     sf_sprite_ahead_status @215
+    sf_quick_invoke @216
+    sf_quick_invoke_status @217
+    sf_engine_lean @218
+    sf_engine_lean_status @219
+    sf_node_ahead @220
+    sf_node_ahead_status @221
+    sf_text_ahead @222
+    sf_early_bounds @223
+    sf_early_entry @224
+    sf_early_status @225

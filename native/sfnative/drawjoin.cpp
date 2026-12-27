@@ -13,6 +13,7 @@
 #include <intrin.h>
 #include <immintrin.h>
 #include "nearpage.h"
+#include "codeledger.h"
 
 namespace
 {
@@ -210,7 +211,7 @@ static int Aim(Patch& p, unsigned char* at, const unsigned char* to)
     const long long gap = to - (at + 4); if (gap > INT32_MAX || gap < INT32_MIN) return -7;
     const auto spot = reinterpret_cast<uintptr_t>(at); if ((spot & 7) > 4) return -4;
     unsigned char word[8]; memcpy(word, reinterpret_cast<void*>(spot & ~static_cast<uintptr_t>(7)), 8); memcpy(&p.before, word, 8);
-    const int d = static_cast<int>(gap); memcpy(word + (spot & 7), &d, 4); memcpy(&p.after, word, 8); p.cell = reinterpret_cast<volatile LONG64*>(spot & ~static_cast<uintptr_t>(7)); return 0;
+    const int d = static_cast<int>(gap); memcpy(word + (spot & 7), &d, 4); memcpy(&p.after, word, 8); p.cell = reinterpret_cast<volatile LONG64*>(spot & ~static_cast<uintptr_t>(7)); CodeNote(const_cast<LONG64*>(p.cell), &p.before, &p.after, 8); return 0;
 }
 static bool Swap(const Patch& p, bool on)
 {
@@ -228,8 +229,7 @@ extern "C" int __stdcall sf_join_hook(char* module, int on)
     {
         for (const Code& c : CODE)
         {
-            u64 h = 0xCBF29CE484222325ull; const unsigned char* p = reinterpret_cast<unsigned char*>(module) + c.rva;
-            for (unsigned k = 0; k < c.size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+            const u64 h = CodeHash(module + c.rva, c.size);
             if (h != c.hash) return -1 - static_cast<int>(&c - CODE);
         }
         unsigned char* const at = reinterpret_cast<unsigned char*>(module) + Lea; int rel; memcpy(&rel, at + 3, 4);

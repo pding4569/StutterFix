@@ -85,7 +85,7 @@
     <Compile Include="EditorPanelLazyDump.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
-    <Compile Include="FrameTax.cs" /><Compile Include="UiRest.cs" />
+    <Compile Include="FrameTax.cs" /><Compile Include="EarlyBounds.cs" /><Compile Include="UiRest.cs" />
     <Compile Include="TileRest.cs" />
     <Compile Include="ScriptRest.cs" />
     <Compile Include="CacheProbe.cs" />
@@ -544,7 +544,7 @@
     <Compile Include="LateLean.cs" />
     <Compile Include="LateBatch.cs" />
     <Compile Include="TileGlow.cs" />
-    <Compile Include="AnimStep.cs" />
+    <Compile Include="AnimStep.cs" /><Compile Include="ListPack.cs" />
     <Compile Include="LateCensus.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="UpdateFixture.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BootConfig.cs" />

@@ -63,6 +63,7 @@ namespace StutterFix
         internal static bool Force;   // 시험: 멈춘 장면에서도 붙임
         private static bool Paused { get { var k = scrController.instance; return k && k.paused; } }   // 일시정지 중에는 붙은 채로 둔다(표를 다시 만들지 않게)
         internal static bool Attached { get { return begin != null; } }
+        internal static int Buffers(Camera c) { return begin != null && ReferenceEquals(c, camera) ? 2 : 0; }   // 이 카메라에 우리가 달아 둔 명령 버퍼 수
         // GPU 가 정말 밀려 있는가(SpriteMaskRest 는 이때만 일한다). hot 은 한 번 밀리면 300장면 이어지므로, 그 안에서 실제로 밀린 장면의 비율까지 32장면마다 본다
         internal static float Behind; private static bool busy; private static ulong lastScenes, lastBehind;
         internal static unsafe bool Busy

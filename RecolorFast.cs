@@ -38,11 +38,7 @@ namespace StutterFix
         {
             ctx = e; ctxOk = false;
             if (!Fast || !Enabled || !Installed || fastTargets == null || unsupportedNow || bypass || depth == 0 || ReferenceEquals(e.cond, null)) return false;
-            foreach (var m in fastTargets)
-            {
-                var info = PatchInfoCache.Get(m); if (info == null) continue;
-                foreach (var o in info.Owners) if (!Foreign.Ours(o) && Foreign.Yield("타일 색 빠른 길", m, o)) return false;
-            }
+            foreach (var m in fastTargets) if (Foreign.Blocks("타일 색 빠른 길", m)) return false;
             var lm = makerRef(e); if (ReferenceEquals(lm, null)) return false;
             cFloors = lm.listFloors; cKinds = kindsRef(e); if (cFloors == null || cKinds == null) return false;
             cStyleVal = e.style; cTex = e.usedTrackTexture && !string.IsNullOrEmpty(e.trackTexture); cScale = e.usedTrackTextureScale; cScaleVal = e.trackTextureScale; cStyle = e.usedStyle;

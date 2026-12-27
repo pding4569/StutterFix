@@ -24,6 +24,7 @@
 #include <cstring>
 #include "grabcut.h"
 #include "nearpage.h"
+#include "codeledger.h"
 
 namespace
 {
@@ -135,7 +136,7 @@ void STDMETHODCALLTYPE Copy(ID3D11DeviceContext* c, ID3D11Resource* to, UINT toS
 int Install()
 {
     if (memcmp(engine + Call, CallBytes, 6)) return -11;
-    for (const auto& c : CODE) { u64 h = 0xCBF29CE484222325ull; for (unsigned k = 0; k < c.size; k++) h = (h ^ engine[c.rva + k]) * 0x100000001B3ull; if (h != c.hash) return -1 - static_cast<int>(&c - CODE); }
+    for (const auto& c : CODE) { if (CodeHash(engine + c.rva, c.size) != c.hash) return -1 - static_cast<int>(&c - CODE); }
     stub = NearPage(reinterpret_cast<uint64_t>(engine + Call)); if (!stub) return -20;
     memset(stub, 0xCC, 4096); const unsigned char jump[6] = { 0xFF, 0x25, 0, 0, 0, 0 }; const auto to = &Copy; memcpy(stub, jump, 6); memcpy(stub + 6, &to, 8);
     DWORD old; if (!VirtualProtect(stub, 4096, PAGE_EXECUTE_READ, &old)) return -21;
@@ -143,7 +144,7 @@ int Install()
     const long long gap = stub - (engine + Call + 5); if (gap > INT32_MAX || gap < INT32_MIN) return -22;
     unsigned char b[6] = { 0xE8, 0, 0, 0, 0, 0x90 }; const int d = static_cast<int>(gap); memcpy(b + 1, &d, 4);
     if (!VirtualProtect(engine + Call, 6, PAGE_EXECUTE_READWRITE, &old)) return -23;
-    memcpy(engine + Call, b, 6); VirtualProtect(engine + Call, 6, old, &old); FlushInstructionCache(GetCurrentProcess(), engine + Call, 6); return 1;
+    CodeNote(engine + Call, CallBytes, b, 6); memcpy(engine + Call, b, 6); VirtualProtect(engine + Call, 6, old, &old); FlushInstructionCache(GetCurrentProcess(), engine + Call, 6); return 1;
 }
 void __stdcall Event(int) { if (state == 0 && engine) state = Install(); }   // 렌더 스레드에서 불린다
 }

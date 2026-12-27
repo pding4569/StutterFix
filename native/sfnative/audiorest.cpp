@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include "nearpage.h"
+#include "codeledger.h"
 
 typedef unsigned long long u64;
 namespace {
@@ -54,8 +55,7 @@ extern "C" int __stdcall sf_audio_rest(char* module, int microseconds)
     {
         for (const Code& c : CODE)
         {
-            u64 h = 0xCBF29CE484222325ull; const unsigned char* const p = reinterpret_cast<unsigned char*>(module) + c.rva;
-            for (unsigned k = 0; k < c.size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+            const u64 h = CodeHash(module + c.rva, c.size);
             if (h != c.hash) return -1 - static_cast<int>(&c - CODE);
         }
         unsigned char* const at = reinterpret_cast<unsigned char*>(module) + Site; int away; memcpy(&away, at + 1, 4);
@@ -65,7 +65,7 @@ extern "C" int __stdcall sf_audio_rest(char* module, int microseconds)
         memset(stub, 0xCC, 4096); const unsigned char jump[6] = { 0xFF, 0x25, 0, 0, 0, 0 }; const Update s = Step; memcpy(stub, jump, 6); memcpy(stub + 6, &s, 8);
         DWORD old; if (!VirtualProtect(stub, 4096, PAGE_EXECUTE_READ, &old)) return -7; FlushInstructionCache(GetCurrentProcess(), stub, 4096);
         const long long to = stub - (at + 5); if (to > INT32_MAX || to < INT32_MIN) return -8; const int d = static_cast<int>(to);
-        original = reinterpret_cast<Update>(module + CODE[1].rva); unsigned char word[8]; memcpy(word, module + Cell, 8); memcpy(&before, word, 8); memcpy(word + (Site - Cell) + 1, &d, 4); memcpy(&after, word, 8); ready = true;
+        original = reinterpret_cast<Update>(module + CODE[1].rva); unsigned char word[8]; memcpy(word, module + Cell, 8); memcpy(&before, word, 8); memcpy(word + (Site - Cell) + 1, &d, 4); memcpy(&after, word, 8); CodeNote(module + Cell, &before, &after, 8); ready = true;
     }
     if (!hooked) { if (!Swap(true)) return -9; hooked = true; } return 0;
 }

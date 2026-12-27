@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "codeledger.h"
 
 typedef unsigned long long u64;
 namespace {
@@ -89,8 +90,7 @@ extern "C" int __stdcall sf_sprite_ahead(char* module, int how)
     char* const m = At(module + Manager); if (!m) return -8; typeFirst = reinterpret_cast<unsigned*>(module + TypeFirst); typeCount = reinterpret_cast<unsigned*>(module + TypeCount);
     for (int kind = 0; kind < KINDS; kind++)
     {
-        const Code& c = CODE[kind]; u64 h = 0xCBF29CE484222325ull; const unsigned char* const p = reinterpret_cast<unsigned char*>(module) + c.rva;
-        for (unsigned k = 0; k < c.size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+        const Code& c = CODE[kind]; const u64 h = CodeHash(module + c.rva, c.size);
         if (h != c.hash) continue; original[kind] = reinterpret_cast<Job>(module + c.rva);
         for (unsigned r = 0; r < Rows; r++) for (unsigned at = 0x38; at <= 0x40; at += 8)
         {

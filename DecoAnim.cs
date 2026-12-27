@@ -488,7 +488,7 @@ namespace StutterFix
         {
             for (int i = from; i < count; i++)
             {
-                var r = recs[i]; if (!r.Running) continue; var n = r.Key == 1 && i + 1 < recs.Count ? recs[i + 1] : null;
+                var r = recs[i]; if (!r.Running) continue; var n = r.Key == 1 && i + 1 < count ? recs[i + 1] : null;
                 if (n != null && n.Key == 2 && n.Running && ReferenceEquals(n.D, r.D)) { StepPair(r, n, td); i++; } else Step(r, td);
             }
         }
@@ -867,15 +867,24 @@ namespace StutterFix
         }
         private static void CompactRecords(List<Rec> records)
         {
-            int w = 0;
-            for (int i = 0; i < records.Count; i++)
+#if DEV || AUTOTEST
+            List<Rec> want = null; if (AnimStep.Verify) { want = new List<Rec>(records.Count); foreach (var r in records) if (r.BatchSlot < 0 && r.Engine == null && (r.Running || (Edition.Dev && r.Shadow != null))) want.Add(r); }
+#endif
+            var a = ListPack<Rec>.Items(records); int n = records.Count, w = 0, from = 0;
+            for (int i = 0; i < n; i++)
             {
-                var r = records[i];
-                if (r.BatchSlot >= 0 || r.Engine != null) continue; // resident ownership is not a recs entry
-                if (r.Running || (Edition.Dev && r.Shadow != null)) { if (w != i) records[w] = r; w++; }
-                else { BatchShadowCancel(r); r.InList = false; }
+                var r = a[i];
+                if (r.BatchSlot < 0 && r.Engine == null) // resident ownership is not a recs entry
+                {
+                    if (r.Running || (Edition.Dev && r.Shadow != null)) continue;
+                    BatchShadowCancel(r); r.InList = false;
+                }
+                if (i > from) w = ListPack<Rec>.Move(a, from, i, w); from = i + 1;
             }
-            if (w < records.Count) records.RemoveRange(w, records.Count - w);
+            w = ListPack<Rec>.Move(a, from, n, w); if (w < n) records.RemoveRange(w, n - w);
+#if DEV || AUTOTEST
+            if (want != null) AnimStep.Packed(want, records);
+#endif
         }
 
         private static void Error(Exception ex)

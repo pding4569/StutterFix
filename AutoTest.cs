@@ -26,6 +26,19 @@ namespace StutterFix
     // 묶음을 하고 있지 않을 때는 1초마다 autotest.txt 를 다시 찾는다(켜 둔 게임에 새 묶음 넣기, sfmeasure sf_live).
     internal static class AutoTest
     {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "LoadLibraryW")] private static extern IntPtr ToolLoad(string path);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Ansi, EntryPoint = "GetProcAddress")] private static extern IntPtr ToolProc(IntPtr h, string name);
+        private delegate int ToolRun(int how, int frame);
+        private sealed class ThrowProbe : MonoBehaviour
+        {
+            internal static string Label; internal static int Left, After;
+            private void OnPreCull() { if (Left > 0) Deep(1, "cull"); }
+            private void Update() { After++; if (Left > 0) Deep(3, "update"); }
+            private void LateUpdate() { if (Left > 0) { Left--; Deep(2, "late"); } else if (After > 20) Destroy(gameObject); }
+            private void OnDestroy() { throw new ArgumentException("sf-throw destroy " + Label); }
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] private static void Deep(int n, string at) { if (n > 0) { Deep(n - 1, at); return; } object o = null; if (at == "late") o.ToString(); throw new InvalidOperationException("sf-throw " + at + " " + Label); }
+        }
+        private sealed class ThrowAwake : MonoBehaviour { private void Awake() { throw new InvalidOperationException("sf-throw awake " + ThrowProbe.Label); } }   // Awake 에서 던지면 엔진이 그 스크립트를 끈다: 따로 둔다
         private static Dictionary<string, int> objLast = new Dictionary<string, int>();
         private static List<string> steps;
         private static int idx;
@@ -1419,6 +1432,22 @@ namespace StutterFix
                         foreach (var rt in Resources.FindObjectsOfTypeAll<RenderTexture>()) { if (!rt || !rt.IsCreated()) continue; n++; all += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(rt); if (rt.width < 1200) continue; sb.Append(" | ").Append(rt.name).Append(' ').Append(rt.width).Append('x').Append(rt.height).Append(' ').Append(rt.graphicsFormat).Append(" d").Append(rt.depth).Append(" 번호 ").Append(rt.GetInstanceID()).Append(' ').Append((rt.GetNativeTexturePtr().ToInt64() & 0xFFFFFFFFFF).ToString("X")); }
                         Log("[렌더 텍스처] " + arg + " 모두 " + n + "개 " + (all >> 20) + "MB" + sb); return true;
                     }
+                case "volume": { var v = arg.Trim(); if (v == "on" || v == "off") LowEnd.VolumeBlocks = v == "on"; else if (v == "check" || v == "nocheck") LowEnd.VolumeCheck = v == "check"; Log("[소리 색] " + LowEnd.VolumeText()); return true; }
+                case "throwtest":   // 엔진이 부른 C# 함수 안에서 예외가 날 때: throwtest <이름표>. 프레임 3개 동안 Update·LateUpdate·OnPreCull 에서 던진다
+                {
+                    var g = new GameObject("sf-throw"); g.AddComponent<Camera>().enabled = false; ThrowProbe.Label = arg.Trim(); ThrowProbe.Left = 3; ThrowProbe.After = 0; g.AddComponent<ThrowProbe>(); g.AddComponent<ThrowAwake>(); g.GetComponent<Camera>().cullingMask = 0; g.GetComponent<Camera>().depth = -100; g.GetComponent<Camera>().targetTexture = RenderTexture.GetTemporary(16, 16); g.GetComponent<Camera>().enabled = true; return true;
+                }
+                case "throwstate": Log("[예외 시험] 던진 뒤에도 돈 프레임 " + ThrowProbe.After); return true;
+                case "nativetool":   // 시험용 네이티브 도구: nativetool <DLL 경로> <how> -> 그 DLL 의 run(how, 프레임 번호)
+                {
+                    var w = arg.Trim().Split(' '); var h = ToolLoad(w[0]); var p = h == IntPtr.Zero ? IntPtr.Zero : ToolProc(h, "run"); if (p == IntPtr.Zero) { Log("[도구] 못 부름 " + w[0]); return true; }
+                    int r = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<ToolRun>(p)(w.Length > 1 ? int.Parse(w[1]) : 0, Time.frameCount); Log("[도구] " + System.IO.Path.GetFileName(w[0]) + " " + (w.Length > 1 ? w[1] : "0") + " -> " + r + " 프레임 " + Time.frameCount); return true;
+                }
+                case "enginelean": { var w = arg.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); if (w.Length > 0 && int.TryParse(w[0], out var leanHow)) for (int k = 0; k < FrameTax.LeanItems; k++) if (w.Length < 2 || w[1] == k.ToString()) FrameTax.LeanMode(k, leanHow); Log("[엔진 확인] " + FrameTax.LeanText(true)); return true; }
+                case "quickinvoke": if (int.TryParse(arg.Trim(), out var invokeHow)) FrameTax.InvokeMode(invokeHow); Log("[바로 부르기] " + FrameTax.InvokeText(true)); return true;
+                case "textahead": UiRest.sf_text_ahead(arg.Trim() == "0" ? 0 : 1); Log("[글자 확인] 미리 부르기 " + (arg.Trim() == "0" ? "끔" : "켬")); return true;
+                case "early": if (int.TryParse(arg.Trim(), out var earlyHow)) EarlyBounds.Mode(earlyHow); Log("[상자 앞당기기] " + EarlyBounds.Text(true)); return true;
+                case "nodeahead": if (int.TryParse(arg.Trim(), out var nodeHow)) FrameTax.NodeMode(nodeHow); Log("[그릴 목록 미리] " + FrameTax.NodeText(true)); return true;
                 case "spriteahead": if (int.TryParse(arg.Trim(), out var aheadHow)) FrameTax.AheadMode(aheadHow); Log("[스프라이트 미리] " + FrameTax.AheadText(true)); return true;
                 case "audiorest": if (int.TryParse(arg.Trim(), out var audioGap)) { FrameTax.AudioGap = audioGap; FrameTax.AudioMode(audioGap); } Log("[소리 갱신] " + FrameTax.AudioText(true)); return true;
                 case "flashskip": { var a0 = arg.Trim(); if (a0 == "on" || a0 == "off") FlashSkip.SetEnabled(a0 == "on"); Log("[flashskip] " + FlashSkip.State()); return true; }

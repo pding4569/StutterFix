@@ -16,6 +16,7 @@
 #include <cstring>
 #include "grabcut.h"
 #include "nearpage.h"
+#include "codeledger.h"
 
 namespace
 {
@@ -139,7 +140,7 @@ const unsigned char StartBytes[5] = { 0xE8, 0xAE, 0xF7, 0xFF, 0xFF }, ExecuteByt
 bool Aim(unsigned char* at, const unsigned char* to, int size)
 {
     const long long gap = to - (at + 5); if (gap > INT32_MAX || gap < INT32_MIN) return false;
-    unsigned char b[6] = { 0xE8, 0, 0, 0, 0, 0x90 }; const int d = static_cast<int>(gap); memcpy(b + 1, &d, 4); return Write(at, b, size);
+    unsigned char b[6] = { 0xE8, 0, 0, 0, 0, 0x90 }; const int d = static_cast<int>(gap); memcpy(b + 1, &d, 4); CodeNote(at, at, b, static_cast<unsigned>(size)); return Write(at, b, size);
 }
 }
 
@@ -158,8 +159,7 @@ extern "C" int __stdcall sf_split_hook(char* module, int on)
     {
         for (const Code& c : CODE)
         {
-            u64 h = 0xCBF29CE484222325ull; const unsigned char* const p = engine + c.rva;
-            for (unsigned k = 0; k < c.size; k++) h = (h ^ (c.rva + k >= Lea + 3 && c.rva + k < Lea + 7 ? 0 : p[k])) * 0x100000001B3ull;
+            const u64 h = CodeHash(engine + c.rva, c.size, engine + Lea + 3, 4);
             if (h != (c.hash ? c.hash : StartHash)) return -1 - static_cast<int>(&c - CODE);
         }
         stub = NearPage(reinterpret_cast<uint64_t>(engine + CallExecute)); if (!stub) return -6;

@@ -15,8 +15,9 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_late_decos(long* list, Slot* slot, int n, int* o, Frame* f, int* rest);
         // late.cpp 의 Slot, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Slot { internal long Deco; internal int Mark, Angle; internal float X, Y, Z, W, SizeX, SizeY, CamX, CamY; internal long Key; internal int Epoch, Full; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Pad; }
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Stick; }
         internal static bool Sizes = true;   // 카메라를 따라 크기가 바뀌는 파티클과 행성 모양까지
+        internal static bool Stick = true;   // 타일에 붙은 이미지 장식(타일의 자리·각도·크기·투명도를 따른다)까지
         internal static bool Enabled = true, General = true;   // General: 화면에 묶인 이미지·글자·파티클·타일 모양까지
         private static Slot[] slots = Array.Empty<Slot>(); internal static int[] Rest = Array.Empty<int>(); private static int[] at; private static int state, mark; private static long type;   // state: 0 모름, 1 됨, -1 안 됨
         internal static long Frames, Done, Left; internal static string Why = "";
@@ -43,7 +44,8 @@ namespace StutterFix
                     f(p, "screenRelativePos", two), f(typeof(scrTextDecoration), "text", any), f(typeof(UnityEngine.UI.Graphic), "m_Color", typeof(Color)) + 12, f(typeof(scrObjectDecoration), "objectType", typeof(int)), f(typeof(scrObjectDecoration), "floor", any), f(typeof(scrFloor), "opacity", n), f(typeof(scrFloor), "floorRenderer", any),
                     f(typeof(FloorMeshRenderer), "floorMesh", any), f(typeof(FloorMesh), "cacheKey", any), f(typeof(scrObjectDecoration), "bordersScaleMultiplier", two),
                     f(typeof(scrObjectDecoration), "planetRenderer", any), f(typeof(scrParticleDecoration), "particleSystem", any), f(typeof(scrParticleDecoration), "particleTransform", any), f(typeof(scrParticleDecoration), "gizmoTransform", any),
-                    f(typeof(ParticleFix.State), "Ps", any), f(typeof(ParticleFix.State), "Pt", any), f(typeof(ParticleFix.State), "Local", typeof(Vector3)), f(typeof(ParticleFix.State), "HasLocal", b), f(typeof(ParticleFix.State), "Gizmo", typeof(Vector3)), f(typeof(ParticleFix.State), "HasEditor", b) };
+                    f(typeof(ParticleFix.State), "Ps", any), f(typeof(ParticleFix.State), "Pt", any), f(typeof(ParticleFix.State), "Local", typeof(Vector3)), f(typeof(ParticleFix.State), "HasLocal", b), f(typeof(ParticleFix.State), "Gizmo", typeof(Vector3)), f(typeof(ParticleFix.State), "HasEditor", b),
+                    f(d, "parentFloor", any), f(d, "startPos", two), f(d, "color", typeof(Color)), f(d, "opacity", n), f(v, "spriteRenderer", any) };
                 textType = Table(typeof(scrTextDecoration)); objectType = Table(typeof(scrObjectDecoration)); particleType = Table(typeof(scrParticleDecoration)); lookType = Table(typeof(FloorMeshRenderer)); wide = Rounding();
                 var deco = new List<int> { 0 }; deco.AddRange(o.GetRange(1, 18)); var par = o.GetRange(19, 13); par.Add(o[27] + 7); par.Add(o[28] + 11); par.Add(o[31] + 7); TightLate.Thin(deco); TightLate.Thin(par);
                 o.Add(deco.Count); o.Add(par.Count); o.AddRange(deco); o.AddRange(par); at = o.ToArray(); state = 1; Lg.I("[장식 한 번에] 준비됨"); return true;
@@ -78,7 +80,7 @@ namespace StutterFix
                 for (int i = from; i < size; i++) slots[i] = new Slot { X = zero.x, Y = zero.y, Z = zero.z, W = zero.w };   // 각도 0 의 답으로 채워 둔다
             }
             mark = gpu ? version << 2 : 0; var f = new Frame { Type = type, Camera = TileRest.Address(camera), Parent = *(long*)(t + 0x28), ParentIndex = *(int*)(t + 0x30), Detached = DecoDetach.DetachActive ? 1 : 0, Mark = mark, Mask = (int)MaskingType.Mask, X = cam.x, Y = cam.y };
-            f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.PlanetKind = Sizes ? (int)ObjectDecorationType.Planet : -1; f.Sizes = Sizes && ParticleFix.ScaleOn ? 1 : 0; f.Editor = ADOBase.isLevelEditor ? 1 : 0; f.Epoch = LateLean.ColliderEpoch;
+            f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.PlanetKind = Sizes ? (int)ObjectDecorationType.Planet : -1; f.Sizes = Sizes && ParticleFix.ScaleOn ? 1 : 0; f.Editor = ADOBase.isLevelEditor ? 1 : 0; f.Epoch = LateLean.ColliderEpoch; f.Stick = Stick && wide >= 0 && ColorFast.Direct ? 1 : 0;
             if (General && wide >= 0 && LateLean.General) { f.General = 1; f.View = LateLean.Screen(out f.Zoom, out f.Turn, out Rect r0, out f.Tile); f.RectX = r0.x; f.RectY = r0.y; f.RectW = r0.width; f.RectH = r0.height; if (f.View == 0) f.General = 0; }
             int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r);
             if (left < 0) return -1; for (int i = 0; i < f.Touched; i++) ObjFloorBatch.Touch(list[Rest[count - 1 - i]]); Frames++; Done += f.Done; Left += left;
@@ -97,6 +99,7 @@ namespace StutterFix
         internal static bool Ours(int i, scrDecoration d) { return i < slots.Length && slots[i].Deco == TileRest.Address(d) && (slots[i].Mark & 3) == 0 && (slots[i].Mark & ~3) == mark; }
         internal static void Reset() { Frames = Done = Left = 0; }
         internal static void SetClamped(scrDecoration d, bool v) { clampRef(d.parallax) = v; }
+        internal static int StickAt(List<scrDecoration> list, int count, int from) { for (int k = 0; k < count; k++) { int i = (from + k) % count; var d = list[i]; if ((object)d != null && d.stickToFloor) return i; } return from; }
         internal static bool Clamped(scrDecoration d) { return d.parallax && clampRef(d.parallax); }
         internal static int LastLeft; private static readonly AccessTools.FieldRef<scrVisualDecoration, bool> meshOn = AccessTools.FieldRefAccess<scrVisualDecoration, bool>("meshRendererEnabled");
         private static readonly AccessTools.FieldRef<scrParallax, bool> clampRef = AccessTools.FieldRefAccess<scrParallax, bool>("clampToScreen"), keepX = AccessTools.FieldRefAccess<scrParallax, bool>("dontAlterX"), keepY = AccessTools.FieldRefAccess<scrParallax, bool>("dontAlterY");

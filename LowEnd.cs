@@ -115,9 +115,21 @@ namespace StutterFix
         }
         // 맵에 Volume 타일이 있어도(DD) 화면에 있을 때만 값이 쓰인다: 읽는 자리를 바꿔, 그 프레임에 처음 읽는 타일이 한 번 계산하게 한다
         private static bool lazyFft, asking; private static int volumeFrame = -1; private static Action<scrVolumeTrackerFloat> track;
+        internal static bool VolumeBlocks = true; internal static long FftSame; private static double volumeAt = -1; private static scrVolumeTrackerFloat volumeOf;
+#if DEV || AUTOTEST
+        internal static bool VolumeCheck; internal static long VolumeChecks, VolumeWrong, VolumeMoved;
+        internal static string VolumeText() { return "계산 " + FftRun + " 같은 소리라 다시 씀 " + FftSame + " | 대조 " + VolumeChecks + " 다름 " + VolumeWrong + " (재는 사이 소리가 바뀜 " + VolumeMoved + ")"; }
+#endif
         public static float VolumeNow(scrVolumeTrackerFloat t)
         {
-            if (NoFft && volumeFrame != Time.frameCount) { volumeFrame = Time.frameCount; FftRun++; asking = true; try { track(t); } finally { asking = false; } }
+            if (!NoFft || volumeFrame == Time.frameCount) return t.output; volumeFrame = Time.frameCount;
+            // 분석할 소리는 섞는 스레드가 한 덩어리(1024 표본, 21ms)를 끝낼 때만 바뀐다. 소리 시계가 지난번 그대로면 같은 소리라 답도 같다
+            double at = AudioSettings.dspTime; bool same = VolumeBlocks && at == volumeAt && (object)t == volumeOf; volumeAt = at; volumeOf = t;
+#if DEV || AUTOTEST
+            if (same && VolumeCheck) { float had = t.output; asking = true; try { track(t); } finally { asking = false; } VolumeChecks++; if (!had.Equals(t.output)) { if (AudioSettings.dspTime != at) VolumeMoved++; else VolumeWrong++; } FftSame++; return t.output; }
+#endif
+            if (same) { FftSame++; return t.output; }
+            FftRun++; asking = true; try { track(t); } finally { asking = false; }
             return t.output;
         }
         public static IEnumerable<CodeInstruction> VolumeTranspiler(IEnumerable<CodeInstruction> code)

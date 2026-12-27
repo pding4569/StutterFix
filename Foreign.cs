@@ -43,9 +43,16 @@ namespace StutterFix
             if (method == null) return false;
             var info = PatchInfoCache.Get(method);
             if (info == null) return false;
-            foreach (var o in info.Owners) if (!Ours(o) && Yield(where, method, o)) return true;
-            return false;
+            // 훅 정보가 지난번과 같은 객체면 답도 같다(Owners 는 부를 때마다 목록을 새로 만든다. DD 색 효과에서 프레임당 17us)
+            lock (clear)
+            {
+                if (!clear.TryGetValue(where, out var known)) clear[where] = known = new Dictionary<MethodBase, Patches>();
+                if (PreferOurs && known.TryGetValue(method, out var last) && ReferenceEquals(last, info)) return false;
+                foreach (var o in info.Owners) if (!Ours(o) && Yield(where, method, o)) return true;
+                known[method] = info; return false;
+            }
         }
+        private static readonly Dictionary<string, Dictionary<MethodBase, Patches>> clear = new Dictionary<string, Dictionary<MethodBase, Patches>>(StringComparer.Ordinal);
 
         // ---- 같은 일을 하는 다른 모드 훅을 정확히 하나씩 쉬게 하기 ----
         private sealed class Rested { internal MethodBase Target; internal Patch Patch; internal bool Prefix; }

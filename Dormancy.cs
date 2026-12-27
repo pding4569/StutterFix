@@ -122,7 +122,7 @@ namespace StutterFix
                     if (m == null) { broken = true; Lg.I("[잠든 장식] " + name + " 없음 - 끔"); return; }
                     h.Hook(m, postfix: post);
                 }
-#if DEV || AUTOTEST
+#if DEV || AUTOTEST || GPUDECO
                 try
                 {
                     var sd = AccessTools.Method(typeof(scrVisualDecoration), "SetDepth");
@@ -150,8 +150,9 @@ namespace StutterFix
         internal static bool ProbeDormant(scrDecoration d) { return dormant.Contains(d); }
         #endif
 
+        // 순서 표시는 시험 빌드에만 걸려 있어 배포판과 달랐다(2026-12-27). GPU 장식이 든 빌드는 모두 같게 하고, GPU 장식이 꺼진 맵에서는 바로 돌아온다
         public static void WakePost(scrVisualDecoration __instance) { Wake(__instance);
-#if DEV || AUTOTEST
+#if DEV || AUTOTEST || GPUDECO
             if (GpuDecoPlayer.Available) DecoBake.CollapseMarkDirty(__instance);
 #endif
         }

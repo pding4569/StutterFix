@@ -57,6 +57,7 @@ namespace StutterFix
         }
         private static void After(bool __state) { if (__state) Graphics.ExecuteCommandBuffer(blurEnd); }
         private static void Attach(Camera c) { if (!c) return; camera = c; c.AddCommandBuffer(CameraEvent.AfterDepthTexture, depthEnd); c.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, sceneBegin); Camera.onPreRender += PreRender; }
+        internal static int Buffers(Camera c) { return camera is object && ReferenceEquals(c, camera) ? 2 : 0; }   // 이 카메라에 우리가 달아 둔 명령 버퍼 수(깊이 그림이 없어도 된다: 본 장면 시작에서 정리한다)
         private static void PreRender(Camera c) { if (ReferenceEquals(c, camera)) Graphics.ExecuteCommandBuffer(depthBegin); }
         private static void Detach()
         {

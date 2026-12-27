@@ -17,8 +17,8 @@ namespace StutterFix
     {
         internal delegate bool Test(float[] v);
         internal sealed class Rule { internal string Type; internal bool One, Heavy; internal string[] Fields; internal float[] Example; internal Test Neutral; }
-        internal sealed class Info { internal bool Filter, One, Asked; internal BarCut.Reach Reach; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, Vector2>[] V; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
-        internal sealed class Cam { internal int Turn; internal bool Raw, Fast, Same, Kept, Slow;   // Slow: 대조용(늘 원래 길로 처음부터)
+        internal sealed class Info { internal bool Filter, One, Asked, Depth; internal BarCut.Reach Reach; internal Rule Rule; internal AccessTools.FieldRef<object, float>[] F; internal AccessTools.FieldRef<object, int>[] I; internal AccessTools.FieldRef<object, Vector2>[] V; internal AccessTools.FieldRef<object, float> Time; internal AccessTools.FieldRef<object, Material> Mat; internal AccessTools.FieldRef<object, Shader> Shader; }
+        internal sealed class Cam { internal ulong Z0, Z1; internal DepthTextureMode Held; internal int Turn; internal bool Raw, Fast, Same, Kept, Slow;   // Slow: 대조용(늘 원래 길로 처음부터)
             internal long GoAt; internal long[] List, Managed; internal byte[] Pick; internal int[] Word, First, Last; internal ulong On0, On1, Diff0, Diff1, Stale0, Stale1, R0, R1; internal readonly float[] InX = new float[128], InY = new float[128], OutX = new float[128], OutY = new float[128];   // Diff: 이번에 바뀐 필터, Stale: BarCut 이 마지막으로 계산한 뒤 바뀐 필터, R: 규칙이 있는 필터
             internal bool KeptEnabled; internal float Pw, Ph; internal int Iw, Ih; internal ulong A0, A1, B0, B1; internal Camera Camera; internal GameObject Go; internal int Count; internal MonoBehaviour[] Mb = new MonoBehaviour[0]; internal Info[] Info = new Info[0]; internal ulong E0, E1, N0, N1; internal int[] Plan; }
 
@@ -77,7 +77,7 @@ namespace StutterFix
         internal static void Tick()
         {
             var c = Main.Config; if (!installed && !failed && c != null && c.BarCut && !Resilience.SafeMode) Install(); bool on = c != null && c.FilterRest && !Resilience.SafeMode && !Resilience.Off("FilterRest") && !failed;
-            if (on == Enabled) return; if (on && !installed) Install(); Enabled = on && installed; if (!Enabled) Wake();
+            if (on == Enabled) return; if (on && !installed) Install(); Enabled = on && installed; if (!Enabled) { Wake(); DepthBack(); }
         }
         internal static void Install()
         {
@@ -90,7 +90,7 @@ namespace StutterFix
             catch (Exception e) { Fail(e); }
         }
         private static void Fail(Exception e) { failed = true; Enabled = false; why = e.GetType().Name + " " + e.Message; Wake(); Lg.I("[쉬는 필터] 끔: " + why); }
-        internal static void Shutdown() { Enabled = false; Wake(); if (!installed) return; Camera.onPreCull -= PreCull; RemoveLoop(); installed = false; infos.Clear(); foreach (var c in cams) { c.Camera = null; c.Go = null; c.Mb = new MonoBehaviour[0]; c.Info = new Info[0]; c.Plan = null; } }
+        internal static void Shutdown() { Enabled = false; Wake(); DepthBack(); if (!installed) return; Camera.onPreCull -= PreCull; RemoveLoop(); installed = false; infos.Clear(); foreach (var c in cams) { c.Camera = null; c.Go = null; c.Mb = new MonoBehaviour[0]; c.Info = new Info[0]; c.Plan = null; } }
 
         private static void AddLoop()
         {
@@ -107,7 +107,7 @@ namespace StutterFix
             var root = PlayerLoop.GetCurrentPlayerLoop(); var subs = root.subSystemList; for (int i = 0; i < subs.Length; i++) if (subs[i].subSystemList != null) subs[i].subSystemList = Array.FindAll(subs[i].subSystemList, s => s.type != typeof(FilterRestBegin) && s.type != typeof(FilterRestEnd));
             root.subSystemList = subs; PlayerLoop.SetPlayerLoop(root);
         }
-        private static int turn; private static bool fuse; private static void Begin() { turn++; if (count > 0) Wake(); if (!(Hitch.Playing || Force)) return; if (BarCut.Enabled) BarCut.Begin(); fuse = FilterFuse.On; if (!Enabled) return; window = true; Frames++; }
+        private static int turn; private static bool fuse; private static void Begin() { turn++; if (count > 0) Wake(); if (!(Hitch.Playing || Force)) { DepthBack(); return; } if (BarCut.Enabled) BarCut.Begin(); fuse = FilterFuse.On; if (!Enabled) { DepthBack(); return; } window = true; Frames++; }
         private static void End() { window = fuse = false; FilterFuse.End(); if (count > 0) Wake(); if (BarCut.Window) BarCut.End(); }
         private static void Wake()
         {
@@ -119,15 +119,35 @@ namespace StutterFix
             FilterFuse.End(); if (BarCut.Window) BarCut.PreCull(camera); if (!window && !fuse) return; var game = scrCamera.instance; if (!game) return; Cam c; if (ReferenceEquals(camera, game.camobj)) c = cams[0]; else if (ReferenceEquals(camera, game.BGcam)) c = cams[1]; else return;
             long t0 = Timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; try { if (window) Rest(c, camera); if (fuse && (c.Turn == turn || Look(c, camera))) FilterFuse.PreCull(ReferenceEquals(c, cams[0]) ? 0 : 1, c); } catch (MissingReferenceException) { c.Count = -1; c.Kept = false; } catch (Exception e) { Fail(e); } if (Timing) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
+        // ---- 아무도 읽지 않는 깊이 그림 쉬기 (2026-12-27) ----
+        // 카메라 모션 블러 같은 필터는 처음 켜질 때 카메라에 "깊이 그림도 그려라"를 켜고, 필터가 꺼져도 그대로 둔다. 그 뒤로 엔진은 곡이 끝날 때까지 매 프레임 화면 크기의 깊이 그림을
+        // 따로 준비한다(12맵 중 9맵, 가벼운 구간 메인 스레드 평균 12us·무거운 구간 22us + 렌더 스레드·GPU). 게임의 셰이더 459개 중 깊이 그림을 읽는 것은 23개뿐이고 모두 화면 필터다
+        // (shaderlab/scripts/depth_readers.py). 이번 프레임에 실제로 그릴 필터 가운데 읽는 것이 없으면 그 표시를 내려 두고, 하나라도 있으면 그리기 전에 원래대로 돌려놓는다. 모르는 필터는 읽는다고 본다.
+        internal static bool DepthRest = true; internal static long DepthFrames, DepthSkipped, DepthTurns;
+        private static bool ReadsDepth(Type t)
+        {
+            var n = t.Name; if (!t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return true; if (n == "VideoBloom" || n == "ScreenTile" || n == "ScreenScroll") return false; if (!n.StartsWith("CameraFilterPack")) return true;
+            return n.Contains("_3D_") || n.Contains("Atmosphere_Fog") || n.Contains("Rain_Pro_3D") || n.Contains("Blend2Camera") || n.Contains("DeepOilPaint") || n.Contains("Deep_OilPaint");
+        }
+        private static void DepthLook(Cam c, Camera camera, bool known)
+        {
+            DepthFrames++; if (!DepthRest || !known || ((c.A0 & c.Z0) | (c.A1 & c.Z1)) != 0 || camera.commandBufferCount > CutDraw.Buffers(camera) + BlurLean.Buffers(camera)) {   // 남이 단 명령 버퍼는 깊이 그림을 읽을 수 있다
+                if (c.Held != DepthTextureMode.None) { DepthBack(c); DepthTurns++; } return; }
+            var mode = camera.depthTextureMode; if (mode == DepthTextureMode.None) { if (c.Held != DepthTextureMode.None) DepthSkipped++; return; }
+            c.Held |= mode; camera.depthTextureMode = DepthTextureMode.None; DepthTurns++; DepthSkipped++;
+        }
+        private static void DepthBack() { foreach (var c in cams) DepthBack(c); }
+        private static void DepthBack(Cam c) { if (c.Held == DepthTextureMode.None) return; var m = c.Held; c.Held = DepthTextureMode.None; if (c.Camera) c.Camera.depthTextureMode |= m; }
+
         private static void Rest(Cam c, Camera camera)
         {
-            if (c.Turn != turn && !Look(c, camera) || (c.N0 | c.N1) == 0) return; var plan = c.Plan; for (int k = 0; k < plan.Length; k++) Sleep(c.Mb[plan[k]], c.Info[plan[k]]); Rested += plan.Length;
+            bool known = c.Turn == turn || Look(c, camera); DepthLook(c, camera, known); if (!known || (c.N0 | c.N1) == 0) return; var plan = c.Plan; for (int k = 0; k < plan.Length; k++) Sleep(c.Mb[plan[k]], c.Info[plan[k]]); Rested += plan.Length;
         }
         // 지금 켜진 필터와 그중 쉬게 할 것을 고른다. A0/A1: 실제로 그릴 필터
         private static int Low(ulong bit) { int n = 0; if ((bit & 0xffffffff) == 0) { n = 32; bit >>= 32; } if ((bit & 0xffff) == 0) { n += 16; bit >>= 16; } if ((bit & 0xff) == 0) { n += 8; bit >>= 8; } if ((bit & 0xf) == 0) { n += 4; bit >>= 4; } if ((bit & 3) == 0) { n += 2; bit >>= 2; } return (bit & 1) == 0 ? n + 1 : n; }
         internal static bool Look(Cam c, Camera camera)
         {
-            c.Turn = turn; if (!ReferenceEquals(c.Camera, camera)) { c.Camera = camera; c.Go = camera.gameObject; c.Count = -1; } ulong e0 = 0, e1 = 0, n0 = 0, n1 = 0; int got = c.Fast && c.Count >= 0 ? Poll(c, ref e0, ref e1) : 0; bool polled = got != 0; c.Same = got == 2 && c.Kept && c.KeptEnabled == Enabled; if (c.Same) return true;   // 켜진 필터도 읽는 값도 지난 프레임과 같다
+            c.Turn = turn; if (!ReferenceEquals(c.Camera, camera)) { DepthBack(c); c.Camera = camera; c.Go = camera.gameObject; c.Count = -1; } ulong e0 = 0, e1 = 0, n0 = 0, n1 = 0; int got = c.Fast && c.Count >= 0 ? Poll(c, ref e0, ref e1) : 0; bool polled = got != 0; c.Same = got == 2 && c.Kept && c.KeptEnabled == Enabled; if (c.Same) return true;   // 켜진 필터도 읽는 값도 지난 프레임과 같다
             bool part = polled && c.Kept && c.KeptEnabled == Enabled; ulong was0 = c.N0, was1 = c.N1; c.Kept = polled; c.KeptEnabled = Enabled; if (!polled) { c.Stale0 = c.Stale1 = ~0UL; }
             if (!polled) { int n = c.Go.GetComponentCount(); if (n != c.Count || c.Fast) Scan(c, n); } var mb = c.Mb; var info = c.Info; bool raw = c.Raw; if (mb.Length > 128) { c.Kept = false; c.N0 = c.N1 = c.A0 = c.A1 = 0; return false; }
             if (part)   // 바뀐 필터만 다시 묻는다
@@ -165,6 +185,7 @@ namespace StutterFix
         {
             c.Count = n; c.Plan = null; scan.Clear(); c.Go.GetComponents(scan); var mb = new List<MonoBehaviour>(); var info = new List<Info>(); foreach (var m in scan) { if (!m) continue; var i = Of(m.GetType()); if (i.Filter) { mb.Add(m); info.Add(i); } } scan.Clear(); c.Mb = mb.ToArray(); c.Info = info.ToArray(); c.Raw = !c.Slow; foreach (var m in c.Mb) c.Raw &= EngineRead.BehaviourOk(m);
             c.R0 = c.R1 = 0; for (int k = 0; k < c.Info.Length && k < 128; k++) if (c.Info[k].Rule != null) if (k < 64) c.R0 |= 1UL << k; else c.R1 |= 1UL << (k & 63);
+            c.Z0 = c.Z1 = 0; for (int k = 0; k < c.Info.Length && k < 128; k++) if (c.Info[k].Depth) if (k < 64) c.Z0 |= 1UL << k; else c.Z1 |= 1UL << (k & 63);
             c.B0 = c.B1 = 0; for (int k = 0; k < c.Info.Length && k < 128; k++) if (c.Info[k].Reach != null && c.Info[k].Reach.Bar) if (k < 64) c.B0 |= 1UL << k; else c.B1 |= 1UL << (k & 63);   // 검은 띠 필터 자리
             c.Fast = c.Raw && SfNative.PollReady && EngineRead.ListOk && c.Mb.Length <= 128; if (!c.Fast) return; c.GoAt = EngineRead.Ptr(c.Go); c.List = new long[n]; c.Pick = new byte[n]; c.Managed = new long[c.Mb.Length]; int found = 0;
             for (int i = 0; i < n; i++) { long at = c.List[i] = EngineRead.Component(c.GoAt, i); c.Pick[i] = 0xff; for (int k = 0; k < c.Mb.Length; k++) if (EngineRead.Ptr(c.Mb[k]) == at) { c.Pick[i] = (byte)k; found++; } }
@@ -190,7 +211,7 @@ namespace StutterFix
         {
             if (infos.TryGetValue(t, out var i)) return i; i = new Info(); infos[t] = i; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             for (var b = t; b != null && b != typeof(MonoBehaviour); b = b.BaseType) if (b.GetMethod("OnRenderImage", all | BindingFlags.DeclaredOnly, null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null) != null) { i.Filter = true; break; }
-            if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.Reach = BarCut.For(t); i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
+            i.Depth = i.Filter && ReadsDepth(t); if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.Reach = BarCut.For(t); i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
             var f = new AccessTools.FieldRef<object, float>[r.Fields.Length]; var n = new AccessTools.FieldRef<object, int>[r.Fields.Length]; var p = new AccessTools.FieldRef<object, Vector2>[r.Fields.Length];
             for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k].Split('.')[0], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = AccessTools.FieldRefAccess<object, float>(x); else if (x.FieldType == typeof(int)) n[k] = AccessTools.FieldRefAccess<object, int>(x); else if (x.FieldType == typeof(Vector2)) p[k] = AccessTools.FieldRefAccess<object, Vector2>(x); else return i; }
             if (t.Name != "VideoBloom")
@@ -225,12 +246,13 @@ namespace StutterFix
             var sb = new System.Text.StringBuilder("켬 " + Enabled + (failed ? " 실패 " + why : "") + " | 프레임 " + Frames + ", 쉬게 함 " + Rested + " (프레임당 " + (Frames > 0 ? (Rested / (double)Frames).ToString("0.00") : "-") + "), 묶음 다시 정함 " + Plans + ", 알파 때문에 깨움 " + KeptForAlpha);
             if (Timing && Frames > 0) sb.Append(", 고르고 끄는 데 프레임당 ").Append((Ticks * 1e6 / System.Diagnostics.Stopwatch.Frequency / Frames).ToString("0.0")).Append("us");
             foreach (var c in cams) if (c.Camera && c.Plan != null) { sb.Append(" | ").Append(c.Camera.name).Append(' ').Append(c.Mb.Length).Append(c.Fast ? "개:" : "개(느린 읽기):"); foreach (int k in c.Plan) sb.Append(' ').Append(c.Mb[k].GetType().Name.Replace("CameraFilterPack", "")); }
+            sb.Append(" | 깊이 그림 ").Append(DepthRest ? "쉬기 켬" : "쉬기 끔").Append(" 본 것 ").Append(DepthFrames).Append(" 쉼 ").Append(DepthSkipped).Append(" 바꿈 ").Append(DepthTurns); foreach (var c in cams) if (c.Camera) sb.Append(' ').Append(c.Camera.name).Append('=').Append(c.Camera.depthTextureMode).Append('/').Append(c.Held).Append("(버퍼 ").Append(c.Camera.commandBufferCount).Append('-').Append(CutDraw.Buffers(c.Camera) + BlurLean.Buffers(c.Camera)).Append(')');
             return sb.ToString();
         }
 #if DEV || AUTOTEST
         internal static string Command(string a)
         {
-            if (a == "on" || a == "off") { Main.Config.FilterRest = a == "on"; Tick(); } else if (a == "reset") { Frames = Rested = KeptForAlpha = Plans = Ticks = 0; } else if (a == "force" || a == "unforce") Force = a == "force"; else if (a == "time") { Timing = true; Frames = Rested = Ticks = 0; } else if (a.StartsWith("prove")) return Prove();
+            if (a == "on" || a == "off") { Main.Config.FilterRest = a == "on"; Tick(); } else if (a == "reset") { Frames = Rested = KeptForAlpha = Plans = Ticks = DepthFrames = DepthSkipped = DepthTurns = 0; } else if (a == "depth on" || a == "depth off") DepthRest = a == "depth on"; else if (a == "force" || a == "unforce") Force = a == "force"; else if (a == "time") { Timing = true; Frames = Rested = Ticks = 0; } else if (a.StartsWith("prove")) return Prove();
             return State();
         }
         // 규칙마다: 그 형식의 필터를 새로 하나 만들어 규칙이 받아들이는 여러 값(상관없는 값은 무작위)으로 무작위 그림을 거르고, 결과가 원본과 바이트까지 같은지 본다

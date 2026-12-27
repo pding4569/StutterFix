@@ -326,9 +326,16 @@ namespace StutterFix
             }
             string s = "종류"; for (int i = 0; i < 32; i++) if (n[i] > 0) s += " " + (TrackColorType)i + " " + n[i]; return s + " | 메시 " + mesh + " 아이콘 " + icon + " 번갈아 " + swap + " 투명 " + zero + " 값 바이트 " + bytes + " 서로 다른 조합 " + gaps.Count;
         }
+        // 매 프레임 색이 변하는 타일 가운데 지금 어느 카메라에든 보인 것이 얼마나 되는지(엔진의 지난 컬링 결과)
+        private static string SeenNow()
+        {
+            int all = 0, on = 0, seen = 0, mesh = 0; var kinds = new int[16];
+            for (int i = 0; i < count; i++) { int k = *(int*)(addr[i] + off[5]); if (k < 2) continue; var r = list[i]; if (EngineRead.Ptr(r.F) == 0) continue; all++; if (!r.F.gameObject.activeInHierarchy) continue; on++; if (r.Mesh) mesh++; var v = r.F.floorRenderer.renderer; if (v != null && v.enabled && v.isVisible) { seen++; if (k < 16) kinds[k]++; } }
+            return "색이 변하는 타일 " + all + " 켜진 것 " + on + " (메시 " + mesh + ") 보이는 것 " + seen + " | 종류별 보이는 것 " + string.Join(" ", kinds);
+        }
         internal static string Command(string a)
         {
-            if (a == "kinds") return Kinds(); if (a == "anim") return FloorAnim.Kinds(); if (a.StartsWith("glow")) return TileGlow.Command(a.Substring(4).Trim());
+            if (a == "seen") return SeenNow(); if (a == "kinds") return Kinds(); if (a == "anim") return FloorAnim.Kinds(); if (a.StartsWith("glow")) return TileGlow.Command(a.Substring(4).Trim());
             if (a == "next off") off[10] = off[5]; else if (a == "next on") off[10] = UnsafeUtility.GetFieldOffset(AccessTools.Field(typeof(scrFloor), "holdLength"));   // 다음 타일이 없는 타일 건너뛰기만 끄고 비교
             else if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "swap on") Swapping = true; else if (a == "swap off") { Swapping = false; for (int i = 0; i < count; i++) Let(list[i]); } else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
             return State() + " | 대조 " + Checks + " 다름 " + Wrong + " (밀린 색이 있던 타일 " + WaitSeen + ", 적용하니 바뀐 것 " + WaitDiff + ", 그 뒤 할 일이 생긴 것 " + WaitBusy + ") " + first;

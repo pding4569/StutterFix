@@ -30,6 +30,7 @@ namespace StutterFix
                 didRunStart = AccessTools.FieldRefAccess<scrFloor, bool>("didRunStart");
                 if (upd != null) h.Hook(upd, transpiler: new HarmonyMethod(typeof(AllocFix), nameof(FloorTranspiler)));
                 InstallInput(h);
+                var paint = AccessTools.PropertySetter(typeof(FloorSpriteRenderer), "color"); if (paint != null) h.Hook(paint, transpiler: new HarmonyMethod(typeof(AllocFix), nameof(PaintTranspiler)));
             }
             catch (Exception ex) { Lg.I("[쓰레기 줄이기] 설치 실패: " + ex.Message); }
         }
@@ -65,6 +66,19 @@ namespace StutterFix
             });
             Lg.I("[쓰레기 줄이기] scrFloor.Update: 볼륨 색 모드용 객체를 필요한 타일만 새로 만듦");
             return list;
+        }
+
+        // 게임은 스프라이트 타일의 색을 쓸 때마다 GetComponent<scrFloor>().seqID 를 읽고 버린다. 색이 변하는 타일이 많은 옛 맵(Flower)에서 프레임당 약 60us.
+        // 값은 쓰이지 않으므로 그 네 명령(this, GetComponent, 필드 읽기, 버리기)만 뺀다. 모양이 다르면 손대지 않는다
+        internal static bool PaintFound;
+        public static IEnumerable<CodeInstruction> PaintTranspiler(IEnumerable<CodeInstruction> code)
+        {
+            var c = new List<CodeInstruction>(code);
+            for (int i = 0; i + 3 < c.Count; i++)
+                if (c[i].opcode == OpCodes.Ldarg_0 && c[i + 1].operand is MethodInfo m && m.Name == "GetComponent" && c[i + 2].opcode == OpCodes.Ldfld && c[i + 3].opcode == OpCodes.Pop)
+                { for (int k = 0; k < 4; k++) { c[i + k].opcode = OpCodes.Nop; c[i + k].operand = null; } PaintFound = true; break; }
+            Lg.I("[쓰레기 줄이기] 스프라이트 타일 색: " + (PaintFound ? "버리는 찾기를 뺌" : "모양이 달라 그대로 둠"));
+            return c;
         }
 
         // 2) 비동기 키 입력(RDInputType_AsyncKeyboard.Main): 프레임마다 여러 번(눌림/뗌/누르고 있음) 불리며, 부를 때마다 HashSet, LINQ Where,

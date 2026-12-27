@@ -10,6 +10,7 @@
 #include <string.h>
 #include <xmmintrin.h>
 #include <emmintrin.h>
+#include "codeledger.h"
 
 namespace {
 typedef unsigned long long u64;
@@ -31,7 +32,7 @@ char* module_;
 // Field offsets, filled in by the managed side in this order. The first block has the same meaning for both kinds of records.
 enum { PTR, R_KEY, R_DUR, R_POS, R_STARTED, R_RUNNING, R_STEPPED, R_EASE, R_OVER, R_PERIOD, R_FS, R_FC, R_FL, R_VS, R_VC, R_VL, COMMON };
 enum { R_DECO = COMMON, R_CS, R_CC, R_CL, D_HITBOX, D_MASKING, D_SHOWN, D_SHADE, D_STICK, D_PLACE, D_SHIFT, D_CROP, D_ANGLE, D_COLOR, D_OPACITY, D_SIZE, D_FACTOR, D_IMAGE, D_PARALLAX, D_CHILD, D_PLACING, D_SPRITE,
-    P_CLAMP, P_REL, D_LINES };
+    P_CLAMP, P_REL, D_HOST, H_OPACITY, D_LINES };
 enum { R_TILE = COMMON, R_MOVER, R_TCS, R_TCC, R_TCL, T_TURN, T_OPACITY, T_LOOK, T_AREA, L_MAT, L_COLOR, L_PLAIN };   // L_: the tile's renderer
 enum { X = 1, Y = 2, TURN = 5, SCALE_X = 7, SCALE_Y = 8, COLOR = 9, OPACITY = 10 };   // DecoAnim.Rec.Key
 enum { TILE_X, TILE_Y, TILE_TURN, TILE_SCALE_X, TILE_SCALE_Y, TILE_OPACITY, TILE_COLOR };         // FloorAnim.Rec.Key
@@ -95,7 +96,7 @@ extern "C" int __stdcall sf_step_init(char* module)
 {
     for (int i = 0; i < static_cast<int>(sizeof(CODE) / sizeof(CODE[0])); i++)
     {
-        u64 h = 0xCBF29CE484222325ull; const unsigned char* p = reinterpret_cast<unsigned char*>(module) + CODE[i].rva; for (unsigned k = 0; k < CODE[i].size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+        const u64 h = CodeHash(module + CODE[i].rva, CODE[i].size);
         if (h != CODE[i].hash) return i + 1;
     }
     module_ = module; return 0;
@@ -144,11 +145,11 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
         const int key = I(r, o[R_KEY]); float e; if (!easing.Value(r, o, to, dur, f->linear, &e)) { f->stop = 4; break; }
         if (key == COLOR || key == OPACITY)
         {
-            if (B(d, o[D_STICK])) { f->stop = 5; break; }
+            float under = 1.0f; if (B(d, o[D_STICK])) { const char* host = P(d, o[D_HOST]); if (!host) { f->stop = 5; break; } under = F(host, o[H_OPACITY]); }   // stuck to a tile: its opacity counts too
             alignas(16) float c[4]; float opacity;
             if (key == COLOR) { for (int k = 0; k < 4; k++) c[k] = Mix(F(r, o[R_CS] + 4 * k), F(r, o[R_CC] + 4 * k), e, wide); opacity = F(d, o[D_OPACITY]); }
             else { memcpy(c, d + o[D_COLOR], 16); opacity = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); }
-            const float a = c[3] * opacity; char* sprite = P(d, o[D_SPRITE]); sprite = sprite ? P(sprite, o[PTR]) : nullptr; if (!(a > 0.0f) || !sprite || B(sprite, 0x138)) { f->stop = 5; break; }
+            const float a = wide ? static_cast<float>(static_cast<double>(c[3]) * static_cast<double>(opacity) * static_cast<double>(under)) : c[3] * opacity * under; char* sprite = P(d, o[D_SPRITE]); sprite = sprite ? P(sprite, o[PTR]) : nullptr; if (!(a > 0.0f) || !sprite || B(sprite, 0x138)) { f->stop = 5; break; }
             W(r, o[R_POS], to); r[o[R_STEPPED]] = 1;
             if (key == COLOR) { memcpy(r + o[R_CL], c, 16); memcpy(d + o[D_COLOR], c, 16); } else { W(r, o[R_FL], opacity); W(d, o[D_OPACITY], opacity); }
             c[3] = a; memcpy(d + o[D_SHADE], c, 16); color(sprite, c); i++; f->steps++; continue;

@@ -979,14 +979,19 @@ namespace StutterFix
 
         private static void Compact()
         {
-            int w = 0;
-            for (int i = 0; i < recs.Count; i++)
+#if DEV || AUTOTEST
+            List<Rec> want = null; if (AnimStep.Verify) { want = new List<Rec>(recs.Count); foreach (var r in recs) if (r.Running || r.Shadow != null) want.Add(r); }
+#endif
+            var a = ListPack<Rec>.Items(recs); int n = recs.Count, w = 0, from = 0;
+            for (int i = 0; i < n; i++)
             {
-                var r = recs[i];
-                if (r.Running || r.Shadow != null) { if (w != i) recs[w] = r; w++; }
-                else r.InList = false;
+                var r = a[i]; if (r.Running || r.Shadow != null) continue;
+                r.InList = false; if (i > from) w = ListPack<Rec>.Move(a, from, i, w); from = i + 1;
             }
-            if (w < recs.Count) recs.RemoveRange(w, recs.Count - w);
+            w = ListPack<Rec>.Move(a, from, n, w); if (w < n) recs.RemoveRange(w, n - w);
+#if DEV || AUTOTEST
+            if (want != null) AnimStep.Packed(want, recs);
+#endif
         }
 
         private static void Error(Exception ex)

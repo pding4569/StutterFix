@@ -779,6 +779,7 @@ namespace StutterFix
         // Dormancy 가 이미 거는 장식 후크(ApplyColor/SetVisible/SetMaskingType/EnableMeshRenderer/Setup/Awake)와 SetDepth 후크에서 부른다.
         internal static void CollapseMarkDirty(scrDecoration d)
         {
+            if(gpuCollapseSeen==null)return; // 계획이 없으면 표시할 곳도 없다(첫 계획은 모든 키를 새로 읽는다)
             var vd=d as scrVisualDecoration;if(vd==null)return;
             if(vd.spriteRenderer)gpuCollapseDirtyIds.Add(vd.spriteRenderer.GetInstanceID());
             if(vd.meshRenderer)gpuCollapseDirtyIds.Add(vd.meshRenderer.GetInstanceID());

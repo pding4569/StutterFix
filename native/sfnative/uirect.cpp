@@ -16,6 +16,7 @@
 #include <cstring>
 #include <emmintrin.h>
 #include "nearpage.h"
+#include "codeledger.h"
 
 typedef unsigned long long u64;
 namespace {
@@ -84,11 +85,10 @@ extern "C" int __stdcall sf_rect_mode(char* module, int how)
     {
         for (const Code& c : CODE)
         {
-            u64 h = 0xCBF29CE484222325ull; const unsigned char* const p = reinterpret_cast<unsigned char*>(module) + c.rva;
-            for (unsigned k = 0; k < c.size; k++) h = (h ^ p[k]) * 0x100000001B3ull;
+            const u64 h = CodeHash(module + c.rva, c.size);
             if (h != c.hash) return -1 - static_cast<int>(&c - CODE);
         }
-        unsigned char* const at = reinterpret_cast<unsigned char*>(module) + CODE[0].rva; if (reinterpret_cast<uintptr_t>(at) & 7) return -4;
+        unsigned char* const at = reinterpret_cast<unsigned char*>(module) + CODE[0].rva; if (reinterpret_cast<uintptr_t>(at) & 7) return -4; if (CodeTaken(at, 8)) return -10;
         nesting = reinterpret_cast<const int*>(module + Nesting); systemIndex = reinterpret_cast<const int*>(module + System); dispatch = reinterpret_cast<char* const*>(module + Dispatch); queue = reinterpret_cast<Queue>(module + CODE[1].rva);
         if (*systemIndex < 0 || *systemIndex > 63 || *dispatch == nullptr) return -5;
         if (!stub) stub = NearPage(reinterpret_cast<uint64_t>(at)); if (!stub) return -6;
@@ -98,7 +98,7 @@ extern "C" int __stdcall sf_rect_mode(char* module, int how)
         DWORD old; if (!VirtualProtect(stub, 4096, PAGE_EXECUTE_READ, &old)) return -7; FlushInstructionCache(GetCurrentProcess(), stub, 4096);
         original = reinterpret_cast<Check>(stub + 32); const long long gap = stub - (at + 5); if (gap > INT32_MAX || gap < INT32_MIN) return -8;
         unsigned char word[8]; memcpy(word, at, 8); memcpy(&before, word, 8); word[0] = 0xE9; const int d = static_cast<int>(gap); memcpy(word + 1, &d, 4); memcpy(&after, word, 8);
-        cell = reinterpret_cast<volatile LONG64*>(at); ready = true;
+        cell = reinterpret_cast<volatile LONG64*>(at); CodeNote(at, &before, &after, 8); ready = true;
     }
     if (!hooked) { if (!Swap(true)) return -9; hooked = true; } mode = how; return 0;
 }
@@ -110,6 +110,7 @@ extern "C" void __stdcall sf_rect_status(long long* out, int clear) { for (int i
 namespace {
 const int Deep = 12; struct Text { char* obj; char* array; u64 first; unsigned scale; int depth; float v[Deep][8]; }; Text* texts; int textCap;
 enum { TEXT_CACHED, TEXT_RECT, TEXT_CHANGED, TEXT_LEGACY, TEXT_ENV, TEXT_SCALE, TEXT_ARRAY };
+bool ahead = true; inline void Get(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 // 뿌리까지 훑으며 적거나(write) 견준다. 못 읽으면 false
 bool Walk(Text& r, char* rect, bool write)
 {
@@ -127,6 +128,16 @@ bool Walk(Text& r, char* rect, bool write)
 extern "C" int __stdcall sf_text_look(char* const* list, int n, long long kind, const int* off, int* out)
 {
     if (n > textCap) { const int cap = n + 64; Text* const t = static_cast<Text*>(_aligned_malloc(sizeof(Text) * cap, 64)); if (!t) return -1; memset(static_cast<void*>(t), 0, sizeof(Text) * cap); if (texts) { memcpy(static_cast<void*>(t), texts, sizeof(Text) * textCap); _aligned_free(texts); } texts = t; textCap = cap; }
+    // 글자마다 객체 -> 문자 배열·RectTransform -> 계층을 차례로 따라가며 기다리지 않도록 단계별로 한꺼번에 부른다. 견주는 일은 아래에서 그대로 한다
+    if (ahead) for (int from = 0; from < n; from += 16)
+    {
+        const int k = n - from < 16 ? n - from : 16; char* const* const l = list + from; char* r[16]; const Text* const t = texts + from;
+        for (int i = 0; i < k; i++) { Get(&t[i]); Get(t[i].v[1]); Get(t[i].v[3]); if (l[i]) for (int f = TEXT_RECT; f <= TEXT_ARRAY; f++) Get(l[i] + off[f]); }
+        for (int i = 0; i < k; i++) { r[i] = l[i] ? P(l[i], off[TEXT_RECT]) : nullptr; if (r[i]) Get(r[i] + off[TEXT_CACHED]); if (l[i]) if (const char* const a = P(l[i], off[TEXT_ARRAY])) Get(a + 0x20); }
+        for (int i = 0; i < k; i++) { r[i] = r[i] ? P(r[i], off[TEXT_CACHED]) : nullptr; if (r[i]) Get(r[i] + 0x28); }
+        for (int i = 0; i < k; i++) if (r[i]) { const char* const h = P(r[i], 0x28); if (!h) { r[i] = nullptr; continue; } Get(h); }
+        for (int i = 0; i < k; i++) if (r[i]) { const char* const h = P(r[i], 0x28); const long long at = I(r[i], 0x30); Get(P(h, 0x20) + at * 4); Get(P(h, 0x18) + at * 48 + 16); Get(P(h, 0x18) + at * 48 + 43); }
+    }
     int left = 0;
     for (int i = 0; i < n; i++)
     {
@@ -146,3 +157,4 @@ extern "C" void __stdcall sf_text_note(char* o, int i, long long kind, const int
     r.array = a; r.first = *reinterpret_cast<u64*>(a + 0x20); r.scale = *reinterpret_cast<unsigned*>(o + off[TEXT_SCALE]); r.obj = o;
 }
 extern "C" void __stdcall sf_text_clear() { if (texts) memset(static_cast<void*>(texts), 0, sizeof(Text) * textCap); }
+extern "C" void __stdcall sf_text_ahead(int on) { ahead = on != 0; }
