@@ -108,10 +108,10 @@ namespace StutterFix
             for (int k = 0; k < read.Length; k++)
             {
                 var name = a.Fields[k].Split('.'); var f = t.GetField(name[0], all); if (f == null) return null; var ft = f.FieldType.IsEnum ? typeof(int) : f.FieldType;
-                if (ft == typeof(float)) { var g = AccessTools.FieldRefAccess<object, float>(f); read[k] = o => g(o); } else if (ft == typeof(int)) { var g = AccessTools.FieldRefAccess<object, int>(f); read[k] = o => g(o); } else if (ft == typeof(bool)) { var g = AccessTools.FieldRefAccess<object, bool>(f); read[k] = o => g(o) ? 1 : 0; }
-                else if (ft == typeof(Vector2)) { var g = AccessTools.FieldRefAccess<object, Vector2>(f); if (name[1] == "x") read[k] = o => g(o).x; else read[k] = o => g(o).y; } else return null;
+                if (ft == typeof(float)) { var g = RawField.Ref<float>(f); read[k] = o => g(o); } else if (ft == typeof(int)) { var g = RawField.Ref<int>(f); read[k] = o => g(o); } else if (ft == typeof(bool)) { var g = RawField.Ref<bool>(f); read[k] = o => g(o) ? 1 : 0; }
+                else if (ft == typeof(Vector2)) { var g = RawField.Ref<Vector2>(f); if (name[1] == "x") read[k] = o => g(o).x; else read[k] = o => g(o).y; } else return null;
             }
-            var sh = t.GetField("SCShader", all); if (sh != null && sh.FieldType == typeof(Shader)) a.Shader = AccessTools.FieldRefAccess<object, Shader>(sh); if (a.Bar && a.Shader == null) return null; a.Read = read; return a;
+            var sh = t.GetField("SCShader", all); if (sh != null && sh.FieldType == typeof(Shader)) a.Shader = RawField.Ref<Shader>(sh); if (a.Bar && a.Shader == null) return null; a.Read = read; return a;
         }
 
         internal static bool Enabled, Window; private static bool failed, ready; private static string why = ""; private static IntPtr set; private static float nextTry; private static int patched, width, height, open; private static bool planned; private static Harmony harmony;

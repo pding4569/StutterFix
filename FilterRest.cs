@@ -2,11 +2,37 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.LowLevel;
 
 namespace StutterFix
 {
+    // 필드 하나를 읽는 함수. AccessTools.FieldRefAccess 는 부를 때마다 함수를 새로 컴파일해서(하나 약 1ms) 곡 중에 필터를 처음 보면 27ms 멈췄다(7777 13.8초, scam 24.6초 5ms).
+    // 필드 자리를 바로 읽으면 컴파일이 없다. 켤 때 한 번 값을 맞춰 보고, 다르면 예전 방식으로
+    internal static unsafe class RawField
+    {
+        private sealed class Slot<T> { internal int At; internal ref T Get(object o) { return ref UnsafeUtility.As<byte, T>(ref *(byte*)(TileRest.Address(o) + At)); } }
+        private sealed class Probe { public float A = 1.5f; public int B = -7; public bool C = true; public Vector2 D = new Vector2(2.25f, -3f); public string E = "e"; }
+        private static int state;   // 0 아직, 1 바로 읽기, -1 예전 방식
+        internal static bool Ready()
+        {
+            if (state != 0) return state > 0; state = -1;
+            try
+            {
+                var p = new Probe(); var t = typeof(Probe); state = 1; bool ok = Ref<float>(t.GetField("A"))(p) == 1.5f && Ref<int>(t.GetField("B"))(p) == -7 && Ref<bool>(t.GetField("C"))(p) && Ref<Vector2>(t.GetField("D"))(p) == p.D && ReferenceEquals(Ref<string>(t.GetField("E"))(p), p.E);
+                Ref<float>(t.GetField("A"))(p) = 4f; if (!ok || p.A != 4f) state = -1;
+            }
+            catch (Exception ex) { state = -1; Lg.I("[필드 읽기] 예전 방식으로: " + ex.Message); }
+            return state > 0;
+        }
+        internal static AccessTools.FieldRef<object, T> Ref<T>(FieldInfo f)
+        {
+            if (!Ready() || f.IsStatic || f.DeclaringType.IsValueType) return AccessTools.FieldRefAccess<object, T>(f);
+            return new Slot<T> { At = UnsafeUtility.GetFieldOffset(f) }.Get;
+        }
+    }
+
     // 켜져 있지만 화면을 전혀 바꾸지 않는 필터(세기 0, 화면 밖에 있는 검은 띠, 값이 기본인 색 보정)를 그리는 동안만 쉬게 한다.
     // 맵은 필터를 끄는 대신 세기를 0 으로 두는 일이 많다: scam 은 늘 평균 2.2개, Lost 1.9개, Windflower 1.4개(2026-12-23 표본). 하나가 화면 전체를 한 번 이상 읽고 쓴다.
     // 근거: 필터 셰이더의 식이 그 값에서 정확히 원본 픽셀을 낸다(mad(세기, 효과-원본, 원본) 꼴, 또는 모든 표본이 같은 자리). 규칙마다 게임 안에서 무작위 그림으로 바이트 대조한다(filterrest prove).
@@ -82,6 +108,7 @@ namespace StutterFix
         internal static void Install()
         {
             if (installed) return;
+            RawField.Ready();
             try
             {
                 foreach (var r in Rules) rules[r.Type] = r; foreach (var n in OneNew.Split(' ')) ones.Add("CameraFilterPack_" + n); foreach (var n in OneOld.Split(' ')) ones.Add("CameraFilterPackLegacy_" + n);
@@ -213,11 +240,11 @@ namespace StutterFix
             for (var b = t; b != null && b != typeof(MonoBehaviour); b = b.BaseType) if (b.GetMethod("OnRenderImage", all | BindingFlags.DeclaredOnly, null, new[] { typeof(RenderTexture), typeof(RenderTexture) }, null) != null) { i.Filter = true; break; }
             i.Depth = i.Filter && ReadsDepth(t); if (!i.Filter || !t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")) return i; i.Reach = BarCut.For(t); i.One = ones.Contains(t.Name); if (!rules.TryGetValue(t.Name, out var r)) return i;
             var f = new AccessTools.FieldRef<object, float>[r.Fields.Length]; var n = new AccessTools.FieldRef<object, int>[r.Fields.Length]; var p = new AccessTools.FieldRef<object, Vector2>[r.Fields.Length];
-            for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k].Split('.')[0], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = AccessTools.FieldRefAccess<object, float>(x); else if (x.FieldType == typeof(int)) n[k] = AccessTools.FieldRefAccess<object, int>(x); else if (x.FieldType == typeof(Vector2)) p[k] = AccessTools.FieldRefAccess<object, Vector2>(x); else return i; }
+            for (int k = 0; k < f.Length; k++) { var x = t.GetField(r.Fields[k].Split('.')[0], all); if (x == null) return i; if (x.FieldType == typeof(float)) f[k] = RawField.Ref<float>(x); else if (x.FieldType == typeof(int)) n[k] = RawField.Ref<int>(x); else if (x.FieldType == typeof(Vector2)) p[k] = RawField.Ref<Vector2>(x); else return i; }
             if (t.Name != "VideoBloom")
             {
                 var time = t.GetField("TimeX", all); var mat = t.GetField("SCMaterial", all); var sh = t.GetField("SCShader", all); if (time != null && time.FieldType != typeof(float) || mat?.FieldType != typeof(Material) || sh?.FieldType != typeof(Shader)) return i;
-                if (time != null) i.Time = AccessTools.FieldRefAccess<object, float>(time); i.Mat = AccessTools.FieldRefAccess<object, Material>(mat); i.Shader = AccessTools.FieldRefAccess<object, Shader>(sh); if (r.One) i.One = true;
+                if (time != null) i.Time = RawField.Ref<float>(time); i.Mat = RawField.Ref<Material>(mat); i.Shader = RawField.Ref<Shader>(sh); if (r.One) i.One = true;
             }
             i.F = f; i.I = n; i.V = p; i.Rule = r; return i;
         }
@@ -250,8 +277,23 @@ namespace StutterFix
             return sb.ToString();
         }
 #if DEV || AUTOTEST
+        // 바로 읽은 값과 리플렉션으로 읽은 값을 나란히: filterrest fields
+        private static string Fields()
+        {
+            int n = 0, bad = 0, kinds = 0; string first = ""; const BindingFlags all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic; var seen = new HashSet<Type>();
+            void Same(Type t, string name, object x, object y) { n++; if (Equals(x, y)) return; bad++; if (first.Length == 0) first = t.Name + "." + name + " " + x + "/" + y; }
+            foreach (var c in cams) for (int q = 0; c.Mb != null && q < c.Mb.Length; q++)
+            {
+                var m = c.Mb[q]; var i = c.Info[q]; if (!m) continue; var t = m.GetType(); if (seen.Add(t) && (i.Rule != null || i.Reach != null)) kinds++;
+                if (i.Rule != null) { for (int k = 0; k < i.Rule.Fields.Length; k++) { var f = t.GetField(i.Rule.Fields[k].Split('.')[0], all); var v = f.GetValue(m); if (f.FieldType.IsEnum) v = Convert.ToInt32(v); Same(t, f.Name, i.F[k] != null ? i.F[k](m) : i.I[k] != null ? i.I[k](m) : (object)i.V[k](m), v); }
+                    if (i.Time != null) Same(t, "TimeX", i.Time(m), t.GetField("TimeX", all).GetValue(m)); if (i.Mat != null) { n++; if (!ReferenceEquals(i.Mat(m), t.GetField("SCMaterial", all).GetValue(m))) bad++; } if (i.Shader != null) { n++; if (!ReferenceEquals(i.Shader(m), t.GetField("SCShader", all).GetValue(m))) bad++; } }
+                if (i.Reach != null && i.Reach.Read != null) for (int k = 0; k < i.Reach.Fields.Length; k++) { var w = i.Reach.Fields[k].Split('.'); var v = t.GetField(w[0], all).GetValue(m); if (v is Vector2 u) v = w[1] == "x" ? u.x : u.y; else if (v is bool b) v = b ? 1f : 0f; else v = Convert.ToSingle(v); Same(t, i.Reach.Fields[k], i.Reach.Read[k](m), v); }
+            }
+            return "필드 " + (RawField.Ready() ? "바로 읽기" : "예전 방식") + ", 필터 종류 " + kinds + ", 대조 " + n + " 다름 " + bad + " " + first;
+        }
         internal static string Command(string a)
         {
+            if (a == "fields") return Fields();
             if (a == "on" || a == "off") { Main.Config.FilterRest = a == "on"; Tick(); } else if (a == "reset") { Frames = Rested = KeptForAlpha = Plans = Ticks = DepthFrames = DepthSkipped = DepthTurns = 0; } else if (a == "depth on" || a == "depth off") DepthRest = a == "depth on"; else if (a == "force" || a == "unforce") Force = a == "force"; else if (a == "time") { Timing = true; Frames = Rested = Ticks = 0; } else if (a.StartsWith("prove")) return Prove();
             return State();
         }
