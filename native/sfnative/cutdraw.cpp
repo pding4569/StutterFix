@@ -21,6 +21,7 @@
 #include "cutdraw_shader_bytes.h"
 #include "cuttwin_shader_bytes.h"
 #include "cutmany_shader_bytes.h"
+#include "cutgrab_shader_bytes.h"
 
 template<class T> static void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
 static ID3D11Device* device; static ID3D11DeviceContext* context;
@@ -55,6 +56,7 @@ struct GateNote { uint64_t turn; char what; float on, off; int tables, streak; }
 static void GateSay(char what,double on,double off,int tables) { GateNote& g=gateNotes[gateCount++%64]; g={gateTurn,what,static_cast<float>(on*qpcUs),static_cast<float>(off*qpcUs),tables,streak}; }
 static void GateReset() { fenceSet=fenceEver=false; calm=8; lastWarm=0; warmSeen=0; gate=-1; hot=streak=judge=delays=tries=probe=again=0; breakAt=0; gateTurn=banUntil=0; savedAverage=0; lastEnd=0; judgedAt=0; }
 static volatile LONG cfgOmit=0;   // 상한 시험(화면이 틀린다): 1 마스크, 2 24바이트 묶음, 4 28바이트 묶음을 아예 안 그림
+static volatile LONG cfgBlend=1;   // 혼합 모드 장식(종류 5: 정점 단계·상수·성질이 1 과 같다)도 자른다
 static volatile LONG cfgBatch=1, cfgFlutter=0;   // 시험: 일곱 장면마다 그대로 -> 살핌 -> 자름을 돌아가며
 static int Gate(bool always) { gateTurn++; if(cfgFlutter) return static_cast<int>(gateTurn/7%3); if(always || cfgMode==2) return 2; if(!context || !fenceEver) return 1; if(hot) return probe?0:2; if(gateTurn-lastWarm<static_cast<uint64_t>(streak>=8?8:calm)) return 0; lastWarm=gateTurn; return 1; }   // 0 손대지 않음, 1 그림만 살핌, 2 자름
 static double Middle(int n) { float t[64]; for(int k=0;k<n;k++) t[k]=laps[(gateTurn-static_cast<uint64_t>(k))%64]; std::nth_element(t,t+n/2,t+n); return t[n/2]; }
@@ -88,9 +90,10 @@ static void Fence(bool building)
 }
 
 // ---------- 지금 묶여 있는 상태 (장면 시작 때 물어보고 그 뒤로 따라간다) ----------
-static ID3D11PixelShader* sPs; static ID3D11VertexShader* sVs; static ID3D11ShaderResourceView* sSrv; static ID3D11SamplerState* sSampler; static ID3D11RasterizerState* sRs; static ID3D11BlendState* sBlend; static ID3D11DepthStencilState* sDepth;
+static ID3D11PixelShader* sPs; static ID3D11VertexShader* sVs; static ID3D11ShaderResourceView* sSrv; static ID3D11RasterizerState* sRs; static ID3D11BlendState* sBlend; static ID3D11DepthStencilState* sDepth;
 static ID3D11Buffer *sVb, *sIb, *sCb[4], *sPCb, *sUv; static UINT sUvStride, sUvOff, sStride, sVbOff, sIbOff, sNsc; static DXGI_FORMAT sIbFmt; static D3D11_PRIMITIVE_TOPOLOGY sTopo; static D3D11_VIEWPORT sVp; static UINT sNvp; static D3D11_RECT sSc[16];
-static ID3D11GeometryShader* manyGs; static bool gsOn, gsGame, vpMany; static volatile LONG cfgMate=1, cfgMany=1; static uint64_t bunches;   // 가위 16개를 한 번에(cutmany.hlsl): 지금 묶여 있는지, 게임이 자기 것을 묶었는지, 뷰포트 16개를 넣었는지
+static ID3D11GeometryShader *manyGs, *grabGs; static int gsOn; static bool gsGame, vpMany;   // gsOn: 1 보통, 2 혼합 모드(cutgrab.hlsl)
+static volatile LONG cfgMate=1, cfgMany=1; static uint64_t bunches;   // 가위 16개를 한 번에(cutmany.hlsl): 지금 묶여 있는지, 게임이 자기 것을 묶었는지, 뷰포트 16개를 넣었는지
 static bool rsCut;                                  // 지금 가위를 켠 복제 상태가 묶여 있음
 // 셰이더 종류(2026-12-22 게임 에셋의 DXBC 로 확인): 텍스처 알파가 0 이면 바탕에 아무것도 남기지 않는다
 //   1 Sprites/Default           위치에 cb3[1].xy(뒤집기), UV 그대로,                 출력 (rgb*a, a)
@@ -98,7 +101,7 @@ static bool rsCut;                                  // 지금 가위를 켠 복�
 //   3 Legacy Particles/Additive 위치 그대로,              UV * cb0[3].xy + cb0[3].zw, 출력 (rgb, a) - 원본 계수가 원본 알파일 때만
 //   4 Sprites/Mask              위치·UV 그대로(물체 cb0, 카메라 cb1), 알파 < 픽셀 cb0[3].x 면 버림 - 기준이 0 보다 클 때만. 버린 픽셀은 색·깊이·스텐실 어디에도 남지 않으므로 섞기·스텐실 상태를 묻지 않는다
 template<class T> struct Known { T* shader; int kind; }; static std::vector<Known<ID3D11PixelShader>> knownPs; static std::vector<Known<ID3D11VertexShader>> knownVs; static int psKind, vsKind;
-struct SamplerInfo { bool ok, ru, rv; }; static std::unordered_map<ID3D11SamplerState*,SamplerInfo> samplers; static SamplerInfo sampler;
+struct SamplerInfo { bool ok, ru, rv; }; static std::unordered_map<ID3D11SamplerState*,SamplerInfo> samplers; static SamplerInfo sampler, samplerAt[2]; static int psRaw;   // 혼합 모드(종류 5)는 0번 칸이 저장한 화면, 1번 칸이 장식 그림이다. sampler 는 지금 셰이더가 장식 그림을 읽는 칸의 것
 static std::unordered_map<ID3D11RasterizerState*,ID3D11RasterizerState*> scissorOn; static std::unordered_map<ID3D11BlendState*,int> blendOk; static std::unordered_map<ID3D11DepthStencilState*,bool> depthOk; static int bOk; static bool dOk;   // bOk: 1 = (0,0,0,0) 이면 바탕 그대로, 2 = 알파만 0 이어도 바탕 그대로
 
 static int BlendOk(ID3D11BlendState* s)
@@ -136,7 +139,7 @@ static ID3D11RasterizerState* ScissorOn(ID3D11RasterizerState* s)
 static const GUID kGridId={0x6d2f1c4a,0x5b0e,0x4d7e,{0x9a,0x11,0x3c,0x52,0x7e,0x08,0xb1,0x64}};
 // 그리기 하나(같은 그림 중 짐작한 자리에 가장 가까운 것으로 찾는다)의 계획. now 는 렌더 스레드만, ahead 는 state 가 4 인 동안 일꾼만, 2 면 렌더 스레드가 만진다
 struct Kept { cut::Sheet now, ahead; std::atomic<int> state{0}; cut::Affine last; double sx[2][4]={}, sy[2][4]={}, gx[4]={}, gy[4]={}; bool guessed=false; double miss[3]={-1,-1,-1}, px[4]={}, py[4]={}, margin=0, guessErr=0; double at[4][3]={}, was[4][3]={}; float uv[4][2]={}; double err=0; uint64_t seen=0; int run=0, order=0; bool ru=false, rv=false; };   // state: 0 없음, 1 줄 섬, 4 세우는 중, 2 다 됨
-struct Picture { int state=3; uint64_t used=0; const void* res=nullptr; bool audit=false; int round=0, dumped=0; ID3D11ShaderResourceView* view=nullptr; UINT w=0,h=0; int shift=2,words=0,rows=0,rest=0; std::shared_ptr<const cut::Grid> grid; std::shared_ptr<cut::Grid> fresh; std::atomic<uint32_t> ready{0}; std::atomic<uint32_t> ticket{0}; std::vector<Kept*> kept, prev, pool; uint64_t turn=0; size_t next=0; uint32_t version=0; ~Picture() { for(auto l:{&kept,&prev,&pool}) for(auto k:*l) delete k; } };   // state: 0 기다림, 1 GPU 계산 중, 2 준비됨, 3 안 씀, 4 아직 필요 없었음
+struct Picture { int state=3; uint64_t used=0; const void* res=nullptr; bool audit=false; int round=0, dumped=0; ID3D11ShaderResourceView* view=nullptr; UINT w=0,h=0; int shift=2,words=0,rows=0,rest[6]={}; std::shared_ptr<const cut::Grid> grid; std::shared_ptr<cut::Grid> fresh; std::atomic<uint32_t> ready{0}; std::atomic<uint32_t> ticket{0}; std::vector<Kept*> kept, prev, pool; uint64_t turn=0; size_t next=0; uint32_t version=0; ~Picture() { for(auto l:{&kept,&prev,&pool}) for(auto k:*l) delete k; } };   // state: 0 기다림, 1 GPU 계산 중, 2 준비됨, 3 안 씀, 4 아직 필요 없었음
 // 그림 번호는 SRV 자신에 붙여 둔다(그림이 지워지고 같은 주소가 다시 쓰여도 헷갈리지 않는다). 정리할 때마다 세대가 바뀌어 옛 번호는 무시된다
 struct Tag { uint32_t generation; int32_t index; }; static uint32_t generation=1;
 static std::vector<Picture*> pictures; static std::vector<int> waiting; static int current=-1;   // current: 지금 묶인 그림
@@ -177,7 +180,7 @@ static void Touches()
 }
 static bool GridInit()
 {
-    if(gridCs) return true; if(!manyGs && FAILED(device->CreateGeometryShader(kCutMany,sizeof(kCutMany),nullptr,&manyGs))) manyGs=nullptr; if(FAILED(device->CreateComputeShader(cut_grid,sizeof(cut_grid),nullptr,&gridCs))) return false;
+    if(gridCs) return true; if(!manyGs && FAILED(device->CreateGeometryShader(kCutMany,sizeof(kCutMany),nullptr,&manyGs))) manyGs=nullptr; if(!grabGs && FAILED(device->CreateGeometryShader(kCutGrab,sizeof(kCutGrab),nullptr,&grabGs))) grabGs=nullptr; if(FAILED(device->CreateComputeShader(cut_grid,sizeof(cut_grid),nullptr,&gridCs))) return false;
     D3D11_BUFFER_DESC d={32,D3D11_USAGE_DEFAULT,D3D11_BIND_CONSTANT_BUFFER,0,0,0}; if(FAILED(device->CreateBuffer(&d,nullptr,&gridCb))) return false;
     for(auto& j:jobs)
     {
@@ -361,13 +364,14 @@ static void StepEnd() { if(cfgSteps<=0) return; if(InterlockedDecrement(&cfgStep
 // ---------- 그리기 ----------
 static bool scDirty;   // 우리가 가위 사각형을 바꿨음
 typedef void(STDMETHODCALLTYPE* FGs)(ID3D11DeviceContext*,ID3D11GeometryShader*,ID3D11ClassInstance* const*,UINT); typedef void(STDMETHODCALLTYPE* FViewports)(ID3D11DeviceContext*,UINT,const D3D11_VIEWPORT*);
-static void Many(bool on) { if(on!=gsOn) { Orig<FGs>(23)(context,on?manyGs:nullptr,nullptr,0); gsOn=on; } if(on && !vpMany) { D3D11_VIEWPORT v[16]; for(auto& x:v) x=sVp; Orig<FViewports>(44)(context,16,v); vpMany=true; } }
-static void Whole() { if(gsOn) Many(false); if(rsCut) { Orig<FRs>(43)(context,sRs); rsCut=false; } if(scDirty && !ScissorOn(sRs)) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; } }
+static void Many(int on) { if(on!=gsOn) { Orig<FGs>(23)(context,on==2?grabGs:on?manyGs:nullptr,nullptr,0); gsOn=on; } if(on && !vpMany) { D3D11_VIEWPORT v[16]; for(auto& x:v) x=sVp; Orig<FViewports>(44)(context,16,v); vpMany=true; } }
+static void Whole() { if(gsOn) Many(0); if(rsCut) { Orig<FRs>(43)(context,sRs); rsCut=false; } if(scDirty && !ScissorOn(sRs)) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; } }
 static void Settle() { Flush(); Whole(); if(scDirty) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; } }   // 게임이 묶은 상태 그대로
 // 진단: 자르지 못한 그리기를 (셰이더 쌍, 상태)별로 센다. 파일로 적으라는 요청이 있을 때만
 struct NoteKey { void *ps,*vs; int kind; UINT n,stride,bits; bool operator==(const NoteKey& o) const { return !memcmp(this,&o,sizeof(o)); } }; struct Note { NoteKey k; uint64_t count; }; static std::vector<Note> notes; static volatile LONG cfgNotes=0;
 // 카메라 행렬: 앞 카메라와 같으면 유니티가 버퍼를 다시 올리지 않아 후크로는 볼 수 없다. 그때는 C# 이 렌더 직전에 순서대로 넘긴 것을 쓴다
 static float viaVp[16]; static bool viaSet, viaReady;
+static UINT whyBits;   // 진단: 이 그리기에서 늘어난 이유 번호들
 static UINT missing;   // 진단: 못 찾은 버퍼 (1 정점, 2 색인, 4 물체, 8 카메라, 16 재질, 32 목록이 꽉 참)
 static char rawNote[2048]; static int rawAt; static std::vector<uint64_t> rawSeen;   // 진단: 아는 셰이더의 정점 배치(셰이더·간격마다 한 번)
 static void Raw(UINT start,INT base)
@@ -380,7 +384,7 @@ static void Raw(UINT start,INT base)
 }
 static void Mark(UINT n)
 {
-    NoteKey k; memset(&k,0,sizeof(k)); k.ps=sPs; k.vs=sVs; k.kind=psKind*10+vsKind; { UINT size=0; while((n>>size)>1) size++; k.n=n==6?6u:1000u+size; } k.stride=sStride; k.bits=(cBound?1u:0u)|(bOk&1?2u:0u)|(bOk&2?4u:0u)|(dOk?8u:0u)|(sTopo==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST?16u:0u)|(sIbFmt==DXGI_FORMAT_R16_UINT?32u:0u)|(sNvp==1?64u:0u)|(missing<<8);
+    NoteKey k; memset(&k,0,sizeof(k)); k.ps=sPs; k.vs=sVs; k.kind=psKind*10+vsKind; { UINT size=0; while((n>>size)>1) size++; k.n=n==6?6u:1000u+size; } k.stride=sStride; k.bits=(cBound?1u:0u)|(bOk&1?2u:0u)|(bOk&2?4u:0u)|(dOk?8u:0u)|(sTopo==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST?16u:0u)|(sIbFmt==DXGI_FORMAT_R16_UINT?32u:0u)|(sNvp==1?64u:0u)|(missing<<8)|(whyBits<<16);
     for(auto& x:notes) if(x.k==k) { x.count++; return; } if(notes.size()<256) notes.push_back({k,1});
 }
 // 진단: 그리기마다 GPU 시각을 찍어 (셰이더, 그림 크기, 색인 수)별로 더한다. 파일 요청(clock:)이 있을 때만, 결과는 여섯 장면 뒤에 기다리지 않고 읽는다
@@ -414,11 +418,11 @@ static void Paint(const cut::Sheet& old,UINT n,UINT start,INT base,FIndexed draw
 {
     Flush(); if(!rsCut) { Orig<FRs>(43)(context,ScissorOn(sRs)); rsCut=true; }
     scDirty=true; auto set=Orig<FScissor>(45); auto& rects=old.out; size_t leave=cfgBreak && rects.size()>1?rects.size()/2:rects.size();
-    if(cfgMany && manyGs && !gsGame && sNvp==1 && psKind!=4 && leave>2)
+    if(cfgMany && manyGs && (psRaw!=5 || grabGs) && !gsGame && sNvp==1 && psKind!=4 && leave>2)
     {
-        Many(true); for(size_t i=0;i<leave;i+=16) { D3D11_RECT d[16]={}; for(size_t j=0;j<16 && i+j<leave;j++) { auto& r=rects[i+j]; d[j]={r.l,r.t,r.r,r.b}; } set(context,16,d); draw(context,n,start,base); bunches++; }
+        Many(psRaw==5?2:1); for(size_t i=0;i<leave;i+=16) { D3D11_RECT d[16]={}; for(size_t j=0;j<16 && i+j<leave;j++) { auto& r=rects[i+j]; d[j]={r.l,r.t,r.r,r.b}; } set(context,16,d); draw(context,n,start,base); bunches++; }
     }
-    else { Many(false); for(auto& r:rects) { if(!leave--) continue; D3D11_RECT d={r.l,r.t,r.r,r.b}; set(context,1,&d); draw(context,n,start,base); } }
+    else { Many(0); for(auto& r:rects) { if(!leave--) continue; D3D11_RECT d={r.l,r.t,r.r,r.b}; set(context,1,&d); draw(context,n,start,base); } }
     cs_stat.cut++; cs_stat.rects+=rects.size(); cs_stat.pixels+=static_cast<uint64_t>(old.whole-old.area);
 }
 // 여러 사각형 묶음(파티클). 큰 것만 하나씩 잘라 그리고 나머지는 이어진 만큼 한 번에 그린다. 차례가 그대로라 결과가 같다
@@ -438,7 +442,7 @@ static int Batch(UINT n,UINT start,INT base,FIndexed draw,int kind,Open* vb,Open
         const double area=std::fabs((static_cast<double>(v[1].x)-v[0].x)*(static_cast<double>(v[2].y)-v[0].y)-(static_cast<double>(v[2].x)-v[0].x)*(static_cast<double>(v[1].y)-v[0].y))*toPx; if(!(area>=40000)) continue;
         how[i]=One(v,kind,p,k,o,w,sheets[i]); if(how[i]) hits++;
     }
-    if(!hits) { p.rest=15; return 0; }   // 자를 것이 없는 묶음은 한동안 읽지 않는다
+    if(!hits) { p.rest[psRaw]=15; return 0; }   // 자를 것이 없는 묶음은 한동안 읽지 않는다
     UINT from=0; auto plain=[&](UINT to) { if(to>from) { Flush(); Whole(); draw(context,(to-from)*6,start+from*6,base); } };
     for(UINT i=0;i<m;i++) if(how[i]) { plain(i); if(how[i]==2) Paint(*sheets[i],6,start+i*6,base,draw); from=i+1; } plain(m); return 1;
 }
@@ -452,7 +456,7 @@ static int Try(UINT n,UINT start,INT base,FIndexed draw)
     missing=0; const int kind=psKind==vsKind?psKind:0; if(!cBound || !kind) { cs_stat.why[0]++; return 0; }
     if(kind==4 && MaskIdle()) { idleMasks++; return 1; }
     const bool many=n!=6; if(cfgOmit && ((cfgOmit&1 && kind==4) || (many && ((cfgOmit&2 && sStride==24) || (cfgOmit&4 && sStride==28))))) return 1;
-    if(many) { auto x=current<0?nullptr:pictures[current]; if(x) x->used=cs_stat.scenes; if(n%6 || n>6*512 || kind==4 || !cfgBatch || !x || !sampler.ok || (warmOnly && x->state!=4) || x->state==3) { cs_stat.why[3]++; return 0; } if(x->rest) { x->rest--; cs_stat.why[3]++; return 0; } }
+    if(many) { auto x=current<0?nullptr:pictures[current]; if(x) x->used=cs_stat.scenes; if(n%6 || n>6*512 || kind==4 || !cfgBatch || !x || !sampler.ok || (warmOnly && x->state!=4) || x->state==3) { cs_stat.why[3]++; return 0; } if(x->rest[psRaw]) { x->rest[psRaw]--; cs_stat.why[3]++; return 0; } }
     if((kind!=4 && (!(bOk&(kind==3?2:1)) || !dOk)) || sTopo!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || (kind!=4 && sStride!=24) || sIbFmt!=DXGI_FORMAT_R16_UINT || sNvp!=1 || base<0) { cs_stat.why[1]++; return 0; }
     Lap(-1); Open *vb=Find(sVb), *ib=Find(sIb), *obj=Find(sCb[kind==4?0:1]), *frame=Find(sCb[kind==4?1:2]), *own=Find(kind==4?sPCb:sCb[kind==1?3:0]);   // own: 셰이더마다 다른 상수(뒤집기 / UV 배율)
     UINT vat=sVbOff+static_cast<UINT>(base)*sStride, iat=sIbOff+start*2;
@@ -548,7 +552,7 @@ static int One(const Corner* v,int kind,Picture& p,const float* k,const float* o
 static void STDMETHODCALLTYPE HDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT s,INT b)
 {
     auto f=Orig<FIndexed>(12); if(cBusy) { f(c,n,s,b); return; } cs_stat.draws++;
-    LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); int done=Try(n,s,b,f); QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs;
+    LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); uint64_t why0[9]; if(cfgNotes) memcpy(why0,cs_stat.why,sizeof(why0)); int done=Try(n,s,b,f); if(cfgNotes) { whyBits=0; for(int i=0;i<9;i++) if(cs_stat.why[i]!=why0[i]) whyBits|=1u<<i; } QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs;
     if(!done) { if(cfgNotes) { Mark(n); if(sStride!=24 || psKind==4) Raw(s,b); } Flush(); Whole(); f(c,n,s,b); } ClockDraw(n,static_cast<UINT>(done)); if(twinOn && cBound) { Settle(); TwinRun([&] { f(c,n,s,b); }); }
 }
 #define PASS(NAME,SLOT,PARAMS,ARGS) static void STDMETHODCALLTYPE NAME PARAMS { if(!cBusy) { Flush(); Whole(); } reinterpret_cast<void(STDMETHODCALLTYPE*)PARAMS>(cOrig[SLOT])ARGS; }
@@ -569,13 +573,14 @@ PASS(HExecute,58,(ID3D11DeviceContext* c,ID3D11CommandList* l,BOOL r),(c,l,r))
 PASS(HClearState,110,(ID3D11DeviceContext* c),(c))
 PASS(HFlushAll,111,(ID3D11DeviceContext* c),(c))
 template<class T> static int KindOf(const std::vector<Known<T>>& a,T* p) { for(auto& x:a) if(x.shader==p) return x.kind; return 0; }
+static int Same(int kind) { return kind==5?(cfgBlend?1:0):kind; }
 static void STDMETHODCALLTYPE HVsCb(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11Buffer* const* b) { if(!cBusy) for(UINT i=0;i<n;i++) if(s+i<4) sCb[s+i]=b?b[i]:nullptr; reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11Buffer* const*)>(cOrig[7])(c,s,n,b); }
 static void STDMETHODCALLTYPE HPsCb(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11Buffer* const* b) { if(!cBusy && s==0 && n) sPCb=b?b[0]:nullptr; reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11Buffer* const*)>(cOrig[16])(c,s,n,b); }
 static void STDMETHODCALLTYPE HPsCb1(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11Buffer* const* b,const UINT* f,const UINT* k) { if(!cBusy) sPCb=nullptr; reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11Buffer* const*,const UINT*,const UINT*)>(cOrig[123])(c,s,n,b,f,k); }
 static void STDMETHODCALLTYPE HPsSrv(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11ShaderResourceView* const* v) { if(!cBusy && s==0 && n) { auto x=v?v[0]:nullptr; if(x!=sSrv) { sSrv=x; current=PictureOf(x); } } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11ShaderResourceView* const*)>(cOrig[8])(c,s,n,v); }
-static void STDMETHODCALLTYPE HPs(ID3D11DeviceContext* c,ID3D11PixelShader* p,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { sPs=p; psKind=n==0?KindOf(knownPs,p):0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,ID3D11ClassInstance* const*,UINT)>(cOrig[9])(c,p,k,n); }
-static void STDMETHODCALLTYPE HSampler(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11SamplerState* const* v) { if(!cBusy && s==0 && n) { sSampler=v?v[0]:nullptr; sampler=SamplerOf(sSampler); } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11SamplerState* const*)>(cOrig[10])(c,s,n,v); }
-static void STDMETHODCALLTYPE HVs(ID3D11DeviceContext* c,ID3D11VertexShader* p,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { sVs=p; vsKind=n==0?KindOf(knownVs,p):0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11VertexShader*,ID3D11ClassInstance* const*,UINT)>(cOrig[11])(c,p,k,n); }
+static void STDMETHODCALLTYPE HPs(ID3D11DeviceContext* c,ID3D11PixelShader* p,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { sPs=p; psRaw=n==0?KindOf(knownPs,p):0; psKind=Same(psRaw); sampler=samplerAt[psRaw==5]; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,ID3D11ClassInstance* const*,UINT)>(cOrig[9])(c,p,k,n); }
+static void STDMETHODCALLTYPE HSampler(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11SamplerState* const* v) { if(!cBusy && s<2 && n) { for(UINT i=s;i<2 && i<s+n;i++) samplerAt[i]=SamplerOf(v?v[i-s]:nullptr); sampler=samplerAt[psRaw==5]; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11SamplerState* const*)>(cOrig[10])(c,s,n,v); }
+static void STDMETHODCALLTYPE HVs(ID3D11DeviceContext* c,ID3D11VertexShader* p,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { sVs=p; vsKind=n==0?Same(KindOf(knownVs,p)):0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11VertexShader*,ID3D11ClassInstance* const*,UINT)>(cOrig[11])(c,p,k,n); }
 static void STDMETHODCALLTYPE HVb(ID3D11DeviceContext* c,UINT s,UINT n,ID3D11Buffer* const* b,const UINT* st,const UINT* o) { if(!cBusy && s==0 && n) { sVb=b?b[0]:nullptr; sStride=st?st[0]:0; sVbOff=o?o[0]:0; } if(!cBusy && s<=1 && s+n>1) { const UINT i=1-s; sUv=b?b[i]:nullptr; sUvStride=st?st[i]:0; sUvOff=o?o[i]:0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,ID3D11Buffer* const*,const UINT*,const UINT*)>(cOrig[18])(c,s,n,b,st,o); }
 static void STDMETHODCALLTYPE HIb(ID3D11DeviceContext* c,ID3D11Buffer* b,DXGI_FORMAT f,UINT o) { if(!cBusy) { sIb=b; sIbFmt=f; sIbOff=o; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,DXGI_FORMAT,UINT)>(cOrig[19])(c,b,f,o); }
 static void STDMETHODCALLTYPE HTopo(ID3D11DeviceContext* c,D3D11_PRIMITIVE_TOPOLOGY t) { if(!cBusy) sTopo=t; reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,D3D11_PRIMITIVE_TOPOLOGY)>(cOrig[24])(c,t); }
@@ -589,7 +594,7 @@ static void STDMETHODCALLTYPE HTargetsUav(ID3D11DeviceContext* c,UINT n,ID3D11Re
 static void STDMETHODCALLTYPE HBlend(ID3D11DeviceContext* c,ID3D11BlendState* s,const FLOAT f[4],UINT m) { if(!cBusy) { sBlend=s; bOk=m==0xffffffff?BlendOk(s):0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11BlendState*,const FLOAT*,UINT)>(cOrig[35])(c,s,f,m); }
 static void STDMETHODCALLTYPE HDepth(ID3D11DeviceContext* c,ID3D11DepthStencilState* s,UINT r) { if(!cBusy) { sDepth=s; dOk=DepthOk(s); } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11DepthStencilState*,UINT)>(cOrig[36])(c,s,r); }
 static void STDMETHODCALLTYPE HRs(ID3D11DeviceContext* c,ID3D11RasterizerState* s) { if(!cBusy) { sRs=s; rsCut=false; } Orig<FRs>(43)(c,s); }
-static void STDMETHODCALLTYPE HGs(ID3D11DeviceContext* c,ID3D11GeometryShader* g,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { gsGame=g!=nullptr; gsOn=false; } Orig<FGs>(23)(c,g,k,n); }
+static void STDMETHODCALLTYPE HGs(ID3D11DeviceContext* c,ID3D11GeometryShader* g,ID3D11ClassInstance* const* k,UINT n) { if(!cBusy) { gsGame=g!=nullptr; gsOn=0; } Orig<FGs>(23)(c,g,k,n); }
 static void STDMETHODCALLTYPE HViewports(ID3D11DeviceContext* c,UINT n,const D3D11_VIEWPORT* v) { if(!cBusy) { vpMany=false; sNvp=n; if(n && v) sVp=v[0]; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,const D3D11_VIEWPORT*)>(cOrig[44])(c,n,v); }
 static void STDMETHODCALLTYPE HScissors(ID3D11DeviceContext* c,UINT n,const D3D11_RECT* r) { if(!cBusy) { sNsc=std::min(16u,n); for(UINT i=0;i<sNsc;i++) sSc[i]=r[i]; scDirty=false; } Orig<FScissor>(45)(c,n,r); }
 
@@ -609,8 +614,8 @@ static void Begin(void* data)
     plan.cell=std::max<int>(bunch?static_cast<int>(cfgCell):std::max(static_cast<int>(cfgCell),96),(static_cast<int>(std::max(cW,cH))+63)/64); plan.merge=bunch?static_cast<int>(cfgMerge):std::max(static_cast<int>(cfgMerge),24000); plan.most=bunch?static_cast<int>(cfgMost):std::min(static_cast<int>(cfgMost),32); { static int64_t last[3]={}; const int64_t now[3]={plan.cell,plan.merge,plan.most}; if(memcmp(last,now,sizeof(now))) { memcpy(last,now,sizeof(now)); cfgStamp++; } }
     ID3D11RenderTargetView* rt[8]={}; ID3D11DepthStencilView* ds=nullptr; c->OMGetRenderTargets(8,rt,&ds); BoundOf(8,rt); sRtv=rt[0]; sDsv=ds; TwinBegin(rt[0],ds); for(auto& r:rt) Drop(r); Drop(ds);
     // 지금 상태를 물어보고 참조는 바로 놓는다(묶여 있는 동안은 살아 있다)
-    ID3D11ClassInstance* ci[1]; UINT n=0; c->PSGetShader(&sPs,ci,&n); if(sPs) sPs->Release(); psKind=KindOf(knownPs,sPs); n=0; c->VSGetShader(&sVs,ci,&n); if(sVs) sVs->Release(); vsKind=KindOf(knownVs,sVs);
-    c->PSGetShaderResources(0,1,&sSrv); current=PictureOf(sSrv); if(sSrv) sSrv->Release(); c->PSGetSamplers(0,1,&sSampler); sampler=SamplerOf(sSampler); if(sSampler) sSampler->Release();
+    ID3D11ClassInstance* ci[1]; UINT n=0; c->PSGetShader(&sPs,ci,&n); if(sPs) sPs->Release(); psRaw=KindOf(knownPs,sPs); psKind=Same(psRaw); n=0; c->VSGetShader(&sVs,ci,&n); if(sVs) sVs->Release(); vsKind=Same(KindOf(knownVs,sVs));
+    c->PSGetShaderResources(0,1,&sSrv); current=PictureOf(sSrv); if(sSrv) sSrv->Release(); ID3D11SamplerState* held[2]={}; c->PSGetSamplers(0,2,held); for(int i=0;i<2;i++) { samplerAt[i]=SamplerOf(held[i]); Drop(held[i]); } sampler=samplerAt[psRaw==5];
     c->RSGetState(&sRs); if(sRs) sRs->Release(); float bf[4]; UINT mask=0,ref; c->OMGetBlendState(&sBlend,bf,&mask); bOk=mask==0xffffffff?BlendOk(sBlend):0; if(sBlend) sBlend->Release(); c->OMGetDepthStencilState(&sDepth,&ref); dOk=DepthOk(sDepth); if(sDepth) sDepth->Release();
     c->IAGetVertexBuffers(0,1,&sVb,&sStride,&sVbOff); if(sVb) sVb->Release(); c->IAGetVertexBuffers(1,1,&sUv,&sUvStride,&sUvOff); if(sUv) sUv->Release(); c->IAGetIndexBuffer(&sIb,&sIbFmt,&sIbOff); if(sIb) sIb->Release(); c->IAGetPrimitiveTopology(&sTopo); c->VSGetConstantBuffers(0,4,sCb); for(auto b:sCb) if(b) b->Release(); c->PSGetConstantBuffers(0,1,&sPCb); if(sPCb) sPCb->Release();
     D3D11_VIEWPORT vps[16]; sNvp=16; c->RSGetViewports(&sNvp,vps); if(sNvp) sVp=vps[0]; sNsc=16; c->RSGetScissorRects(&sNsc,sSc); rsCut=scDirty=false; openCount=deferredCount=0; { ID3D11GeometryShader* g=nullptr; n=0; c->GSGetShader(&g,ci,&n); gsGame=g!=nullptr; if(g) g->Release(); gsOn=vpMany=false; }
@@ -639,17 +644,17 @@ static void Learn(void* data,int kind)
 static void ReleaseTables() { GateReset(); Restore(); TwinFree(); TaskClear(); ShapeFree(); for(auto p:pictures) { Drop(p->view); delete p; } pictures.clear(); waiting.clear(); current=-1; generation++; for(auto& j:jobs) j.busy=j.stale=false; }
 static void Release()
 {
-    ReleaseTables(); TwinRelease(); TaskStop(); Drop(shapeRead); shapeBusy=false; for(auto& j:jobs) { Drop(j.out); Drop(j.read); Drop(j.uav); } Drop(gridCs); Drop(gridCb); Drop(manyGs); Drop(fence); for(auto& q:stamps) Drop(q); Drop(stampSpan); clockState=0; GateReset();
+    ReleaseTables(); TwinRelease(); TaskStop(); Drop(shapeRead); shapeBusy=false; for(auto& j:jobs) { Drop(j.out); Drop(j.read); Drop(j.uav); } Drop(gridCs); Drop(gridCb); Drop(manyGs); Drop(grabGs); Drop(fence); for(auto& q:stamps) Drop(q); Drop(stampSpan); clockState=0; GateReset();
     for(auto& x:scissorOn) { auto k=x.first; auto s=x.second; if(k) k->Release(); if(s) s->Release(); } for(auto& x:blendOk) x.first->Release(); for(auto& x:depthOk) x.first->Release(); for(auto& x:samplers) x.first->Release();
     scissorOn.clear(); blendOk.clear(); depthOk.clear(); samplers.clear(); for(auto& x:knownPs) x.shader->Release(); for(auto& x:knownVs) x.shader->Release(); knownPs.clear(); knownVs.clear(); Drop(context); Drop(device); cCam=nullptr;
 }
-static void __stdcall Event(int id,void* data) { if(id==0) Begin(data); else if(id==1) End(); else if(id==4) { if(data) static_cast<IUnknown*>(data)->Release(); } else if(id==2) ReleaseTables(); else if(id==5) Release(); else if(id==6) { if(data) { memcpy(viaVp,data,sizeof(viaVp)); viaSet=true; if(!cActive && cfgMode) { if(gate<0) gate=Gate(cfgTwin!=0 || cfgDump!=0); LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); if(gate==2) TaskFill(viaVp); QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs; } } } else if(id>16 && id<=20) Learn(data,id-16); }
+static void __stdcall Event(int id,void* data) { if(id==0) Begin(data); else if(id==1) End(); else if(id==4) { if(data) static_cast<IUnknown*>(data)->Release(); } else if(id==2) ReleaseTables(); else if(id==5) Release(); else if(id==6) { if(data) { memcpy(viaVp,data,sizeof(viaVp)); viaSet=true; if(!cActive && cfgMode) { if(gate<0) gate=Gate(cfgTwin!=0 || cfgDump!=0); LARGE_INTEGER t0,t1; QueryPerformanceCounter(&t0); if(gate==2) TaskFill(viaVp); QueryPerformanceCounter(&t1); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs; } } } else if(id>16 && id<=21) Learn(data,id-16); }
 
 extern "C" {
 void __stdcall sf_cut_touch(const void* res,int never) { if(!res) return; AcquireSRWLockExclusive(&touchLock); if(touches.size()<4096) touches.push_back({res,never!=0}); ReleaseSRWLockExclusive(&touchLock); InterlockedExchange(&touched,1); }
 // 렌더 스레드와 겹쳐 읽는 진단용(자동 시험): 목록이 256개를 넘지 않고 값이 조금 어긋나도 된다
 void __stdcall sf_cut_dump(const wchar_t* path) { if(!wcsncmp(path,L"clock:",6)) { wcsncpy_s(clockPath,path+6,_TRUNCATE); clockSums.clear(); clockScenes=0; clockTotal=0; InterlockedExchange(&cfgClock,40); return; } if(!wcsncmp(path,L"steps:",6)) { wcsncpy_s(stepPath,path+6,_TRUNCATE); InterlockedExchange(&cfgSteps,60); return; } wcsncpy_s(dumpPath,path,_TRUNCATE); InterlockedExchange(&cfgDump,1); }
-void __stdcall sf_cut_range(int from,int to) { if(from==-1) { cfgOldMargin=to; return; } if(from==-2) { cfgReuse=to; return; } if(from==-3) { cfgWorkers=std::min(2,std::max(0,to)); return; } if(from==-4) { cfgTwin=to; twinScenes=twinBad=twinPixels=twinDraws=twinFirst=twinChecks=0; twinMax=twinAt=twinMost=0; twinError[0]=0; return; } if(from==-5) { cfgBreak=to; return; } if(from==-6) { cfgFlutter=to; return; } if(from==-7) { cfgBatch=to; return; } if(from==-8) { cfgOmit=to; return; } if(from==-10) { cfgMany=to; return; } if(from==-11) { cfgMate=to; return; } if(from==-9) { cfgBase=to; memset(baseSum,0,sizeof(baseSum)); memset(baseCount,0,sizeof(baseCount)); return; } cfgFrom=from; cfgTo=to; }
+void __stdcall sf_cut_range(int from,int to) { if(from==-1) { cfgOldMargin=to; return; } if(from==-2) { cfgReuse=to; return; } if(from==-3) { cfgWorkers=std::min(2,std::max(0,to)); return; } if(from==-4) { cfgTwin=to; twinScenes=twinBad=twinPixels=twinDraws=twinFirst=twinChecks=0; twinMax=twinAt=twinMost=0; twinError[0]=0; return; } if(from==-5) { cfgBreak=to; return; } if(from==-6) { cfgFlutter=to; return; } if(from==-7) { cfgBatch=to; return; } if(from==-8) { cfgOmit=to; return; } if(from==-10) { cfgMany=to; return; } if(from==-11) { cfgMate=to; return; } if(from==-12) { cfgBlend=to; return; } if(from==-9) { cfgBase=to; memset(baseSum,0,sizeof(baseSum)); memset(baseCount,0,sizeof(baseCount)); return; } cfgFrom=from; cfgTo=to; }
 // 쌍둥이 검사 결과: 비교한 장면, 다른 장면, 다른 픽셀 합, 그리기 수, 처음 다른 장면, 최대 차이, 처음 다른 자리, 한 장면 최대 다른 픽셀
 int __stdcall sf_cut_twin(unsigned long long* v,char* error,int size) { v[0]=twinScenes; v[1]=twinBad; v[2]=twinPixels; v[3]=twinDraws; v[4]=twinFirst; v[5]=twinMax; v[6]=twinAt; v[7]=twinMost; v[8]=twinChecks; strcpy_s(error,static_cast<size_t>(size),twinError); return 1; }
 int __stdcall sf_cut_audit(int round,unsigned long long* counts) { cfgAudit=round; if(counts) { counts[0]=audited; counts[1]=auditBad; } return 1; }

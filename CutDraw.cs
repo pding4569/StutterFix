@@ -22,7 +22,12 @@ namespace StutterFix
 
         private static readonly AccessTools.FieldRef<scrCamera, RenderTexture> rtRef = AccessTools.FieldRefAccess<scrCamera, RenderTexture>("camRT");
         // 번호는 네이티브(cutdraw.cpp)의 셰이더 종류와 같다. 뒤의 키워드 판은 같은 식이고 UV 를 텍셀 가운데로 맞추기만 한다
-        private static readonly string[][] shaders = { new[] { "1", "Sprites/Default", "" }, new[] { "2", "Sprites/Tile", "" }, new[] { "2", "Sprites/Tile", "USE_POINT_SAMPLING" }, new[] { "3", "Legacy Shaders/Particles/Additive", "" }, new[] { "4", "Sprites/Mask", "" } };
+        private static readonly string[][] shaders = { new[] { "1", "Sprites/Default", "" }, new[] { "2", "Sprites/Tile", "" }, new[] { "2", "Sprites/Tile", "USE_POINT_SAMPLING" }, new[] { "3", "Legacy Shaders/Particles/Additive", "" }, new[] { "4", "Sprites/Mask", "" },
+            // 혼합 모드 장식. 스물다섯 판 모두 (알파 x 색, 알파)를 내고 그 알파는 그림 알파 x 정점 색이라, 그림이 투명한 자리는 (0,0,0,0) 이다. 정점 단계와 상수 배치는 Sprites/Default 와 같다.
+            // 저장한 화면은 자기 픽셀 자리에서만 읽는다. 장식이 쓰는 여섯 판에는 0 으로 나눌 수 있는 식이 없다
+            new[] { "5", Blend, "BLENDMODES_MODE_SCREEN" }, new[] { "5", Blend, "BLENDMODES_MODE_LINEARDODGE" }, new[] { "5", Blend, "BLENDMODES_MODE_OVERLAY" }, new[] { "5", Blend, "BLENDMODES_MODE_SOFTLIGHT" }, new[] { "5", Blend, "BLENDMODES_MODE_DIFFERENCE" }, new[] { "5", Blend, "BLENDMODES_MODE_MULTIPLY" },
+            new[] { "5", Blend, "BLENDMODES_MODE_SCREEN|USE_POINT_SAMPLING" }, new[] { "5", Blend, "BLENDMODES_MODE_LINEARDODGE|USE_POINT_SAMPLING" }, new[] { "5", Blend, "BLENDMODES_MODE_OVERLAY|USE_POINT_SAMPLING" }, new[] { "5", Blend, "BLENDMODES_MODE_SOFTLIGHT|USE_POINT_SAMPLING" }, new[] { "5", Blend, "BLENDMODES_MODE_DIFFERENCE|USE_POINT_SAMPLING" }, new[] { "5", Blend, "BLENDMODES_MODE_MULTIPLY|USE_POINT_SAMPLING" } };
+        private const string Blend = "Hidden/BlendModes/SpritesDefault/Grab";
         private static Camera camera; private static RenderTexture texture; private static int width, height; private static CommandBuffer begin, end; private static IntPtr callback, pinned; private static bool failed, learned; private static scnGame level;
         internal static int Cell = 64, Merge = 6000, Most = 64, Mode = 1;   // Mode: 1 GPU 가 밀릴 때만, 2 늘(시험)
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_cut_touch(IntPtr resource, int never);
@@ -94,7 +99,7 @@ namespace StutterFix
                 Marshal.AddRef(ptr); pinned = ptr;   // 게임이 같은 프레임에 그림을 바꿔도 이미 기록한 이벤트의 포인터는 유효해야 한다
                 held = true; level = scnGame.instance;
                 begin = new CommandBuffer { name = "StutterFix.CutDraw.시작" }; end = new CommandBuffer { name = "StutterFix.CutDraw.끝" };
-                begin.IssuePluginEventAndData(callback, 0, ptr); end.IssuePluginEventAndData(callback, 1, ptr);
+                Stir(begin); begin.IssuePluginEventAndData(callback, 0, ptr); end.IssuePluginEventAndData(callback, 1, ptr);
                 camera = cam; texture = rt; width = rt.width; height = rt.height;
                 cam.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, begin); cam.AddCommandBuffer(CameraEvent.AfterForwardAlpha, end); Watch(true);
             }
@@ -135,12 +140,23 @@ namespace StutterFix
                 rt.Create(); var ptr = rt.GetNativeTexturePtr();
                 foreach (var row in shaders)
                 {
-                    var sh = Shader.Find(row[1]); if (!sh) continue; var m = new Material(sh); if (row[2] != "") m.EnableKeyword(row[2]); var cb = new CommandBuffer { name = "StutterFix.CutDraw.셰이더" };
-                    try { cb.SetRenderTarget(rt); cb.DrawMesh(mesh, Matrix4x4.identity, m, 0, 0); cb.IssuePluginEventAndData(callback, 16 + int.Parse(row[0]), ptr); Graphics.ExecuteCommandBuffer(cb); }
+                    var sh = Shader.Find(row[1]); if (!sh) continue; var m = new Material(sh); if (row[2] != "") foreach (var word in row[2].Split('|')) m.EnableKeyword(word); var cb = new CommandBuffer { name = "StutterFix.CutDraw.셰이더" };
+                    try { cb.SetRenderTarget(rt); cb.DrawMesh(mesh, Matrix4x4.identity, m, 0, m.passCount - 1);   // 혼합 모드는 화면을 저장하는 단계가 앞에 있어 마지막 것이 그리는 단계다. 아무것도 안 그려졌으면 앞 줄의(이미 아는) 셰이더가 그대로 묶여 있어 아무 일도 없다
+                        cb.IssuePluginEventAndData(callback, 16 + int.Parse(row[0]), ptr); Graphics.ExecuteCommandBuffer(cb); }
                     finally { cb.Release(); UnityEngine.Object.Destroy(m); }
                 }
             }
             finally { RenderTexture.ReleaseTemporary(rt); UnityEngine.Object.Destroy(mesh); }
+        }
+        // 스프라이트의 색·뒤집기 상수와 물체 행렬은 값이 앞 그리기와 같으면 유니티가 다시 올리지 않는다. 앞 장면부터 줄곧 같으면 네이티브가 값을 볼 길이 없어 그 장식들을 통째로 그렸다.
+        // 장면 앞에서 넓이 없는 삼각형 하나를 있을 수 없는 값으로 그려 두면, 첫 스프라이트에서 반드시 다시 올라온다(화면에는 아무것도 안 그려진다)
+        internal static bool StirOn = true; private static Material stir; private static Mesh dot;
+        private static void Stir(CommandBuffer cb)
+        {
+            if (!StirOn) return;
+            if (!stir) { var sh = Shader.Find("Sprites/Default"); if (!sh) return; stir = new Material(sh) { name = "StutterFix.CutDraw.흔들기", hideFlags = HideFlags.HideAndDontSave }; stir.SetColor("_RendererColor", new Color(0.375f, 0.25f, 0.125f, 0.0625f)); stir.SetVector("_Flip", new Vector4(3f, 5f, 7f, 9f)); }
+            if (!dot) dot = new Mesh { name = "StutterFix.CutDraw.점", hideFlags = HideFlags.HideAndDontSave, vertices = new Vector3[3], uv = new Vector2[3], colors = new Color[3], triangles = new[] { 0, 1, 2 } };
+            cb.DrawMesh(dot, Matrix4x4.TRS(new Vector3(0.375f, 0.625f, 0.875f), Quaternion.identity, new Vector3(3f, 5f, 7f)), stir, 0, 0);   // 물체 행렬도 있을 수 없는 값으로. 기본값이면 바로 뒤의 묶음(역시 기본값)이 다시 올라오지 않는다
         }
         private static bool held;   // 네이티브가 표·상태를 들고 있음
         private static void Detach()
@@ -160,7 +176,7 @@ namespace StutterFix
         }
         // 맵이 바뀌면 옛 그림의 표를 버린다. 정리 이벤트에는 살아 있는 D3D 객체가 필요 없다
         internal static void Forget() { if (!held || !SfNative.CutReady) return; Detach(); held = false; touched.Clear(); var cb = new CommandBuffer { name = "StutterFix.CutDraw.정리" }; try { cb.IssuePluginEventAndData(callback, 2, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } }
-        internal static void Shutdown() { try { if (SfNative.CutReady) { Detach(); Forget(); if (pass != null) { foreach (var x in pass) x.Release(); pass = null; } if (learned) { learned = false; var cb = new CommandBuffer { name = "StutterFix.CutDraw.끝정리" }; try { cb.IssuePluginEventAndData(callback, 5, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } } } } finally { failed = false; if (patched) { patched = false; harmony.Unhook(harmony.Id); } } }
+        internal static void Shutdown() { try { if (SfNative.CutReady) { Detach(); Forget(); if (pass != null) { foreach (var x in pass) x.Release(); pass = null; } if (learned) { learned = false; var cb = new CommandBuffer { name = "StutterFix.CutDraw.끝정리" }; try { cb.IssuePluginEventAndData(callback, 5, IntPtr.Zero); Graphics.ExecuteCommandBuffer(cb); } finally { cb.Release(); } } } } finally { failed = false; if (stir) UnityEngine.Object.Destroy(stir); if (dot) UnityEngine.Object.Destroy(dot); stir = null; dot = null; if (patched) { patched = false; harmony.Unhook(harmony.Id); } } }
         internal static unsafe string State()
         {
             if (!SfNative.CutReady) return "네이티브 없음"; Status s; sf_cut_status(&s); double n = Math.Max(1, s.scenes);
