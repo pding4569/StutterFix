@@ -206,3 +206,4 @@ EXPORTS
     sf_grab_event @203
     sf_grab_mode @204
     sf_grab_status @205
+    sf_grab_trail @206

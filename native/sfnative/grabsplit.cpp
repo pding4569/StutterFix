@@ -7,17 +7,21 @@
 //     자르는 자리 앞에 화면 읽기가 있었으면 뒤 작업의 상태에도 같은 그림을 엔진 함수로 넣어 준다(원래 한 작업이었을 때 그 자리에 있던 상태와 같다).
 //  2. 이름 있는 화면 읽기: 한 프레임에 맨 처음 것만 읽는다. 작업이 나뉘면 누가 처음인지 정해지지 않으므로 하나라도 있으면 원래대로 작업 하나로 둔다.
 //  - 자르는 자리: 앞뒤가 원래도 한 번에 묶이지 않는 곳에서만 자른다(Apart). 그래야 묶음과 꼭짓점 계산이 바뀌지 않는다.
+//  - 언제 정하는가: 엔진은 목록 정렬도 작업으로 하고 그리기 작업만 그 끝을 기다린다. 메인 스레드가 목록을 볼 때는 아직 정렬 중일 수 있다(처음에는 메인에서 잘랐는데, 곡 밖에서 센 수가 프레임마다 달라 알게 됐다).
+//    그래서 메인은 작업마다 목표 자리만 적어 두고, 정렬이 끝난 뒤 가장 먼저 시작한 작업 하나가 경계를 모두 계산한다. 나머지는 그 끝(몇 us)을 기다린다. 그 전에는 어느 작업도 목록을 고치지 않는다.
 //  - 엔진 코드가 확인한 것과 한 바이트라도 다르면 아무것도 하지 않는다. 고치는 코드는 메인 스레드만 지나가는 곳이고, 고치는 것도 메인 스레드에서 한다.
 #include <windows.h>
+#include <intrin.h>
 #include <cstdint>
 #include <cstring>
+#include "grabcut.h"
 #include "nearpage.h"
 
 namespace
 {
 typedef unsigned long long u64;
 typedef void(__fastcall* Start)(char* loop, void* fence, u64 a, u64 b, char* context);
-typedef void(__fastcall* Execute)(char* device, int count, void* job, char** jobs, char* loop, void* fence);
+typedef void(__fastcall* Execute)(char* device, int count, void* job, char** jobs, char* loop, void* fence);   // job 은 작업 함수: 우리 것을 넣고 원래 것(재질 묶기를 거칠 수도 있다)은 그 안에서 부른다
 typedef void(__fastcall* CopyTexture)(char* sheet, const unsigned* name, const char* from);
 struct Code { unsigned rva, size; u64 hash; };
 const Code CODE[] = {
@@ -30,71 +34,98 @@ const Code CODE[] = {
 constexpr u64 StartHash = 0x883200D49C082336ull;
 constexpr unsigned Lea = 0x3C0CF6, CallStart = 0x3C102D, CallExecute = 0x3C0D11, GrabName = 0x216FF28, SpriteOne = 0x2D72B0;
 constexpr unsigned Grab = 0x4000000, HasGrab = 0x10, Small = 200;
-enum { LISTS, SPLIT, NAMED, EXTRA, SHORT, JOBS, ITEMS, GRABS, FIRST, STUCK, GIVEN, COUNT };
-long long total[COUNT]; long mode; bool ready, hooked, active; u64 firstGrab;
+enum { LISTS, SPLIT, NAMED, EXTRA, SHORT, JOBS, ITEMS, STUCK, GIVEN, ODD, COUNT };
+long long total[COUNT]; long mode; bool ready, hooked;
 Start start; CopyTexture copyTexture; const unsigned* grabName; unsigned char* stub; unsigned char* engine;
+typedef void(__fastcall* Job)(char* job, char* loop);
+
+// 메인 스레드가 목록마다 적어 두는 것. 작업의 "화면 읽기 있음" 칸(엔진은 0 아니면 1)에 번호 + 2 를 넣어 작업이 찾아온다
+constexpr int Most = 16, Lists = 128;
+struct List { char* loop; Job next; const char* grabbed; u64 items, first; int count; bool split, cut; volatile long stage; char* job[Most]; u64 aim[Most], border[Most + 1]; float matrix[16]; };
+List lists[Lists]; int nextList; List* open;
 
 inline char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 inline u64 Q(const char* p, int o) { return *reinterpret_cast<const u64*>(p + o); }
 inline unsigned& D(char* p, int o) { return *reinterpret_cast<unsigned*>(p + o); }
-
-void __fastcall Started(char* loop, void* fence, u64 a, u64 b, char* context)
-{
-    unsigned& flags = D(loop, 0x320); if (!mode || !(flags & HasGrab)) { start(loop, fence, a, b, context); return; }
-    char* const list = P(loop, 0xE8); const u64 items = Q(loop, 0xF8); char* const queue = P(P(loop, 0x10), 0xD88); u64 grabs = 0, first = items; bool named = false;
-    for (u64 i = 0; i < items; i++)
-    {
-        char* const e = list + i * 32; if (!(D(e, 0xC) & Grab)) continue;
-        if (!grabs++) first = i;
-        if (D(P(e, 0), 0x548) != 0xFFFFFFFFu) { named = true; break; }
-    }
-    total[LISTS]++; total[ITEMS] += items; total[GRABS] += grabs; total[FIRST] += first;
-    const int why = named ? NAMED : D(queue, 0x1008C) ? EXTRA : items < Small || !grabs ? SHORT : SPLIT; total[why]++;
-    if (why != SPLIT || mode == 1) { start(loop, fence, a, b, context); return; }
-    firstGrab = first; active = true; flags &= ~HasGrab; start(loop, fence, a, b, context); flags |= HasGrab; active = false;
-}
 
 // 목록에서 이웃한 두 항목이 어떤 경우에도 한 번에 묶이지 않는가. 엔진은 둘 다 묶을 수 있는 종류이고 패스·그림(속성 표 해시)·재질 데이터 주소가 모두 같을 때만 묶고, 재질 묶기(drawjoin)는 스프라이트에 한해 주소 대신 내용을 본다.
 struct Item { const char* material; unsigned sheet; bool sprite, batchable; };
 Item Read(char* loop, char* queue, u64 i)
 {
     char* const e = P(loop, 0xE8) + i * 32; char* const o = P(loop, 0x88) + static_cast<int>(D(e, 8)) * 0x38ll; char* const node = P(queue, 0) + D(o, 0xC) * 0x1B0ll; const int slot = *reinterpret_cast<const unsigned short*>(o + 0x1C) >> 1;
-    char* const sheet = D(node, 0x128) & 1 ? P(node, 0x120) + slot * 16ll : node + 0x120;
-    return { P(P(node, 0x170) + slot * 16ll, 0), D(sheet, 8) >> 1, P(node, 0x180) == reinterpret_cast<char*>(engine) + SpriteOne, (D(node, 0x198) & 1) != 0 };
+    char* const sheet = D(node, 0x128) & 1 ? P(node, 0x120) + slot * 16ll : node + 0x120; const bool sprite = P(node, 0x180) == reinterpret_cast<char*>(engine) + SpriteOne;
+    return { sprite ? nullptr : P(P(node, 0x170) + slot * 16ll, 0), D(sheet, 8) >> 1, sprite, (D(node, 0x198) & 1) != 0 };
 }
 bool Apart(char* loop, char* queue, u64 i)
 {
-    char* const e = P(loop, 0xE8) + i * 32; if (P(e, 0) != P(e, -32)) return true;
+    char* const e = P(loop, 0xE8) + i * 32; const bool g = (D(e, 0xC) & Grab) != 0, h = (D(e - 32, 0xC) & Grab) != 0;
+    if (g != h) return true; if (g) return false;   // 읽기와 그리기는 패스가 다르다. 잇단 읽기 사이는 자르지 않는다(하나로 합칠 수 있으므로)
+    if (P(e, 0) != P(e, -32)) return true;
     const Item a = Read(loop, queue, i - 1), b = Read(loop, queue, i);
-    return !a.batchable || !b.batchable || a.sheet != b.sheet || (a.material != b.material && !(a.sprite && b.sprite));
+    return !a.batchable || !b.batchable || a.sheet != b.sheet || (!a.sprite && !b.sprite && a.material != b.material);
+}
+// 경계: 목표에서 가까운 자를 자리, 없으면 앞 경계와 같다(그 앞 작업은 빈다). 찾는 폭이 목표 사이의 절반보다 좁아 순서가 뒤집히지 않는다
+void Measure(List& l, char* queue)
+{
+    const char* const list = P(l.loop, 0xE8); l.first = 0; while (l.first < l.items && !(*reinterpret_cast<const unsigned*>(list + l.first * 32 + 0xC) & Grab)) l.first++;
+    const u64 reach = (l.aim[1] - l.aim[0] - 1) / 2; l.border[0] = 0; l.border[l.count] = l.items;
+    for (int k = 1; k < l.count; k++)
+    {
+        u64 at = l.border[k - 1];
+        for (u64 d = 0; d <= reach; d++)
+        {
+            if (l.aim[k] + d < l.items && Apart(l.loop, queue, l.aim[k] + d)) { at = l.aim[k] + d; break; }
+            if (l.aim[k] > d && Apart(l.loop, queue, l.aim[k] - d)) { at = l.aim[k] - d; break; }
+        }
+        if (at == l.border[k - 1]) total[STUCK]++;
+        l.border[k] = at;
+    }
 }
 
-void Cut(char* loop, char** jobs, int count)
+void __fastcall Entered(char* job, char* loop)   // 작업 스레드: 정렬이 끝난 뒤
 {
-    char* const queue = P(P(loop, 0x10), 0xD88); const u64 items = Q(loop, 0xF8), reach = D(jobs[0], 0x18C) / 2; const auto edge = [&](u64 i) { return Apart(loop, queue, i); };
-    const char* grabbed = nullptr; const char* const cells = P(loop, 0x1F0); const u64 bytes = (static_cast<u64>(D(loop, 0x1F8)) + 8) * 3;   // 화면 읽기 표: 24바이트 칸(+0 해시, +0x10 내용)
-    for (u64 at = 0; at < bytes; at += 24) if (*reinterpret_cast<const unsigned*>(cells + at) < 0xFFFFFFFEu && (P(cells + at, 0x10)[0x14C] & 1)) { grabbed = P(cells + at, 0x10); break; }
-    u64 before = 0; total[JOBS] += count;
-    for (int k = 1; k < count; k++)
+    List& l = lists[static_cast<unsigned char>(job[0x20]) - 2]; job[0x20] = 1;
+    if (l.split)
     {
-        const u64 aim = D(jobs[k], 0x188); u64 at = before;
-        if (grabbed) for (u64 d = 0; d <= reach; d++)
-        {
-            if (aim + d < items && edge(aim + d)) { at = aim + d; break; }
-            if (aim > before + d && edge(aim - d)) { at = aim - d; break; }
-        }
-        if (at == before) total[STUCK]++;   // 자를 자리가 없으면 앞 작업을 비우고 이 작업이 이어서 맡는다
-        D(jobs[k - 1], 0x18C) = static_cast<unsigned>(at); D(jobs[k], 0x188) = static_cast<unsigned>(at); before = at;
-        if (grabbed && at > firstGrab) { copyTexture(jobs[k] + 0x28, grabName, grabbed); total[GIVEN]++; }
+        if (!_InterlockedCompareExchange(&l.stage, 1, 0)) { Measure(l, P(P(loop, 0x10), 0xD88)); _InterlockedExchange(&l.stage, 2); }
+        for (int n = 0; l.stage != 2; n++) if (n < 2000) YieldProcessor(); else SwitchToThread();
+        int k = 0; while (l.job[k] != job) k++;
+        const u64 from = l.border[k], to = l.border[k + 1]; D(job, 0x188) = static_cast<unsigned>(from); D(job, 0x18C) = static_cast<unsigned>(to);
+        if (from > l.first && from < to) { copyTexture(job + 0x28, grabName, l.grabbed); _InterlockedIncrement64(&total[GIVEN]); }   // 앞에서 화면을 읽었으면, 원래 한 작업이었을 때 이 자리에 있던 그림을 넣어 준다
     }
+    if (l.cut) GrabPlan(loop, job, l.matrix);
+    l.next(job, loop);
+}
+
+void __fastcall Started(char* loop, void* fence, u64 a, u64 b, char* context)
+{
+    unsigned& flags = D(loop, 0x320); const bool cut = GrabWanted(); if (!(flags & HasGrab) || (!mode && !cut)) { start(loop, fence, a, b, context); return; }
+    const u64 items = Q(loop, 0xF8); char* const queue = P(P(loop, 0x10), 0xD88);
+    const char* grabbed = nullptr; bool named = false; const char* const cells = P(loop, 0x1F0); const u64 bytes = (static_cast<u64>(D(loop, 0x1F8)) + 8) * 3;   // 화면 읽기 표: 24바이트 칸(+0 해시, +0x10 내용)
+    for (u64 at = 0; at < bytes; at += 24) if (*reinterpret_cast<const unsigned*>(cells + at) < 0xFFFFFFFEu) { if (P(cells + at, 0x10)[0x14C] & 1) grabbed = P(cells + at, 0x10); else named = true; }
+    const int why = named || !grabbed ? NAMED : D(queue, 0x1008C) ? EXTRA : items < Small ? SHORT : SPLIT; total[LISTS]++; total[ITEMS] += items; total[why]++;
+    const bool split = why == SPLIT && mode == 2;
+    if (why == NAMED || why == EXTRA || (!split && !cut)) { start(loop, fence, a, b, context); return; }
+    List& l = lists[nextList]; l.loop = loop; l.grabbed = grabbed; l.items = items; l.split = split; l.cut = cut; l.count = 0; l.stage = 0; if (cut) GrabMatrix(l.matrix);
+    open = &l; if (split) flags &= ~HasGrab;
+    start(loop, fence, a, b, context);
+    if (split) flags |= HasGrab; open = nullptr;
 }
 
 void __fastcall Executed(char* device, int count, void* job, char** jobs, char* loop, void* fence)
 {
-    if (active)
+    if (open && open->loop == loop)
     {
-        if (count > 1) Cut(loop, jobs, count);
-        for (int k = 0; k < count; k++) jobs[k][0x20] = 1;   // 원래 값(화면 읽기 있음)으로 되돌려 둔다
+        List& l = *open; open = nullptr; bool fine = count <= Most;
+        for (int k = 0; fine && k < count; k++) { l.job[k] = jobs[k]; l.aim[k] = D(jobs[k], 0x188); if (l.aim[k] >= l.items || (k ? l.aim[k] <= l.aim[k - 1] : l.aim[k] != 0) || (k && l.aim[k] - l.aim[k - 1] < l.aim[1])) fine = false; }
+        if (count == 1) l.split = false;
+        if (fine)
+        {
+            l.count = count; l.next = reinterpret_cast<Job>(job); if (l.split) total[JOBS] += count;
+            for (int k = 0; k < count; k++) jobs[k][0x20] = static_cast<char>(nextList + 2);
+            nextList = (nextList + 1) % Lists; job = reinterpret_cast<void*>(&Entered);
+        }
+        else for (int k = (total[ODD]++, 0); k < count; k++) { jobs[k][0x20] = 1; D(jobs[k], 0x188) = 0; D(jobs[k], 0x18C) = k == count - 1 ? static_cast<unsigned>(l.items) : 0; }   // 생각과 다른 나눔: 마지막 작업 하나에 모두 맡긴다(원래와 같다)
     }
     (*reinterpret_cast<Execute*>(P(device, 0) + 0xA88))(device, count, job, jobs, loop, fence);
 }

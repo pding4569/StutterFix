@@ -18,13 +18,17 @@ namespace StutterFix
         // 메인 스레드에서만 부른다(고치는 코드가 메인 스레드만 지나가는 곳이라 겹치지 않는다)
         internal static void SetMode(int mode)
         {
-            if (mode != 0 && Code == int.MinValue)
+            if (mode != 0) Hook();
+            if (Hooked) sf_split_mode(mode);
+        }
+        internal static bool Hook()
+        {
+            if (Code == int.MinValue && EngineRead.Module != 0)
             {
-                if (EngineRead.Module == 0) return;
                 try { Code = sf_split_hook(EngineRead.Module, 1); } catch (Exception ex) { Code = -100; Lg.I("[그리기 나누기] 쓰지 않음: " + ex.Message); }
                 Lg.I("[그리기 나누기] 준비 " + Code);
             }
-            if (Hooked) sf_split_mode(mode);
+            return Hooked;
         }
         internal static void Shutdown() { if (Hooked) { sf_split_mode(0); sf_split_hook(0, 0); Code = int.MinValue; } }
 
@@ -38,7 +42,7 @@ namespace StutterFix
             if (!Hooked) return "연결 안 됨 " + Code;
             sf_split_status(R, 1); int f = Math.Max(1, Time.frameCount - frame0); frame0 = Time.frameCount; double lists = Math.Max(1, R[0]);
             return (mode >= 0 ? "방식 " + mode + " | 앞 구간: " : "") + "프레임 " + f + " 화면 읽기 있는 목록 " + R[0] + " = 나눔 " + R[1] + " 이름 있음 " + R[2] + " 추가 노드 " + R[3] + " 짧음 " + R[4]
-                + " | 목록마다 항목 " + (R[6] / lists).ToString("0") + " 읽기 " + (R[7] / lists).ToString("0.0") + " 첫 읽기 " + (R[8] / lists).ToString("0") + " | 작업 " + R[5] + " 자리 없음 " + R[9] + " 그림 넣음 " + R[10];
+                + " | 목록마다 항목 " + (R[6] / lists).ToString("0") + " | 작업 " + R[5] + " 자리 없음 " + R[7] + " 그림 넣음 " + R[8] + " 다르게 나뉨 " + R[9];
         }
 #endif
     }
