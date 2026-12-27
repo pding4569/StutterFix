@@ -52,8 +52,14 @@ namespace StutterFix
 
         internal sealed class Rec
         {
-            internal DecoEngine.State Engine;
-            internal DecoEngine.State OwnerHint;
+            // 프레임마다 쓰는 것을 한데 모은다. Mono 는 참조를 먼저, 나머지를 적은 차례대로 놓는다: 마지막 참조인 D 부터 FLast 까지가 붙어 있어
+            // 기록 하나에 메모리 한두 줄이면 된다(DD 281초에는 한 프레임에 기록이 2,700개다)
+            public Tween Proxy; public Tween Shadow; internal DecoEngine.State Engine; internal DecoEngine.State OwnerHint; public scrDecoration D;
+            public int Key; public float Dur, Pos; public Ease E; public float Over, Period; public bool Started, Running = true, Stepped;
+            public bool InList;   // recs 목록에 들어 있음 (다시 쓰면 두 번 진행되므로 목록에서 빠진 것만 다시 쓴다)
+            public float FStart, FChange, FLast;          // 1,2 위치  5 회전  10 불투명도
+            public Vector2 VStart, VChange, VLast;        // 7 크기X  8 크기Y  11 시차 배율
+            public Color CStart, CChange, CLast;          // 9 색
             internal long EngineOrder;
             internal int EngineSkipFrame = -1;
             internal int BatchSlot = -1;
@@ -73,17 +79,11 @@ namespace StutterFix
             internal long GpuOrder { get=>GpuDecoRecordStore.For(this).Order; set=>GpuDecoRecordStore.For(this).Order=value; }
             internal double GpuStartSong { get=>GpuDecoRecordStore.For(this).StartSong; set=>GpuDecoRecordStore.For(this).StartSong=value; }
 #endif
-            public scrDecoration D; public int Key; public Tween Proxy;
             internal int PosSlot = -1, PosGeneration;
-            public float Dur, Pos; public bool Started, Running = true, Stepped;
-            public Ease E; public float Over, Period;
-            public float FStart, FEnd, FChange, FLast;          // 1,2 위치  5 회전  10 불투명도
             public long NativeEpoch; public int NativeIndex;
-            public Color CStart, CEnd, CChange, CLast;          // 9 색
-            public Vector2 VStart, VEnd, VChange, VLast;        // 7 크기X  8 크기Y
+            public float FEnd; public Vector2 VEnd; public Color CEnd;
             // 개발자용 짝 (진짜 DOTween)
-            public Tween Shadow; public float SF; public Color SC; public Vector2 SV; public bool SDone, SStepped;
-            public bool InList;   // recs 목록에 들어 있음 (다시 쓰면 두 번 진행되므로 목록에서 빠진 것만 다시 쓴다)
+            public float SF; public Color SC; public Vector2 SV; public bool SDone, SStepped;
         }
         internal static long Reused, NewProxies;
 
@@ -114,6 +114,8 @@ namespace StutterFix
                     if (info == null) continue;
                     foreach (var o in info.Owners) if (!o.StartsWith("StutterFix") && Foreign.Yield("위치 X·Y 합치기", m, o)) { pairOk = 2; Lg.I("[장식 애니메이션] " + o + " 가 " + m.Name + " 을 감싸 위치 X·Y 합치기를 쓰지 않음"); return false; }
                 }
+                var wide = AccessTools.PropertySetter(typeof(scrParallax), "multiplier"); var by = wide == null ? null : Harmony.GetPatchInfo(wide); bool ours = wide != null;
+                if (by != null) foreach (var o in by.Owners) if (!o.StartsWith("StutterFix") && Foreign.Yield("시차 배율 애니메이션", wide, o)) ours = false; AnimStep.Spread = ours;
             }
             catch { pairOk = 2; }
             return pairOk == 1;
@@ -730,7 +732,7 @@ namespace StutterFix
             float td = dt * 1f;   // 애니메이션마다의 timeScale 은 1
             Frames++;
             DecoEngine.BeginFrame();
-            bool batchRan = false;
+            bool batchRan = false, packed = false;
 #if AUTOTEST
             bool sampFrame = SampOn && (Frames & 15) == 0;
             long sampFrameStart = sampFrame ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -768,7 +770,7 @@ namespace StutterFix
 #endif
                     if (i >= ahead) { ahead = i + 16; TightLate.AheadRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
-                    if (!r.Running) { fastDirty = true; continue; }
+                    if (!r.Running) { fastDirty = true; if (whole) AnimStep.Ended(i); continue; }
                     if (DecoEngine.Enabled && r.EngineSkipFrame == Time.frameCount) continue;
 #if AUTOTEST
                     if (AblateMask != 0 && r.Key >= 0 && r.Key < 31 && (AblateMask & (1 << r.Key)) != 0) continue;   // (측정 전용) 이 키의 기록은 진행하지 않는다: 비용 귀속용
@@ -800,6 +802,7 @@ namespace StutterFix
 #if AUTOTEST
                             if (sampFrame) { sampTicks[14] += System.Diagnostics.Stopwatch.GetTimestamp() - sp0; sampCalls[14]++; }
 #endif
+                            if (whole) { if (!r.Running) AnimStep.Ended(i); if (!n.Running) AnimStep.Ended(i + 1); }
                             i++;
                             continue;
                         }
@@ -810,11 +813,12 @@ namespace StutterFix
 #endif
                     try { Step(r, td); }
                     catch (Exception ex) { r.Running = false; fastDirty = true; Error(ex); }   // DOTween 안전 모드: 예외가 나면 그 애니메이션을 끝냄
+                    if (whole && !r.Running) AnimStep.Ended(i);
 #if AUTOTEST
                     if (sampFrame) { int sk = r.Key >= 0 && r.Key < 14 ? r.Key : 15; sampTicks[sk] += System.Diagnostics.Stopwatch.GetTimestamp() - ss0; sampCalls[sk]++; }
 #endif
                 }
-                if (whole) { AnimStep.EndDecos(recs, out int done, out int pairs, out bool dirty); Steps += done; PairSteps += pairs; if (dirty) fastDirty = true; }
+                if (whole) { AnimStep.EndDecos(recs, out int done, out int pairs, out bool dirty); Steps += done; PairSteps += pairs; if (dirty) fastDirty = true; packed = true; }
                 }
             }
             BatchShadowEnd();
@@ -829,7 +833,7 @@ namespace StutterFix
 #endif
             if (!Edition.Dev)
             {
-                if (!batchRan && !FastMaySkipCompact()) Compact();
+                if (packed) Pack(); else if (!batchRan && !FastMaySkipCompact()) Compact();
             }
 #if AUTOTEST
             if (sampFrame) { long now = System.Diagnostics.Stopwatch.GetTimestamp(); sampCompactTicks += now - sampCompact0; sampLoopTicks += now - sampFrameStart; sampFrames++; sampRecs += recs.Count + batchCount; }
@@ -879,6 +883,20 @@ namespace StutterFix
         {
             CompactRecords(recs);
             fastDirty = false;
+        }
+        // 끝난 기록의 자리를 훑으면서 적어 두었다: 남는 것은 들여다보지 않고 그 사이를 통째로 당긴다
+        private static void Pack()
+        {
+            fastDirty = false; int dead = AnimStep.Dead(out var at); if (dead == 0) return;
+#if DEV || AUTOTEST
+            List<Rec> want = null; if (AnimStep.Verify) { want = new List<Rec>(recs.Count); foreach (var r in recs) if (r.Running) want.Add(r); }
+#endif
+            var a = ListPack<Rec>.Items(recs); int n = recs.Count, w = 0, from = 0;
+            for (int k = 0; k < dead; k++) { int i = at[k]; var r = a[i]; BatchShadowCancel(r); r.InList = false; if (i > from) w = ListPack<Rec>.Move(a, from, i, w); from = i + 1; }
+            w = ListPack<Rec>.Move(a, from, n, w); if (w < n) recs.RemoveRange(w, n - w);
+#if DEV || AUTOTEST
+            if (want != null) AnimStep.Packed(want, recs);
+#endif
         }
         private static void CompactRecords(List<Rec> records)
         {

@@ -416,6 +416,10 @@ namespace StutterFix
             catch { }
         }
 
+#if DEV || AUTOTEST
+        internal static int WatchBits(scrDecoration d) { var r = RendererOf(d); return (object)r != null && hidden.TryGetValue(r, out int w) ? w : -1; }   // -1: 목록에 없음
+        internal static string HiddenState(scrDecoration d) { var r = RendererOf(d); return "색 " + d.color.a + " 불투명 " + d.opacity + " 그리기 " + colorRef((scrVisualDecoration)d).a + " 끔 " + r.forceRenderingOff + " 렌더러 " + r.enabled + " 렌더러 색 " + r.color.a + " GPU " + DecoBake.GpuLiveOwns((scrVisualDecoration)d) + " 표시 " + WatchBits(d); }
+#endif
         internal static bool IsHidden(scrDecoration d)
         {
             var v = d as scrVisualDecoration;

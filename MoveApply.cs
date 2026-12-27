@@ -277,7 +277,31 @@ namespace StutterFix
 
         // 이 프레임에 SkipForLate·DeferTransform·SetPosition 의 마무리가 모두 "LateUpdate 에 맡김" 으로 가는가(장식마다 보는 조건은 AnimStep 이 본다)
         internal static bool Defers { get { return DeferRotScale && LateSkip && Enabled && Patched && depth == 0 && Hitch.Playing && !SceneReset.Resetting && managerLateFrame == UnityEngine.Time.frameCount - 1 && DecoEngine.Replaying == null; } }
-        internal static void Deferred(scrDecoration d) { lateSkipped.Add(d); LateSkips++; }   // 같은 장식이 두 번 들어가도 마무리는 같은 결과다
+#if DEV || AUTOTEST
+        internal static string DefersNow { get { return "미룸 " + (DeferRotScale && LateSkip && Enabled && Patched) + " 깊이 " + depth + " 재생 " + Hitch.Playing + " 되돌림 " + SceneReset.Resetting + " 늦은 프레임 차 " + (UnityEngine.Time.frameCount - managerLateFrame); } }
+#endif
+        // 네이티브가 진행한 장식들(주소). 참조로 옮겨 적으면 하나마다 GC 알림이 붙어 WF 265초에서 프레임당 59us 였다. 같은 프레임의 LateUpdate 까지만 쓴다
+        // (그동안 장식은 게임의 목록과 엔진이 들고 있다). 같은 장식이 두 번 들어가도 마무리는 같은 결과다
+        private static long[] plain = new long[256]; private static int plainCount, plainFrame = -1;
+        internal static long[] Deferred(long[] d, int n)
+        {
+            LateSkips += n; int now = UnityEngine.Time.frameCount; if (plainFrame != now) plainCount = 0; plainFrame = now;
+            if (plainCount == 0) { var free = plain; plain = d; plainCount = n; return free.Length < d.Length ? new long[d.Length] : free; }
+            if (plain.Length < plainCount + n) Array.Resize(ref plain, (plainCount + n) * 2); Array.Copy(d, 0, plain, plainCount, n); plainCount += n; return d;
+        }
+        private static scrDecoration At(long address) { object o = null; Unity.Collections.LowLevel.Unsafe.UnsafeUtility.As<object, long>(ref o) = address; return (scrDecoration)o; }
+        private static void Plain()
+        {
+            int n = plainCount; plainCount = 0; if (plainFrame != UnityEngine.Time.frameCount) return;
+#if DEV || AUTOTEST
+            if (Edition.Dev || VerifyLate) { for (int i = 0; i < n; i++) lateSkipped.Add(At(plain[i])); return; }
+#endif
+            int k = AnimStep.Unseen(plain, n, out var at);
+#if DEV || AUTOTEST
+            if (AnimStep.Verify) { int w = 0; for (int i = 0; i < n; i++) { var d = At(plain[i]); if (d != null && !d.GetVisible()) { if (w >= k || at[w] != i) AnimStep.Odd("안 보임", i); w++; } } if (w != k) AnimStep.Odd("안 보임 수", w - k); AnimStep.Sights += n; AnimStep.Hidden += w; }
+#endif
+            for (int i = 0; i < k; i++) lateSkipped.Add(At(plain[at[i]]));   // 보이는 것은 LateUpdate 가 이미 잡아 주었다
+        }
 #if DEV || AUTOTEST
         internal static int LateCount { get { return lateSkippedSet.Count; } }
         internal static bool WillLate(scrDecoration d) { return lateSkippedSet.Contains(d); }
@@ -308,7 +332,7 @@ namespace StutterFix
 
         public static void ManagerLatePostfix(scrDecorationManager __instance)
         {
-            if (lateSkipped.Count == 0) return;
+            if (plainCount > 0) Plain(); if (lateSkipped.Count == 0) return;
             if ((Edition.Dev || VerifyLate) && devAll == null) { try { devAll = new HashSet<scrDecoration>(allRef(__instance), RefEqDeco.Instance); } catch { devAll = new HashSet<scrDecoration>(RefEqDeco.Instance); } }
             for (int i = 0; i < lateSkipped.Count; i++)
             {

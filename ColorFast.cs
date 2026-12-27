@@ -66,17 +66,28 @@ namespace StutterFix
         internal static void Uninstall() { Enabled = compatible = verify = false; compatibility = "off"; }
         private static bool No(int reason) { fallback[reason]++; return false; }
         // AnimStep(네이티브)이 TrySet 과 같은 일을 해도 되는 프레임인가. 장식마다 보는 조건은 네이티브가 직접 본다
+#if AUTOTEST
+        internal static bool OldDirect;
+#endif
         internal static bool Direct
         {
             get
             {
-                if (!Enabled || !compatible || failed || !InvisibleSkip.Enabled || !Dormancy.Enabled || Precheck.Active != 0) return false;
+                // 미리 확인(Precheck)이 도는 중에도 된다: 지켜보는 장식은 모두 "안 그리는 목록"에 있고(AddWatch), 네이티브는 불투명도가 0보다 큰 장식만 맡는다.
+                // 전에는 확인하는 동안 통째로 쉬어서, 큰 효과가 이어지는 DD 290초는 기록 2,500개를 내내 C# 으로 돌렸다(프레임당 612us, 2026-12-28)
+                if (!Enabled || !compatible || failed || !InvisibleSkip.Enabled || !Dormancy.Enabled) return false;
+#if AUTOTEST
+                if (OldDirect && Precheck.Active != 0) return false;
+#endif
 #if DEV || AUTOTEST
                 if (HiddenDecoSynergy.ColorOn || HiddenDecoSynergy.TransformOn || DecoGpu.Busy || LiveDecoRenderer.Active) return false;
 #endif
                 return true;
             }
         }
+#if DEV || AUTOTEST
+        internal static string DirectNow { get { return "켬 " + Enabled + " 맞음 " + compatible + " 실패 " + failed + " 숨김 " + InvisibleSkip.Enabled + " 잠 " + Dormancy.Enabled + " 미리 " + Precheck.Active; } }
+#endif
         internal static bool TryColor(scrDecoration d, Color value) => TrySet(d, value, 0f, false);
         internal static bool TryOpacity(scrDecoration d, float value) => TrySet(d, default(Color), value, true);
         private static bool TrySet(scrDecoration d, Color c, float o, bool onlyOpacity)
@@ -100,7 +111,10 @@ namespace StutterFix
             if (d.stickToFloor) return No(2);
             // Positive alpha alone is insufficient when SetVisible(false) has put it to sleep.
             if (!rendererOn(d) || !(rendered(d).a > 0f)) return No(3);
-            if (!InvisibleSkip.Enabled || !Dormancy.Enabled || Precheck.Active != 0) return No(4);
+            if (!InvisibleSkip.Enabled || !Dormancy.Enabled) return No(4);   // 지켜보는 장식은 안 그리는 것뿐이라 No(3), No(6) 에서 걸린다
+#if AUTOTEST
+            if (OldDirect && Precheck.Active != 0) return No(4);
+#endif
             if (onlyOpacity) c = color(d); else o = opacity(d);
             // Retain BOTH multiplications, in the original IL order; no alpha clamping.
             float a = c.a * o * 1f;

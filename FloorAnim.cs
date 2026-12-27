@@ -41,13 +41,13 @@ namespace StutterFix
 
         internal sealed class Rec
         {
-            public scrFloor F; public Transform T; public int Key; public Tween Proxy;
-            public float Dur, Pos; public bool Started, Running = true, Stepped, InList;
-            public Ease E; public float Over, Period;
-            public float FStart, FEnd, FChange, FLast;
-            public Vector3 VStart, VEnd, VChange, VLast; public Color CStart, CEnd, CChange, CLast, SC;
+            // 프레임마다 쓰는 것을 한데 모은다(DecoAnim.Rec 과 같다)
+            public Tween Proxy; public Tween Shadow; public Transform T; public scrFloor F;
+            public int Key; public float Dur, Pos; public Ease E; public float Over, Period; public bool Started, Running = true, Stepped, InList;
+            public float FStart, FChange, FLast; public Vector3 VStart, VChange, VLast; public Color CStart, CChange, CLast;
+            public float FEnd; public Vector3 VEnd; public Color CEnd, SC;
             // 개발자용 짝 (진짜 DOTween)
-            public Tween Shadow; public float SF; public Vector3 SV; public bool SDone, SStepped;
+            public float SF; public Vector3 SV; public bool SDone, SStepped;
         }
 
         private static readonly List<Rec> recs = new List<Rec>();
@@ -907,9 +907,9 @@ namespace StutterFix
             float td = dt * 1f;
             Frames++;
             AddElapsed();
-            if (!(td < 1E-06f && td > -1E-06f))
+            bool whole = false; if (!(td < 1E-06f && td > -1E-06f))
             {
-                bool whole = !Edition.Dev;
+                whole = !Edition.Dev;
 #if DEV || AUTOTEST
                 whole = whole && !TileSim.Capturing;
 #endif
@@ -919,14 +919,15 @@ namespace StutterFix
                     if (whole && i >= hold) { i = AnimStep.Tiles(recs, i); if (i >= recs.Count) break; hold = i + AnimStep.Run; }
                     if (i >= ahead) { ahead = i + 16; TightLate.AheadFloorRecs(recs, i, Math.Min(16, recs.Count - i)); }
                     var r = recs[i];
-                    if (!r.Running) continue;
+                    if (!r.Running) { if (whole) AnimStep.Ended(i); continue; }
                     Steps++;
                     try { Step(r, td); }
                     catch (Exception ex) { r.Running = false; Error(ex); }
+                    if (whole && !r.Running) AnimStep.Ended(i);
                 }
                 if (whole) Steps += AnimStep.EndTiles(recs);
             }
-            if (!Watch) Compact();
+            if (!Watch) { if (whole) Pack(); else Compact(); }
             LastFrameMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             UpdateMs += LastFrameMs;
 #if DEV || AUTOTEST
@@ -977,6 +978,19 @@ namespace StutterFix
         }
         private static int B(float f) { return InstantMove.Bits(f); }
 
+        private static void Pack()   // DecoAnim.Pack 과 같다
+        {
+            int dead = AnimStep.Dead(out var at); if (dead == 0) return;
+#if DEV || AUTOTEST
+            List<Rec> want = null; if (AnimStep.Verify) { want = new List<Rec>(recs.Count); foreach (var r in recs) if (r.Running) want.Add(r); }
+#endif
+            var a = ListPack<Rec>.Items(recs); int n = recs.Count, w = 0, from = 0;
+            for (int k = 0; k < dead; k++) { int i = at[k]; a[i].InList = false; if (i > from) w = ListPack<Rec>.Move(a, from, i, w); from = i + 1; }
+            w = ListPack<Rec>.Move(a, from, n, w); if (w < n) recs.RemoveRange(w, n - w);
+#if DEV || AUTOTEST
+            if (want != null) AnimStep.Packed(want, recs);
+#endif
+        }
         private static void Compact()
         {
 #if DEV || AUTOTEST
