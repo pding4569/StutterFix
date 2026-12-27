@@ -8,6 +8,8 @@
 // tile shapes; the part of particles and tile shapes that is not a transform is left as the managed code put it, as long as what it was made from is unchanged.
 // Particles whose size follows the camera get their two inner transforms here too, and planet shapes only need their (unchanging) box compared (2026-12-24).
 // Images that stick to a tile take its place, turn, size and opacity too (2026-12-27): the engine's own getters on the tile, and its colour setter only when the colour really changes.
+// Pieces of an effect that wait with size 0 (before they appear, after they are gone) cover no pixel wherever they stand. While the engine already holds such a size, their place
+// and turn are not worked out at all (2026-12-28, DD 281 s: 1,830 of 2,400 per frame). It must have been so in the frame before too, and nobody may have set the size since (poked).
 // A decoration that is anything but the plain case is left alone and its place in the list is returned; the managed code handles it as before.
 // Main thread only. The engine's code is checked with hashes before the first use.
 #include <windows.h>
@@ -49,7 +51,7 @@ char* module_;
 
 struct Slot { char* deco; int mark, angle; float turn[4], made[4]; char* key; int epoch, full; };   // mark: 4 * ownership version + 1 (the GPU places it) + 2 (managed code only); angle: bits of the angle that turn belongs to
 // made/key/epoch/full: what the managed part of a particle (its size, the camera scale) or of a tile shape (outline, version of the outlines) was made from
-struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; u64 text, object, particle, look, view; float zoom, turn, rx, ry, rw, rh, tile; int epoch, general, touched, wide, floorKind, planetKind, sizes, editor, stick; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
+struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; u64 text, object, particle, look, view; float zoom, turn, rx, ry, rw, rh, tile; int epoch, general, touched, wide, floorKind, planetKind, sizes, editor, stick, frame, held; const u64* poked; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
 // Field offsets, filled in by the managed side in this order.
 enum { PTR, HITBOX, MASKING, MESH_ON, SHOWN, ALPHA, PLANET, STICK, LOCK_ROT, LOCK_SCALE, PARALLAX, PIVOT, PLACE, ANGLE, EXTENT, FACTOR, IMAGE, SHIFT, START_ROT,
     P_INITED, P_DECO, P_OWNER, P_PIVOT, P_CAMERA, P_CLAMP, P_KEEP_X, P_KEEP_Y, P_START, P_CAM, P_MX, P_MY, P_END, P_REL, D_TEXT, TEXT_A, D_KIND, D_FLOOR, FLOOR_A, FLOOR_LOOK, LOOK_MESH, MESH_KEY, D_BORDER, D_PLANET, D_SYSTEM, D_INNER, D_GIZMO, S_SYSTEM, S_INNER, S_LOCAL, S_HAS_LOCAL, S_GIZMO, S_HAS_EDITOR, D_TILE, D_ORIGIN, D_COLOR, D_OPACITY, D_SPRITE, LINES_D, LINES_P, LINES };
@@ -79,16 +81,16 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
     enum { N = 16 }; if (!module_ || (reinterpret_cast<size_t>(slot) & 15)) return -1;
     const SetPlace setT = reinterpret_cast<SetPlace>(module_ + SET_T), setR = reinterpret_cast<SetPlace>(module_ + SET_R); const SetSize setS = reinterpret_cast<SetSize>(module_ + SET_S);
     const Queue queue = reinterpret_cast<Queue>(module_ + QUEUE); void* dispatch = *reinterpret_cast<void**>(module_ + DISPATCH); char* const shared = reinterpret_cast<char*>(f->parent);
-    const int nd = o[LINES_D], np = o[LINES_P]; const int *od = o + LINES, *op = od + nd; int left = 0, done = 0, owned = 0, touched = 0; bool moved = false;
+    const int nd = o[LINES_D], np = o[LINES_P]; const int *od = o + LINES, *op = od + nd; int left = 0, done = 0, owned = 0, touched = 0, held = 0; bool moved = false;
     const bool general = f->general != 0; enum { SPOTS = 8 }; float relX[SPOTS], relY[SPOTS], atX[SPOTS], atY[SPOTS]; int spots = 0, nextSpot = 0;
     for (int i = 0; i < N && i < n; i++) if (list[i]) for (int k = 0; k < nd; k++) Hint(list[i] + od[k]);
     for (int from = 0; from < n; from += N)
     {
-        const int m = n - from < N ? n - from : N; char *deco[N], *para[N], *pivot[N], *tree[N], *host[N]; int at[N]; unsigned char state[N], kind[N];   // state: 0 = managed, 1 = ours, 2 = nothing to do
+        const int m = n - from < N ? n - from : N; char *deco[N], *para[N], *pivot[N], *tree[N], *host[N]; int at[N]; unsigned char state[N], kind[N], nil[N];   // state: 0 = managed, 1 = ours, 2 = nothing to do
         for (int i = from + N; i < from + 2 * N && i < n; i++) if (list[i]) for (int k = 0; k < nd; k++) Hint(list[i] + od[k]);   // the next batch meanwhile
         for (int i = 0; i < m; i++)
         {
-            const char* d = deco[i] = list[from + i]; const Slot& s = slot[from + i]; state[i] = 0;
+            const char* d = deco[i] = list[from + i]; Slot& s = slot[from + i]; state[i] = nil[i] = 0;
             if (!d || s.deco != d || (s.mark & ~3) != f->mark || s.mark & 2) continue;
             if (s.mark & 1) { state[i] = 2; owned++; continue; }
             const u64 v = *reinterpret_cast<const u64*>(d); kind[i] = 0;
@@ -125,6 +127,16 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
             {
                 host[i] = P(d, o[D_TILE]); const char* sprite = P(d, o[D_SPRITE]); if (!f->stick || !host[i] || !sprite || I(d, o[MASKING]) == f->mask) continue;
                 kind[i] = 5; Hint(host[i] + o[PTR]); Hint(host[i] + o[FLOOR_A]); Hint(sprite + o[PTR]); Hint(d + o[D_ORIGIN]); Hint(d + o[D_COLOR]); Hint(d + o[D_OPACITY]);
+            }
+            if (f->poked && kind[i] <= 1 && (kind[i] == 1 || I(d, o[MASKING]) != f->mask))
+            {
+                const float factor = F(d, o[FACTOR]);
+                if (F(d, o[EXTENT]) * (factor * F(d, o[IMAGE])) == 0.0f || F(d, o[EXTENT] + 4) * (factor * F(d, o[IMAGE] + 4)) == 0.0f)
+                {
+                    const u64 spot = (reinterpret_cast<u64>(d) >> 4) * 0x9E3779B97F4A7C15ull >> 54;
+                    if ((s.epoch == f->frame - 1 || s.epoch == f->frame) && !(f->poked[spot >> 6] >> (spot & 63) & 1)) { s.epoch = f->frame; state[i] = 2; done++; held++; continue; }
+                    nil[i] = 1;
+                }
             }
             para[i] = P(d, o[PARALLAX]); pivot[i] = P(d, o[PIVOT]); if (!para[i] || !pivot[i]) continue;
             for (int k = 0; k < np; k++) Own(para[i] + op[k]); Hint(pivot[i] + o[PTR]); state[i] = 1;
@@ -213,6 +225,7 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
             if (*reinterpret_cast<void**>(tree[i])) reinterpret_cast<SetWhole>(module_ + SET_POSITION)(pivot[i], place);   // waits for the job and clears the mark
             else changed = setT(&a, place);
             changed |= setR(&a, s.turn); if (kind[i] != 3) changed |= setS(&a, size, 0); done++;
+            if (nil[i]) s.epoch = f->frame;   // the engine holds the size 0 from here on
             if (inner)
             {
                 alignas(16) const float in[4] = { cx, cy, 0.0f, 0.0f }; const Access b = { tree[i], I(inner, 0x30), 0 }; changed |= setS(&b, in, 0); W(s.key, o[S_LOCAL], cx); W(s.key, o[S_LOCAL] + 4, cy); W(s.key, o[S_LOCAL] + 8, 0.0f);
@@ -230,5 +243,5 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
         }
     }
     if (moved) queue(dispatch, shared);
-    f->done = done; f->owned = owned; f->touched = touched; return left;
+    f->done = done; f->owned = owned; f->touched = touched; f->held = held; return left;
 }

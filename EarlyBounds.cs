@@ -23,13 +23,16 @@ namespace StutterFix
         }
         internal static void Shutdown() { if (Enabled || State > 0) Mode(0); }
 
+        // 맡기는 자리: PostLateUpdate 앞쪽의 우리 단계(화면 밖 타일, 배경 카메라) 바로 뒤. 전에는 PreLateUpdate 맨 끝이라, 맡기자마자 다음 단계인 타일 숨기기가
+        // 카메라 위치를 읽느라 맡긴 일이 다 끝날 때까지 기다렸다(DD 281초 241us, scam 140초 102us, 2026-12-28). 두 단계는 늘 맨 앞에 끼어들므로 나중에 붙어도 이 뒤가 된다
+        internal static bool AfterOurs = true;
         private static bool Loop(bool on)
         {
             if (on == inLoop) return true; var root = PlayerLoop.GetCurrentPlayerLoop(); var subs = root.subSystemList; bool put = false; if (subs == null) return false;
             for (int i = 0; i < subs.Length; i++)
             {
-                if (subs[i].type != typeof(UnityEngine.PlayerLoop.PreLateUpdate)) continue; var list = new List<PlayerLoopSystem>(subs[i].subSystemList ?? new PlayerLoopSystem[0]); list.RemoveAll(s => s.type == typeof(EarlyBoundsStep));
-                if (on) { list.Add(new PlayerLoopSystem { type = typeof(EarlyBoundsStep), updateFunction = sf_early_entry() }); put = true; } subs[i].subSystemList = list.ToArray(); break;
+                bool late = subs[i].type == typeof(UnityEngine.PlayerLoop.PostLateUpdate); if (!late && subs[i].type != typeof(UnityEngine.PlayerLoop.PreLateUpdate)) continue; var list = new List<PlayerLoopSystem>(subs[i].subSystemList ?? new PlayerLoopSystem[0]); list.RemoveAll(s => s.type == typeof(EarlyBoundsStep));
+                if (on && late == AfterOurs) { int at = late ? 0 : list.Count; while (late && at < list.Count && list[at].type != null && list[at].type.Assembly == typeof(EarlyBounds).Assembly) at++; list.Insert(at, new PlayerLoopSystem { type = typeof(EarlyBoundsStep), updateFunction = sf_early_entry() }); put = true; } subs[i].subSystemList = list.ToArray();
             }
             if (on && !put) return false; root.subSystemList = subs; PlayerLoop.SetPlayerLoop(root); inLoop = on; return true;
         }

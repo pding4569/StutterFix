@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using DG.Tweening;
 using DG.Tweening.Core;
 using DG.Tweening.Plugins.Options;
@@ -182,6 +183,20 @@ namespace StutterFix
         }
 
         internal static bool Active { get { return Enabled && Installed; } }
+#if DEV || AUTOTEST
+        // 도는 애니메이션이 넓이 없는 장식(지금 크기 0) 것인지 종류별로 센다. 그 장식에 크기 애니메이션이 있으면 곧 나타난다는 뜻이라 따로
+        internal static string Census()
+        {
+            var key = new int[16]; var nil = new int[16]; var grow = new HashSet<scrDecoration>(); var decs = new HashSet<scrDecoration>(); var zero = new HashSet<scrDecoration>(); int run = 0, idle = 0; float rest = 0f, whole = 0f; int still = 0, stillGrow = 0;
+            foreach (var r in recs) if (r.Running && (r.Key == 7 || r.Key == 8)) grow.Add(r.D);
+            foreach (var r in recs)
+            {
+                if (!r.Running) { idle++; continue; } run++; decs.Add(r.D); key[r.Key & 15]++; var v = r.D.scaleVec * r.D.camScaleMultiplier; if (v.x != 0f && v.y != 0f) continue;
+                nil[r.Key & 15]++; zero.Add(r.D); rest += r.Dur - r.Pos; whole += r.Dur; if (r.FChange == 0f && r.VChange == Vector2.zero && r.CChange == default(Color)) still++; if (grow.Contains(r.D)) stillGrow++;
+            }
+            int n = Math.Max(1, nil.Sum()); return $"도는 것 {run} (멈춘 것 {idle}), 장식 {decs.Count} = 종류별 {string.Join(" ", key)} | 넓이 0: 장식 {zero.Count} 중 크기 애니 있는 것 {zero.Count(x => grow.Contains(x))}, 기록 {nil.Sum()} = {string.Join(" ", nil)}, 그중 크기 애니 장식 것 {stillGrow}, 변화 0 인 것 {still}, 평균 남은 {rest / n:F2}초 / 길이 {whole / n:F2}초";
+        }
+#endif
         internal static bool IsRunning(Tween t) { var r = t.id as Rec; return r != null && r.Running; }
         // 프레임 늘리기 힌트: 지금 위치·회전·크기를 돌리고 있는 장식 (키 1,2 위치  5 회전  7,8 크기)
         internal static void CollectMoving(List<scrDecoration> into, HashSet<scrDecoration> seen)

@@ -15,9 +15,20 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_late_decos(long* list, Slot* slot, int n, int* o, Frame* f, int* rest);
         // late.cpp 의 Slot, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Slot { internal long Deco; internal int Mark, Angle; internal float X, Y, Z, W, SizeX, SizeY, CamX, CamY; internal long Key; internal int Epoch, Full; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Stick; }
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Stick, FrameNow, Held; internal long Poked; }
         internal static bool Sizes = true;   // 카메라를 따라 크기가 바뀌는 파티클과 행성 모양까지
         internal static bool Stick = true;   // 타일에 붙은 이미지 장식(타일의 자리·각도·크기·투명도를 따른다)까지
+        // 크기가 0 인 장식(효과 조각이 나타나기 전, 사라진 뒤)은 어디에 있든 픽셀이 없다. 엔진이 이미 크기 0 을 갖고 있으면 자리와 각도를 계산하지도 넣지도 않는다(2026-12-28 DD 281초: 프레임당 2,400개 중 1,830개, 348 -> 398 FPS).
+        // 지난 프레임에도 그랬고 그 뒤로 아무도 SetScale 을 부르지 않았을 때만. 재생 중에만: 편집 화면은 고른 장식의 실제 자리에서 맵 값을 계산하므로 멈추면 바로 다음 프레임에 전부 다시 놓는다. 부른 장식은 poked 에 표시된다(번지수를 1,024칸으로 접은 것이라 엉뚱한 장식이 걸려도 한 번 더 쓸 뿐이다)
+        internal static bool Hold = true; private static readonly ulong[] poked = new ulong[16]; private static bool anyPoked; internal static long HeldSum;
+        internal static void Install(Harmony h) { h.Hook(AccessTools.DeclaredMethod(typeof(scrDecoration), "SetScale"), postfix: new HarmonyMethod(typeof(LateBatch), nameof(Poke))); }
+        public static void Poke(scrDecoration __instance)
+        {
+#if AUTOTEST
+            if (PokeOff) return;
+#endif
+            ulong spot = ((ulong)TileRest.Address(__instance) >> 4) * 0x9E3779B97F4A7C15UL >> 54; poked[spot >> 6] |= 1UL << (int)(spot & 63); anyPoked = true;
+        }
         internal static bool Enabled = true, General = true;   // General: 화면에 묶인 이미지·글자·파티클·타일 모양까지
         private static Slot[] slots = Array.Empty<Slot>(); internal static int[] Rest = Array.Empty<int>(); private static int[] at; private static int state, mark; private static long type;   // state: 0 모름, 1 됨, -1 안 됨
         internal static long Frames, Done, Left; internal static string Why = "";
@@ -27,7 +38,7 @@ namespace StutterFix
             state = -1;
             try
             {
-                if (sizeof(Slot) != 64 || sizeof(Frame) != 160) throw new InvalidOperationException("자료 크기");
+                if (sizeof(Slot) != 64 || sizeof(Frame) != 176) throw new InvalidOperationException("자료 크기");
                 if (!SfNative.Ready || !SfNative.LateReady || !EngineRead.Ok || !TightLate.AheadOk()) throw new InvalidOperationException("준비 안 됨");
                 int code = sf_late_init(EngineRead.Module); if (code != 0) throw new InvalidOperationException("엔진 코드 " + code);
                 Func<Type, string, Type, int> f = (t, name, kind) =>
@@ -82,8 +93,11 @@ namespace StutterFix
             mark = gpu ? version << 2 : 0; var f = new Frame { Type = type, Camera = TileRest.Address(camera), Parent = *(long*)(t + 0x28), ParentIndex = *(int*)(t + 0x30), Detached = DecoDetach.DetachActive ? 1 : 0, Mark = mark, Mask = (int)MaskingType.Mask, X = cam.x, Y = cam.y };
             f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.PlanetKind = Sizes ? (int)ObjectDecorationType.Planet : -1; f.Sizes = Sizes && ParticleFix.ScaleOn ? 1 : 0; f.Editor = ADOBase.isLevelEditor ? 1 : 0; f.Epoch = LateLean.ColliderEpoch; f.Stick = Stick && wide >= 0 && ColorFast.Direct ? 1 : 0;
             if (General && wide >= 0 && LateLean.General) { f.General = 1; f.View = LateLean.Screen(out f.Zoom, out f.Turn, out Rect r0, out f.Tile); f.RectX = r0.x; f.RectY = r0.y; f.RectW = r0.width; f.RectH = r0.height; if (f.View == 0) f.General = 0; }
-            int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r);
-            if (left < 0) return -1; for (int i = 0; i < f.Touched; i++) ObjFloorBatch.Touch(list[Rest[count - 1 - i]]); Frames++; Done += f.Done; Left += left;
+            int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) fixed (ulong* q = poked) { f.FrameNow = Time.frameCount; f.Poked = Hold && Hitch.Playing && !ADOBase.controller.paused ? (long)q : 0; left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r); }
+#if DEV || AUTOTEST
+            seenList = list; seenCount = count;
+#endif
+            if (left < 0) return -1; if (anyPoked) { Array.Clear(poked, 0, poked.Length); anyPoked = false; } HeldSum += f.Held; for (int i = 0; i < f.Touched; i++) ObjFloorBatch.Touch(list[Rest[count - 1 - i]]); Frames++; Done += f.Done; Left += left;
 #if DEV || AUTOTEST
             LastLeft = left;
 #endif
@@ -92,12 +106,36 @@ namespace StutterFix
         internal static int Handled;
         private static readonly AccessTools.FieldRef<List<scrDecoration>, scrDecoration[]> items = AccessTools.FieldRefAccess<List<scrDecoration>, scrDecoration[]>("_items");
         // 이 자리에 지금 어떤 장식이 있는지: 다음 프레임부터 네이티브가 알아본다. own: GPU 가 맡음, skip: 네이티브가 손대면 안 됨
-        internal static void Note(int i, scrDecoration d, bool own, bool skip) { ref var s = ref slots[i]; s.Deco = TileRest.Address(d); s.Mark = mark | (own ? 1 : 0) | (skip ? 2 : 0); s.Full = 0; if (LateLean.LastKind >= 2) { s.Full = 1; s.SizeX = d.scaleVec.x; s.SizeY = d.scaleVec.y; s.CamX = LateLean.LastScale.x; s.CamY = LateLean.LastScale.y; s.Key = LateLean.LastKey == null ? 0 : TileRest.Address(LateLean.LastKey); s.Epoch = LateLean.ColliderEpoch; if (LateLean.LastKind == 4) { s.Full = 2; long box = LateLean.LastBox, at = LateLean.LastAt; s.SizeX = *(float*)&at; s.SizeY = *((float*)&at + 1); s.CamX = *(float*)&box; s.CamY = *((float*)&box + 1); } } }
+        internal static void Note(int i, scrDecoration d, bool own, bool skip) { ref var s = ref slots[i]; s.Deco = TileRest.Address(d); s.Mark = mark | (own ? 1 : 0) | (skip ? 2 : 0); s.Full = 0; s.Epoch = 0; if (LateLean.LastKind >= 2) { s.Full = 1; s.SizeX = d.scaleVec.x; s.SizeY = d.scaleVec.y; s.CamX = LateLean.LastScale.x; s.CamY = LateLean.LastScale.y; s.Key = LateLean.LastKey == null ? 0 : TileRest.Address(LateLean.LastKey); s.Epoch = LateLean.ColliderEpoch; if (LateLean.LastKind == 4) { s.Full = 2; long box = LateLean.LastBox, at = LateLean.LastAt; s.SizeX = *(float*)&at; s.SizeY = *((float*)&at + 1); s.CamX = *(float*)&box; s.CamY = *((float*)&box + 1); } } }
         internal static void Forget() { for (int i = 0; i < slots.Length; i++) slots[i].Deco = 0; }
-        internal static string State() { return "한 번에 " + (Enabled ? "켬" : "끔") + " " + state + Why + (Frames > 0 ? FormattableString.Invariant($" 프레임당 {(double)Done / Frames:F0}개, 남김 {(double)Left / Frames:F1}개") : ""); }
+        internal static string State() { return "한 번에 " + (Enabled ? "켬" : "끔") + " " + state + Why + (Frames > 0 ? FormattableString.Invariant($" 프레임당 {(double)Done / Frames:F0}개, 남김 {(double)Left / Frames:F1}개, 크기 0 이라 둔 것 {(double)HeldSum / Frames:F0}개") : ""); }
 #if DEV || AUTOTEST
+        // 매 프레임 자리를 다시 놓는 장식 중 화면에 보이는 것이 몇 개인지(지난 프레임에 카메라가 그렸는가)
+        private static List<scrDecoration> seenList; private static int seenCount, seenFrames; private static bool seenOn; private static readonly long[] seenSum = new long[8]; private static readonly Dictionary<scrDecoration, (Matrix4x4 at, Renderer look)> seenAt = new Dictionary<scrDecoration, (Matrix4x4, Renderer)>();
+        internal static string Seen(string arg)
+        {
+            if (arg == "on") { seenOn = true; seenFrames = 0; Array.Clear(seenSum, 0, 8); seenAt.Clear(); return "보임 세기 켬"; } seenOn = false; double n = Math.Max(1, seenFrames);
+            return FormattableString.Invariant($"보임 세기 {seenFrames}프레임, 프레임당: 목록 {seenSum[0] / n:F0}, 우리가 놓음 {seenSum[1] / n:F0} = 움직임·보임 {seenSum[2] / n:F0} + 움직임·안보임 {seenSum[3] / n:F0} + 그대로·보임 {seenSum[4] / n:F0} + 그대로·안보임 {seenSum[5] / n:F0}, 렌더러 없음 {seenSum[6] / n:F0}, 끈 렌더러 {seenSum[7] / n:F0}");
+        }
+        internal static void SeenTick()
+        {
+            if (!seenOn || seenList == null) return; int n = Math.Min(seenCount, seenList.Count); bool first = seenAt.Count == 0; if (!first) { seenFrames++; seenSum[0] += n; }
+            for (int i = 0; i < n; i++)
+            {
+                var d = seenList[i]; if (!d || !Ours(i, d)) continue; var pivot = d.parallax ? d.parallax.transform : d.transform; var now = pivot.localToWorldMatrix; bool had = seenAt.TryGetValue(d, out var old); var look = had ? old.look : d.GetComponentInChildren<Renderer>(true); seenAt[d] = (now, look); if (!had || first) continue;
+                seenSum[1]++; if (!look) { seenSum[6]++; continue; } if (!look.enabled) seenSum[7]++; bool same = now == old.at; seenSum[(same ? 4 : 2) + (look.isVisible ? 0 : 1)]++;
+            }
+        }
         internal static bool Ours(int i, scrDecoration d) { return i < slots.Length && slots[i].Deco == TileRest.Address(d) && (slots[i].Mark & 3) == 0 && (slots[i].Mark & ~3) == mark; }
-        internal static void Reset() { Frames = Done = Left = 0; }
+        internal static void Reset() { Frames = Done = Left = HeldSum = 0; }
+        internal static bool PokeOff;
+        // 대조군: 두고 있는 장식 몇 개에 SetScale 로 다른 크기를 넣고 값만 0 으로 되돌린다(같은 프레임에 다른 효과가 겹친 것과 같다). 표시가 살아 있으면 다음 LateUpdate 가 0 을 다시 쓴다
+        internal static string Prod(List<scrDecoration> list)
+        {
+            int n = 0; for (int i = 0; i < list.Count && i < slots.Length; i++) { var d = list[i]; if (i % 7 != 0) continue; if ((object)d == null || slots[i].Deco != TileRest.Address(d) || slots[i].Full != 0 || slots[i].Epoch < Time.frameCount - 1 || d.GetType() != typeof(scrVisualDecoration)) continue; var keep = d.scaleVec; d.SetScale(new Vector2(3f, 3f)); d.scaleVec = keep; if (d.pivotTrans.localScale.x != 0f) n++; }
+            return "크기를 몰래 바꾼 장식 " + n;
+        }
+        internal static bool Held(int i, scrDecoration d) { return Hold && slots[i].Full == 0 && slots[i].Epoch == Time.frameCount && (d is scrTextDecoration || d.GetType() == typeof(scrVisualDecoration) && !d.stickToFloor); }
         internal static void SetClamped(scrDecoration d, bool v) { clampRef(d.parallax) = v; }
         internal static int StickAt(List<scrDecoration> list, int count, int from) { for (int k = 0; k < count; k++) { int i = (from + k) % count; var d = list[i]; if ((object)d != null && d.stickToFloor) return i; } return from; }
         internal static bool Clamped(scrDecoration d) { return d.parallax && clampRef(d.parallax); }

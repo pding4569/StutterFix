@@ -1,4 +1,5 @@
 #if AUTOTEST
+using System;
 using System.Linq;
 using UnityEngine;
 
@@ -15,7 +16,7 @@ namespace StutterFix
             var vp = cam.projectionMatrix * cam.worldToCameraMatrix;
             double native = 0; int nativeN = 0;
             double nativeUsed = 0, unknownArea = 0; var wasteTop = new System.Collections.Generic.Dictionary<string, double>();
-            foreach (var sr in Object.FindObjectsByType<SpriteRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            foreach (var sr in UnityEngine.Object.FindObjectsByType<SpriteRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
             {
                 if (!sr.enabled || sr.forceRenderingOff || !sr.isVisible || !sr.sprite || sr.color.a <= 0) continue;
                 if (!sr.GetComponentInParent<scrDecoration>()) continue;
@@ -51,9 +52,10 @@ namespace StutterFix
                     if (nz && raw[(s * 4) * 15 + 6] <= 0) { zeroA += RectArea(vp, pts); zeroN++; }
                     if (!nz || raw[(s * 4) * 15 + 6] <= 0) continue;   // 정점 0 = 안 그림, 색 알파 0
                     double ar = RectArea(vp, pts); gpu += ar; gpuN++;
+                    AlphaSum(raw, s, ar);
                     int itm = (int)(gpuCollapseMapCpu[s] & 0x3FFFFu);
                     if (itm >= 0 && itm < gpuCollapseOwnedRows.Length && gpuCollapseOwnedRows[itm] != null && gpuCollapseOwnedRows[itm].R is SpriteRenderer srr && srr.sprite)
-                    { var tx = srr.sprite.texture; string k = tx.name + " " + tx.width + "x" + tx.height + (TryGetTrimBounds(tx, out var tb) ? " trim=" + ((tb.z - tb.x) * (tb.w - tb.y)).ToString("F2") : " notrim"); top.TryGetValue(k, out double pv); top[k] = pv + ar; }
+                    { var tx = srr.sprite.texture; string k = tx.name + " " + tx.width + "x" + tx.height + (TryGetTrimBounds(tx, out var tb) ? " trim=" + ((tb.z - tb.x) * (tb.w - tb.y)).ToString("F2") : " notrim"); k += Fill(tx, ar); top.TryGetValue(k, out double pv); top[k] = pv + ar; }
                 }
             }
             var wl = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, double>>(wasteTop); wl.Sort((x, y) => y.Value.CompareTo(x.Value));
@@ -62,6 +64,18 @@ namespace StutterFix
             Lg.I(string.Format(System.Globalization.CultureInfo.InvariantCulture, "[coverage2] 원래 장식 {0}개 사각형 {1:F1}장, 채워진 칸 기준 {2:F1}장(빈 칸 {3:F1}장, 형태 정보 없는 넓이 {4:F1}장) | 빈 칸 상위: {5}", nativeN, native, nativeUsed, native - nativeUsed, unknownArea, wsb));
             return string.Format(System.Globalization.CultureInfo.InvariantCulture, "원래 장식 렌더러 {0}개 {1:F1}장 | GpuDeco 구간 항목 {2}개 {3:F1}장 | 알파0인데 정점 있는 항목 {4}개 {5:F1}장 | 면적 상위: {6}", nativeN, native, gpuN, gpu, zeroN, zeroA, string.Join(" ; ", top.OrderByDescending(x => x.Value).Take(8).Select(x => x.Key + "=" + x.Value.ToString("F1"))));
         }
+
+        // GPU 장식 쪽: 그림의 채워진 칸(투명하지 않은 8x8 칸) 비율로 본 헛칠
+        private static double fillUsed, fillKnown, faint; 
+        private static string Fill(Texture2D t, double ar)
+        {
+            if (lastBin < 3) { string q = t.name + "@" + lastBin; low.TryGetValue(q, out double was); low[q] = was + ar; }
+            if (!ShapeCellsCpu.TryGet(t.GetInstanceID(), out var bits) || bits == null) return " 형태모름"; int on = 0; foreach (var w in bits) { ulong v = w; while (v != 0) { v &= v - 1; on++; } }
+            double occ = (double)on / (bits.Length * 64); fillKnown += ar; fillUsed += ar * occ; return " 채움=" + occ.ToString("F2");
+        }
+        private static void AlphaSum(float[] raw, int s, double ar) { float a = raw[(s * 4) * 15 + 6]; if (a < 0.02f) faint += ar; int b = a < 0.0018f ? 0 : a < 0.0040f ? 1 : a < 0.01f ? 2 : a < 0.02f ? 3 : a < 0.05f ? 4 : a < 0.2f ? 5 : a < 0.999f ? 6 : 7; hist[b] += ar; histN[b]++; lastBin = b; }
+        private static readonly double[] hist = new double[8]; private static readonly int[] histN = new int[8]; private static int lastBin; private static readonly System.Collections.Generic.Dictionary<string, double> low = new System.Collections.Generic.Dictionary<string, double>();
+        internal static string CoverageFill() { string r = FormattableString.Invariant($"GPU 장식: 형태 아는 넓이 {fillKnown:F1}장 중 채워진 것 {fillUsed:F1}장, 알파 0.02 아래 {faint:F1}장 | 알파별 넓이(<.0018 <.004 <.01 <.02 <.05 <.2 <1 =1) ") + string.Join(" ", hist.Select((x, i) => FormattableString.Invariant($"{x:F1}({histN[i]})"))) + " | 옅은 것 " + string.Join(", ", low.OrderByDescending(x => x.Value).Take(8).Select(x => FormattableString.Invariant($"{x.Key}={x.Value:F1}"))); Array.Clear(hist, 0, 8); Array.Clear(histN, 0, 8); low.Clear(); fillUsed = fillKnown = faint = 0; return r; }
 
         // 네 점의 화면 사각형(축 정렬)을 화면 [0,1] 로 잘라 넓이(화면 장수)
         static double RectArea(Matrix4x4 vp, Vector3[] w)

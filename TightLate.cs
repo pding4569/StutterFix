@@ -94,6 +94,7 @@ namespace StutterFix
             // No additional patches on per-decoration UpdatePosition/LogicUpdate/setters.
             // All mutable managed data is read in place; only the parent relationship is cached.
             try { LateLean.Install(h); } catch (Exception ex) { LateLean.Enabled = false; Lg.I("[장식 갱신] 설치 실패: " + ex.Message); }
+            try { LateBatch.Install(h); } catch (Exception ex) { LateBatch.Hold = false; Lg.I("[장식 한 번에] 크기 0 건너뛰기는 안 씀: " + ex.Message); }
             h.Hook(AccessTools.Method(typeof(scrDecoration), "Setup"),
                 postfix: new HarmonyMethod(typeof(TightLate), nameof(Invalidate)));
             var reorderType = TypeNames.Find("ADOFAI.LevelEditor.Controls.PropertyControl_DecorationsList")
@@ -586,14 +587,21 @@ namespace StutterFix
             Lg.I("[tightlate] mismatch=" + mismatches + " decoration=" + e.D.name + "; fallback for this decoration; first=" + first);
         }
         // 네이티브가 한 번에 놓은 장식 가운데 몇 개를 골라, 원래 UpdatePosition 을 바로 이어 불러도 엔진이 가진 48바이트(자리·회전·크기)와 시차 값이 그대로인지 본다
-        private static uint pickBatch = 1; private static long batchChecks, batchWrong, batchLocked, batchStick, batchOther; private static string batchFirst = "";
+        private static uint pickBatch = 1; private static long batchChecks, batchWrong, batchLocked, batchStick, batchOther, batchNil; private static string batchFirst = "";
         private static unsafe void CompareBatch(List<scrDecoration> list, int count, int left)
         {
+            for (int i = 0; i < count; i++)   // 크기 0 이라 두었거나 방금 0 을 쓴 것 전부: 지금 크기도 엔진이 가진 크기도 정말 넓이가 0 인가
+            {
+                var d = list[i]; if ((object)d == null || !LateBatch.Ours(i, d) || !LateBatch.Held(i, d)) continue; float* g = (float*)EngineRead.Trs(d.pivotTrans); if (g == null) continue;
+                Vector2 now = d.scaleVec * d.camScaleMultiplier; batchNil++; if ((now.x == 0f || now.y == 0f) && (g[8] == 0f || g[9] == 0f)) continue;
+                batchWrong++; if (batchFirst.Length == 0) batchFirst = d.name + " 크기0 " + now.x + "," + now.y + "/" + g[8] + "," + g[9]; LateBatch.Note(i, d, false, true);
+            }
             for (int q = 0; q < 24; q++)
             {
                 pickBatch = unchecked(pickBatch * 1664525u + 1013904223u); int i = (int)((pickBatch >> 8) % (uint)count); var d = list[i]; if (q < 12) for (int k = 0; k < 200 && ((object)d == null || d.GetType() == typeof(scrVisualDecoration)); k++) { i = (i + 1) % count; d = list[i]; }   // 절반은 이미지가 아닌 장식에서
                 if (q >= 20) { i = LateBatch.StickAt(list, count, i); d = list[i]; }   // 타일에 붙은 것도 꼭 본다
                 if ((object)d == null || !LateBatch.Ours(i, d) || Array.BinarySearch(LateBatch.Rest, 0, left, i) >= 0) continue;
+                if (LateBatch.Held(i, d)) continue;   // 위에서 전부 봤다
                 if (d.GetType() != typeof(scrVisualDecoration))
                 {
                     if (!d.GetVisible() || !records.TryGetValue(d, out var other)) continue; long bad = LateLean.Wrong; LateLean.Compare(other, d, d is scrParticleDecoration ? 3 : d is scrObjectDecoration ? 2 : 1); batchOther++;
@@ -610,7 +618,7 @@ namespace StutterFix
         internal static string Command(string arg)
         {
             if (arg == "left") return LateBatch.Leftover(Dormancy.List(completedOwner));
-            if (arg.StartsWith("batch")) { if (arg == "batch on") LateBatch.Enabled = true; if (arg == "batch off") LateBatch.Enabled = false; if (arg == "batch stick on") LateBatch.Stick = true; if (arg == "batch stick off") LateBatch.Stick = false; if (arg == "batch sizes on") LateBatch.Sizes = true; if (arg == "batch sizes off") LateBatch.Sizes = false; string r = LateBatch.State() + ", 대조 " + batchChecks + " (화면에 묶인 것 " + batchLocked + ", 타일에 붙은 것 " + batchStick + ", 글자·타일·파티클 " + batchOther + ") 다름 " + batchWrong + " " + batchFirst; if (arg == "batch general on") LateBatch.General = true; if (arg == "batch general off") LateBatch.General = false; if (arg == "batch reset") { LateBatch.Reset(); batchChecks = batchWrong = batchLocked = batchOther = 0; batchFirst = ""; } return r; }
+            if (arg.StartsWith("batch")) { if (arg == "batch on") LateBatch.Enabled = true; if (arg == "batch off") LateBatch.Enabled = false; if (arg == "batch stick on") LateBatch.Stick = true; if (arg == "batch stick off") LateBatch.Stick = false; if (arg == "batch hold on") LateBatch.Hold = true; if (arg == "batch hold off") LateBatch.Hold = false; if (arg == "batch poke off") LateBatch.PokeOff = true; if (arg == "batch poke on") LateBatch.PokeOff = false; if (arg == "batch prod") return LateBatch.Prod(Dormancy.List(completedOwner)); if (arg == "batch sizes on") LateBatch.Sizes = true; if (arg == "batch sizes off") LateBatch.Sizes = false; string r = LateBatch.State() + ", 대조 " + batchChecks + " (화면에 묶인 것 " + batchLocked + ", 타일에 붙은 것 " + batchStick + ", 크기 0 " + batchNil + ", 글자·타일·파티클 " + batchOther + ") 다름 " + batchWrong + " " + batchFirst; if (arg == "batch general on") LateBatch.General = true; if (arg == "batch general off") LateBatch.General = false; if (arg == "batch reset") { LateBatch.Reset(); batchChecks = batchWrong = batchLocked = batchOther = batchNil = batchStick = 0; batchFirst = ""; } return r; }
             if (arg == "prefetch on" || arg == "prefetch off") { Prefetch = arg == "prefetch on"; return "prefetch " + Prefetch + " 자리 " + aheadState + "; " + State(); }
             if (arg == "verify") { Verify = true; return "verify on (1/64); " + State(); }
             if (arg.StartsWith("fx")) { string r = FxReport(); if (arg == "fx on") FxMode = 0; else if (arg == "fx off") FxMode = 1; else if (arg == "fx even") FxMode = 2; else if (arg == "fx odd") FxMode = 3; Array.Clear(fxTicks, 0, fxTicks.Length); Array.Clear(fxCount, 0, fxCount.Length); Array.Clear(fxTurn, 0, fxTurn.Length); return r; }
