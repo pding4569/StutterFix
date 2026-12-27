@@ -146,12 +146,11 @@ void STDMETHODCALLTYPE HCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* d,UINT
 void STDMETHODCALLTYPE HCopy(ID3D11DeviceContext* c,ID3D11Resource* d,ID3D11Resource* r) { if(d==cleared) touched++; reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,ID3D11Resource*)>(orig[47])(c,d,r); }
 void STDMETHODCALLTYPE HClearDs(ID3D11DeviceContext* c,ID3D11DepthStencilView* v,UINT flags,FLOAT z,UINT8 s) { if(flags&D3D11_CLEAR_DEPTH) { cleared=ResourceOf(v); touched=0; } reinterpret_cast<void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11DepthStencilView*,UINT,FLOAT,UINT8)>(orig[53])(c,v,flags,z,s); }
 
-// buried: 끄려는데 다른 기능(CutDraw)의 표가 위에 얹혀 있어 못 뺀 상태. 그 표가 걷힐 때까지 다시 끼어들면 서로를 끝없이 부르게 되므로 쉰다
-bool buried;
-void Unhook() { if(!context) return; void*** o=reinterpret_cast<void***>(context); if(orig && *o==mine) { *o=orig; buried=false; } else if(mode) buried=true; mode=0; }
+// 다른 기능의 표가 위에 얹혀 있으면 우리 표는 통과만 시키고, 그 표가 닫힐 때 같이 걷힌다(tablecopy.h). 그때까지는 끼어들지 않는다
+void Unhook() { if(!context) return; mode=0; TableSettle(reinterpret_cast<void***>(context)); }
 void Hook(int m)
 {
-    Unhook(); if(!context || (m==3?!filters[current].lean:!known || !lean)) return; void*** o=reinterpret_cast<void***>(context); if(buried) { if(*o!=orig) return; buried=false; } static void** copied; static const bool own=TableOwn(mine,512); (void)own;
+    Unhook(); if(!context || (m==3?!filters[current].lean:!known || !lean)) return; void*** o=reinterpret_cast<void***>(context); static void** copied; static const bool own=TableOwn(mine,512,&orig,[] { return mode!=0; }); (void)own; const int place=TablePlace(o,mine); if(place==1 && TableThrough(o,mine)) { mode=m; return; } if(place!=2) return;
     if(copied!=*o || TableIsOwn(*o))
     {
         if(TableCopy(*o,mine,512)<115) { copied=nullptr; return; } copied=*o; orig=*o;
@@ -159,7 +158,7 @@ void Hook(int m)
         SLOT(12,HDrawIndexed); SLOT(13,HDraw); SLOT(20,HDrawII); SLOT(21,HDrawI); SLOT(38,HDrawAuto); SLOT(39,HDrawIIn); SLOT(40,HDrawIn); SLOT(46,HCopyRegion); SLOT(47,HCopy); SLOT(53,HClearDs);
 #undef SLOT
     }
-    orig=*o; mode=m; *o=mine;
+    orig=*o; mode=m; TableLink(o,mine);
 }
 void DropFilters() { for(auto& f:filters) { Drop(f.known); Drop(f.lean); f.st.learned=0; } Drop(tableOut); Drop(table); Drop(tableConst); Drop(tableShader); Drop(context1); Drop(holePre); Drop(holeTwo); DropMid(); }
 // 그림의 장치가 지금 것과 다르면 갈아탄다

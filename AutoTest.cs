@@ -1413,6 +1413,14 @@ namespace StutterFix
                     if (arg.StartsWith("stress")) Log("[GC 표시] 시험 " + GcMark.Stress(int.Parse(arg.Substring(6)))); else if (arg.Trim() == "broken") Log("[GC 표시] " + GcMark.Break()); else if (arg.Trim() == "bench") { foreach (int t in new[] { 1, 2, 5 }) Log("[GC 표시] " + GcMark.Bench(t)); } else { GcMark.SetEnabled(arg.Trim() == "on"); Log("[GC 표시] " + GcMark.Active + " " + GcMark.Last); } return true;
 #endif
                 case "frametax": Log("[고정 비용] " + FrameTax.State()); return true;
+                case "rtlist":   // 큰 렌더 텍스처의 목록: 재생마다 새로 만들어지는가(같은 필터가 느려진 까닭 찾기)
+                    {
+                        var sb = new System.Text.StringBuilder(); long all = 0; int n = 0;
+                        foreach (var rt in Resources.FindObjectsOfTypeAll<RenderTexture>()) { if (!rt || !rt.IsCreated()) continue; n++; all += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(rt); if (rt.width < 1200) continue; sb.Append(" | ").Append(rt.name).Append(' ').Append(rt.width).Append('x').Append(rt.height).Append(' ').Append(rt.graphicsFormat).Append(" d").Append(rt.depth).Append(" 번호 ").Append(rt.GetInstanceID()).Append(' ').Append((rt.GetNativeTexturePtr().ToInt64() & 0xFFFFFFFFFF).ToString("X")); }
+                        Log("[렌더 텍스처] " + arg + " 모두 " + n + "개 " + (all >> 20) + "MB" + sb); return true;
+                    }
+                case "spriteahead": if (int.TryParse(arg.Trim(), out var aheadHow)) FrameTax.AheadMode(aheadHow); Log("[스프라이트 미리] " + FrameTax.AheadText(true)); return true;
+                case "audiorest": if (int.TryParse(arg.Trim(), out var audioGap)) { FrameTax.AudioGap = audioGap; FrameTax.AudioMode(audioGap); } Log("[소리 갱신] " + FrameTax.AudioText(true)); return true;
                 case "flashskip": { var a0 = arg.Trim(); if (a0 == "on" || a0 == "off") FlashSkip.SetEnabled(a0 == "on"); Log("[flashskip] " + FlashSkip.State()); return true; }
                 case "flashcolor":
                     {
@@ -2053,6 +2061,7 @@ namespace StutterFix
 #if AUTOTEST
                 case "drawjoin": Log("[재질 묶기] " + DrawJoin.Command(arg)); return true;
                 case "grabsplit": Log("[그리기 나누기] " + GrabSplit.Command(arg)); return true;
+                case "uirest": Log("[UI 쉬기] " + UiRest.Command(arg)); return true;
                 case "grabcut": Log("[화면 복사] " + GrabCut.Command(arg)); return true;
 #endif
                 case "savecheck": Log("[설정 저장] " + SettingsStore.Check()); return true;
@@ -2366,6 +2375,7 @@ namespace StutterFix
                     // bgcam on|off|state: 배경 카메라 건너뛰기 켜고 끄기(설정은 안 바꿈)
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);
                     else if (arg == "wide") BgCamSkip.WideHook = true; else if (arg == "narrow") BgCamSkip.WideHook = false; else if (arg == "uniform") BgCamSkip.UniformFilters = true; else if (arg == "nouniform") BgCamSkip.UniformFilters = false;
+                    if (arg == "verify") BgCamSkip.LeanVerify = true; if (BgCamSkip.LeanVerify) Log("[bgcam] " + BgCamSkip.LeanState());
                     if (arg == "count") BgCamSkip.Counting = true; Log("[bgcam] " + BgCamSkip.State()); return true;
                 case "togglepause":
                     {

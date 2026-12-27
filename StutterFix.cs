@@ -241,7 +241,7 @@ bool atFail = false; try { AutoTest.Init(modEntry.Path); } catch (Exception ex) 
         // 설치한 뒤에 켜는 것들. 시작할 때와 모드를 다시 켤 때 모두 부른다: 예전에는 시작할 때만 불러, 껐다 켜면 꺼진 채로 남았다.
         private static void AfterInstall(string path)
         {
-            GcMark.Ready(); DrawJoin.Ready(); GrabSplit.Ready(); GrabCut.Ready(); StuckReport.Start();
+            GcMark.Ready(); DrawJoin.Ready(); GrabSplit.Ready(); GrabCut.Ready(); UiRest.Ready(); FrameTax.Ready(); StuckReport.Start();
             TightLate.Enabled = !System.IO.File.Exists(System.IO.Path.Combine(path, "tightlate-off"));
 
             TightLate.EulerMemo = !System.IO.File.Exists(System.IO.Path.Combine(path, "eulermemo-off"));   // 기본 켬(2026-10-19: LateUpdate 1.25→1.18ms, 비트 동일)
@@ -1278,7 +1278,7 @@ ParticleTextWatch.Install(harmony);
 
             Try(GpuHide.Stop);
             Try(DecoDetach.FinishReattach);
-            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(GcMark.Shutdown); Try(GrabCut.Shutdown); Try(GrabSplit.Shutdown); Try(DrawJoin.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
+            Try(LogFile.Shutdown); Try(FlashSkip.Shutdown); Try(FrameTax.Shutdown); Try(UiRest.Shutdown); Try(GcMark.Shutdown); Try(GrabCut.Shutdown); Try(GrabSplit.Shutdown); Try(DrawJoin.Shutdown); Try(ScriptRest.Shutdown); Try(TileRest.Shutdown); Try(SpriteMaskRest.Shutdown);
             Try(TrackFloorBatch.Shutdown);
             Try(TileGhost.Shutdown);
             Try(ObjFloorBatch.Shutdown);
@@ -2356,7 +2356,7 @@ BlendProbe.Tick();
 #endif
             DecoDetach.CpuEnabled = E("DecoDetachCpu", Config.DecoDetachCpu);
             FlashSkip.SetEnabled(E("SkipClearFlash", Config.SkipClearFlash));
-            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); GcMark.SetEnabled(E("GcMarkFast", Config.GcMarkFast)); DrawJoin.SetEnabled(E("DrawJoin", Config.DrawJoin)); GrabSplit.SetEnabled(E("GrabSplit", Config.GrabSplit)); GrabCut.SetEnabled(E("GrabCut", Config.GrabCut)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
+            LogFile.SetEnabled(E("LogThread", Config.LogThread)); FrameTax.SetEnabled(E("FrameTax", Config.FrameTax)); UiRest.SetEnabled(E("UiRest", Config.UiRest)); GcMark.SetEnabled(E("GcMarkFast", Config.GcMarkFast)); DrawJoin.SetEnabled(E("DrawJoin", Config.DrawJoin)); GrabSplit.SetEnabled(E("GrabSplit", Config.GrabSplit)); GrabCut.SetEnabled(E("GrabCut", Config.GrabCut)); TileRest.SetEnabled(E("TileRest", Config.TileRest)); ScriptRest.SetEnabled(E("ScriptRest", Config.ScriptRest)); HiddenHit.Enabled = E("HiddenHit", Config.HiddenHit);
             ObjFloorBatch.SetEnabled(E("ObjFloorBatch", Config.ObjFloorBatch));
             TrackFloorBatch.SetEnabled(E("TrackFloorBatch", Config.TrackFloorBatch));
             TileGhost.SetEnabled(E("TileGhost", Config.TileGhost)); SpriteMaskRest.SetEnabled(E("SpriteMaskRest", Config.SpriteMaskRest));
@@ -2861,6 +2861,7 @@ BlendProbe.Tick();
         public bool LogThread = true;   // 곡 중 UMM 로그 파일 쓰기를 다른 스레드에서. LogFile.cs
         public bool DrawJoin = true;   // 내용이 같은 재질을 쓰는 이웃 스프라이트를 한 번에 그리기(그리는 순서와 결과는 그대로). DrawJoin.cs, native/sfnative/drawjoin.cpp
         public bool GrabSplit = true;   // 화면을 읽는 장식(혼합 모드)이 있을 때도 그리기 준비를 여러 코어로 나누기. GrabSplit.cs, native/sfnative/grabsplit.cpp
+        public bool UiRest = true;    // 재생 중 화면 위 UI 의 되풀이 계산 줄이기. UiRest.cs, native/sfnative/uirect.cpp
         public bool GrabCut = true;   // 화면을 읽는 장식(혼합 모드)이 화면 전체 대신 덮는 자리만 복사하기. GrabCut.cs, native/sfnative/grabcut.cpp
         public bool GcMarkFast = true;   // GC 쓰기 장벽: 이미 표시된 쪽에는 잠금 명령을 다시 쓰지 않기(결과 같음). GcMark.cs
         public bool FrameTax = true;   // 곡 중 매 프레임 고정 비용(조이스틱 없을 때 Rewired, 가만히 있는 마우스의 UI 검사) 줄이기. FrameTax.cs

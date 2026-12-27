@@ -596,13 +596,13 @@ static void STDMETHODCALLTYPE HScissors(ID3D11DeviceContext* c,UINT n,const D3D1
 static void Restore()   // 함수표를 되돌리고 우리가 바꾼 상태를 원래대로
 {
     if(!cActive) return; Flush(); Whole(); if(vpMany) { Orig<FViewports>(44)(context,sNvp,&sVp); vpMany=false; } if(scDirty) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; }
-    void*** object=reinterpret_cast<void***>(context); if(*object==cMine) *object=cOrig; cActive=false; openCount=deferredCount=0;
+    cActive=false; TableSettle(reinterpret_cast<void***>(context)); openCount=deferredCount=0;
 }
 static uint64_t pixelsAt;
 static void Begin(void* data)
 {
     if(cActive) Restore(); if(!data || !cfgMode || knownPs.empty()) return; auto res=static_cast<ID3D11Resource*>(data); ID3D11Device* dev=nullptr; res->GetDevice(&dev); if(!dev) return;
-    if(dev!=device) { Drop(device); Drop(context); device=dev; dev=nullptr; device->GetImmediateContext(&context); } Drop(dev); if(!context) return;
+    if(dev!=device) { Drop(device); Drop(context); device=dev; dev=nullptr; device->GetImmediateContext(&context); } Drop(dev); if(!context) return; { static const bool own=TableOwn(cMine,512,&cOrig,[] { return cActive; }); (void)own; } if(TablePlace(reinterpret_cast<void***>(context),cMine)!=2) { cs_stat.idle++; return; }
     const int turn=gate<0?Gate(cfgTwin!=0 || cfgDump!=0 || cfgClock>0):gate; gate=-1; if(!turn) { cs_stat.idle++; return; } warmOnly=turn==1; if(warmOnly) cs_stat.warm++; else cs_stat.full++; pixelsAt=cs_stat.pixels;
     LARGE_INTEGER t0,t1,fq; QueryPerformanceCounter(&t0); ID3D11DeviceContext* c=context; Touches(); if(InterlockedExchange(&cfgDump,0)) { dumping=true; dumpNo++; dumpCount=0; dumpData.clear(); }
     cCam=res; D3D11_TEXTURE2D_DESC td; static_cast<ID3D11Texture2D*>(res)->GetDesc(&td); cW=td.Width; cH=td.Height; const bool bunch=cfgMany && manyGs;   // 열여섯 개씩 자를 수 없으면 명령이 늘지 않게 크게 자른다(예전 값)
@@ -614,13 +614,13 @@ static void Begin(void* data)
     c->RSGetState(&sRs); if(sRs) sRs->Release(); float bf[4]; UINT mask=0,ref; c->OMGetBlendState(&sBlend,bf,&mask); bOk=mask==0xffffffff?BlendOk(sBlend):0; if(sBlend) sBlend->Release(); c->OMGetDepthStencilState(&sDepth,&ref); dOk=DepthOk(sDepth); if(sDepth) sDepth->Release();
     c->IAGetVertexBuffers(0,1,&sVb,&sStride,&sVbOff); if(sVb) sVb->Release(); c->IAGetVertexBuffers(1,1,&sUv,&sUvStride,&sUvOff); if(sUv) sUv->Release(); c->IAGetIndexBuffer(&sIb,&sIbFmt,&sIbOff); if(sIb) sIb->Release(); c->IAGetPrimitiveTopology(&sTopo); c->VSGetConstantBuffers(0,4,sCb); for(auto b:sCb) if(b) b->Release(); c->PSGetConstantBuffers(0,1,&sPCb); if(sPCb) sPCb->Release();
     D3D11_VIEWPORT vps[16]; sNvp=16; c->RSGetViewports(&sNvp,vps); if(sNvp) sVp=vps[0]; sNsc=16; c->RSGetScissorRects(&sNsc,sSc); rsCut=scDirty=false; openCount=deferredCount=0; { ID3D11GeometryShader* g=nullptr; n=0; c->GSGetShader(&g,ci,&n); gsGame=g!=nullptr; if(g) g->Release(); gsOn=vpMany=false; }
-    void*** object=reinterpret_cast<void***>(context); cOrig=*object; { static const bool own=TableOwn(cMine,512); (void)own; } TableCopy(cOrig,cMine,512);
+    void*** object=reinterpret_cast<void***>(context); cOrig=*object; TableCopy(cOrig,cMine,512);
 #define SLOT(I,F) cMine[I]=reinterpret_cast<void*>(&F)
     SLOT(7,HVsCb); SLOT(8,HPsSrv); SLOT(9,HPs); SLOT(10,HSampler); SLOT(11,HVs); SLOT(12,HDrawIndexed); SLOT(13,HDraw); SLOT(14,HMap); SLOT(15,HUnmap); SLOT(16,HPsCb); SLOT(18,HVb); SLOT(19,HIb); SLOT(20,HDrawII); SLOT(21,HDrawI); SLOT(24,HTopo); SLOT(23,HGs);
     SLOT(33,HTargets); SLOT(34,HTargetsUav); SLOT(35,HBlend); SLOT(36,HDepth); SLOT(38,HDrawAuto); SLOT(39,HDrawIIn); SLOT(40,HDrawIn); SLOT(41,HDispatch); SLOT(42,HDispatchIn); SLOT(43,HRs); SLOT(44,HViewports); SLOT(45,HScissors);
     if(twinOn) { SLOT(50,HClearRt); SLOT(53,HClearDs); } SLOT(46,HCopyRegion); SLOT(47,HCopy); SLOT(48,HUpdate); SLOT(58,HExecute); SLOT(119,HVsCb1); SLOT(123,HPsCb1); SLOT(110,HClearState); SLOT(111,HFlushAll);
 #undef SLOT
-    ClockBegin(); cBusy=false; cActive=true; order=0; viaReady=viaSet; viaSet=false; *object=cMine; cs_stat.scenes++; QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); qpcUs=1e6/static_cast<double>(fq.QuadPart); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs;
+    ClockBegin(); cBusy=false; cActive=true; order=0; viaReady=viaSet; viaSet=false; TableLink(object,cMine); cs_stat.scenes++; QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); qpcUs=1e6/static_cast<double>(fq.QuadPart); cs_stat.setupUs+=static_cast<double>(t1.QuadPart-t0.QuadPart)*qpcUs;
 }
 static void End()
 {

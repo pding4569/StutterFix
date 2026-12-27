@@ -363,7 +363,7 @@ namespace StutterFix
         internal static string LastBuild = "";
 
         static AssetBundle bundle; static Shader shader; static bool shaderTried;
-        static bool hooked; static int lastFrame = -1; static bool triedThisSong; static object songOwner;
+        static bool hooked; static int lastFrame = -1; static bool triedThisSong, dissolved, started; static object songOwner;
         static readonly List<Group> groups = new List<Group>();
         const int MaxSlots = 1023;
         static readonly int idF = Shader.PropertyToID("_Flash");
@@ -397,7 +397,7 @@ namespace StutterFix
             if (hooked) { Camera.onPreCull -= PreCull; hooked = false; }
             if (touchHarmony != null) { try { touchHarmony.Unhook("StutterFix.objfloorbatch"); } catch { } touchHarmony = null; }
             Enabled = false; TeardownAll("shutdown");
-            triedThisSong = false; songOwner = null; census = null; lastFrame = -1;   // 다시 켜면 같은 맵에서도 새로 묶게 (남아 있으면 안 묶어 Lost 298 -> 193 FPS)
+            triedThisSong = false; dissolved = started = false; songOwner = null; census = null; lastFrame = -1;   // 다시 켜면 같은 맵에서도 새로 묶게 (남아 있으면 안 묶어 Lost 298 -> 193 FPS)
             if (bundle) { try { bundle.Unload(true); } catch { } bundle = null; shader = null; shaderTried = false; }
         }
         internal static void ForgetLevel() { TeardownAll("level"); triedThisSong = false; census = null; }
@@ -453,8 +453,15 @@ namespace StutterFix
                 bool playing = Hitch.Playing;
                 bool paused = ctl && ctl.paused;
                 if (!ReferenceEquals(songOwner, ctl)) { TeardownAll("scene"); songOwner = ctl; triedThisSong = false; }
-                if (!playing && !paused) { for (int i = 0; i < groups.Count; i++) Park(groups[i]); return; }
-                if (playing && !triedThisSong) { triedThisSong = true; if (groups.Count == 0) Build(); }
+                var ed = scnEditor.instance; bool editing = ed && !ed.playMode;
+#if AUTOTEST
+                if (FrameCompare.Paused) editing = false;   // 그림 대조용 멈춤: 게임의 playMode 가 false 로 바뀌어, 끈 그림끼리 대조하고 있었다(lo4, 2026-12-27)
+#endif
+                // 편집 화면: 재생을 멈춘 직후에는 장식 값이 잠깐 서로 달라 묶음을 풀어 버리고, 맵을 다시 열 때까지 다시 묶지 않았다(Lost 342초: 두 번째 재생부터 840 -> 612 FPS, 2026-12-27).
+                // 편집 중에는 원래 렌더러가 그리고, 값은 재생이 시작된 뒤 화면에 들어올 때 다시 읽는다. 곡 중에 풀렸으면 다음 재생 시작 때 다시 묶는다.
+                if (editing || (!playing && !paused)) { for (int i = 0; i < groups.Count; i++) Park(groups[i]); if (editing && dissolved && groups.Count == 0) triedThisSong = false; started = true; return; }
+                if (playing && !triedThisSong) { triedThisSong = true; dissolved = false; if (groups.Count == 0) Build(); }
+                bool first = started; started = false;
                 CheckIntruders();
                 for (int i = groups.Count - 1; i >= 0; i--)
                 {
@@ -462,7 +469,7 @@ namespace StutterFix
                     if (!g.Active)
                     {
                         // 주차 중: 원래 렌더러가 그린다. 15프레임마다 유니티가 실제로 그린 수를 보고 많으면 다시 켠다.
-                        if (HoldPark || fc % 15 != 0 || fc < g.ConflictUntil || VisibleOriginals(g) < ActivateAt) continue;
+                        if (HoldPark || (!first && fc % 15 != 0) || fc < g.ConflictUntil || VisibleOriginals(g) < ActivateAt) continue;
                         if (!Activate(g, i)) continue;
                     }
                     if (i >= groups.Count || !ReferenceEquals(groups[i], g)) continue;
@@ -893,7 +900,9 @@ namespace StutterFix
                 {
                     case ShaderPropertyType.Color: { var v = m.GetColor(n); Mix(Bits(v.r)); Mix(Bits(v.g)); Mix(Bits(v.b)); Mix(Bits(v.a)); break; }
                     case ShaderPropertyType.Vector: { var v = m.GetVector(n); Mix(Bits(v.x)); Mix(Bits(v.y)); Mix(Bits(v.z)); Mix(Bits(v.w)); break; }
-                    case ShaderPropertyType.Float: case ShaderPropertyType.Range: Mix(Bits(m.GetFloat(n))); break;
+                    case ShaderPropertyType.Float: case ShaderPropertyType.Range:
+                        // 아이콘 각도 -0 은 0 과 같다(돌리기의 사인·코사인이 같다). 효과가 끝나며 -0 을 남긴 장식 9개 때문에 957개 묶음이 풀리고, 다시 묶이지도 않았다(Lost 60초, 2026-12-27)
+                        { float v = m.GetFloat(n); Mix(n == idIconAngleK && v == 0f ? 0 : Bits(v)); break; }
                     case ShaderPropertyType.Int: Mix(m.GetInteger(n)); break;
                     case ShaderPropertyType.Texture: { var t = m.GetTexture(n); Mix(t ? t.GetInstanceID() : 0); var st = m.GetTextureScale(n); var so = m.GetTextureOffset(n); Mix(Bits(st.x)); Mix(Bits(st.y)); Mix(Bits(so.x)); Mix(Bits(so.y)); break; }
                 }
@@ -1211,7 +1220,7 @@ namespace StutterFix
                 {
                     m.Touched = false;
                     if (r.sortingLayerID != g.SortLayer || m.Go.layer != g.Layer || !ReferenceEquals(r.sharedMaterial, m.M) || m.M.renderQueue != g.Queue
-                        || ConstKeyFast(m.M) != g.Key) { Dissolve(index, "const"); return; }
+                        || ConstKeyFast(m.M) != g.Key) { Lg.I("[타일 장식 묶기] 달라진 값: " + Changed(g, m)); Dissolve(index, "const"); return; }
                     var mf = r.GetComponent<MeshFilter>(); if (!mf || !ReferenceEquals(mf.sharedMesh, g.Base)) { Dissolve(index, "mesh"); return; }
                 }
                 if (nat ? !EngineRead.ForceOff(m.PR) : !r.forceRenderingOff) r.forceRenderingOff = true;
@@ -1435,7 +1444,28 @@ namespace StutterFix
             if (g.Mat) UnityEngine.Object.Destroy(g.Mat);
             g.MBuf?.Release(); g.PBuf?.Release();
             Dissolves++;
-            if (why != "stop" && why != "scene" && why != "level" && why != "off") Lg.I("[타일 장식 묶기] 묶음 풀기(" + why + "): " + g.Ms.Length + "개");
+            if (why != "stop" && why != "scene" && why != "level" && why != "off") { dissolved = true; Lg.I("[타일 장식 묶기] 묶음 풀기(" + why + "): " + g.Ms.Length + "개"); }
+        }
+        // 풀릴 때만: 이 장식의 무엇이 다른 장식과 다른가
+        static string Changed(Group g, Member m)
+        {
+            var r = m.R; string s = "몇 번째 " + Array.IndexOf(g.Ms, m) + " 층 " + (r.sortingLayerID == g.SortLayer) + " 물체 층 " + (m.Go.layer == g.Layer) + " 같은 재질 " + ReferenceEquals(r.sharedMaterial, m.M) + " 순번 " + (m.M.renderQueue == g.Queue); int off = 0; Material a = null;
+            foreach (var x in g.Ms) if (!x.Out && x.M) { if (ConstKeyFast(x.M) != g.Key) off++; else if (!a) a = x.M; }
+            s += " 다른 장식 수 " + off; if (!a) return s; var sh = a.shader; if (m.M.shader != sh) return s + " 셰이더 " + m.M.shader.name;
+            for (int i = 0; i < sh.GetPropertyCount(); i++)
+            {
+                int n = sh.GetPropertyNameId(i); if (n == idC || n == idI || n == idU || n == idA) continue; string name = sh.GetPropertyName(i), x = null, y = null;
+                switch (sh.GetPropertyType(i))
+                {
+                    case ShaderPropertyType.Color: x = a.GetColor(n).ToString("R"); y = m.M.GetColor(n).ToString("R"); break;
+                    case ShaderPropertyType.Vector: x = a.GetVector(n).ToString("R"); y = m.M.GetVector(n).ToString("R"); break;
+                    case ShaderPropertyType.Float: case ShaderPropertyType.Range: x = a.GetFloat(n).ToString("R") + "/" + Bits(a.GetFloat(n)).ToString("X8"); y = m.M.GetFloat(n).ToString("R") + "/" + Bits(m.M.GetFloat(n)).ToString("X8"); break;
+                    case ShaderPropertyType.Int: x = a.GetInteger(n).ToString(); y = m.M.GetInteger(n).ToString(); break;
+                    case ShaderPropertyType.Texture: { var t = a.GetTexture(n); var u = m.M.GetTexture(n); x = t ? t.name : "없음"; y = u ? u.name : "없음"; if (x == y && !ReferenceEquals(t, u)) y += "(다른 그림)"; x += a.GetTextureScale(n).ToString("R") + a.GetTextureOffset(n).ToString("R"); y += m.M.GetTextureScale(n).ToString("R") + m.M.GetTextureOffset(n).ToString("R"); break; }
+                }
+                if (x != y) s += " | " + name + " " + x + " -> " + y;
+            }
+            return s + " | 낱말 " + string.Join(",", a.shaderKeywords) + " / " + string.Join(",", m.M.shaderKeywords);
         }
         static void TeardownAll(string why) { for (int i = groups.Count - 1; i >= 0; i--) Dissolve(i, why); }
     }

@@ -60,7 +60,11 @@ if (Edition.Dev && AutoTest.Active) AutoTest.Sample(playing, ms, wait);
             string head = h ? string.Format("[화면 대기] 늘어남: 평균 {0:F1}ms (프레임 {1:F1}ms 중, 약 {2:F0} FPS)", avgWait, avgMs, 1000 / avgMs)
                             : string.Format("[화면 대기] 다시 줄어듦: 평균 {0:F1}ms (약 {1:F0} FPS)", avgWait, 1000 / avgMs);
             if (snaps >= 6 || busy) { Lg.I(head); return; }
-            snaps++; busy = true;
+            snaps++; busy = true; Look(head, h, avgWait, avgMs);
+        }
+        // 따로 둔 함수: 람다가 있는 함수는 부를 때마다(매 프레임) 변수 상자를 하나 만든다
+        private static void Look(string head, bool h, float avgWait, float avgMs)
+        {
             float fpsNow = 1000 / avgMs, fpsWithout = 1000 / Math.Max(0.5f, avgMs - avgWait);
             ThreadPool.QueueUserWorkItem(_ =>
             {

@@ -207,3 +207,12 @@ EXPORTS
     sf_grab_mode @204
     sf_grab_status @205
     sf_grab_trail @206
+    sf_rect_mode @207
+    sf_rect_status @208
+    sf_audio_rest @209
+    sf_audio_status @210
+    sf_text_look @211
+    sf_text_note @212
+    sf_text_clear @213
+    sf_sprite_ahead @214
+    sf_sprite_ahead_status @215

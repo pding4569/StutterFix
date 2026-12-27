@@ -185,9 +185,9 @@ namespace StutterFix
             if (scanWanted) Scan();
             Frames++;
             // 컴포넌트가 더해지거나 빠지면 바로, 아니면 30프레임마다 다시 읽는다
-            int cs = S ? S.gameObject.GetComponentCount() : 0, cm = M ? M.gameObject.GetComponentCount() : 0;
-            if (cs != countS || cm != countM || Time.frameCount - hooksFrame >= 30 || Time.frameCount < hooksFrame)
-            { hooksFrame = Time.frameCount; countS = cs; countM = cm; ReadHooks(S, hooksS); ReadHooks(M, hooksM); }
+            int cs = Parts(S), cm = Parts(M);
+            if (cs != countS || cm != countM || (Time.frameCount - hooksFrame >= 30 && (!Lean || Time.unscaledTime - hooksTime >= 0.1f)) || Time.frameCount < hooksFrame)
+            { hooksFrame = Time.frameCount; hooksTime = Time.unscaledTime; countS = cs; countM = cm; ReadHooks(S, hooksS); ReadHooks(M, hooksM); }
 
             bool skipS = false, skipM = false;
             string block = Common(sc);
@@ -232,6 +232,14 @@ namespace StutterFix
             if (skipS) SkipS++;
             if (skipM) SkipM++;
         }
+
+        internal static bool Lean = true; static float hooksTime;   // Lean: 엔진 값을 바로 읽기(EngineRead 가 기계어를 확인한 버전에서만). 끄는 것은 시험용
+        static int Parts(Camera c)
+        {
+#if DEV || AUTOTEST
+            if (LeanVerify && EngineRead.ListOk) { long q = EngineRead.Ptr(c); int a = q == 0 ? 0 : EngineRead.ComponentCountOf(EngineRead.GameObjectOf(q)), b = c ? c.gameObject.GetComponentCount() : 0; leanChecks++; if (a != b) { leanWrong++; leanText = "부품 " + a + " 원래 " + b; } }
+#endif
+            if (Lean && EngineRead.ListOk) { long p = EngineRead.Ptr(c); return p == 0 ? 0 : EngineRead.ComponentCountOf(EngineRead.GameObjectOf(p)); } return c ? c.gameObject.GetComponentCount() : 0; }
 
         static void SetCam(Camera cam, bool skip, ref bool off)
         {
@@ -298,7 +306,24 @@ namespace StutterFix
 
         static bool Live(Renderer r, int layer)
         {
-            if (!r || !r.enabled || r.forceRenderingOff || r.gameObject.layer != layer || !r.gameObject.activeInHierarchy) return false;
+#if DEV || AUTOTEST
+            if (LeanVerify) { bool was = Lean; Lean = true; bool a = LiveOf(r, layer); Lean = false; bool b = LiveOf(r, layer); Lean = was; leanChecks++; if (a != b) { leanWrong++; leanText = "보임 " + a + " 원래 " + b + " " + (r ? r.name : "없음"); } }
+#endif
+            return LiveOf(r, layer);
+        }
+#if DEV || AUTOTEST
+        internal static bool LeanVerify; static long leanChecks, leanWrong; static string leanText = "";
+        internal static string LeanState() { return "바로 읽기 대조 " + leanChecks + "번 다름 " + leanWrong + " " + leanText + " (읽기 가능 " + EngineRead.ListOk + "/" + EngineRead.MoreOk + ")"; }
+#endif
+        static bool LiveOf(Renderer r, int layer)
+        {
+            long p; int act = -1;
+            if (Lean && EngineRead.MoreOk)
+            {
+                p = EngineRead.Ptr(r); if (p == 0) return false;
+                if (EngineRead.RendererOk(p)) { if (!EngineRead.RendererEnabled(p) || EngineRead.ForceOff(p)) return false; long go = EngineRead.GameObjectOf(p); if (EngineRead.LayerOf(go) != layer) return false; act = EngineRead.ActiveInHierarchy(go); if (act == 0) return false; }
+            }
+            if (act < 0 && (!r || !r.enabled || r.forceRenderingOff || r.gameObject.layer != layer || !r.gameObject.activeInHierarchy)) return false;
             var sr = r as SpriteRenderer;
             if (sr != null)
             {

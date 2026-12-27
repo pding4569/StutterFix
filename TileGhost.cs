@@ -36,7 +36,7 @@ namespace StutterFix
         private static readonly Dictionary<scrFloor, E> map = new Dictionary<scrFloor, E>(FfxReuse.RefEq<scrFloor>.I);
         private static readonly List<E> live = new List<E>(), dirty = new List<E>(), dim = new List<E>();   // dim: 지금 숨긴 발광
         private static readonly Dictionary<Material, bool> spriteDefault = new Dictionary<Material, bool>(FfxReuse.RefEq<Material>.I);
-        private static Harmony harmony; private static bool active, ourCall, failed, held; private static int lastFrame = -1, playFrames, scanAt = -1, scanDeco = -1;
+        private static Harmony harmony; private static bool active, ourCall, failed, held; internal static bool Lean = true; private static int sweep, lastFrame = -1, playFrames, scanAt = -1, scanDeco = -1;
         private static Action<scrFloor> tileGone; private static Action<ToggleVisible> glowGone; private static int idAlpha;
 
         internal static void SetEnabled(bool on)
@@ -183,9 +183,11 @@ namespace StutterFix
             // 숨긴 발광의 색은 매 프레임(엔진 함수를 거치지 않고 읽는다), 나머지 검사는 8프레임에 한 번씩 돌아가며
             bool direct = EngineRead.SpriteOk;
             for (int i = dim.Count - 1; i >= 0; i--) { var e = dim[i]; long p = EngineRead.Ptr(e.G); if (p == 0 || (direct ? EngineRead.SpriteAlpha(p) : e.G.color.a) != 0f) Glow(e, false); }
-            for (int i = live.Count - 1 - ((live.Count - 1 - fc) & 7); i >= 0; i -= 8)
+            // 한 바퀴에 8프레임 또는 32ms 중 긴 쪽(1000 FPS 에서 8프레임은 8ms: 가벼운 구간에서 프레임당 약 9us 였다)
+            int round = Lean ? Mathf.Clamp((int)(0.032f / Mathf.Max(Time.unscaledDeltaTime, 0.0005f)), 8, 64) : 8;
+            for (int left = (live.Count + round - 1) / round; left > 0 && live.Count > 0; left--)
             {
-                if (i >= live.Count) continue; var e = live[i];
+                if (sweep >= live.Count) sweep = 0; var e = live[sweep++];
                 if (!e.F || !e.R) { Remove(e); continue; }
                 // 되돌린 뒤 유니티가 "보임"을 보내지 않음 = 그사이 화면을 나감
                 if (e.PendT != 0 && fc > e.PendT + 1) { e.PendT = 0; if (!e.R.isVisible) TileLeft(e); }

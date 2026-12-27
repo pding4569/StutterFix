@@ -23,7 +23,7 @@ typedef void(STDMETHODCALLTYPE* FGetRs)(ID3D11DeviceContext*,ID3D11RasterizerSta
 typedef void(STDMETHODCALLTYPE* FGetScissor)(ID3D11DeviceContext*,UINT*,D3D11_RECT*);
 
 ID3D11Device* device; ID3D11DeviceContext* context; void* mine[SLOTS]; void** orig; void** copied; SfBarStatus st;
-bool active, buried; volatile LONG wide, high; D3D11_RECT bar;
+bool active; volatile LONG wide, high; D3D11_RECT bar;
 ID3D11RasterizerState* appRs; bool appScissor; UINT appCount; D3D11_RECT appRects[16];   // 게임(또는 위에 얹힌 기능)이 묶었다고 아는 값
 bool full;                                    // 지금 그리는 그림이 화면 크기인가
 struct Twin { ID3D11RasterizerState* from,*to; bool scissor; }; Twin twins[64]; int twinCount; ID3D11RasterizerState* plain;   // plain: 상태 없음(기본값)의 가위 켠 복제
@@ -67,14 +67,14 @@ void STDMETHODCALLTYPE HGetScissor(ID3D11DeviceContext* c,UINT* n,D3D11_RECT* r)
 
 bool Table()
 {
-    void*** o=reinterpret_cast<void***>(context); if(*o==mine) { buried=false; return true; } if(buried) { if(*o!=orig) return false; buried=false; }   // 우리 표 위에 다른 표가 얹힌 채면 다시 끼어들지 않는다(서로를 끝없이 부르게 된다)
-    static const bool own=TableOwn(mine,SLOTS); (void)own; if(copied==*o && !TableIsOwn(*o)) { orig=*o; return true; }
+    void*** o=reinterpret_cast<void***>(context); static const bool own=TableOwn(mine,SLOTS,&orig,[] { return active; },true); (void)own; const int place=TablePlace(o,mine); if(place<2) return place==1;   // 1: 위의 표가 우리를 거쳐 부르므로 그 자리에서 다시 일한다
+    if(copied==*o && !TableIsOwn(*o)) { orig=*o; return true; }
     if(TableCopy(*o,mine,SLOTS)<115) { copied=nullptr; return false; } copied=orig=*o;
     mine[33]=reinterpret_cast<void*>(&HTargets); mine[34]=reinterpret_cast<void*>(&HTargetsUav); mine[43]=reinterpret_cast<void*>(&HRs); mine[45]=reinterpret_cast<void*>(&HScissor); mine[94]=reinterpret_cast<void*>(&HGetRs); mine[96]=reinterpret_cast<void*>(&HGetScissor); return true;
 }
 void Close()
 {
-    if(!active) return; active=false; Apply(); Drop(appRs); st.open=0; void*** o=reinterpret_cast<void***>(context); if(*o==mine) *o=orig; else buried=true;   // 다른 표가 위에 얹혀 있으면 우리 표는 그대로 통과만 시킨다
+    if(!active) return; active=false; Apply(); Drop(appRs); st.open=0; TableSettle(reinterpret_cast<void***>(context));   // 다른 표가 위에 얹혀 있으면 우리 표는 그대로 통과만 시킨다. 그 표가 닫힐 때 같이 걷힌다
 }
 void Open(LONG l,LONG t)
 {
@@ -82,7 +82,7 @@ void Open(LONG l,LONG t)
     if(active) { if(full) Apply(); return; } if(!Table()) { st.failed++; return; }
     Orig<FGetRs>(94)(context,&appRs); appCount=16; Orig<FGetScissor>(96)(context,&appCount,nullptr); appCount=std::min(16u,appCount); if(appCount) Orig<FGetScissor>(96)(context,&appCount,appRects); appScissor=false; if(appRs) { const Twin* k=Find(appRs); appScissor=k && k->scissor; }
     ID3D11RenderTargetView* rt[8]={}; ID3D11DepthStencilView* ds=nullptr; context->OMGetRenderTargets(8,rt,&ds); full=Full(8,rt,ds); for(auto& x:rt) Drop(x); Drop(ds);
-    active=true; st.open=1; st.windows++; *reinterpret_cast<void***>(context)=mine; Apply();
+    active=true; st.open=1; st.windows++; { void*** o=reinterpret_cast<void***>(context); const auto r=TableRow(mine); if(!r->linked) TableLink(o,mine); } Apply();
 }
 void Forget() { Close(); for(int i=0;i<twinCount;i++) { Drop(twins[i].from); Drop(twins[i].to); } twinCount=0; Drop(plain); Drop(context); Drop(device); }
 void Learn(void* data)

@@ -97,6 +97,7 @@ namespace StutterFix
         // GameObject 의 컴포넌트 목록: [GO+0x20] = 16바이트 칸(뒤 8바이트가 컴포넌트), [GO+0x30] = 개수. GetComponentCount 와 GetComponentIndex 의 기계어로 확인
         static bool listTried, listOk; static readonly byte[] ComponentCount = { 0x8B,0x41,0x30,0xC3 }, ComponentIndex = { 0x48,0x63,0x41,0x30,0x45,0x33,0xC9,0x85,0xC0,0x7E,0x29,0x4C,0x8B,0xD0,0x45,0x8B,0xC1,0x48,0x8B,0x41,0x20,0x48,0x83,0xC0,0x08 };
         internal static bool ListOk { get { if (!listTried) { listTried = true; listOk = Ok && Match(0x75D10, ComponentCount) && Match(0xBE560, ComponentIndex); } return listOk; } }
+        internal static int ComponentCountOf(long go) { return *(int*)(go + 0x30); }
         internal static long Component(long go, int i) { return *(long*)(*(long*)(go + 0x20) + 16L * i + 8); }
         internal static bool BehaviourEnabled(UnityEngine.Behaviour o) { long p = cached(o).ToInt64(); if (p == 0) throw new UnityEngine.MissingReferenceException(); return *(byte*)(p + 0x28) != 0; }
         // 렌더러의 가상 표 GetEnabled 자리가 Renderer::GetEnabled 인지(MeshRenderer 가 바꾸지 않았는지)

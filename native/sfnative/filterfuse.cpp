@@ -32,7 +32,7 @@ constexpr UINT SLOTS=160, DEVSLOTS=96, CBMAX=1024, SRVS=16, SMPS=16, CBS=14, VCB
 typedef ID3D11DeviceContext Ctx;
 template<class T> void Drop(T*& p) { if(p) { p->Release(); p=nullptr; } }
 ID3D11Device* device; Ctx* context; ID3D11DeviceContext1* context1; SfFuseStatus st; volatile LONG twin, salt, replan;   // 시험용: twin 대조, salt 처음 보는 셰이더로, replan 계획 다시
-void* mine[SLOTS]; void** orig; void** copied; bool open, buried, busy; template<class F> F Orig(int slot) { return reinterpret_cast<F>(orig[slot]); }
+void* mine[SLOTS]; void** orig; void** copied; bool open, busy; template<class F> F Orig(int slot) { return reinterpret_cast<F>(orig[slot]); }
 struct Busy { Busy() { busy=true; } ~Busy() { busy=false; } };
 ID3D11Resource* ResourceOf(ID3D11View* v) { if(!v) return nullptr; ID3D11Resource* r=nullptr; v->GetResource(&r); if(r) r->Release(); return r; }   // 묶여 있는 동안은 살아 있다
 bool Tail(uint64_t h) { return std::binary_search(std::begin(fuseTails),std::end(fuseTails),h); }
@@ -334,7 +334,8 @@ void STDMETHODCALLTYPE P94(Ctx* c,ID3D11RasterizerState** s) { Orig<void(STDMETH
 void STDMETHODCALLTYPE P96(Ctx* c,UINT* n,D3D11_RECT* r) { Orig<void(STDMETHODCALLTYPE*)(Ctx*,UINT*,D3D11_RECT*)>(96)(c,n,r); }
 bool Table()
 {
-    void*** o=reinterpret_cast<void***>(context); if(*o==mine) { buried=false; return true; } if(buried) { if(*o!=orig) return false; buried=false; } static const bool own=TableOwn(mine,SLOTS); (void)own; if(copied==*o && !TableIsOwn(*o)) { orig=*o; return true; }
+    void*** o=reinterpret_cast<void***>(context); static const bool own=TableOwn(mine,SLOTS,&orig,[] { return open; }); (void)own; const int place=TablePlace(o,mine); if(place==1) return TableThrough(o,mine);   // 배경 카메라의 필터 중간에 띠 자르기가 우리 위에 얹혀 본 카메라까지 이어진다. 그 자리에서 다시 일한다
+    if(place==0) return false; if(copied==*o && !TableIsOwn(*o)) { orig=*o; return true; }
     if(TableCopy(*o,mine,SLOTS)<134) { copied=nullptr; return false; } copied=orig=*o; Trail("table",reinterpret_cast<uintptr_t>(orig),TableIsOwn(orig));
 #define SLOT(I,F) mine[I]=reinterpret_cast<void*>(&F)
     SLOT(12,HDrawIndexed); SLOT(13,HDraw); SLOT(14,HMap); SLOT(15,HUnmap); SLOT(20,HDrawII); SLOT(21,HDrawI); SLOT(38,HDrawAuto); SLOT(39,HDrawIIn); SLOT(40,HDrawIn); SLOT(41,HDispatch); SLOT(42,HDispatchIn); SLOT(46,HCopyRegion); SLOT(47,HCopy); SLOT(48,HUpdate); SLOT(50,HClearRt); SLOT(53,HClearDs); SLOT(54,HMips); SLOT(57,HResolve); SLOT(58,HExecute); SLOT(115,HCopyRegion1); SLOT(116,HUpdate1); SLOT(117,HDiscardR); SLOT(118,HDiscardV); SLOT(132,HClearView); SLOT(133,HDiscardV1);
@@ -352,11 +353,11 @@ void Close()
     }
     else wantLook[camera]=!looks.empty() || step>0;
     quiet[camera]=it!=plans.end() && it->second->state==2?std::min(quiet[camera]+1,255):0; rest[camera]=gen[camera]<<8|quiet[camera];
-    DropLooks(); last[camera]=next; plan=nullptr; open=false; st.on=0; void*** o=reinterpret_cast<void***>(context); if(*o==mine) *o=orig; else { buried=true; Trail("buried",reinterpret_cast<uintptr_t>(*o),reinterpret_cast<uintptr_t>(orig)); } Trail("close",static_cast<uint64_t>(step),mapped); Lost("close");
+    DropLooks(); last[camera]=next; plan=nullptr; open=false; st.on=0; void*** o=reinterpret_cast<void***>(context); TableSettle(o); if(TableRow(mine)->linked) Trail("buried",reinterpret_cast<uintptr_t>(*o),reinterpret_cast<uintptr_t>(orig)); Trail("close",static_cast<uint64_t>(step),mapped); Lost("close");
 }
 void Open(int c,LONG g)
 {
-    Close(); if(gen[c]!=g) { gen[c]=g; quiet[c]=0; } if(!context1 || BlurRule()!=1 || !Table()) return; if(replan && !jobs) { replan=0; last[0]=last[1]=nullptr; plans.clear(); wantLook[0]=wantLook[1]=true; } camera=c; step=0; key=14695981039346656037ull; plan=last[c]; match=true; looking=wantLook[c]; held=0; aliasOf=lastRt=nullptr; epoch++; open=true; st.on=1; st.regions++; st.made=static_cast<uint32_t>(made); st.codeKb=static_cast<uint32_t>(kept>>10); st.waiting=static_cast<uint32_t>(jobs); Lost("open"); Trail("open",static_cast<uint64_t>(c),plan?1u:looking?2u:0u); *reinterpret_cast<void***>(context)=mine;
+    Close(); if(gen[c]!=g) { gen[c]=g; quiet[c]=0; } if(!context1 || BlurRule()!=1 || !Table()) return; if(replan && !jobs) { replan=0; last[0]=last[1]=nullptr; plans.clear(); wantLook[0]=wantLook[1]=true; } camera=c; step=0; key=14695981039346656037ull; plan=last[c]; match=true; looking=wantLook[c]; held=0; aliasOf=lastRt=nullptr; epoch++; open=true; st.on=1; st.regions++; st.made=static_cast<uint32_t>(made); st.codeKb=static_cast<uint32_t>(kept>>10); st.waiting=static_cast<uint32_t>(jobs); Lost("open"); Trail("open",static_cast<uint64_t>(c),plan?1u:looking?2u:0u); if(!TableRow(mine)->linked) TableLink(reinterpret_cast<void***>(context),mine);
 }
 void Forget()
 {

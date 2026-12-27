@@ -32,9 +32,25 @@ namespace StutterFix
         private static Func<int> joysticks; private static AsyncInputManager gui;
         private static readonly FieldInfo inputOverride = AccessTools.Field(typeof(BaseInputModule), "m_InputOverride"); private static AccessTools.FieldRef<BaseInputModule, BaseInput> overrideRef;
 
+        // 소리 엔진 갱신: native/sfnative/audiorest.cpp. 3ms 보다 자주 돌지 않는다(시작을 기다리는 소리가 있으면 바로)
+        internal static int AudioGap = 3000, AudioState = 1; [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern int sf_audio_rest(long module, int microseconds);
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_audio_status(long* o, int clear);
+        internal static void AudioMode(int gap)
+        {
+            if (gap <= 0 && AudioState != 0) return; if (!SfNative.Available || gap > 0 && EngineRead.Module == 0) return;
+            AudioState = sf_audio_rest(EngineRead.Module, gap); if (AudioState != 0) { Lg.I("[고정 비용] 소리 갱신은 원래대로: " + AudioState); if (gap > 0) AudioState = -1; } else if (gap <= 0) AudioState = 1;
+        }
+        internal static void Ready() { if (!Enabled) return; AudioMode(AudioGap); AheadMode(1); }
+        // 움직인 스프라이트의 상자를 다시 구하는 엔진 일에서 읽을 메모리를 미리 부른다(native/sfnative/spriteahead.cpp). 계산은 엔진 원래 함수가 한다
+        internal static int AheadState; [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern int sf_sprite_ahead(long module, int how);
+        [System.Runtime.InteropServices.DllImport("sfnative", CallingConvention = System.Runtime.InteropServices.CallingConvention.StdCall)] private static extern unsafe void sf_sprite_ahead_status(long* o, int clear);
+        internal static void AheadMode(int how) { if (!SfNative.Available || (how & 3) == 0 && AheadState <= 0 || EngineRead.Module == 0) return; AheadState = sf_sprite_ahead(EngineRead.Module, how); if (AheadState < 0) Lg.I("[고정 비용] 스프라이트 미리 부르기는 안 씀: " + AheadState); }
+        internal static unsafe string AheadText(bool clear) { if (!SfNative.Available) return "-"; long* o = stackalloc long[9]; sf_sprite_ahead_status(o, clear ? 1 : 0); var t = "상태 " + AheadState + " 부름 " + o[0]; for (int k = 0; k < 3; k++) t += (k == 0 ? " 스프라이트 " : k == 1 ? " 메시 " : " 마스크 ") + o[1 + 2 * k] + "개 " + (o[1 + 2 * k] > 0 ? (o[2 + 2 * k] * 1e9 / System.Diagnostics.Stopwatch.Frequency / o[1 + 2 * k]).ToString("0") : "-") + "ns"; return t + " | 견줌 " + o[7] + " 다름 " + o[8]; }
+        internal static unsafe string AudioText(bool clear) { if (!SfNative.Available) return "-"; long* o = stackalloc long[3]; sf_audio_status(o, clear ? 1 : 0); return "상태 " + AudioState + " 간격 " + AudioGap + "us 돎 " + o[0] + " 쉼 " + o[1] + " 기다리는 소리로 바로 " + o[2]; }
+
         internal static void SetEnabled(bool on)
         {
-            Enabled = on; if (!on) { RestoreGui(); return; } if (harmony != null) return;
+            Enabled = on; if (!on) { RestoreGui(); AudioMode(0); AheadMode(0); return; } Ready(); if (harmony != null) return;
             harmony = new Harmony("StutterFix.frametax");
             try
             {
@@ -87,7 +103,7 @@ namespace StutterFix
             if (!ampOk || !AmplitudeRest || !Enabled || !Hitch.Playing || bars.Count != 0) { AmpRun++; return true; }
             AmpSkip++; return false;
         }
-        internal static void Shutdown() { Enabled = false; ampOk = false; bars.Clear(); RestoreGui(); if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
+        internal static void Shutdown() { Enabled = false; AudioMode(0); AheadMode(0); ampOk = false; bars.Clear(); RestoreGui(); if (harmony != null) { harmony.Unhook(harmony.Id); harmony = null; } joysticks = null; noPads = wasPlaying = known = false; shown.Clear(); }
         private static void RestoreGui() { if (gui) gui.useGUILayout = true; gui = null; }
         internal static string State() { return "enabled=" + Enabled + " amplitude=" + AmpRun + "/" + AmpSkip + " bars=" + bars.Count + " noPads=" + noPads + " foreign=" + foreign + " rewired=" + RewiredRun + "/" + RewiredSkip + " mouse=" + MouseRun + "/" + MouseSkip + " planetSame=" + PlanetSame + " wrong=" + Wrong + "/" + Checked + " planet=" + PlanetOn + "/" + PlanetOff + " gui=" + (gui ? "nolayout" : "-"); }
 
@@ -97,7 +113,7 @@ namespace StutterFix
         // 곡이 시작될 때 한 번: Rewired 를 직접 쓰는 다른 모드가 있으면 그 모드는 키보드도 물을 수 있으므로 손대지 않는다
         private static void Started()
         {
-            noPads = false; foreign = false; bars.RemoveAll(b => !b);
+            noPads = false; foreign = false; bars.RemoveAll(b => !b); UiRest.Clear();
             foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
             {
                 string n = a.GetName().Name; if (a.IsDynamic || n == "Assembly-CSharp" || n.StartsWith("Rewired")) continue;
@@ -105,7 +121,8 @@ namespace StutterFix
             }
             if (!gui) { gui = InputManager; if (gui) gui.useGUILayout = false; }
         }
-        private static bool Active()
+        internal static bool NoPads { get { return noPads && !foreign; } }
+        internal static bool Active()
         {
             if (!Enabled || !Hitch.Playing) { wasPlaying = false; return false; } if (!wasPlaying) { wasPlaying = true; Started(); }
             var c = scrController.instance; return (object)c != null && !c.paused && !SettingsWindow.Open;

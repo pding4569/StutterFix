@@ -85,7 +85,7 @@
     <Compile Include="EditorPanelLazyDump.cs" Condition="'$(AutoTestBuild)' == '1'" />
     <Compile Include="DecoDetach.cs" />
     <Compile Include="FlashSkip.cs" />
-    <Compile Include="FrameTax.cs" />
+    <Compile Include="FrameTax.cs" /><Compile Include="UiRest.cs" />
     <Compile Include="TileRest.cs" />
     <Compile Include="ScriptRest.cs" />
     <Compile Include="CacheProbe.cs" />

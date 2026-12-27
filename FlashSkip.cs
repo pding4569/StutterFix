@@ -17,7 +17,7 @@ namespace StutterFix
         private static int lastFrame = -1;
         private static Renderer[] rend = new Renderer[0];
         private static Material[] mat = new Material[0];
-        private static bool[] off = new bool[0];
+        private static bool[] off = new bool[0], tint = new bool[0];
         private static int n;
         private static object lastCam;
         private static int findFrame = -9999;
@@ -99,7 +99,7 @@ namespace StutterFix
                 var r = f ? f.GetComponent<Renderer>() : null;
                 if (r && !list.Contains(r)) list.Add(r);
             }
-            n = list.Count; rend = list.ToArray(); mat = new Material[n]; off = new bool[n];
+            n = list.Count; rend = list.ToArray(); mat = new Material[n]; off = new bool[n]; tint = new bool[n];
             findFrame = Time.frameCount;
         }
 
@@ -116,8 +116,8 @@ namespace StutterFix
                 var r = rend[i];
                 if (!r) { if (fc - findFrame > 60) Find(); return; }
                 // 재질은 게임이 .material 로 만든 사본(scrFlash.Start, 효과 FlashSetup): sharedMaterial 이 그 사본이다
-                var m = r.sharedMaterial; mat[i] = m;
-                bool clear = m && m.HasProperty(colorId) && m.color.a <= 0f;
+                var m = r.sharedMaterial; if (!ReferenceEquals(m, mat[i])) { mat[i] = m; tint[i] = m && m.HasProperty(colorId); }
+                bool clear = m && tint[i] && m.color.a <= 0f;
                 if (clear != off[i]) { r.forceRenderingOff = clear; off[i] = clear; }
                 if (clear) Skipped++; else Drawn++;
             }
