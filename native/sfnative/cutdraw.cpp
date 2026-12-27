@@ -56,6 +56,9 @@ struct GateNote { uint64_t turn; char what; float on, off; int tables, streak; }
 static void GateSay(char what,double on,double off,int tables) { GateNote& g=gateNotes[gateCount++%64]; g={gateTurn,what,static_cast<float>(on*qpcUs),static_cast<float>(off*qpcUs),tables,streak}; }
 static void GateReset() { fenceSet=fenceEver=false; calm=8; lastWarm=0; warmSeen=0; gate=-1; hot=streak=judge=delays=tries=probe=again=0; breakAt=0; gateTurn=banUntil=0; savedAverage=0; lastEnd=0; judgedAt=0; }
 static volatile LONG cfgOmit=0;   // 상한 시험(화면이 틀린다): 1 마스크, 2 24바이트 묶음, 4 28바이트 묶음을 아예 안 그림
+static volatile LONG cfgDustMost=64, cfgDustSave=60000;   // 입자는 매 프레임 움직여 계획을 거의 다시 못 쓴다: 한 묶음에 이만큼까지, 이만큼(픽셀) 줄어들 것만
+// 기본으로 끔(2026-12-28): Lost 326초에서 본 카메라 GPU 는 1552 -> 1408us 로 주는데 FPS 는 여러 번 재면 +0.3% 로 오차 안이고, scam 140초는 -1~-3% 였다
+static volatile LONG cfgDust=0;   // 입자 묶음(정점 28바이트: 위치·색·UV 뒤에 이 셰이더들이 읽지 않는 4바이트)도 자른다
 static volatile LONG cfgBlend=1;   // 혼합 모드 장식(종류 5: 정점 단계·상수·성질이 1 과 같다)도 자른다
 static volatile LONG cfgBatch=1, cfgFlutter=0;   // 시험: 일곱 장면마다 그대로 -> 살핌 -> 자름을 돌아가며
 static int Gate(bool always) { gateTurn++; if(cfgFlutter) return static_cast<int>(gateTurn/7%3); if(always || cfgMode==2) return 2; if(!context || !fenceEver) return 1; if(hot) return probe?0:2; if(gateTurn-lastWarm<static_cast<uint64_t>(streak>=8?8:calm)) return 0; lastWarm=gateTurn; return 1; }   // 0 손대지 않음, 1 그림만 살핌, 2 자름
@@ -139,7 +142,7 @@ static ID3D11RasterizerState* ScissorOn(ID3D11RasterizerState* s)
 static const GUID kGridId={0x6d2f1c4a,0x5b0e,0x4d7e,{0x9a,0x11,0x3c,0x52,0x7e,0x08,0xb1,0x64}};
 // 그리기 하나(같은 그림 중 짐작한 자리에 가장 가까운 것으로 찾는다)의 계획. now 는 렌더 스레드만, ahead 는 state 가 4 인 동안 일꾼만, 2 면 렌더 스레드가 만진다
 struct Kept { cut::Sheet now, ahead; std::atomic<int> state{0}; cut::Affine last; double sx[2][4]={}, sy[2][4]={}, gx[4]={}, gy[4]={}; bool guessed=false; double miss[3]={-1,-1,-1}, px[4]={}, py[4]={}, margin=0, guessErr=0; double at[4][3]={}, was[4][3]={}; float uv[4][2]={}; double err=0; uint64_t seen=0; int run=0, order=0; bool ru=false, rv=false; };   // state: 0 없음, 1 줄 섬, 4 세우는 중, 2 다 됨
-struct Picture { int state=3; uint64_t used=0; const void* res=nullptr; bool audit=false; int round=0, dumped=0; ID3D11ShaderResourceView* view=nullptr; UINT w=0,h=0; int shift=2,words=0,rows=0,rest[6]={}; std::shared_ptr<const cut::Grid> grid; std::shared_ptr<cut::Grid> fresh; std::atomic<uint32_t> ready{0}; std::atomic<uint32_t> ticket{0}; std::vector<Kept*> kept, prev, pool; uint64_t turn=0; size_t next=0; uint32_t version=0; ~Picture() { for(auto l:{&kept,&prev,&pool}) for(auto k:*l) delete k; } };   // state: 0 기다림, 1 GPU 계산 중, 2 준비됨, 3 안 씀, 4 아직 필요 없었음
+struct Picture { int state=3; uint64_t used=0; const void* res=nullptr; bool audit=false; int round=0, dumped=0; ID3D11ShaderResourceView* view=nullptr; UINT w=0,h=0; int shift=2,words=0,rows=0,rest[6]={}, dull=0; std::shared_ptr<const cut::Grid> grid; std::shared_ptr<cut::Grid> fresh; std::atomic<uint32_t> ready{0}; std::atomic<uint32_t> ticket{0}; std::vector<Kept*> kept, prev, pool; uint64_t turn=0; size_t next=0; uint32_t version=0; ~Picture() { for(auto l:{&kept,&prev,&pool}) for(auto k:*l) delete k; } };   // state: 0 기다림, 1 GPU 계산 중, 2 준비됨, 3 안 씀, 4 아직 필요 없었음
 // 그림 번호는 SRV 자신에 붙여 둔다(그림이 지워지고 같은 주소가 다시 쓰여도 헷갈리지 않는다). 정리할 때마다 세대가 바뀌어 옛 번호는 무시된다
 struct Tag { uint32_t generation; int32_t index; }; static uint32_t generation=1;
 static std::vector<Picture*> pictures; static std::vector<int> waiting; static int current=-1;   // current: 지금 묶인 그림
@@ -323,7 +326,7 @@ static void ShapeFree() { for(auto& x:shapes) { Drop(x.vb); Drop(x.uv); Drop(x.i
 struct Open { unsigned char shadow[1024]; ID3D11Resource* res; void* ptr; UINT size; bool deferred, constant, shadowed, valid; };
 static const int kOpens=160; static Open opens[kOpens]; static ID3D11Resource* openRes[kOpens]; static int openCount; static int deferredCount;
 static Open* Find(ID3D11Resource* r) { if(!r) return nullptr; for(int i=0;i<openCount;i++) if(openRes[i]==r) return &opens[i]; return nullptr; }
-static void Flush() { if(!deferredCount) return; for(int i=0;i<openCount && deferredCount;i++) if(opens[i].deferred && deferredCount--) { opens[i].deferred=false; Orig<FUnmap>(15)(context,opens[i].res,0); } deferredCount=0; }
+static void Flush() { if(!deferredCount) return; for(int i=0;i<openCount && deferredCount;i++) if(opens[i].deferred && deferredCount--) { opens[i].deferred=false; opens[i].ptr=nullptr; Orig<FUnmap>(15)(context,opens[i].res,0); } deferredCount=0; }
 static HRESULT STDMETHODCALLTYPE HMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT s,D3D11_MAP t,UINT f,D3D11_MAPPED_SUBRESOURCE* m)
 {
     auto call=Orig<FMap>(14); if(cBusy || s!=0 || !r || !m || (t!=D3D11_MAP_WRITE_DISCARD && t!=D3D11_MAP_WRITE_NO_OVERWRITE)) { if(!cBusy) Flush(); return call(c,r,s,t,f,m); }
@@ -337,11 +340,21 @@ static HRESULT STDMETHODCALLTYPE HMap(ID3D11DeviceContext* c,ID3D11Resource* r,U
     o->ptr=m->pData; if(o->constant && t==D3D11_MAP_WRITE_DISCARD && o->size<=sizeof(o->shadow)) { o->shadowed=true; m->pData=o->shadow; }
     return hr;
 }
+static volatile LONG cfgNotes=0; static std::vector<ID3D11Resource*> strays; static uint64_t strayCount;   // 진단: 장면 앞에서 열려 있다가 장면 안에서 닫힌 버퍼
 static void STDMETHODCALLTYPE HUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT s)
 {
-    Open* o=cBusy||s?nullptr:Find(r); if(!o || !o->ptr) { Orig<FUnmap>(15)(c,r,s); return; }
+    Open* o=cBusy||s?nullptr:Find(r); if(!o || !o->ptr) { if(cfgNotes && !cBusy) { strayCount++; if(strays.size()<64) strays.push_back(r); } Orig<FUnmap>(15)(c,r,s); return; }
     if(o->constant) { if(o->shadowed) { memcpy(o->ptr,o->shadow,o->size); o->shadowed=false; o->valid=true; } o->ptr=nullptr; Orig<FUnmap>(15)(c,r,s); return; }
     if(!o->deferred) { o->deferred=true; deferredCount++; }
+}
+// 우리가 여는 것을 보지 못한 버퍼(입자는 앞 프레임 끝에 미리 열어 두고, 장면 안에서 닫자마자 그린다)나 이미 닫은 버퍼를 읽으려고 다시 연다.
+// 덮어쓰지 않기(NO_OVERWRITE)로 열면 내용이 그대로고 기다리지 않는다. 닫는 것은 다른 것과 똑같이 다음 그리기 직전(Flush)이다
+static uint64_t reopened;
+static Open* Reopen(ID3D11Buffer* b)
+{
+    Open* o=Find(b); if(!b || (o && (o->deferred || o->ptr))) return o;
+    if(!o) { D3D11_BUFFER_DESC d; b->GetDesc(&d); if(d.Usage!=D3D11_USAGE_DYNAMIC || (d.BindFlags&D3D11_BIND_CONSTANT_BUFFER) || openCount>=kOpens) return nullptr; openRes[openCount]=b; o=&opens[openCount++]; o->res=b; o->size=d.ByteWidth; o->ptr=nullptr; o->constant=o->deferred=o->shadowed=o->valid=false; }
+    if(o->constant) return o; D3D11_MAPPED_SUBRESOURCE m; if(FAILED(Orig<FMap>(14)(context,b,0,D3D11_MAP_WRITE_NO_OVERWRITE,0,&m))) return o; o->ptr=m.pData; o->deferred=true; deferredCount++; reopened++; return o;
 }
 // 쓰기 전용 메모리 읽기 (16바이트 단위 흘려 읽기)
 static void ReadWc(void* to,const void* from,size_t n)
@@ -368,7 +381,7 @@ static void Many(int on) { if(on!=gsOn) { Orig<FGs>(23)(context,on==2?grabGs:on?
 static void Whole() { if(gsOn) Many(0); if(rsCut) { Orig<FRs>(43)(context,sRs); rsCut=false; } if(scDirty && !ScissorOn(sRs)) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; } }
 static void Settle() { Flush(); Whole(); if(scDirty) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; } }   // 게임이 묶은 상태 그대로
 // 진단: 자르지 못한 그리기를 (셰이더 쌍, 상태)별로 센다. 파일로 적으라는 요청이 있을 때만
-struct NoteKey { void *ps,*vs; int kind; UINT n,stride,bits; bool operator==(const NoteKey& o) const { return !memcmp(this,&o,sizeof(o)); } }; struct Note { NoteKey k; uint64_t count; }; static std::vector<Note> notes; static volatile LONG cfgNotes=0;
+struct NoteKey { void *ps,*vs; int kind; UINT n,stride,bits; bool operator==(const NoteKey& o) const { return !memcmp(this,&o,sizeof(o)); } }; struct Note { NoteKey k; uint64_t count; }; static std::vector<Note> notes;
 // 카메라 행렬: 앞 카메라와 같으면 유니티가 버퍼를 다시 올리지 않아 후크로는 볼 수 없다. 그때는 C# 이 렌더 직전에 순서대로 넘긴 것을 쓴다
 static float viaVp[16]; static bool viaSet, viaReady;
 static UINT whyBits;   // 진단: 이 그리기에서 늘어난 이유 번호들
@@ -376,8 +389,8 @@ static UINT missing;   // 진단: 못 찾은 버퍼 (1 정점, 2 색인, 4 물�
 static char rawNote[2048]; static int rawAt; static std::vector<uint64_t> rawSeen;   // 진단: 아는 셰이더의 정점 배치(셰이더·간격마다 한 번)
 static void Raw(UINT start,INT base)
 {
-    const int kind=psKind==vsKind?psKind:0; if(!kind || base<0 || rawAt>1700) return; auto key=static_cast<uint64_t>(kind)<<32|sStride; for(auto x:rawSeen) if(x==key) return; Open *vb=Find(sVb), *ib=Find(sIb);
-    if((!vb || !ib) && sVb && sIb) { D3D11_BUFFER_DESC v,i; sVb->GetDesc(&v); sIb->GetDesc(&i); ID3D11Buffer* b[4]={}; UINT st[4]={},of[4]={}; context->IAGetVertexBuffers(0,4,b,st,of); rawSeen.push_back(key); rawAt+=sprintf_s(rawNote+rawAt,sizeof(rawNote)-static_cast<size_t>(rawAt),"raw kind %d stride %u unmapped %d%d vb usage %d size %u bind %x ib usage %d size %u streams %u %u %u %u start %u base %d\n",kind,sStride,vb?0:1,ib?0:1,static_cast<int>(v.Usage),v.ByteWidth,v.BindFlags,static_cast<int>(i.Usage),i.ByteWidth,b[0]?st[0]:0,b[1]?st[1]:0,b[2]?st[2]:0,b[3]?st[3]:0,start,base); for(auto x:b) if(x) x->Release(); return; }
+    const int kind=psKind==vsKind?psKind:0; if(!kind || base<0 || rawAt>1700) return; auto key=static_cast<uint64_t>(kind)<<32|sStride; for(auto x:rawSeen) if(x==key) return; Open *vb=sStride==28?Reopen(sVb):Find(sVb), *ib=sStride==28?Reopen(sIb):Find(sIb);
+    if((!vb || !ib) && sVb && sIb) { D3D11_BUFFER_DESC v,i; sVb->GetDesc(&v); sIb->GetDesc(&i); ID3D11Buffer* b[4]={}; UINT st[4]={},of[4]={}; context->IAGetVertexBuffers(0,4,b,st,of); rawSeen.push_back(key); rawAt+=sprintf_s(rawNote+rawAt,sizeof(rawNote)-static_cast<size_t>(rawAt),"raw kind %d stride %u stray %d%d/%zu unmapped %d%d vb usage %d size %u bind %x ib usage %d size %u streams %u %u %u %u start %u base %d\n",kind,sStride,std::count(strays.begin(),strays.end(),static_cast<ID3D11Resource*>(sVb))?1:0,std::count(strays.begin(),strays.end(),static_cast<ID3D11Resource*>(sIb))?1:0,strays.size(),vb?0:1,ib?0:1,static_cast<int>(v.Usage),v.ByteWidth,v.BindFlags,static_cast<int>(i.Usage),i.ByteWidth,b[0]?st[0]:0,b[1]?st[1]:0,b[2]?st[2]:0,b[3]?st[3]:0,start,base); for(auto x:b) if(x) x->Release(); return; }
     if(!vb || !ib || !vb->deferred || !ib->deferred || !vb->ptr || !ib->ptr || sIbFmt!=DXGI_FORMAT_R16_UINT || !sStride || sStride>64) return;
     uint16_t i=0; ReadWc(&i,static_cast<char*>(ib->ptr)+sIbOff+start*2,2); const UINT at=sVbOff+(static_cast<UINT>(base)+i)*sStride; if(at+2*sStride>vb->size) return; rawSeen.push_back(key); float f[32]={}; ReadWc(f,static_cast<char*>(vb->ptr)+at,2*sStride);
     rawAt+=sprintf_s(rawNote+rawAt,sizeof(rawNote)-static_cast<size_t>(rawAt),"raw kind %d stride %u:",kind,sStride); for(UINT j=0;j<sStride/2;j++) { uint32_t u; memcpy(&u,&f[j],4); rawAt+=sprintf_s(rawNote+rawAt,sizeof(rawNote)-static_cast<size_t>(rawAt)," %.5g/%08x",static_cast<double>(f[j]),u); } rawAt+=sprintf_s(rawNote+rawAt,sizeof(rawNote)-static_cast<size_t>(rawAt),"\n");
@@ -425,26 +438,41 @@ static void Paint(const cut::Sheet& old,UINT n,UINT start,INT base,FIndexed draw
     else { Many(0); for(auto& r:rects) { if(!leave--) continue; D3D11_RECT d={r.l,r.t,r.r,r.b}; set(context,1,&d); draw(context,n,start,base); } }
     cs_stat.cut++; cs_stat.rects+=rects.size(); cs_stat.pixels+=static_cast<uint64_t>(old.whole-old.area);
 }
+static int Dull(Picture& p) { p.dull=std::min(p.dull+1,7); return 15<<p.dull; }   // 이득이 없는 입자 그림: 30, 60, ... 1920장면씩 더 오래 쉰다
+static uint64_t dustGood, dustIdle;   // 입자 묶음을 잘라 이득이던 횟수, 손해라 쉬게 한 횟수
 // 여러 사각형 묶음(파티클). 큰 것만 하나씩 잘라 그리고 나머지는 이어진 만큼 한 번에 그린다. 차례가 그대로라 결과가 같다
 static int Batch(UINT n,UINT start,INT base,FIndexed draw,int kind,Open* vb,Open* ib,Picture& p,const float* k,const float* o,const float* w)
 {
-    static std::vector<uint16_t> idx; static std::vector<unsigned char> raw; static std::vector<int> how; static std::vector<cut::Sheet*> sheets; const UINT m=n/6, iat=sIbOff+start*2;
+    LARGE_INTEGER bt0,bt1; QueryPerformanceCounter(&bt0); static std::vector<uint16_t> idx; static std::vector<unsigned char> raw; static std::vector<int> how; static std::vector<cut::Sheet*> sheets; const UINT m=n/6, iat=sIbOff+start*2;
     idx.resize(n); ReadWc(idx.data(),static_cast<char*>(ib->ptr)+iat,n*2); UINT lo=65535,hi=0; for(auto i:idx) { lo=std::min<UINT>(lo,i); hi=std::max<UINT>(hi,i); }
     const UINT vat=sVbOff+(static_cast<UINT>(base)+lo)*sStride, count=hi-lo+1; if(count>4*m || static_cast<uint64_t>(vat)+static_cast<uint64_t>(count)*sStride>vb->size) { cs_stat.why[3]++; return 0; }
     raw.resize(static_cast<size_t>(count)*sStride); ReadWc(raw.data(),static_cast<char*>(vb->ptr)+vat,raw.size()); how.assign(m,0); sheets.assign(m,nullptr); int hits=0;
     // 화면에서 넓은 사각형만 본다: 물체·카메라 행렬의 2x2 로 넓이를 어림한다
     const double a00=static_cast<double>(w[0])*o[0]+static_cast<double>(w[4])*o[1]+static_cast<double>(w[8])*o[2], a01=static_cast<double>(w[0])*o[4]+static_cast<double>(w[4])*o[5]+static_cast<double>(w[8])*o[6], a10=static_cast<double>(w[1])*o[0]+static_cast<double>(w[5])*o[1]+static_cast<double>(w[9])*o[2], a11=static_cast<double>(w[1])*o[4]+static_cast<double>(w[5])*o[5]+static_cast<double>(w[9])*o[6];
     const double toPx=std::fabs(a00*a11-a01*a10)*0.25*sVp.Width*sVp.Height;
-    for(UINT i=0;i<m;i++)
+    // 화면에 보이는 만큼만 센다. 화면 밖 사각형은 묶음째 두어도 그래픽카드가 거의 공짜로 버리는데, 하나씩 계획하면 묶음만 잘게 쪼개진다(2026-12-28 scam 140초: 장면당 440개)
+    double toX[4], toY[4], toW[4]; for(int j=0;j<4;j++) { const double o0=o[j*4],o1=o[j*4+1],o2=o[j*4+2],o3=j==3?1.0:0.0; toX[j]=w[0]*o0+w[4]*o1+w[8]*o2+w[12]*o3; toY[j]=w[1]*o0+w[5]*o1+w[9]*o2+w[13]*o3; toW[j]=w[3]*o0+w[7]*o1+w[11]*o2+w[15]*o3; }
+    const bool flat=toW[0]==0 && toW[1]==0 && toW[2]==0 && toW[3]>0; const double scale=flat?1/toW[3]:0; int left=sStride==28?static_cast<int>(cfgDustMost):1<<30;
+    for(UINT i=0;i<m && left;i++)
     {
         UINT q=65535,z=0; for(int j=0;j<6;j++) { q=std::min<UINT>(q,idx[i*6+static_cast<UINT>(j)]); z=std::max<UINT>(z,idx[i*6+static_cast<UINT>(j)]); } if(z-q>3 || q+3>hi) continue;
         Corner v[4]; for(UINT j=0;j<4;j++) memcpy(&v[j],&raw[static_cast<size_t>(q-lo+j)*sStride],24);   // 24 뒤에 붙은 값(28 간격)은 이 셰이더들이 읽지 않는다
         const double area=std::fabs((static_cast<double>(v[1].x)-v[0].x)*(static_cast<double>(v[2].y)-v[0].y)-(static_cast<double>(v[2].x)-v[0].x)*(static_cast<double>(v[1].y)-v[0].y))*toPx; if(!(area>=40000)) continue;
+        if(flat)
+        {
+            double x0=1e9,x1=-1e9,y0=1e9,y1=-1e9; for(auto& c:v) { const double cx=kind==1?static_cast<double>(c.x)*k[4]:c.x, cy=kind==1?static_cast<double>(c.y)*k[5]:c.y, x=(toX[0]*cx+toX[1]*cy+toX[2]*c.z+toX[3])*scale, y=(toY[0]*cx+toY[1]*cy+toY[2]*c.z+toY[3])*scale; x0=std::min(x0,x); x1=std::max(x1,x); y0=std::min(y0,y); y1=std::max(y1,y); }
+            const double seen=std::min(area,std::max(0.0,std::min(1.0,x1)-std::max(-1.0,x0))*std::max(0.0,std::min(1.0,y1)-std::max(-1.0,y0))*0.25*sVp.Width*sVp.Height);
+            if(!(seen>=40000) || (sStride==28 && !(seen*(1-p.grid->used)>=cfgDustSave))) continue;
+        }
+        left--;
         how[i]=One(v,kind,p,k,o,w,sheets[i]); if(how[i]) hits++;
     }
-    if(!hits) { p.rest[psRaw]=15; return 0; }   // 자를 것이 없는 묶음은 한동안 읽지 않는다
-    UINT from=0; auto plain=[&](UINT to) { if(to>from) { Flush(); Whole(); draw(context,(to-from)*6,start+from*6,base); } };
-    for(UINT i=0;i<m;i++) if(how[i]) { plain(i); if(how[i]==2) Paint(*sheets[i],6,start+i*6,base,draw); from=i+1; } plain(m); return 1;
+    if(!hits) { p.rest[psRaw]=sStride==28?Dull(p):15; return 0; }   // 자를 것이 없는 묶음은 한동안 읽지 않는다
+    double spared=0; UINT from=0; auto plain=[&](UINT to) { if(to>from) { Flush(); Whole(); draw(context,(to-from)*6,start+from*6,base); } };
+    for(UINT i=0;i<m;i++) if(how[i]) { plain(i); if(how[i]==2) { Paint(*sheets[i],6,start+i*6,base,draw); spared+=static_cast<double>(sheets[i]->whole-sheets[i]->area); } from=i+1; } plain(m);
+    // 입자: 우리가 쓴 시간이 그래픽카드가 아낀 시간보다 길면 이 묶음은 한동안 그대로 둔다. 화면 한 장(410만 픽셀)을 덮는 데 약 35us 로 친다(RTX 4060 Ti, 더 느린 카드에서는 더 이득이다)
+    if(sStride==28) { QueryPerformanceCounter(&bt1); if(spared*8.4e-6<static_cast<double>(bt1.QuadPart-bt0.QuadPart)*qpcUs) { p.rest[psRaw]=Dull(p); dustIdle++; } else { dustGood++; p.dull=0; } }
+    return 1;
 }
 // 아무도 확인하지 않는 마스크(SpriteMaskRest.cs): 관리 쪽이 자르기 기준(_Cutoff)에 표시 값을 넣어 둔다. 색을 그리지 않고, 남기는 표시(스텐실)를 보는 그림도 없으므로 통째로 건너뛴다.
 // 엔진에서 끄면 앞뒤 그림의 묶음이 달라질 수 있다. 여기서 버리면 묶음은 그대로다
@@ -457,8 +485,9 @@ static int Try(UINT n,UINT start,INT base,FIndexed draw)
     if(kind==4 && MaskIdle()) { idleMasks++; return 1; }
     const bool many=n!=6; if(cfgOmit && ((cfgOmit&1 && kind==4) || (many && ((cfgOmit&2 && sStride==24) || (cfgOmit&4 && sStride==28))))) return 1;
     if(many) { auto x=current<0?nullptr:pictures[current]; if(x) x->used=cs_stat.scenes; if(n%6 || n>6*512 || kind==4 || !cfgBatch || !x || !sampler.ok || (warmOnly && x->state!=4) || x->state==3) { cs_stat.why[3]++; return 0; } if(x->rest[psRaw]) { x->rest[psRaw]--; cs_stat.why[3]++; return 0; } }
-    if((kind!=4 && (!(bOk&(kind==3?2:1)) || !dOk)) || sTopo!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || (kind!=4 && sStride!=24) || sIbFmt!=DXGI_FORMAT_R16_UINT || sNvp!=1 || base<0) { cs_stat.why[1]++; return 0; }
-    Lap(-1); Open *vb=Find(sVb), *ib=Find(sIb), *obj=Find(sCb[kind==4?0:1]), *frame=Find(sCb[kind==4?1:2]), *own=Find(kind==4?sPCb:sCb[kind==1?3:0]);   // own: 셰이더마다 다른 상수(뒤집기 / UV 배율)
+    const bool dust=many && sStride==28 && cfgDust;
+    if((kind!=4 && (!(bOk&(kind==3?2:1)) || !dOk)) || sTopo!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || (kind!=4 && sStride!=24 && !dust) || sIbFmt!=DXGI_FORMAT_R16_UINT || sNvp!=1 || base<0) { cs_stat.why[1]++; return 0; }
+    Lap(-1); Open *vb=dust?Reopen(sVb):Find(sVb), *ib=dust?Reopen(sIb):Find(sIb), *obj=Find(sCb[kind==4?0:1]), *frame=Find(sCb[kind==4?1:2]), *own=Find(kind==4?sPCb:sCb[kind==1?3:0]);   // own: 셰이더마다 다른 상수(뒤집기 / UV 배율)
     UINT vat=sVbOff+static_cast<UINT>(base)*sStride, iat=sIbOff+start*2;
     const Corner* fixed=kind==4?ShapeOf(start,base):nullptr;
     if((kind==4?!fixed:(!vb || !ib || !vb->deferred || !ib->deferred || !vb->ptr || !ib->ptr || vat+96>vb->size || iat+n*2>ib->size)) || !obj || !obj->valid || obj->size<64 || (!(frame && frame->valid && frame->size>=336) && !viaReady) || !own || !own->valid || own->size<(kind==1?32u:64u))
@@ -601,7 +630,7 @@ static void STDMETHODCALLTYPE HScissors(ID3D11DeviceContext* c,UINT n,const D3D1
 static void Restore()   // 함수표를 되돌리고 우리가 바꾼 상태를 원래대로
 {
     if(!cActive) return; Flush(); Whole(); if(vpMany) { Orig<FViewports>(44)(context,sNvp,&sVp); vpMany=false; } if(scDirty) { Orig<FScissor>(45)(context,sNsc,sNsc?sSc:nullptr); scDirty=false; }
-    cActive=false; TableSettle(reinterpret_cast<void***>(context)); openCount=deferredCount=0;
+    cActive=false; TableSettle(reinterpret_cast<void***>(context)); openCount=deferredCount=0; strays.clear();
 }
 static uint64_t pixelsAt;
 static void Begin(void* data)
@@ -654,7 +683,7 @@ extern "C" {
 void __stdcall sf_cut_touch(const void* res,int never) { if(!res) return; AcquireSRWLockExclusive(&touchLock); if(touches.size()<4096) touches.push_back({res,never!=0}); ReleaseSRWLockExclusive(&touchLock); InterlockedExchange(&touched,1); }
 // 렌더 스레드와 겹쳐 읽는 진단용(자동 시험): 목록이 256개를 넘지 않고 값이 조금 어긋나도 된다
 void __stdcall sf_cut_dump(const wchar_t* path) { if(!wcsncmp(path,L"clock:",6)) { wcsncpy_s(clockPath,path+6,_TRUNCATE); clockSums.clear(); clockScenes=0; clockTotal=0; InterlockedExchange(&cfgClock,40); return; } if(!wcsncmp(path,L"steps:",6)) { wcsncpy_s(stepPath,path+6,_TRUNCATE); InterlockedExchange(&cfgSteps,60); return; } wcsncpy_s(dumpPath,path,_TRUNCATE); InterlockedExchange(&cfgDump,1); }
-void __stdcall sf_cut_range(int from,int to) { if(from==-1) { cfgOldMargin=to; return; } if(from==-2) { cfgReuse=to; return; } if(from==-3) { cfgWorkers=std::min(2,std::max(0,to)); return; } if(from==-4) { cfgTwin=to; twinScenes=twinBad=twinPixels=twinDraws=twinFirst=twinChecks=0; twinMax=twinAt=twinMost=0; twinError[0]=0; return; } if(from==-5) { cfgBreak=to; return; } if(from==-6) { cfgFlutter=to; return; } if(from==-7) { cfgBatch=to; return; } if(from==-8) { cfgOmit=to; return; } if(from==-10) { cfgMany=to; return; } if(from==-11) { cfgMate=to; return; } if(from==-12) { cfgBlend=to; return; } if(from==-9) { cfgBase=to; memset(baseSum,0,sizeof(baseSum)); memset(baseCount,0,sizeof(baseCount)); return; } cfgFrom=from; cfgTo=to; }
+void __stdcall sf_cut_range(int from,int to) { if(from==-1) { cfgOldMargin=to; return; } if(from==-2) { cfgReuse=to; return; } if(from==-3) { cfgWorkers=std::min(2,std::max(0,to)); return; } if(from==-4) { cfgTwin=to; twinScenes=twinBad=twinPixels=twinDraws=twinFirst=twinChecks=0; twinMax=twinAt=twinMost=0; twinError[0]=0; return; } if(from==-5) { cfgBreak=to; return; } if(from==-6) { cfgFlutter=to; return; } if(from==-7) { cfgBatch=to; return; } if(from==-8) { cfgOmit=to; return; } if(from==-10) { cfgMany=to; return; } if(from==-11) { cfgMate=to; return; } if(from==-12) { cfgBlend=to; return; } if(from==-13) { cfgDust=to; return; } if(from==-14) { cfgDustSave=to; return; } if(from==-15) { cfgDustMost=to; return; } if(from==-9) { cfgBase=to; memset(baseSum,0,sizeof(baseSum)); memset(baseCount,0,sizeof(baseCount)); return; } cfgFrom=from; cfgTo=to; }
 // 쌍둥이 검사 결과: 비교한 장면, 다른 장면, 다른 픽셀 합, 그리기 수, 처음 다른 장면, 최대 차이, 처음 다른 자리, 한 장면 최대 다른 픽셀
 int __stdcall sf_cut_twin(unsigned long long* v,char* error,int size) { v[0]=twinScenes; v[1]=twinBad; v[2]=twinPixels; v[3]=twinDraws; v[4]=twinFirst; v[5]=twinMax; v[6]=twinAt; v[7]=twinMost; v[8]=twinChecks; strcpy_s(error,static_cast<size_t>(size),twinError); return 1; }
 int __stdcall sf_cut_audit(int round,unsigned long long* counts) { cfgAudit=round; if(counts) { counts[0]=audited; counts[1]=auditBad; } return 1; }
@@ -665,7 +694,7 @@ int __stdcall sf_cut_notes(int on,char* out,int size)
     if(cfgBase==3 && cW && baseMapped) for(int y=0;y<36;y++) { char row[65]; const double full=static_cast<double>(cW)*cH/(64*36)*static_cast<double>(baseMapped); for(int x=0;x<64;x++) { const double v=1-baseMap[y*64+x]/full; row[x]=v>0.995?'#':v>0.9?'+':v>0.5?'-':v>0.1?'.':' '; } row[64]=0; at+=sprintf_s(out+at,size-at,"hidden map %02d |%s|\n",y,row); }
     for(uint32_t i=gateCount>64?gateCount-64:0;i<gateCount;i++) { const GateNote& g=gateNotes[i%64]; at+=sprintf_s(out+at,size-at,"gate %llu %c on %.0f off %.0f us tables %d streak %d\n",static_cast<unsigned long long>(g.turn),g.what,g.on,g.off,g.tables,g.streak); }
     for(int i=0;i<5;i++) at+=sprintf_s(out+at,size-at,"lap %d count %llu avg %.0f clk\n",i,lapCount[i],lapCount[i]?static_cast<double>(lapSum[i])/static_cast<double>(lapCount[i]):0.0);
-    at+=sprintf_s(out+at,size-at,"idle masks %llu\n",idleMasks);
+    at+=sprintf_s(out+at,size-at,"idle masks %llu dust good %llu idle %llu reopened %llu\n",idleMasks,static_cast<unsigned long long>(dustGood),static_cast<unsigned long long>(dustIdle),static_cast<unsigned long long>(reopened));
     at+=sprintf_s(out+at,size-at,"bunches %llu, position error max %.4f px\nplanned %llu reused %llu ahead %llu missed %llu unready %llu wild %llu new %llu\nslip <.5 %llu <2 %llu <8 %llu <48 %llu more %llu | miss unset %llu version %llu gap %llu err %llu far %llu other %llu\n",static_cast<unsigned long long>(bunches),errMax,static_cast<unsigned long long>(planned),static_cast<unsigned long long>(reused),static_cast<unsigned long long>(ahead),static_cast<unsigned long long>(late),static_cast<unsigned long long>(unready),static_cast<unsigned long long>(wild),static_cast<unsigned long long>(fresh),tally[0],tally[1],tally[2],tally[3],tally[4],tally[5],tally[6],tally[7],tally[8],tally[9],tally[10]); memset(tally,0,sizeof(tally)); errMax=0; planned=reused=ahead=late=unready=wild=fresh=0;
     for(size_t i=0;i<notes.size() && at<size-160;i++) { auto& x=notes[i]; at+=sprintf_s(out+at,size-at,"%llu ps %p vs %p kind %d n %u stride %u bits %u\n",static_cast<unsigned long long>(x.count),x.k.ps,x.k.vs,x.k.kind,x.k.n,x.k.stride,x.k.bits); } if(rawAt && at+rawAt+2<size) at+=sprintf_s(out+at,size-at,"%s",rawNote); return at;
 }
