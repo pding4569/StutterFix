@@ -1667,9 +1667,10 @@ namespace StutterFix
                         var ab = arg.Split(' '); double from = double.Parse(ab[0], System.Globalization.CultureInfo.InvariantCulture), to = double.Parse(ab[1], System.Globalization.CultureInfo.InvariantCulture); int shown = 0;
                         foreach (var e in scrVfxPlus.instance.effects)
                         {
-                            if (e == null || e.startTime < from || e.startTime > to) continue; if (++shown > 400) break;
+                            if (e == null || e.startTime < from || e.startTime > to) continue; if (ab.Length < 3 && ++shown > 400) break;
                             var ev = e.sourceLevelEvent; var sb = new System.Text.StringBuilder("[효과 목록] " + e.startTime.ToString("F3") + " " + e.GetType().Name + " 길이 " + e.duration.ToString("F2"));
-                            var evd = ev?.GetData(); if (evd != null) foreach (var kv in evd) { bool off; if (kv.Value == null || ev.disabled != null && ev.disabled.TryGetValue(kv.Key, out off) && off) continue; string v = kv.Value.ToString(); if (v.Length > 0) sb.Append(" ").Append(kv.Key).Append("=").Append(v.Length > 60 ? v.Substring(0, 60) : v); }
+                            var evd = ev?.GetData(); if (evd != null) foreach (var kv in evd) { bool off; if (kv.Value == null || ev.disabled != null && ev.disabled.TryGetValue(kv.Key, out off) && off) continue; string v = kv.Value.ToString(); if (v.Length > 0) sb.Append(" ").Append(kv.Key).Append("=").Append(ab.Length < 3 && v.Length > 60 ? v.Substring(0, 60) : v); }
+                            if (ab.Length > 2) { if (sb.ToString().IndexOf(ab[2], StringComparison.Ordinal) < 0 || ++shown > 2000) continue; }   // 셋째 값: 이 글자가 든 효과만
                             Log(sb.ToString());
                         }
                         Log("[효과 목록] " + from + "~" + to + " " + shown + "개"); return true;
