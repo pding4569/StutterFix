@@ -116,6 +116,12 @@ namespace StutterFix
                 }
                 var wide = AccessTools.PropertySetter(typeof(scrParallax), "multiplier"); var by = wide == null ? null : Harmony.GetPatchInfo(wide); bool ours = wide != null;
                 if (by != null) foreach (var o in by.Owners) if (!o.StartsWith("StutterFix") && Foreign.Yield("시차 배율 애니메이션", wide, o)) ours = false; AnimStep.Spread = ours;
+                bool shift = true; foreach (var name in new[] { "SetPivotX", "SetPivotY", "SetParallaxOffsetX", "SetParallaxOffsetY", "SetRotation", "SetScale", "UpdatePosition" })
+                {
+                    var m = AccessTools.Method(typeof(scrDecoration), name); var info = m == null ? null : Harmony.GetPatchInfo(m); if (m == null) shift = false; if (info == null) continue;
+                    foreach (var o in info.Owners) if (!o.StartsWith("StutterFix") && Foreign.Yield("회전축·숨은 장식 애니메이션", m, o)) shift = false;
+                }
+                AnimStep.Shift = shift;
             }
             catch { pairOk = 2; }
             return pairOk == 1;

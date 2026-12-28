@@ -27,12 +27,15 @@ const Range CODE[] = {
     { 0x107F20, 0xD0, 0xCE221BC150D8A564ull },    // PPtr -> object
     { 0x637A90, 0x70, 0xF1949278E90EC9C2ull },    // keywords::LocalKeywordState::IsEmpty
     { 0x12CB380, 0xC0, 0x6CD28B7099DB2C21ull },   // ReadWriteSpinLock::ReadLock
+    { 0x6B1E0, 0x95, 0x9B43543EDDA7671Aull },     // SpriteRenderer.color =
+    { 0x609D30, 0xDA, 0x2D3D0983986991F6ull },    // Material::SetFloat
+    { 0x5FC3D0, 0xD0, 0xE79533E601AA0028ull },    // ShaderPropertySheet::SetFloat
 };
-enum { SET_COLOR = 0x609700, TO_ACTIVE = 0x5FB7E0, RESOLVE = 0x107F20, IS_EMPTY = 0x637A90, READ_LOCK = 0x12CB380, DISPATCHING = 0x2273129, LISTENERS = 0x2166680 };
+enum { SET_COLOR = 0x609700, TO_ACTIVE = 0x5FB7E0, RESOLVE = 0x107F20, IS_EMPTY = 0x637A90, READ_LOCK = 0x12CB380, PAINT_SPRITE = 0x6B1E0, SET_FLOAT = 0x609D30, SPRITE_COLOR = 0x1EC, DISPATCHING = 0x2273129, LISTENERS = 0x2166680 };
 typedef void(__fastcall* SetColor)(char*, int, const float*); typedef float*(__fastcall* ToActive)(float*, const float*);
 char* module_; int why_[8]; int wide_ = -1;   // wide_: 1 = managed float arithmetic keeps double precision between the operations, 0 = rounds every operation
 // Field offsets, filled in by the managed side in this order. T_: scrFloor, R_: FloorRenderer
-enum { PTR, T_TYPE, T_ICON, T_STARTED, T_LOOK, T_SHIFT, T_SPAN, T_FROM, T_TO, R_MAT, R_COLOR };
+enum { PTR, T_TYPE, T_ICON, T_STARTED, T_LOOK, T_SHIFT, T_SPAN, T_FROM, T_TO, R_MAT, R_COLOR, R_DRAW };
 
 inline char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
@@ -46,9 +49,9 @@ inline void Blend(const float* a, const float* b, float t, float* o, int wide)
     if (wide) for (int i = 0; i < 4; i++) o[i] = static_cast<float>(static_cast<double>(a[i]) + (static_cast<double>(b[i]) - static_cast<double>(a[i])) * static_cast<double>(t));
     else for (int i = 0; i < 4; i++) { const float d = b[i] - a[i]; const float m = d * t; o[i] = a[i] + m; }
 }
-char* Node(char* mat, int key)
+char* Node(char* mat, int key, int map = 0x78)   // 0x78: saved colours, 0x58: saved numbers
 {
-    char* head = P(mat, 0x78); char* best = head; char* at = P(head, 8);
+    char* head = P(mat, map); char* best = head; char* at = P(head, 8);
     while (!at[0x19]) { if (I(at, 0x1C) >= key) { best = at; at = P(at, 0); } else at = P(at, 0x10); }
     return best[0x19] || key < I(best, 0x1C) || best == head ? nullptr : best;
 }
@@ -68,10 +71,10 @@ void Look(Shade& s, char* mat, int key)
     }
     const char* b = P(s.shader, 0x28); const int* p = reinterpret_cast<const int*>(P(b, 0x70)); for (long long i = 0, n = *reinterpret_cast<const long long*>(b + 0x80); i < n; i++) if (p[i] == key) { s.listed = true; return; }
 }
-int Index(const char* sheet, int key)   // FindPropertyIndex(key, 2)
+int Index(const char* sheet, int key, int kind = 2)   // FindPropertyIndex(key, kind): 0 numbers, 2 colours
 {
-    const int* names = reinterpret_cast<const int*>(P(sheet, 0x10)); const long long from = *reinterpret_cast<const long long*>(sheet + 0x80), to = *reinterpret_cast<const long long*>(sheet + 0x88);
-    static long long hint; if (hint >= from && hint < to && names[hint] == key) return static_cast<int>(hint);   // names of one kind are sorted and unique
+    const int* names = reinterpret_cast<const int*>(P(sheet, 0x10)); const long long from = *reinterpret_cast<const long long*>(sheet + 0x70 + 8 * kind), to = *reinterpret_cast<const long long*>(sheet + 0x78 + 8 * kind);
+    static long long hints[64]; long long& hint = hints[key & 63]; if (hint >= from && hint < to && names[hint] == key) return static_cast<int>(hint);   // names of one kind are sorted and unique
     for (long long i = from; i < to; i++) if (names[i] == key) { hint = i; return static_cast<int>(i); }
     return -1;
 }
@@ -131,11 +134,13 @@ extern "C" int __stdcall sf_glow_init(char* module, const float* a, const float*
 }
 
 // Which of the tiles have work this frame (the same question sf_tile_poll(late = 0) asks), split in two:
-// plain ones (glow or blink on a mesh tile whose object is active): index into who, material into mat, time shift and length into shift/span, kind into blink
-// the others: index (or ~index for a destroyed tile) into rest. Returns the number of plain ones.
-extern "C" int __stdcall sf_glow_gather(const char* const* tile, const char* const* go, int n, const int* off, const char* type, int* who, const char** mat, float* shift, float* span, int* blink, int* rest, int* restCount)
+// plain ones (glow, blink, switch or rainbow on a mesh tile whose object is active): index into who, material into mat, time shift and length into shift/span, kind
+// (TrackColorType, up to most) into kinds
+// plain ones drawn as a sprite: the same, filled from the end of the arrays (room entries) backwards, SpriteRenderer instead of material; their number into flat
+// the others: index (or ~index for a destroyed tile) into rest. Returns the number of plain mesh ones. type: class of mesh tile looks, of sprite tile looks, SpriteRenderer
+extern "C" int __stdcall sf_glow_gather(const char* const* tile, const char* const* go, int n, const int* off, const char* const* type, int most, int room, int* who, const char** mat, float* shift, float* span, int* kinds, int* rest, int* restCount, int* flat)
 {
-    int count = 0, others = 0; enum { STEP = 32 }; int at[STEP]; const char* look[STEP];
+    int count = 0, others = 0, sprites = 0; enum { STEP = 32 }; int at[STEP]; const char* look[STEP];
     for (int from = 0; from < n; from += STEP)
     {
         const int m = n - from < STEP ? n - from : STEP; int k = 0;
@@ -145,23 +150,40 @@ extern "C" int __stdcall sf_glow_gather(const char* const* tile, const char* con
             const char* t = tile[from + i]; if (!P(t, off[PTR])) { rest[others++] = ~(from + i); continue; }
             const int color = I(t, off[T_TYPE]), icon = I(t, off[T_ICON]); const bool moving = icon >= 19 && icon <= 22, started = t[off[T_STARTED]] != 0;
             if (color == 0 || color == 1) { if (moving || !started) rest[others++] = from + i; continue; }
-            if ((color != 2 && color != 3) || moving || !started) { rest[others++] = from + i; continue; }
+            if (color < 2 || color > most || moving || !started) { rest[others++] = from + i; continue; }
             Hint(go[from + i] + 0x47); Hint(t + off[T_LOOK]); Hint(t + off[T_SHIFT]); Hint(t + off[T_SPAN]); Hint(t + off[T_FROM]); Hint(t + off[T_TO] + 15); at[k++] = from + i;
         }
-        for (int j = 0; j < k; j++) { look[j] = P(tile[at[j]], off[T_LOOK]); if (look[j]) { Hint(look[j]); Hint(look[j] + off[R_MAT]); Hint(look[j] + off[R_COLOR]); } }
+        for (int j = 0; j < k; j++) { look[j] = P(tile[at[j]], off[T_LOOK]); if (look[j]) { Hint(look[j]); Hint(look[j] + off[R_MAT]); Hint(look[j] + off[R_DRAW]); Hint(look[j] + off[R_COLOR]); } }
         for (int j = 0; j < k; j++)
         {
-            const char* t = tile[at[j]]; const char* x = look[j]; const unsigned char on = static_cast<unsigned char>(go[at[j]][0x47]); const char* a = x && P(x, 0) == type ? P(x, off[R_MAT]) : nullptr;
+            const char* t = tile[at[j]]; const char* x = look[j]; const unsigned char on = static_cast<unsigned char>(go[at[j]][0x47]); const char* c = x ? P(x, 0) : nullptr; const bool leaf = c && c == type[1]; const char* a = !c ? nullptr : leaf ? P(x, off[R_DRAW]) : c == type[0] ? P(x, off[R_MAT]) : nullptr; if (leaf && a && P(a, 0) != type[2]) a = nullptr;
             if (on == 0) continue;                                                        // the engine does not call scripts of inactive objects
             if (on == 0xFF || !a) { rest[others++] = at[j]; continue; }
-            Hint(a + off[PTR]); who[count] = at[j]; mat[count] = a; shift[count] = F(t, off[T_SHIFT]); span[count] = F(t, off[T_SPAN]); blink[count++] = I(t, off[T_TYPE]) == 3;
+            Hint(a + off[PTR]); const int e = leaf ? room - ++sprites : count++; who[e] = at[j]; mat[e] = a; shift[e] = F(t, off[T_SHIFT]); span[e] = F(t, off[T_SPAN]); kinds[e] = I(t, off[T_TYPE]);
         }
     }
-    *restCount = others; return count;
+    *restCount = others; *flat = sprites; return count;
 }
 
-// amount[i]: how far tile[who[i]] is between its two colours. Returns how many went through the engine's own function; done[i] = 0 for a tile that was not touched.
-extern "C" int __stdcall sf_glow_apply(char* const* tile, const int* who, char* const* object, const float* amount, int n, const int* off, int key, unsigned char* done)
+// Material::GetColor for the rainbow tiles (their next colour comes from the present one). known[i] = 0: ask the engine
+extern "C" void __stdcall sf_glow_now(char* const* object, const int* kinds, int n, int ptr, int key, float (*color)[4], unsigned char* known)
+{
+    for (int from = 0; from < n; from += STEP)
+    {
+        const int m = n - from < STEP ? n - from : STEP; char* mat[STEP]; int any = 0;
+        for (int i = 0; i < m; i++) { known[from + i] = 0; mat[i] = kinds[from + i] == 5 ? P(object[from + i], ptr) : nullptr; any |= mat[i] != nullptr; }
+        if (!any) continue; Near(mat, m, key);
+        for (int i = 0; i < m; i++)
+        {
+            const char* s = mat[i] ? P(mat[i], 0xE0) : nullptr; const int index = s ? Index(s + 0x60, key) : -1; if (index < 0) continue;
+            const unsigned char* d = reinterpret_cast<const unsigned char*>(P(s, 0x90)) + 8ll * index; const int place = (*reinterpret_cast<const int*>(d) & 0xFFFFFFF) + I(s, 0x120); if (place < 0 || d[6] & 1) continue;
+            memcpy(color[from + i], P(s, 0xB0) + place, 16); known[from + i] = 1;
+        }
+    }
+}
+
+// amount[i]: how far tile[who[i]] is between its two colours; for switch and rainbow (kinds >= 4) the colour itself is in given. Returns how many went through the engine's own function; done[i] = 0 for a tile that was not touched.
+extern "C" int __stdcall sf_glow_apply(char* const* tile, const int* who, char* const* object, const float* amount, const int* kinds, const float (*given)[4], int n, const int* off, int key, unsigned char* done)
 {
     int slow = 0; const bool plain = Quiet(); Shades shades; shades.n = 0;
     for (int from = 0; from < n; from += STEP)
@@ -172,11 +194,96 @@ extern "C" int __stdcall sf_glow_apply(char* const* tile, const int* who, char* 
         for (int i = 0; i < m; i++)
         {
             done[from + i] = 0; char* t = tile[who[from + i]]; char* look = P(t, off[T_LOOK]); const float a = amount[from + i]; if (!mat[i] || a != a) continue;
-            alignas(16) float c[4]; Blend(reinterpret_cast<const float*>(t + off[T_FROM]), reinterpret_cast<const float*>(t + off[T_TO]), a, c, wide_); if (c[0] != c[0] || c[1] != c[1] || c[2] != c[2] || c[3] != c[3]) continue;
+            alignas(16) float c[4]; if (kinds[from + i] >= 4) memcpy(c, given[from + i], 16); else Blend(reinterpret_cast<const float*>(t + off[T_FROM]), reinterpret_cast<const float*>(t + off[T_TO]), a, c, wide_); if (c[0] != c[0] || c[1] != c[1] || c[2] != c[2] || c[3] != c[3]) continue;
             done[from + i] = 1; if (!Put(mat[i], c, key, plain, shades)) slow++; memcpy(look + off[R_COLOR], c, 16);
         }
     }
     return slow;
+}
+
+// Material::SetFloat, the plain case as in Put; false: went through the engine's own function
+static bool PutNumber(char* mat, float v, int key, bool plain, Shades& shades)
+{
+    char* s = P(mat, 0xE0); char* node = nullptr; int index = -1; const Shade* sh = nullptr; bool same = true;
+    if (plain && s && (s[0x178] & 1))
+    {
+        const int id = I(mat, 0x28); for (int k = 0; k < shades.n && k < 4; k++) if (shades.s[k].id == id) sh = &shades.s[k];
+        if (!sh) { Shade& x = shades.s[shades.n++ & 3]; Look(x, mat, key); sh = &x; } if (!sh->shader) sh = nullptr; else same = P(s, 0x10) == sh->shader && (P(s, 0x160) || sh->quiet);
+    }
+    if (plain && s && same && I(s, 0xC) == 1 && (index = Index(s + 0x60, key, 0)) >= 0 && (node = Node(mat, key, 0x58)) != nullptr)
+    {
+        const unsigned char* d = reinterpret_cast<const unsigned char*>(P(s, 0x90)) + 8ll * index; const int place = (*reinterpret_cast<const int*>(d) & 0xFFFFFFF) + I(s, 0x110);
+        if (place >= 0 && !(d[6] & 1))
+        {
+            memcpy(node + 0x20, &v, 4); mat[0xD9] = 1; memcpy(P(s, 0xB0) + place, &v, 4);
+            if (sh) { mat[0xD8] = 1; if (sh->listed) *reinterpret_cast<int*>(s + 0x178) |= 4; } return true;
+        }
+    }
+    reinterpret_cast<void(__fastcall*)(char*, int, float)>(module_ + SET_FLOAT)(mat, key, v); return false;
+}
+
+// scrFloor.LateUpdate for tiles whose opacity or glow is not that of the last frame, in the plain case: a mesh tile whose place nobody needs (no multi-planet line), without
+// extra planets. The game sets the material's alpha, the icon's colour and the colour of two sprites, each through several managed and engine layers (1.7 us a tile).
+// done[i]: 0 = left to the game's function, 1 = only the glow, 2 = opacity. place and scale of the last frame must be 0: then nothing reads the transform (FloorLateFix).
+enum { A_NEXT, A_LINE, A_OPACITY, A_OPACITY_LAST, A_GLOW, A_GLOW_LAST, A_HOLD, A_PLANETS, A_COUNT, A_TOP, A_EDGE, A_EDGED, A_FAKE, A_PLACE, A_SCALE, A_TWEEN, A_FADING, A_GLOWING };
+extern "C" int __stdcall sf_glow_fade(char* const* tile, const char* const* go, int n, const int* off, const int* o, const char* type, int paused, int alpha, int icon, unsigned char* done)
+{
+    int count = 0; const bool plain = Quiet(); Shades one, two; one.n = two.n = 0; typedef void(__fastcall* Paint)(char*, const float*); const Paint sprite = reinterpret_cast<Paint>(module_ + PAINT_SPRITE);
+    for (int from = 0; from < n; from += STEP)
+    {
+        const int m = n - from < STEP ? n - from : STEP; char *mat[STEP], *top[STEP], *edge[STEP];
+        for (int i = 0; i < m; i++)
+        {
+            char* t = tile[from + i]; const char* x = P(t, off[T_LOOK]); done[from + i] = 0; mat[i] = nullptr; const char* list = P(t, o[A_PLANETS]);
+            if (!go[from + i] || go[from + i][0x47] != 1 || !P(t, off[PTR]) || !x || P(x, 0) != type || P(t, o[A_LINE]) || !list || I(list, o[A_COUNT]) != 0) continue;
+            const char* next = P(t, o[A_NEXT]); if ((!next || !P(next, off[PTR])) && I(t, o[A_HOLD]) != -1) continue;
+            if (F(t, o[A_PLACE]) != 0 || F(t, o[A_PLACE] + 4) != 0 || F(t, o[A_PLACE] + 8) != 0 || F(t, o[A_SCALE]) != 0 || F(t, o[A_SCALE] + 4) != 0 || F(t, o[A_SCALE] + 8) != 0) continue;
+            const char* a = P(x, off[R_MAT]); top[i] = P(t, o[A_TOP]); edge[i] = P(t, o[A_EDGE]); if (!a || !top[i]) continue; mat[i] = P(a, off[PTR]); top[i] = P(top[i], off[PTR]); edge[i] = edge[i] ? P(edge[i], off[PTR]) : nullptr;
+            if (!mat[i] || !top[i]) { mat[i] = nullptr; continue; }
+            Hint(mat[i] + 0x58); _m_prefetchw(top[i] + SPRITE_COLOR); if (edge[i]) _m_prefetchw(edge[i] + SPRITE_COLOR);
+        }
+        Near(mat, m, icon);
+        for (int i = 0; i < m; i++)
+        {
+            if (!mat[i]) continue; char* t = tile[from + i]; const float now = F(t, o[A_OPACITY]), glow = F(t, o[A_GLOW]); if (now != now || glow != glow) continue;
+            const bool fading = F(t, o[A_OPACITY_LAST]) != now, glowing = F(t, o[A_GLOW_LAST]) != glow, fake = t[o[A_FAKE]] != 0;
+            if (fading) { PutNumber(mat[i], now, alpha, plain, one); if (!paused) { alignas(16) const float c[4] = { 1, 1, 1, now }; Put(mat[i], c, icon, plain, two); } }
+            if (fading ? !fake : glowing)
+            {
+                alignas(16) const float c[4] = { 1, 1, 1, wide_ ? static_cast<float>(static_cast<double>(now) * static_cast<double>(glow) * static_cast<double>(0.8f)) : now * glow * 0.8f };
+                if (memcmp(top[i] + SPRITE_COLOR, c, 16)) sprite(top[i], c);
+            }
+            if (fading && edge[i]) { alignas(16) const float c[4] = { 1, 1, 1, t[o[A_EDGED]] ? now : 0.0f }; if (memcmp(edge[i] + SPRITE_COLOR, c, 16)) sprite(edge[i], c); }
+            t[o[A_TWEEN]] = 0; t[o[A_FADING]] = fading; t[o[A_GLOWING]] = glowing; memcpy(t + o[A_OPACITY_LAST], &now, 4); memcpy(t + o[A_GLOW_LAST], &glow, 4); done[from + i] = fading ? 2 : 1; count++;
+        }
+    }
+    return count;
+}
+
+// test builds: what the function above leaves behind for one tile
+extern "C" void __stdcall sf_glow_fadepeek(char* mat, char* top, char* edge, int alpha, int icon, int* out)
+{
+    memset(out, 0, 80); char* s = P(mat, 0xE0); const char* a = Node(mat, alpha, 0x58); if (a) memcpy(out, a + 0x20, 4); const char* b = Node(mat, icon); if (b) memcpy(out + 1, b + 0x20, 16);
+    const int x = s ? Index(s + 0x60, alpha, 0) : -1, y = s ? Index(s + 0x60, icon) : -1;
+    if (x >= 0) memcpy(out + 5, P(s, 0xB0) + (I(P(s, 0x90) + 8ll * x, 0) & 0xFFFFFFF) + I(s, 0x110), 4); if (y >= 0) memcpy(out + 6, P(s, 0xB0) + (I(P(s, 0x90) + 8ll * y, 0) & 0xFFFFFFF) + I(s, 0x120), 16);
+    if (top) memcpy(out + 10, top + SPRITE_COLOR, 16); if (edge) memcpy(out + 14, edge + SPRITE_COLOR, 16); out[18] = mat[0xD8] | mat[0xD9] << 8; out[19] = s ? I(s, 0x178) : 0;
+}
+
+// The same for tiles drawn as a sprite. now: only read the present colour of the rainbow ones into given
+extern "C" void __stdcall sf_glow_flat(char* const* tile, const int* who, char* const* object, const float* amount, const int* kinds, float (*given)[4], int n, const int* off, int now, unsigned char* done)
+{
+    for (int from = 0; from < n; from += STEP)
+    {
+        const int m = n - from < STEP ? n - from : STEP; char* s[STEP];
+        for (int i = 0; i < m; i++) { s[i] = P(object[from + i], off[PTR]); if (s[i]) _m_prefetchw(s[i] + SPRITE_COLOR); }
+        if (now) { for (int i = 0; i < m; i++) if (s[i] && kinds[from + i] == 5) memcpy(given[from + i], s[i] + SPRITE_COLOR, 16); continue; }
+        for (int i = 0; i < m; i++)
+        {
+            done[from + i] = 0; const char* t = tile[who[from + i]]; const float a = amount[from + i]; if (!s[i] || a != a) continue;
+            alignas(16) float c[4]; if (kinds[from + i] >= 4) memcpy(c, given[from + i], 16); else Blend(reinterpret_cast<const float*>(t + off[T_FROM]), reinterpret_cast<const float*>(t + off[T_TO]), a, c, wide_); if (c[0] != c[0] || c[1] != c[1] || c[2] != c[2] || c[3] != c[3]) continue;
+            done[from + i] = 1; if (memcmp(s[i] + SPRITE_COLOR, c, 16)) reinterpret_cast<void(__fastcall*)(char*, const float*)>(module_ + PAINT_SPRITE)(s[i], c);
+        }
+    }
 }
 
 // scrFloor.SetColor for up to 32 mesh tiles (animstep.cpp): look = tile renderers with a living material, color = 16-byte aligned. ptr, mat, cached, plain: field offsets

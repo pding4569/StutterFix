@@ -342,7 +342,7 @@ namespace StutterFix
         private static void CompareHold()
         {
             if (holds.Count == 0) return; int i = (int)((pick >> 8) % (uint)holds.Count); var e = holds[i]; if (holdSeen[i] != 2 || !e || !e.isActiveAndEnabled || !holdKeep[i].Valid) return;
-            string a = HoldFix.Shot(e); holdKeep[i].Valid = false; holdUpdate(e); Judge(e.name + i, a, HoldFix.Shot(e));
+            string a = HoldFix.Shot(e); HoldFix.Raw = true; try { holdUpdate(e); } finally { HoldFix.Raw = false; } Judge(e.name + i, a, HoldFix.Shot(e));
         }
         private static void Judge(string name, string a, string b) { checks++; if (a == b) return; wrong++; if (first == "") first = name + " " + a + " -> " + b; if (wrong < 6) Lg.I("[스크립트 쉬기] 다름: " + name + " " + a + " -> " + b); }
         internal static string Command(string a)

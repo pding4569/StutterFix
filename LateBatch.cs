@@ -15,7 +15,7 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_late_decos(long* list, Slot* slot, int n, int* o, Frame* f, int* rest);
         // late.cpp 의 Slot, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Slot { internal long Deco; internal int Mark, Angle; internal float X, Y, Z, W, SizeX, SizeY, CamX, CamY; internal long Key; internal int Epoch, Full; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Stick, FrameNow, Held; internal long Poked; }
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Type, Camera, Parent; internal int ParentIndex, Detached, Mark, Mask; internal float X, Y; internal int Done, Owned; internal long Text, Object, Particle, Look, View; internal float Zoom, Turn, RectX, RectY, RectW, RectH, Tile; internal int Epoch, General, Touched, Wide, FloorKind, PlanetKind, Sizes, Editor, Stick, FrameNow, Held, Below; internal long Poked; }
         internal static bool Sizes = true;   // 카메라를 따라 크기가 바뀌는 파티클과 행성 모양까지
         internal static bool Stick = true;   // 타일에 붙은 이미지 장식(타일의 자리·각도·크기·투명도를 따른다)까지
         // 크기가 0 인 장식(효과 조각이 나타나기 전, 사라진 뒤)은 어디에 있든 픽셀이 없다. 엔진이 이미 크기 0 을 갖고 있으면 자리와 각도를 계산하지도 넣지도 않는다(2026-12-28 DD 281초: 프레임당 2,400개 중 1,830개, 348 -> 398 FPS).
@@ -38,7 +38,7 @@ namespace StutterFix
             state = -1;
             try
             {
-                if (sizeof(Slot) != 64 || sizeof(Frame) != 176) throw new InvalidOperationException("자료 크기");
+                if (sizeof(Slot) != 64 || sizeof(Frame) != 184) throw new InvalidOperationException("자료 크기");
                 if (!SfNative.Ready || !SfNative.LateReady || !EngineRead.Ok || !TightLate.AheadOk()) throw new InvalidOperationException("준비 안 됨");
                 int code = sf_late_init(EngineRead.Module); if (code != 0) throw new InvalidOperationException("엔진 코드 " + code);
                 Func<Type, string, Type, int> f = (t, name, kind) =>
@@ -61,7 +61,7 @@ namespace StutterFix
                 var deco = new List<int> { 0 }; deco.AddRange(o.GetRange(1, 18)); var par = o.GetRange(19, 13); par.Add(o[27] + 7); par.Add(o[28] + 11); par.Add(o[31] + 7); TightLate.Thin(deco); TightLate.Thin(par);
                 o.Add(deco.Count); o.Add(par.Count); o.AddRange(deco); o.AddRange(par); at = o.ToArray(); state = 1; Lg.I("[장식 한 번에] 준비됨"); return true;
             }
-            catch (Exception x) { Why = x.Message; Lg.I("[장식 한 번에] 안 함: " + x.Message); return false; }
+            catch (Exception x) { Why = x.Message; Lg.I("[장식 한 번에] 안 씀: " + x.Message); return false; }
         }
 
         private static long textType, objectType, particleType, lookType; private static int wide;   // 형식마다 객체 머리의 표 주소. wide: 1 이면 Mono 가 이어지는 float 더하기의 가운데를 반올림하지 않는다, -1 이면 어느 쪽도 아님
@@ -93,7 +93,7 @@ namespace StutterFix
             mark = gpu ? version << 2 : 0; var f = new Frame { Type = type, Camera = TileRest.Address(camera), Parent = *(long*)(t + 0x28), ParentIndex = *(int*)(t + 0x30), Detached = DecoDetach.DetachActive ? 1 : 0, Mark = mark, Mask = (int)MaskingType.Mask, X = cam.x, Y = cam.y };
             f.Text = textType; f.Object = objectType; f.Particle = particleType; f.Look = lookType; f.Wide = wide; f.FloorKind = (int)ObjectDecorationType.Floor; f.PlanetKind = Sizes ? (int)ObjectDecorationType.Planet : -1; f.Sizes = Sizes && ParticleFix.ScaleOn ? 1 : 0; f.Editor = ADOBase.isLevelEditor ? 1 : 0; f.Epoch = LateLean.ColliderEpoch; f.Stick = Stick && wide >= 0 && ColorFast.Direct ? 1 : 0;
             if (General && wide >= 0 && LateLean.General) { f.General = 1; f.View = LateLean.Screen(out f.Zoom, out f.Turn, out Rect r0, out f.Tile); f.RectX = r0.x; f.RectY = r0.y; f.RectW = r0.width; f.RectH = r0.height; if (f.View == 0) f.General = 0; }
-            int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) fixed (ulong* q = poked) { f.FrameNow = Time.frameCount; f.Poked = Hold && Hitch.Playing && !ADOBase.controller.paused ? (long)q : 0; left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r); }
+            int left; fixed (Slot* s = slots) fixed (int* o = at) fixed (int* r = Rest) fixed (ulong* q = poked) { f.FrameNow = Time.frameCount; f.Below = InvisibleSkip.BelowOn ? 1 : 0; f.Poked = Hold && Hitch.Playing && !ADOBase.controller.paused ? (long)q : 0; left = sf_late_decos((long*)(TileRest.Address(items(list)) + 0x20), s, count, o, &f, r); }
 #if DEV || AUTOTEST
             seenList = list; seenCount = count;
 #endif

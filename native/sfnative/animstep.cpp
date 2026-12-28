@@ -19,6 +19,7 @@ struct Range { unsigned rva, size; u64 hash; };
 const Range CODE[] = {
     { 0xCD210, 0x30, 0x76833F6CA91B3629ull },   // Transform.position get
     { 0xCD280, 0x27, 0x6D944B491A7E0919ull },   // Transform.localPosition get
+    { 0xCD2B0, 0x3C, 0x17B76C1DE60AA023ull },   // Transform.localPosition set
     { 0xCD240, 0x3C, 0xC246BAB9FDAC07F1ull },   // Transform.position set
     { 0xCD380, 0x3C, 0x4EC1DDAB9A4E968Full },   // Transform.rotation set
     { 0xCD4A0, 0x30, 0x2FF5D64EF1D19E3Eull },   // Transform.localScale get
@@ -26,21 +27,21 @@ const Range CODE[] = {
     { 0x6B1E0, 0x95, 0x9B43543EDDA7671Aull },   // SpriteRenderer.color set
     { 0xB3C20, 0x28, 0x65BBEDB97A7AAECBull },   // Quaternion.Internal_FromEulerRad
 };
-enum { GET_POSITION = 0xCD210, GET_LOCAL = 0xCD280, SET_POSITION = 0xCD240, SET_ROTATION = 0xCD380, GET_SCALE = 0xCD4A0, SET_SCALE = 0xCD4D0, SET_COLOR = 0x6B1E0, EULER = 0xB3C20 };
+enum { GET_POSITION = 0xCD210, GET_LOCAL = 0xCD280, SET_LOCAL = 0xCD2B0, SET_POSITION = 0xCD240, SET_ROTATION = 0xCD380, GET_SCALE = 0xCD4A0, SET_SCALE = 0xCD4D0, SET_COLOR = 0x6B1E0, EULER = 0xB3C20 };
 typedef void(__fastcall* Get)(void*, float*); typedef void(__fastcall* Set)(void*, const float*); typedef void(__fastcall* Euler)(const float*, float*);
 char* module_;
 
 // Field offsets, filled in by the managed side in this order. The first block has the same meaning for both kinds of records.
 enum { PTR, R_KEY, R_DUR, R_POS, R_STARTED, R_RUNNING, R_STEPPED, R_EASE, R_OVER, R_PERIOD, R_FS, R_FC, R_FL, R_VS, R_VC, R_VL, COMMON };
 enum { R_DECO = COMMON, R_CS, R_CC, R_CL, D_HITBOX, D_MASKING, D_SHOWN, D_SHADE, D_STICK, D_PLACE, D_SHIFT, D_CROP, D_ANGLE, D_COLOR, D_OPACITY, D_SIZE, D_FACTOR, D_IMAGE, D_PARALLAX, D_CHILD, D_PLACING, D_SPRITE,
-    P_CLAMP, P_REL, D_HOST, H_OPACITY, P_WIDE, P_HIGH, D_LINES };
+    P_CLAMP, P_REL, D_HOST, H_OPACITY, P_WIDE, P_HIGH, D_OFFSET, D_LINES };
 enum { R_TILE = COMMON, R_MOVER, R_TCS, R_TCC, R_TCL, T_TURN, T_OPACITY, T_LOOK, T_AREA, L_MAT, L_COLOR, L_PLAIN };   // L_: the tile's renderer
-enum { X = 1, Y = 2, TURN = 5, SCALE_X = 7, SCALE_Y = 8, COLOR = 9, OPACITY = 10, SPREAD = 11 };   // DecoAnim.Rec.Key
+enum { X = 1, Y = 2, PIVOT_X = 3, PIVOT_Y = 4, TURN = 5, SCALE_X = 7, SCALE_Y = 8, COLOR = 9, OPACITY = 10, SPREAD = 11, OFFSET_X = 12, OFFSET_Y = 13 };   // DecoAnim.Rec.Key
 enum { TILE_X, TILE_Y, TILE_TURN, TILE_SCALE_X, TILE_SCALE_Y, TILE_OPACITY, TILE_COLOR };         // FloorAnim.Rec.Key
 struct Ask { int ease; float to, dur, over, period, value; };
-struct Frame { u64 visual, mesh; float td; int linear, wide, mask, camera, cameraAspect, dirty, touched, pairs, steps, ahead, stop, run, paint, key, asked, dead, spread, fetched; };   // run: how many records from the stop on are better left to the managed code in one go
+struct Frame { u64 visual, mesh; float td; int linear, wide, mask, camera, cameraAspect, dirty, touched, pairs, steps, ahead, stop, run, paint, key, asked, dead, spread, fetched, veil, veiled, room, pad; };   // run: how many records from the stop on are better left to the managed code in one go
 
-static_assert(sizeof(Ask) == 24 && sizeof(Frame) == 96, "AnimStep.cs");
+static_assert(sizeof(Ask) == 24 && sizeof(Frame) == 112, "AnimStep.cs");
 inline char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 inline int I(const char* p, int o) { return *reinterpret_cast<const int*>(p + o); }
 inline unsigned char B(const char* p, int o) { return *reinterpret_cast<const unsigned char*>(p + o); }
@@ -98,7 +99,7 @@ struct Pieces
         u64 last = 0; for (int k = 0; k < n; k++) { const u64 a = reinterpret_cast<u64>(q + at[k]) >> 6; if (a == last) continue; last = a; if (OWN) Own(q + at[k]); else Hint(q + at[k]); }
     }
 };
-enum { PAINT = 1, SIZE = 2, ANGLE = 4, PLACE = 8, WIDTH = 16, KINDS = 32 };
+enum { PAINT = 1, SIZE = 2, ANGLE = 4, PLACE = 8, WIDTH = 16, SHOVE = 32, KINDS = 64 };
 Pieces deco_[KINDS], decoRec_, decoRecColor_, tileRec_, tileRecColor_, tile_[2]; const int *decoFor_, *tileFor_;   // which fields they were made from
 void Records(const int* o, int size, int colorFrom, Pieces* all, Pieces* color)
 {
@@ -111,7 +112,7 @@ void DecoPieces(const int* o)
     for (int kind = 0; kind < KINDS; kind++)
     {
         Pieces& p = deco_[kind]; p.n = 0; if (kind & (PLACE | WIDTH)) p.Add(o[D_PARALLAX], 8); if (!(kind & ~WIDTH)) continue;
-        p.Add(0, 8); p.Add(o[PTR], 8); p.Add(o[D_SHOWN], 1); p.Add(o[D_SHADE], 16); if (kind & (SIZE | ANGLE | PLACE)) { p.Add(o[D_HITBOX], 4); p.Add(o[D_MASKING], 4); }
+        p.Add(0, 8); p.Add(o[PTR], 8); p.Add(o[D_SHOWN], 1); p.Add(o[D_SHADE], 16); if (kind & SHOVE) p.Add(o[D_OFFSET], 8); if (kind & (SIZE | ANGLE | PLACE | SHOVE)) { p.Add(o[D_HITBOX], 4); p.Add(o[D_MASKING], 4); }
         if (kind & PAINT) { p.Add(o[D_STICK], 1); p.Add(o[D_COLOR], 16); p.Add(o[D_OPACITY], 4); p.Add(o[D_SPRITE], 8); } if (kind & SIZE) p.Add(o[D_SIZE], 8); if (kind & ANGLE) p.Add(o[D_ANGLE], 4);
         if (kind & PLACE) { p.Add(o[D_PLACE], 8); p.Add(o[D_SHIFT], 8); p.Add(o[D_CROP], 8); p.Add(o[D_FACTOR], 4); p.Add(o[D_IMAGE], 8); p.Add(o[D_CHILD], 8); p.Add(o[D_PLACING], 4); }
     }
@@ -121,7 +122,7 @@ void TilePieces(const int* o)
     if (tileFor_ == o) return; tileFor_ = o; Records(o, 12, R_TCS, &tileRec_, &tileRecColor_); tileRec_.Add(o[R_TILE], 8); tileRec_.Add(o[R_MOVER], 8);
     tile_[0].n = tile_[1].n = 0; tile_[0].Add(o[T_TURN], 12); tile_[0].Add(o[T_OPACITY], 4); tile_[1].Add(o[T_LOOK], 8); tile_[1].Add(o[T_AREA], 8);
 }
-inline int Kind(int key) { static const unsigned char kind[14] = { 0, PLACE, PLACE, 0, 0, ANGLE, 0, SIZE, SIZE, PAINT, PAINT, WIDTH, 0, 0 }; return static_cast<unsigned>(key) < 14 ? kind[key] : 0; }
+inline int Kind(int key) { static const unsigned char kind[14] = { 0, PLACE, PLACE, PLACE, PLACE, ANGLE, 0, SIZE, SIZE, PAINT, PAINT, WIDTH, SHOVE, SHOVE }; return static_cast<unsigned>(key) < 14 ? kind[key] : 0; }
 // The records of this block and the next one: the next ones are then here when their turn comes
 inline void Come(char* const* item, int i, int n, int block, Frame* f, const Pieces& rec) { int j = f->fetched > i ? f->fetched : i; const int end = n - i < 2 * block ? n : i + 2 * block; for (; j < end; j++) if (item[j]) rec.Fetch<false>(item[j]); f->fetched = j; }
 
@@ -161,10 +162,12 @@ extern "C" int __stdcall sf_step_unseen(char* const* deco, int n, const int* o, 
 
 // Decorations. Returns the place of the first record left to the managed code, n when there is none. touched: decorations whose place, angle or size changed (LateUpdate
 // puts them into the engine). dead: places of the records that have ended.
+// A decoration that is not shown only gets its values (f->veil & 2): the managed side puts them into the engine at the moment it is shown. Those are listed from the end of
+// touched (f->room places long) towards the front. f->veil & 1: the shift of the image inside the decoration and the parallax offset too; & 4: colours that stay at alpha 0.
 extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const int* o, Ask* asks, Frame* f, char** touched, int* dead)
 {
     enum { BLOCK = 48 }; if (!module_) return from; o++; DecoPieces(o); Fresh(f);
-    const float td = f->td; const int wide = f->wide; const Set color = reinterpret_cast<Set>(module_ + SET_COLOR); Easing easing = { asks, f, -1 }; const char* before = nullptr;
+    const float td = f->td; const int wide = f->wide; const Set color = reinterpret_cast<Set>(module_ + SET_COLOR); Easing easing = { asks, f, -1 }; const char *before = nullptr, *veiled = nullptr;
     int i = from, moved = f->touched;
     for (; i < n; )
     {
@@ -196,7 +199,28 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
             const float w = Mix(F(r, o[R_VS]), F(r, o[R_VC]), e, wide), h = Mix(F(r, o[R_VS] + 4), F(r, o[R_VC] + 4), e, wide);
             W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; W(r, o[R_VL], w); W(r, o[R_VL] + 4, h); W(p, o[P_WIDE], w); W(p, o[P_HIGH], h); i++; f->steps++; continue;
         }
-        if (!d || *reinterpret_cast<const u64*>(d) != f->visual || !P(d, o[PTR]) || !B(d, o[D_SHOWN]) || !(F(d, o[D_SHADE] + 12) > 0.0f)) { f->stop = 3; break; }
+        if (!d || *reinterpret_cast<const u64*>(d) != f->visual || !P(d, o[PTR])) { f->stop = 3; break; }
+        const bool shown = B(d, o[D_SHOWN]) != 0; const float seen = F(d, o[D_SHADE] + 12); bool faint = false;
+        if (!shown || !(seen > 0.0f))
+        {
+            const bool paint = key == COLOR || key == OPACITY; const char *sprite = P(d, o[D_SPRITE]), *p = P(d, o[D_PARALLAX]); sprite = sprite ? P(sprite, o[PTR]) : nullptr;
+            const bool off = sprite && B(sprite, 0x138); if (!(f->veil & (paint ? 4 : 2)) || !sprite || (shown && !off) || (paint ? seen < 0.0f || off != (seen == 0.0f) : off != (seen <= 0.0f)) || !(paint || (I(d, o[D_HITBOX]) == 0 && I(d, o[D_MASKING]) != f->mask && p && P(p, o[PTR])))) { f->stop = 3; break; }
+            if (!paint)
+            {
+                if (key == SPREAD || key < X || key > OFFSET_Y) { f->stop = 9; break; } if (!easing.Value(r, o, to, dur, f->linear, &e)) break;
+                if (key == SCALE_X || key == SCALE_Y)
+                {
+                    const int k = key == SCALE_X ? 0 : 4; float v[2]; memcpy(v, d + o[D_SIZE], 8); v[k >> 2] = Mix(F(r, o[R_VS] + k), F(r, o[R_VC] + k), e, wide); memcpy(r + o[R_VL], v, 8); memcpy(d + o[D_SIZE], v, 8);
+                }
+                else
+                {
+                    const float v = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); W(r, o[R_FL], v);
+                    W(d, key == TURN ? o[D_ANGLE] : key <= Y ? o[D_PLACE] + 4 * (key - X) : key <= PIVOT_Y ? o[D_SHIFT] + 4 * (key - PIVOT_X) : o[D_OFFSET] + 4 * (key - OFFSET_X), v);
+                }
+                W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; if (d != veiled) { touched[f->room - 1 - f->veiled++] = d; veiled = d; } i++; f->steps++; continue;
+            }
+            faint = off;
+        }
         if (!easing.Value(r, o, to, dur, f->linear, &e)) break;
         if (key == COLOR || key == OPACITY)
         {
@@ -204,7 +228,7 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
             alignas(16) float c[4]; float opacity;
             if (key == COLOR) { for (int k = 0; k < 4; k++) c[k] = Mix(F(r, o[R_CS] + 4 * k), F(r, o[R_CC] + 4 * k), e, wide); opacity = F(d, o[D_OPACITY]); }
             else { memcpy(c, d + o[D_COLOR], 16); opacity = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); }
-            const float a = wide ? static_cast<float>(static_cast<double>(c[3]) * static_cast<double>(opacity) * static_cast<double>(under)) : c[3] * opacity * under; char* sprite = P(d, o[D_SPRITE]); sprite = sprite ? P(sprite, o[PTR]) : nullptr; if (!(a > 0.0f) || !sprite || B(sprite, 0x138)) { f->stop = 5; break; }
+            const float a = wide ? static_cast<float>(static_cast<double>(c[3]) * static_cast<double>(opacity) * static_cast<double>(under)) : c[3] * opacity * under; char* sprite = P(d, o[D_SPRITE]); sprite = sprite ? P(sprite, o[PTR]) : nullptr; if (faint ? a != 0.0f || !sprite || !B(sprite, 0x138) : !(a > 0.0f) || !sprite || B(sprite, 0x138)) { f->stop = 5; break; }
             W(r, o[R_POS], to); r[o[R_STEPPED]] = 1;
             if (key == COLOR) { memcpy(r + o[R_CL], c, 16); memcpy(d + o[D_COLOR], c, 16); } else { W(r, o[R_FL], opacity); W(d, o[D_OPACITY], opacity); }
             c[3] = a; memcpy(d + o[D_SHADE], c, 16); color(sprite, c); i++; f->steps++; continue;
@@ -216,27 +240,28 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
             W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; memcpy(r + o[R_VL], v, 8); memcpy(d + o[D_SIZE], v, 8);
         }
         else if (key == TURN) { const float v = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; W(r, o[R_FL], v); W(d, o[D_ANGLE], v); }
-        else if (key == X || key == Y)
+        else if ((key == OFFSET_X || key == OFFSET_Y) && f->veil & 1) { const float v = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; W(r, o[R_FL], v); W(d, o[D_OFFSET] + 4 * (key - OFFSET_X), v); }
+        else if (key == X || key == Y || ((key == PIVOT_X || key == PIVOT_Y) && f->veil & 1))
         {
-            float v[2]; memcpy(v, d + o[D_PLACE], 8); const float first = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); v[key - 1] = first; char* q = nullptr; float to2 = 0;
-            if (key == X && i + 1 < n)
+            const int even = key <= Y ? X : PIVOT_X; float place[2], move[2], *const v = even == X ? place : move; memcpy(place, d + o[D_PLACE], 8); memcpy(move, d + o[D_SHIFT], 8); const float first = Mix(F(r, o[R_FS]), F(r, o[R_FC]), e, wide); v[key - even] = first; char* q = nullptr; float to2 = 0;
+            if (key == even && i + 1 < n)
             {
-                q = item[i + 1]; if (I(q, o[R_KEY]) != Y || !B(q, o[R_RUNNING]) || P(q, o[R_DECO]) != d) q = nullptr;
+                q = item[i + 1]; if (I(q, o[R_KEY]) != even + 1 || !B(q, o[R_RUNNING]) || P(q, o[R_DECO]) != d) q = nullptr;
                 else { const float dur2 = F(q, o[R_DUR]); to2 = F(q, o[R_POS]) + td; float e2; if (!B(q, o[R_STARTED]) || !(to2 < dur2)) { f->stop = 2; break; } if (!easing.Value(q, o, to2, dur2, f->linear, &e2)) break; v[1] = Mix(F(q, o[R_FS]), F(q, o[R_FC]), e2, wide); }
             }
             // SetPosition: the image's own shift inside the decoration, the place on the screen; the place in the world is LateUpdate's
             const int placing = I(d, o[D_PLACING]); char *p = P(d, o[D_PARALLAX]), *child = P(d, o[D_CHILD]); child = child ? P(child, o[PTR]) : nullptr; if (placing == f->cameraAspect || !p || !P(p, o[PTR]) || !child) { f->stop = 7; break; }
             const char* tree = P(child, 0x28); if (!tree) { f->stop = 7; break; }
             if (*reinterpret_cast<const u64*>(tree)) { float waited[3]; reinterpret_cast<Get>(module_ + GET_LOCAL)(child, waited); }   // work of the last frame still noted there: the engine's own read waits for it and clears the note
-            const float *now = reinterpret_cast<const float*>(P(tree, 0x18) + 48 * static_cast<long long>(I(child, 0x30))), factor = F(d, o[D_FACTOR]); bool same = now[2] == 0.0f; float rel[2];
+            const float *now = reinterpret_cast<const float*>(P(tree, 0x18) + 48 * static_cast<long long>(I(child, 0x30))), factor = F(d, o[D_FACTOR]); bool same = now[2] == 0.0f; float rel[2], inside[3] = {};
             for (int k = 0; k < 2; k++)
             {
-                const float shift = F(d, o[D_SHIFT] + 4 * k), all = shift + F(d, o[D_CROP] + 4 * k), scale = factor * F(d, o[D_IMAGE] + 4 * k), want = all / scale; same = same && now[k] == want;
-                const float sum = v[k] + shift, part = sum / 20.0f; rel[k] = part + 0.5f;
+                const float shift = move[k], all = shift + F(d, o[D_CROP] + 4 * k), scale = factor * F(d, o[D_IMAGE] + 4 * k), want = all / scale; same = same && now[k] == want; inside[k] = want;
+                const float sum = place[k] + shift, part = sum / 20.0f; rel[k] = part + 0.5f;
             }
-            if (!same) { f->stop = 8; break; }
+            if (!same) { if (!(f->veil & 1)) { f->stop = 8; break; } reinterpret_cast<Set>(module_ + SET_LOCAL)(child, inside); }
             W(r, o[R_POS], to); r[o[R_STEPPED]] = 1; W(r, o[R_FL], first); if (q) { W(q, o[R_POS], to2); q[o[R_STEPPED]] = 1; W(q, o[R_FL], v[1]); i++; f->pairs++; f->steps++; }
-            memcpy(d + o[D_PLACE], v, 8); p[o[P_CLAMP]] = placing == f->camera; memcpy(p + o[P_REL], rel, 8);
+            memcpy(d + (even == X ? o[D_PLACE] : o[D_SHIFT]), v, 8); p[o[P_CLAMP]] = placing == f->camera; memcpy(p + o[P_REL], rel, 8);
         }
         else { f->stop = 9; break; }
         if (d != before) { touched[moved++] = d; before = d; }
@@ -245,8 +270,8 @@ extern "C" int __stdcall sf_step_decos(char* const* item, int from, int n, const
     f->run = 1; f->touched = moved; if (i < n && f->stop == NEED) return i;
     if (i < n) for (int j = i + 1; j < f->ahead; j++, f->run++)
     {
-        const char* r = item[j]; const int key = I(r, o[R_KEY]); if (key == X || key == Y || key == TURN || (key >= SCALE_X && key <= SPREAD))
-        { const char* d = P(r, o[R_DECO]); if (B(r, o[R_STARTED]) && B(r, o[R_RUNNING]) && d && *reinterpret_cast<const u64*>(d) == f->visual && B(d, o[D_SHOWN]) && F(d, o[D_SHADE] + 12) > 0.0f && F(r, o[R_POS]) + td < F(r, o[R_DUR])) break; }
+        const char* r = item[j]; const int key = I(r, o[R_KEY]); if (key == X || key == Y || key == TURN || (key >= SCALE_X && key <= SPREAD) || (f->veil & 1 && Kind(key)))
+        { const char* d = P(r, o[R_DECO]); if (B(r, o[R_STARTED]) && B(r, o[R_RUNNING]) && d && *reinterpret_cast<const u64*>(d) == f->visual && ((B(d, o[D_SHOWN]) && F(d, o[D_SHADE] + 12) > 0.0f) || (f->veil & 2 && key != SPREAD && (f->veil & 4 || (key != COLOR && key != OPACITY)))) && F(r, o[R_POS]) + td < F(r, o[R_DUR])) break; }
     }
     return i;
 }

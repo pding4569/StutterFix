@@ -217,6 +217,7 @@ namespace StutterFix
             isMask = AccessTools.MethodDelegate<Func<scrVisualDecoration, bool>>(AccessTools.Method(typeof(scrVisualDecoration), "isMask"));
             setPosition = AccessTools.MethodDelegate<Action<scrDecoration, Vector2, Vector2>>(set);
             h.Hook(set, prefix: new HarmonyMethod(typeof(InvisibleSkip), nameof(LazyPrefix)) { priority = Priority.First });
+            h.Hook(AccessTools.Method(typeof(scrDecoration), "SetPlacementType"), prefix: new HarmonyMethod(typeof(InvisibleSkip), nameof(Settle)) { priority = Priority.First });
             Lg.I("[투명 장식] 위치 늦게 반영 설치");
         }
 
@@ -345,6 +346,74 @@ namespace StutterFix
             var r = RendererOf(d); int w;
             if ((object)r != null && hidden.TryGetValue(r, out w) && w != 0) Precheck.Touch(w, d, touchWhy);
         }
+
+        // 불투명도가 음수인 장식(DD 는 -1000% 인 점 수천 개): 게임의 GetVisible 은 0 인지만 보므로 자리를 매 프레임 계산하지만, 그릴 때는 0 으로 잘려 아무것도 안 나온다.
+        // 이 모드가 숨긴 것이면 0 인 장식과 똑같이 다룬다. 보이게 되는 길(ApplyColor)에서 깨어나고, 그 프레임의 LateUpdate 가 자리를 처음부터 다시 정한다. 타일에 붙은 것은 색이 타일을 따라 바뀌므로 뺀다.
+#if DEV || AUTOTEST
+        internal static bool BelowOn = true;
+#else
+        internal const bool BelowOn = true;
+#endif
+        internal static bool Below(scrVisualDecoration d) { return BelowOn && colorRef(d).a < 0f && !d.stickToFloor && IsHidden(d) && !d.isMask(); }
+
+        // 네이티브 애니메이션(AnimStep)이 값만 진행한 숨은 장식을 미루기 목록에 넣는다. 목록에 넣을 수 없는 것이면(투명하지만 이 모드가 숨긴 것이 아님) 바로 반영한다.
+        // 꺼진 장식(rendererEnabled 가 거짓)은 켜는 곳이 SetVisible 하나뿐이고, 그 뒤에는 Dormancy.WakePost 가 늘 돈다
+        internal static bool Veiling { get { return LazyMove && Enabled && !applyingAll && !SceneReset.Resetting && Hitch.Playing && Dormancy.Enabled; } }
+        private static readonly AccessTools.FieldRef<scrDecoration, bool> shownRef = AccessTools.FieldRefAccess<scrDecoration, bool>("rendererEnabled");
+        internal static void Veil(scrDecoration d)
+        {
+            if ((object)d == null) return; if (Precheck.Active != 0) TouchDeco(d, "애니메이션");
+            if (!shownRef(d) || IsHidden(d)) { lazy.Add(d); LazySkips++; } else setPosition(d, pivotPosRef(d), pivotOffRef(d));
+        }
+        // 장식의 보임이 바뀔 수 있는 게임 함수 뒤마다
+#if DEV || AUTOTEST
+        internal static bool BreakShown;   // 대조군: 꺼진 장식이 켜질 때 반영하지 않는다
+        internal static int Shows, ShowAt = -1; internal static string ShowTimes = "";   // 미룬 것이 켜짐으로 반영된 수와 그 시각(초)
+#endif
+        internal static void Shown(scrVisualDecoration d)
+        {
+#if DEV || AUTOTEST
+            if (lazy.Count > 0 && lazy.Contains(d) && d.GetVisible() && !IsHidden(d)) { Shows++; int at = (int)scrConductor.instance.songposition_minusi; if (at != ShowAt && ShowTimes.Length < 400) { ShowAt = at; ShowTimes += " " + at; } }
+            if (BreakShown) return;
+#endif
+            if (lazy.Count > 0 && lazy.Contains(d) && (d.GetVisible() && !IsHidden(d) || MaskOrUnknown(d))) ApplyLazy(d);
+        }
+        // 배치 방식이 바뀌기 전: 화면에 붙는 자리(UpdateScreenClamp)는 위치를 정할 때의 배치 방식으로 정해지므로 미룬 것을 먼저 반영한다
+        public static void Settle(scrDecoration __instance) { if (lazy.Count > 0 && lazy.Remove(__instance)) Redo(__instance); }
+        private static void Redo(scrDecoration d) { bool was = applyingAll; applyingAll = true; try { setPosition(d, pivotPosRef(d), pivotOffRef(d)); } finally { applyingAll = was; } }
+#if DEV || AUTOTEST
+        // 대조: 미루기 목록에 보이는 장식이 남아 있으면 안 된다
+        internal static int LazySeen(out int all)
+        {
+            int n = 0; all = lazy.Count; foreach (var d in lazy)
+            {
+                if (!d || !d.GetVisible()) continue; bool off = IsHidden(d); if (off) LazyOdd++; else n++;   // 불투명도가 음수인 장식: 게임은 보인다고 하지만 그려지지 않는다(이 모드가 숨긴 것)
+                if (LazyLook.Length < 700) LazyLook += " [" + d.GetType().Name + " " + d.name + " 켜짐 " + shownRef(d) + " 불투명 " + colorRef(d).a.ToString("R") + " 숨김표 " + off + " 판정 " + d.hitbox + "]";
+            }
+            return n;
+        }
+        // 게임은 보인다고 하지만(LogicUpdate 가 자리를 계산하지만) 화면에는 아무것도 안 나오는 장식이 얼마나 되는지
+        internal static string Unseen()
+        {
+            var n = new SortedDictionary<string, int>(StringComparer.Ordinal); Action<string> add = k => { n.TryGetValue(k, out int v); n[k] = v + 1; };
+            foreach (var d in TightLate.AllDecorations())
+            {
+                if (!d || !d.GetVisible()) continue; string t = d.GetType().Name.Replace("scr", "").Replace("Decoration", ""); add(t + " 보임"); float a = d.GetAlpha();
+                if (a < 0f) add(t + " 음수"); else if (a < 1f / 512f) add(t + " 거의 0"); if (float.IsNaN(a)) add(t + " NaN");
+                if (d is scrVisualDecoration v) { if (v.isMask()) add(t + " 마스크"); else if (v.spriteRenderer && !v.spriteRenderer.sprite) add(t + " 이미지 없음"); if (v.hitbox != 0) add(t + " 판정"); }
+                var s = d.scaleVec; if (s.x == 0f || s.y == 0f) add(t + " 크기 0");
+            }
+            string all = ""; foreach (var x in n) all += x.Key + " " + x.Value + ", "; return all;
+        }
+        internal static int LazyOdd; internal static string LazyLook = "";
+        // 대조: 원래 코드가 방금 자리를 잡은 숨은 장식에 미룬 것을 반영하는 일을 해도 엔진 값이 같은가(다른 것: 1 안쪽 자리, 2 자리, 4 크기, 8 회전. -1 볼 수 없음)
+        internal static int Same(scrDecoration d)
+        {
+            if (lazy.Contains(d) || IsHidden(d)) return -1; var c = childRef(d); var p = pivotRef(d); if (!c || !p) return -1;
+            Vector3 c1 = c.localPosition, p1 = p.localPosition, s1 = p.localScale; Quaternion r1 = p.localRotation; Redo(d); Vector3 c2 = c.localPosition, p2 = p.localPosition, s2 = p.localScale; Quaternion r2 = p.localRotation;
+            return (c1.x == c2.x && c1.y == c2.y && c1.z == c2.z ? 0 : 1) | (p1.x == p2.x && p1.y == p2.y && p1.z == p2.z ? 0 : 2) | (s1.x == s2.x && s1.y == s2.y ? 0 : 4) | (r1.x == r2.x && r1.y == r2.y && r1.z == r2.z && r1.w == r2.w ? 0 : 8);
+        }
+#endif
 
         // 보이게 되는 순간 저장해 둔 위치를 반영한다
         private static void ApplyLazy(scrVisualDecoration v)

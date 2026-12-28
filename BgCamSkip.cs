@@ -61,7 +61,7 @@ namespace StutterFix
 
         internal static void SetEnabled(bool on)
         {
-            Enabled = on;
+            Enabled = on; if (!on) FinalView.Release();
             if (on) { InstallLoop(); if (!preCullHooked) { Camera.onPreCull += PreCull; preCullHooked = true; } } else Release();
         }
 
@@ -146,6 +146,9 @@ namespace StutterFix
             pFrame = -1;
             var prev = RenderTexture.active;
             RenderTexture.active = cam.targetTexture;
+#if DEV || AUTOTEST
+            if (Bend) pColor.g += pColor.g > 0.5f ? -0.004f : 0.004f;
+#endif
             GL.Clear(pClearDepth, pClearColor, pColor);
             RenderTexture.active = prev;
         }
@@ -160,6 +163,7 @@ namespace StutterFix
                 int layer = r.gameObject.layer;
                 if (layer == 10) l10.Add(r); else if (layer == 11) l11.Add(r);
             }
+            FinalView.Found(renderers);
             if (owner)
             {
                 if (owner.flashPlusRendererBg) flash.Add(owner.flashPlusRendererBg);
@@ -171,7 +175,7 @@ namespace StutterFix
 
         static void Step()
         {
-            try { StepCore(); }
+            try { StepCore(); if (Enabled && owner) FinalView.Step(owner); else FinalView.Release(); }
             catch (Exception e) { LastBlock = "error " + e.GetType().Name; Release(); Enabled = false; Lg.I("[배경 카메라] 오류로 끔: " + e); }
         }
 
@@ -198,9 +202,9 @@ namespace StutterFix
                 string bm = CamBlock(M, l10, 10);
                 skipS = bs == null && (S.clearFlags == CameraClearFlags.SolidColor || S.clearFlags == CameraClearFlags.Depth || S.clearFlags == CameraClearFlags.Nothing);
                 skipM = bm == null && (M.clearFlags == CameraClearFlags.Depth || M.clearFlags == CameraClearFlags.Nothing);
-                // M 이 화면 필터·명령 버퍼·동영상과 함께 그리면 S 는 그대로 둔다. M 의 onPreCull 에서 camRT 를 지워도
-                // 필터가 쓰는 임시 텍스처 재사용 순서가 달라져 픽셀이 달라졌다(7777 140초, AAA_SuperComputer: 2픽셀, 최대 27).
-                if (skipS && !skipM && !(bm.StartsWith("renderer", StringComparison.Ordinal) || bm == "flash" || bm == "disabled" || bm == "inactive")) skipS = false;
+                // M 이 명령 버퍼·동영상과 함께 그리면 S 는 그대로 둔다. 화면 필터는 괜찮다: 예전에 7777 140초에서 본 2픽셀 차이는
+                // 설정과 상관없이 그 장면이 스스로 두 그림을 오가는 것이었다(2026-12-28, 여섯 맵 16장면에서 끔·켬 그림이 같음. 가벼운 구간 +0.5%, 무거운 구간 +0.2%).
+                if (skipS && !skipM && !(bm.StartsWith("renderer", StringComparison.Ordinal) || bm == "flash" || bm == "disabled" || bm == "inactive" || HookS && bm.StartsWith("hook", StringComparison.Ordinal))) skipS = false;
                 if (Counting && bs != null) BlockS[Key(bs)] = (BlockS.TryGetValue(Key(bs), out var n1) ? n1 : 0) + 1;
                 if (Counting && bm != null) BlockM[Key(bm)] = (BlockM.TryGetValue(Key(bm), out var n2) ? n2 : 0) + 1;
                 block = Counting ? bs != null ? "S:" + bs : bm != null ? "M:" + bm : null : bs ?? bm;
@@ -233,6 +237,10 @@ namespace StutterFix
             if (skipM) SkipM++;
         }
 
+#if DEV || AUTOTEST
+        internal static bool Bend;   // 대조군: 지우는 색을 한 단계 다르게
+#endif
+        internal static bool HookS = true;   // M 에 화면 필터가 있어도 빈 S 는 쉬게 한다(끄는 것은 시험용)
         internal static bool Lean = true; static float hooksTime;   // Lean: 엔진 값을 바로 읽기(EngineRead 가 기계어를 확인한 버전에서만). 끄는 것은 시험용
         static int Parts(Camera c)
         {
@@ -342,7 +350,7 @@ namespace StutterFix
             return true;
         }
 
-        static bool HasHook(Type t)
+        internal static bool HasHook(Type t)
         {
             bool v;
             if (hookTypes.TryGetValue(t, out v)) return v;

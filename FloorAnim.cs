@@ -48,6 +48,7 @@ namespace StutterFix
             public float FEnd; public Vector3 VEnd; public Color CEnd, SC;
             // 개발자용 짝 (진짜 DOTween)
             public float SF; public Vector3 SV; public bool SDone, SStepped;
+            internal ObjFloorBatch.Tag Tag;   // 자주 쓰는 칸 뒤에 둔다
         }
 
         private static readonly List<Rec> recs = new List<Rec>();

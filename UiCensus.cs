@@ -59,9 +59,33 @@ namespace StutterFix
             foreach (var s in rows) foreach (char ch in s) h = (h ^ ch) * 1099511628211UL;
             Lg.I("[uicensus] 자르기 상태 대상 " + rows.Count + " 잘림 " + culled + " 해시 " + h.ToString("X16") + " | 쉰 횟수 " + UiMaskRest.Skipped);
         }
+        private static readonly Dictionary<string, int> seen = new Dictionary<string, int>(); private static int seenFrames;
+        private static HarmonyLib.Harmony hook;
+        private static void Made(Graphic __instance) { var i = __instance as Image; string k = "만듦 " + __instance.GetType().Name + " " + PathOf(__instance.transform) + (i ? " " + i.type + " " + (i.sprite ? i.sprite.name : "-") + " " + i.rectTransform.rect.size.ToString("F0") : ""); if (i && i.type == Image.Type.Sliced) k = k.Substring(0, k.LastIndexOf(" (")); seen.TryGetValue(k, out int n); seen[k] = n + 1; }
+        private static void Dirty()
+        {
+            seenFrames++; const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic;
+            foreach (var name in new[] { "m_LayoutRebuildQueue", "m_GraphicRebuildQueue" })
+            {
+                var q = typeof(CanvasUpdateRegistry).GetField(name, F).GetValue(CanvasUpdateRegistry.instance); var l = (IEnumerable)q.GetType().GetField("m_List", F).GetValue(q);
+                foreach (var x in l)
+                {
+                    if (!(x is ICanvasElement e) || !e.transform) continue; string k = name[2] + " " + x.GetType().Name + " " + PathOf(e.transform);
+                    if (x is Graphic g) { k += " 꼭짓점 " + typeof(Graphic).GetField("m_VertsDirty", F).GetValue(g) + " 재질 " + typeof(Graphic).GetField("m_MaterialDirty", F).GetValue(g); if (g is Image i) k += " " + i.type + " " + (i.sprite ? i.sprite.name : "-"); }
+                    seen.TryGetValue(k, out int n); seen[k] = n + 1;
+                }
+            }
+        }
         internal static void Log(string tag)
         {
             if (tag == "panel") { Panel(); return; }
+            if (tag == "dirty") { Canvas.preWillRenderCanvases -= Dirty; Canvas.preWillRenderCanvases += Dirty; seen.Clear(); seenFrames = 0; hook = new HarmonyLib.Harmony("StutterFix.uicensus"); hook.Patch(HarmonyLib.AccessTools.Method(typeof(Graphic), "DoMeshGeneration"), prefix: new HarmonyLib.HarmonyMethod(typeof(UiCensus), nameof(Made))); return; }
+            if (tag == "dirtyend")
+            {
+                Canvas.preWillRenderCanvases -= Dirty; hook?.UnpatchAll("StutterFix.uicensus"); Lg.I("[uicensus] 다시 만든 그림: 프레임 " + seenFrames);
+                foreach (var k in seen.OrderByDescending(x => x.Value).Take(24)) Lg.I("[uicensus]   " + ((float)k.Value / Math.Max(1, seenFrames)).ToString("F2") + "/프레임 " + k.Key);
+                return;
+            }
             Lg.I("[uicensus] " + tag + " 편집기 " + ADOBase.isLevelEditor + " 재생 " + Hitch.Playing);
             foreach (var m in UnityEngine.Object.FindObjectsByType<RectMask2D>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
             {

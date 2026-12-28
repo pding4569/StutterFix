@@ -226,3 +226,8 @@ EXPORTS
     sf_early_bounds @223
     sf_early_entry @224
     sf_early_status @225
+    sf_glow_now @226
+    sf_glow_flat @227
+    sf_glow_fade @228
+    sf_glow_fadepeek @229
+    sf_final_view @230

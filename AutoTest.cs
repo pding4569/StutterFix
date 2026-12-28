@@ -1326,6 +1326,7 @@ namespace StutterFix
                 case "scriptskip": return ScriptPath.Step(arg.Trim());
                 case "gpuexact": return GpuExactCensus.Step(arg.Trim());
                 case "engknob": return EngineKnob.Step(arg.Trim());
+                case "workers": { if (int.TryParse(arg.Trim(), out var many)) Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = many; Log("[작업 스레드] " + PlayWorkers.State() + " " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + "/" + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount); return true; }
                 case "presentpath": return PresentPath.Step(arg.Trim());
 #endif
                 case "fxslot": FxSlots.Command(arg); return true;
@@ -2090,6 +2091,7 @@ namespace StutterFix
                 case "fxinput":
                     {var input=arg.Split(new[]{' '},2);if(input.Length!=2)throw new Exception("fxinput <slider key> <text>");SettingsWindow.InputFxForTest(input[0],input[1]);return true;}
                 case "tileghost": if (arg == "verify") TileGhost.Verify = true; if (arg == "noverify") TileGhost.Verify = false; Log("[안 보이는 타일] " + (arg == "audit" ? TileGhost.Audit() : TileGhost.State())); return true;
+                case "unseen": Log("[안 보이는데 도는 장식] " + arg.Trim() + " " + InvisibleSkip.Unseen()); return true;
                 case "animcensus": Log("[애니 센서스] " + arg.Trim() + " " + DecoAnim.Census()); return true;
                 case "lateseen": Log("[장식 보임] " + LateBatch.Seen(arg.Trim())); return true;
                 case "dragmain": dragMain = long.Parse(arg); return true;
@@ -2366,7 +2368,7 @@ namespace StutterFix
                 case "cachelist": PersistentBlobCache.UseList = arg != "off"; Log("[cachelist] 목록 쓰기 " + PersistentBlobCache.UseList); return true;
                 case "jitnames": Log("[jitnames] " + ProfSamp.Names(arg)); return true;
                 case "decosamp": if (arg == "begin") { DecoAnim.SampReset(); DecoAnim.SampOn = true; Log("[decosamp] 시작"); } else { DecoAnim.SampOn = false; Log("[decosamp] " + DecoAnim.SampReport()); } return true;
-                case "profsamp": Log("[profsamp] " + (arg.StartsWith("begin") ? ProfSamp.Begin(arg.Substring(5)) : ProfSamp.End(arg.Contains("frames") ? modDir : null))); return true;
+                case "profsamp": { int la = arg.IndexOf(" as=", StringComparison.Ordinal); ProfSamp.Label = la < 0 ? "" : "-" + arg.Substring(la + 4).Trim(); } Log("[profsamp] " + (arg.StartsWith("begin") ? ProfSamp.Begin(arg.Substring(5)) : ProfSamp.End(arg.Contains("frames") ? modDir : null))); return true;
                 case "iolog": Log("[iolog] " + JitLog.Files(arg, modDir)); return true;
                 case "jitlog": Log("[jitlog] " + JitLog.Run(arg, modDir)); return true;
                 case "dropscan":
@@ -2407,6 +2409,11 @@ namespace StutterFix
                 case "enginecensus": Log("[enginecensus] " + EngineCensus.Run()); return true;
                 case "camcensus": Log("[camcensus] " + CamCensus.Run(arg)); return true;
                 case "camoff": Log("[camoff] " + CamCensus.Off(arg)); return true;
+                case "finalview":   // on|off|force|unforce|bend|unbend: 마지막 카메라 대신 사각형만
+                    if (arg == "on") FinalView.Enabled = true; else if (arg == "off") FinalView.Enabled = false; else if (arg == "force") FinalView.Force = true; else if (arg == "unforce") FinalView.Force = false; else if (arg == "bend" || arg == "unbend") { FinalView.Bend = arg == "bend"; FinalView.Rebuild(); }
+                    if (arg == "order" || arg == "orderoff") { Log("[finalview] " + FinalView.Order(arg == "order")); return true; }
+                    Log("[finalview] " + FinalView.State()); return true;
+                case "tagcheck": Log("[묶음 자리] 대조 " + ObjFloorBatch.TagChecks + " 묶음 " + ObjFloorBatch.TagHits + " 다름 " + ObjFloorBatch.TagWrong); return true;
                 case "bgcam":
                     // bgcam on|off|state: 배경 카메라 건너뛰기 켜고 끄기(설정은 안 바꿈)
                     if (arg == "on") BgCamSkip.SetEnabled(true); else if (arg == "off") BgCamSkip.SetEnabled(false);

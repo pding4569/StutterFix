@@ -39,7 +39,7 @@ namespace StutterFix
         internal static bool Swapping = true; private static int swapCode = -1; private static bool swapForeign; private static int[] slots = new int[256]; private static Rec[] owner = new Rec[256]; private static bool window; private static readonly List<int> later = new List<int>();
         private static readonly byte[] SetColorCode = { 0x89,0x54,0x24,0x10,0x53,0x56,0x41,0x56,0x48,0x81,0xEC,0x80,0x00,0x00,0x00,0x48,0x8B,0x41,0x78,0x48,0x8B,0xF1,0x8B,0xDA,0x4D,0x8B,0xF0,0x48,0x8B,0xD0,0x48,0x8B,0x48,0x08,0x80,0x79,0x19,0x00,0x75,0x17,0x39,0x59,0x1C,0x7D,0x06,0x48,0x8B,0x49,0x10,0xEB,0x06,0x48,0x8B,0xD1,0x48,0x8B,0x09,0x80,0x79,0x19,0x00,0x74,0xE9,0x80,0x7A,0x19,0x00 };
         internal static bool Enabled; internal static long Calls, LateCalls, Polled, Adopted; private static int most;
-        internal sealed class Rec { internal scrFloor F; internal long Go; internal int At = -1, Fresh = -1, Frame; internal bool Seen; internal Material Mat; internal FloorRenderer Look; internal int LookAt; internal bool Mesh; }
+        internal sealed class Rec { internal scrFloor F; internal long Go; internal int At = -1, Fresh = -1, Frame; internal bool Seen; internal Material Mat; internal FloorRenderer Look; internal int LookAt; internal bool Mesh, Skip; internal ObjFloorBatch.Tag Tag; }
         private static readonly Dictionary<scrFloor, Rec> recs = new Dictionary<scrFloor, Rec>(FfxReuse.RefEq<scrFloor>.I);
         private static Rec[] list = new Rec[256]; private static long[] addr = new long[256], goAt = new long[256]; private static int[] slotAt = new int[256];   // list 와 같은 자리: 관리 객체, 게임 객체(엔진), 번갈아 쓰기 번호
         private static int[] hit = new int[256]; private static int count;
@@ -77,7 +77,7 @@ namespace StutterFix
                     if (f.FieldType != want) throw new InvalidOperationException("형식 " + name + " " + f.FieldType.Name); off[i++] = UnsafeUtility.GetFieldOffset(f);
                 }
                 if ((int)TrackColorType.Single != 0 || (int)TrackColorType.Stripes != 1 || (int)FloorIcon.AnimatedSnail != 19 || (int)FloorIcon.AnimatedDoubleRabbit != 22) throw new InvalidOperationException("열거 값");
-                update = Open("Update"); late = Open("LateUpdate"); SelfTest(); prefetchOk = EngineRead.MatchAt(0x609700, SetColorCode); swapCode = sf_mat_init(EngineRead.Module); TileGlow.Install(off);
+                update = Open("Update"); late = Open("LateUpdate"); SelfTest(); prefetchOk = EngineRead.MatchAt(0x609700, SetColorCode); swapCode = sf_mat_init(EngineRead.Module); TileGlow.Install(off); TileFade.Install();
                 harmony = new Harmony("StutterFix.tilerest"); var swap = new HarmonyMethod(typeof(TileRest), nameof(Swap)); int all = 0;
                 foreach (var m in new[] { AccessTools.DeclaredMethod(t, "Start"), AccessTools.DeclaredMethod(t, "OnBecameVisible"), AccessTools.DeclaredMethod(t, "OnBecameInvisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameVisible"), AccessTools.DeclaredMethod(typeof(ToggleVisible), "OnBecameInvisible") })
                 { swapped = 0; harmony.Hook(m, transpiler: swap); if (swapped == 0) throw new InvalidOperationException("켜고 끄는 곳 없음 " + m.Name); all += swapped; }
@@ -164,11 +164,15 @@ namespace StutterFix
                 if (before != null) { var now = Seen(k); for (int i = 0; i < k; i++) { if (before[i] == null) continue; Checks++; if (now[i] == before[i]) continue; Wrong++; if (Wrong < 6) Lg.I("[타일 쉬기] 자료 바꿈 다름: " + owner[i].F.seqID + " " + before[i] + " -> " + now[i]); } }
 #endif
             }
+            if (which == 1 && CanSwap && TileFade.Usable) { var did = TileFade.Pass(w, n); if (did != null) for (int i = 0; i < n; i++) if (did[i] != 0) w[i].Skip = true; }
             for (int i = 0; i < n; i++)
             {
-                var r = w[i]; w[i] = null; if (r.At < 0 || EngineRead.Ptr(r.F) == 0 || !Active(r)) continue;
+                var r = w[i]; w[i] = null; if (r.Skip) { r.Skip = false; LateCalls++; continue; } if (r.At < 0 || EngineRead.Ptr(r.F) == 0 || !Active(r)) continue;
                 try { call(r.F); } catch (Exception e) { Debug.LogException(e, r.F); }   // 엔진도 기록하고 다음 스크립트로 넘어간다
                 if (which == 0) Calls++; else LateCalls++;
+#if DEV || AUTOTEST
+                if (Why != null) { var f = r.F; string s = (which == 0 ? "Update " + f.specialColorType + " 아이콘 " + ((int)f.floorIcon >= 19 && (int)f.floorIcon <= 22 ? "움직임" : "-") + " " + (f.floorRenderer ? f.floorRenderer.GetType().Name : "?") : "Late " + (f.nextfloor ? "" : "끝타일 ") + (f.floorRenderer ? f.floorRenderer.GetType().Name : "?")) + (f.gameObject.activeInHierarchy ? "" : " 꺼짐"); Why.TryGetValue(s, out int c); Why[s] = c + 1; }
+#endif
             }
             if (window)
             {
@@ -218,7 +222,7 @@ namespace StutterFix
         private static void LatePass()
         {
 #if DEV || AUTOTEST
-            CacheProbe.Here("late");
+            CacheProbe.Here("late"); if (Shapes > 0) ShapeLog();
 #endif
             if (!Enabled) return; try { Run(1, late); } catch (Exception e) { Stop(e.ToString()); return; }
 #if DEV || AUTOTEST
@@ -246,7 +250,7 @@ namespace StutterFix
         internal static void NewLevel()
         {
             FloorAnim.CheckColors(); if (harmony == null) return; Release(); foreign = swapForeign = false;
-            foreach (var m in new MethodBase[] { AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), AccessTools.Method(typeof(Material), "SetColor", new[] { typeof(int), typeof(Color) }) })
+            foreach (var m in new MethodBase[] { AccessTools.PropertySetter(typeof(FloorMeshRenderer), "color"), AccessTools.PropertySetter(typeof(FloorSpriteRenderer), "color"), AccessTools.PropertySetter(typeof(SpriteRenderer), "color"), AccessTools.Method(typeof(Material), "SetColor", new[] { typeof(int), typeof(Color) }), AccessTools.Method(typeof(Material), "SetColor", new[] { typeof(string), typeof(Color) }), AccessTools.Method(typeof(Material), "SetFloat", new[] { typeof(int), typeof(float) }), AccessTools.Method(typeof(scrFloor), "SetIconColor") })
             { var info = m == null ? null : Harmony.GetPatchInfo(m); if (info == null) continue; foreach (var id in info.Owners) if (id != Main.Entry.Info.Id && !Foreign.Ours(id)) swapForeign = true; }
             foreach (var name in new[] { "Update", "LateUpdate" })
             {
@@ -284,7 +288,7 @@ namespace StutterFix
             root.subSystemList = subs;
         }
 
-        internal static string State() { return "켬 " + Enabled + " 다른 모드 " + foreign + " | 맡은 타일 " + count + " (가장 많을 때 " + most + ") 새 타일 " + fresh.Count + " 기억 " + recs.Count + " | 훑음 " + Polled + " Update 부름 " + Calls + " LateUpdate 부름 " + LateCalls + TileGlow.State() + " 넘겨받음 " + Adopted + " 당겨 옴 " + Fetched + (prefetchOk ? "" : "(엔진이 달라 안 함)") + SwapState() + (why == "" ? "" : " | " + why); }
+        internal static string State() { return "켬 " + Enabled + " 다른 모드 " + foreign + " | 맡은 타일 " + count + " (가장 많을 때 " + most + ") 새 타일 " + fresh.Count + " 기억 " + recs.Count + " | 훑음 " + Polled + " Update 부름 " + Calls + " LateUpdate 부름 " + LateCalls + TileGlow.State() + TileFade.State() + " 넘겨받음 " + Adopted + " 당겨 옴 " + Fetched + (prefetchOk ? "" : "(엔진이 달라 안 함)") + SwapState() + (why == "" ? "" : " | " + why); }
 
         private static string SwapState() { if (swapCode != 0) return " | 자료 번갈아 쓰기 안 함 " + swapCode; long* o = stackalloc long[8]; sf_mat_status(o); return " | 자료 바꿈 " + o[0] + " 바로 씀 " + o[1] + " 엔진 복사 " + o[2] + " 거절 " + o[3] + " 맡김 " + o[4] + " 놓침 " + o[5] + " 재질 " + o[6] + " 값 " + o[7] + "바이트" + (swapForeign ? " (다른 모드가 색 쓰기를 고침)" : ""); }
 
@@ -327,6 +331,15 @@ namespace StutterFix
             string s = "종류"; for (int i = 0; i < 32; i++) if (n[i] > 0) s += " " + (TrackColorType)i + " " + n[i]; return s + " | 메시 " + mesh + " 아이콘 " + icon + " 번갈아 " + swap + " 투명 " + zero + " 값 바이트 " + bytes + " 서로 다른 조합 " + gaps.Count;
         }
         // 매 프레임 색이 변하는 타일 가운데 지금 어느 카메라에든 보인 것이 얼마나 되는지(엔진의 지난 컬링 결과)
+        // 원래 함수로 돌아간 타일의 종류: tilerest why, 끝나면 tilerest whyend
+        internal static Dictionary<string, int> Why; private static int whyFrom; internal static int Shapes;
+        // 모양(메시)을 다시 만들 타일: 앞의 몇 프레임만 적는다
+        private static void ShapeLog()
+        {
+            var set = FloorMesh.floorMeshesThatNeedUpdate; if (set.Count == 0) return; Shapes--; string s = ""; int n = 0;
+            foreach (var m in set) { if (!m) continue; var f = m.GetComponentInParent<scrFloor>(); if (n++ < 5) s += " [" + (f ? f.seqID + " " + f.styleNum + " " + (f.freeroam ? "자유 " : "") + f.name : m.name) + " " + m._angle0.ToString("R") + "," + m._angle1.ToString("R") + "," + m._width.ToString("R") + "," + m._length.ToString("R") + "," + m._curvaturePoints + (m._isSprite ? " 스프라이트" : "") + "]"; }
+            Lg.I("[타일 모양] 프레임 " + Time.frameCount + " " + set.Count + "개" + s + " 표 " + FloorMesh.cache.Count);
+        }
         private static string SeenNow()
         {
             int all = 0, on = 0, seen = 0, mesh = 0; var kinds = new int[16];
@@ -335,7 +348,10 @@ namespace StutterFix
         }
         internal static string Command(string a)
         {
-            if (a == "seen") return SeenNow(); if (a == "kinds") return Kinds(); if (a == "anim") return FloorAnim.Kinds(); if (a.StartsWith("glow")) return TileGlow.Command(a.Substring(4).Trim());
+            if (a == "why") { Why = new Dictionary<string, int>(); whyFrom = Time.frameCount; return "세기 시작"; }
+            if (a == "whyend") { var l = new List<KeyValuePair<string, int>>(Why); Why = null; l.Sort((x, y) => y.Value - x.Value); string s = "원래 함수(프레임당)"; foreach (var p in l) s += " | " + p.Key + " " + (p.Value / (float)Math.Max(1, Time.frameCount - whyFrom)).ToString("F1"); return s; }
+            if (a == "shapes") { Shapes = 12; return "모양 적기"; }
+            if (a == "seen") return SeenNow(); if (a == "kinds") return Kinds(); if (a == "anim") return FloorAnim.Kinds(); if (a.StartsWith("fade")) return TileFade.Command(a.Substring(4).Trim()); if (a.StartsWith("glow")) return TileGlow.Command(a.Substring(4).Trim());
             if (a == "next off") off[10] = off[5]; else if (a == "next on") off[10] = UnsafeUtility.GetFieldOffset(AccessTools.Field(typeof(scrFloor), "holdLength"));   // 다음 타일이 없는 타일 건너뛰기만 끄고 비교
             else if (a == "on") SetEnabled(true); else if (a == "off") SetEnabled(false); else if (a == "verify") { Verify = true; Checks = Wrong = 0; first = ""; } else if (a == "verify off") Verify = false; else if (a == "prefetch on") Prefetch = true; else if (a == "prefetch off") Prefetch = false; else if (a == "swap on") Swapping = true; else if (a == "swap off") { Swapping = false; for (int i = 0; i < count; i++) Let(list[i]); } else if (a == "reset") Calls = LateCalls = Polled = Adopted = most = 0;
             return State() + " | 대조 " + Checks + " 다름 " + Wrong + " (밀린 색이 있던 타일 " + WaitSeen + ", 적용하니 바뀐 것 " + WaitDiff + ", 그 뒤 할 일이 생긴 것 " + WaitBusy + ") " + first;

@@ -353,6 +353,7 @@ namespace StutterFix
             cache[addr] = s; return s;
         }
 
+        internal static string Label = "";   // 한 판에서 구간마다 따로 남길 때(profsamp end frames as=이름)
         internal static string End() { return End(null); }
         internal static string End(string framesDir)
         {
@@ -469,7 +470,7 @@ namespace StutterFix
 
         private static void WriteFrames(string directory, IntPtr domain)
         {
-            using (var w = new StreamWriter(Path.Combine(directory, "profsamp-frames.txt"), false, new UTF8Encoding(false)))
+            using (var w = new StreamWriter(Path.Combine(directory, "profsamp-frames" + Label + ".txt"), false, new UTF8Encoding(false)))
                 for (int i = 0; i < count; i++)
                 {
                     if (fullMode) w.Write(string.Format(CultureInfo.InvariantCulture, "T:{0:R};F:{1};W:{2:R};S:{3:R};",

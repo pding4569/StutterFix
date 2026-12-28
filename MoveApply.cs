@@ -289,7 +289,7 @@ namespace StutterFix
             if (plainCount == 0) { var free = plain; plain = d; plainCount = n; return free.Length < d.Length ? new long[d.Length] : free; }
             if (plain.Length < plainCount + n) Array.Resize(ref plain, (plainCount + n) * 2); Array.Copy(d, 0, plain, plainCount, n); plainCount += n; return d;
         }
-        private static scrDecoration At(long address) { object o = null; Unity.Collections.LowLevel.Unsafe.UnsafeUtility.As<object, long>(ref o) = address; return (scrDecoration)o; }
+        internal static scrDecoration At(long address) { object o = null; Unity.Collections.LowLevel.Unsafe.UnsafeUtility.As<object, long>(ref o) = address; return (scrDecoration)o; }
         private static void Plain()
         {
             int n = plainCount; plainCount = 0; if (plainFrame != UnityEngine.Time.frameCount) return;
@@ -303,7 +303,7 @@ namespace StutterFix
             for (int i = 0; i < k; i++) lateSkipped.Add(At(plain[at[i]]));   // 보이는 것은 LateUpdate 가 이미 잡아 주었다
         }
 #if DEV || AUTOTEST
-        internal static int LateCount { get { return lateSkippedSet.Count; } }
+        internal static int LateCount { get { return lateSkippedSet.Count; } } internal static List<scrDecoration> LateOnes() { return new List<scrDecoration>(lateSkippedSet); }
         internal static bool WillLate(scrDecoration d) { return lateSkippedSet.Contains(d); }
 #endif
         internal static bool SkipForLate(scrDecoration d)

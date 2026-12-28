@@ -259,8 +259,10 @@ int StatsMode(char* module, int how)
 }
 
 // what: 0 스크립트 종류 확인, 1 조이스틱 축, 2 재질 이름 찾기, 3 짝이 살아 있나, 4 캔버스 사각형, 5 움직인 묶음 나누기, 6 움직인 묶음 정리, 7 셰이더 통계. how: 0 끔, 1 켬, 2 켬 + 원래 함수와 대조, 3 일부러 틀리게 대조. 0 = 됨, 음수 = 안 함. 메인 스레드에서만 부른다
+int CullMode(char* module, int how); void CullStatus(long long* out, int clear);   // 8. 화면 안 검사(cullfast.cpp)
 extern "C" int __stdcall sf_engine_lean(char* module, int what, int how)
 {
+    if (what == 8) return CullMode(module, how);
     if (what == Stats) return StatsMode(module, how); if (what < 0 || what >= Items) return -20; const int spare = what == 2 ? Items : what == 3 ? Items + 1 : -1;   // 2·3 의 대조판은 다른 길
     if (how == 0) { mode[what] = 0; if (spare > 0 && patch[spare].on && !Swap(patch[spare], false)) return -29; return !patch[what].on || Swap(patch[what], false) ? 0 : -29; }
     if (!ready)
@@ -287,4 +289,4 @@ extern "C" int __stdcall sf_engine_lean(char* module, int what, int how)
     Patch& want = spare > 0 && how >= 2 ? patch[spare] : patch[what]; if (spare > 0) { Patch& other = how >= 2 ? patch[what] : patch[spare]; if (other.on && !Swap(other, false)) return -29; }
     mode[what] = how; if (!want.on && !Swap(want, true)) { mode[what] = 0; return -29; } return 0;
 }
-extern "C" void __stdcall sf_engine_lean_status(long long* out, int clear) { memcpy(out, total, sizeof total); if (clear) memset(total, 0, sizeof total); }
+extern "C" void __stdcall sf_engine_lean_status(long long* out, int clear) { memcpy(out, total, sizeof total); CullStatus(out + sizeof total / 8, clear); if (clear) memset(total, 0, sizeof total); }

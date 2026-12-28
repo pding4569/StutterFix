@@ -21,8 +21,9 @@ namespace StutterFix
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern int sf_step_tiles(long* items, int from, int n, int* o, Ask* asks, Frame* f, int* touched, int* dead);
         // animstep.cpp 의 Ask, Frame 과 같은 배치
         [StructLayout(LayoutKind.Sequential)] private struct Ask { internal int Ease; internal float To, Dur, Over, Period, Value; }
-        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Visual, Mesh; internal float Td; internal int Linear, Wide, Mask, Camera, CameraAspect, Dirty, Touched, Pairs, Steps, Ahead, Stop, Run, Paint, Key, Asked, Dead, Spread, Fetched; }
-        internal static bool Enabled = true, Spread;   // Spread: 시차 배율(키 11)도 네이티브가 한다
+        [StructLayout(LayoutKind.Sequential)] private struct Frame { internal long Visual, Mesh; internal float Td; internal int Linear, Wide, Mask, Camera, CameraAspect, Dirty, Touched, Pairs, Steps, Ahead, Stop, Run, Paint, Key, Asked, Dead, Spread, Fetched, Veil, Veiled, Room, Pad; }
+        internal static bool Enabled = true, Spread, Shift; internal static int VeilMask = 7;   // Shift: 회전축·시차 오프셋(키 3 4 12 13)도, VeilMask: 시험에서 끄기(1 회전축·오프셋, 2 숨은 장식, 4 숨은 장식의 색)
+        internal static long VeiledSum;   // Spread: 시차 배율(키 11)도 네이티브가 한다
         internal static string Why = "";
         private static int state, wide;   // state: 0 모름, 1 됨, -1 안 됨. wide: 1 이면 Mono 가 이어지는 float 계산의 가운데를 반올림하지 않는다
         private const int Need = 10; private static int[] decoAt, tileAt, touched = new int[256], dead = new int[256]; private static long[] late = new long[256]; private static readonly Ask[] asks = new Ask[1024]; private static Frame frame;   // late: 이번 LateUpdate 가 자리를 다시 잡을 장식(주소). dead: 끝난 기록의 자리
@@ -44,7 +45,7 @@ namespace StutterFix
             {
                 if (!SfNative.Ready || !SfNative.StepReady || !EngineRead.Ok) { Why = "준비 안 됨"; state = SfNative.Ready && EngineRead.Ok ? -1 : 0; return false; }
                 int code = sf_step_init(EngineRead.Module); if (code != 0) throw new InvalidOperationException("엔진 코드 " + code);
-                if (sizeof(Ask) != 24 || sizeof(Frame) != 96) throw new InvalidOperationException("자료 크기");
+                if (sizeof(Ask) != 24 || sizeof(Frame) != 112) throw new InvalidOperationException("자료 크기");
                 wide = Rounding(); if (wide < 0) throw new InvalidOperationException("반올림이 예상과 다름");
                 Func<Type, string, Type, int> f = (t, name, kind) =>
                 {
@@ -60,7 +61,7 @@ namespace StutterFix
                 a.AddRange(new[] { f(d, "hitbox", i4), f(typeof(scrVisualDecoration), "maskingType", i4), f(d, "rendererEnabled", b), f(d, "rendererColor", col), f(d, "stickToFloor", b), f(d, "pivotPosVec", two), f(d, "pivotOffsetVec", two), f(d, "croppedPivotOffset", two),
                     f(d, "rotAngle", n), f(d, "color", col), f(d, "opacity", n), f(d, "scaleVec", two), f(d, "scaleMultiplier", n), f(d, "textureScaleMultiplier", two), f(d, "parallax", any), f(d, "childTransform", any), f(d, "placementType", i4), f(typeof(scrVisualDecoration), "spriteRenderer", any) });
                 var rec = new List<int>(a.GetRange(1, own - 1)); rec.Add(a[own - 1] + 12); var deco = new List<int> { 0 }; deco.AddRange(a.GetRange(own, a.Count - own)); deco.Add(a[own + 3] + 12); deco.Add(a[own + 9] + 12);
-                a.Add(f(p, "clampToScreen", b)); a.Add(f(p, "screenRelativePos", two)); a.Add(f(d, "parentFloor", any)); a.Add(f(typeof(scrFloor), "opacity", n)); a.Add(f(p, "multiplier_x", n)); a.Add(f(p, "multiplier_y", n)); decoAt = Pack(a, rec, deco);
+                a.Add(f(p, "clampToScreen", b)); a.Add(f(p, "screenRelativePos", two)); a.Add(f(d, "parentFloor", any)); a.Add(f(typeof(scrFloor), "opacity", n)); a.Add(f(p, "multiplier_x", n)); a.Add(f(p, "multiplier_y", n)); a.Add(f(d, "parallaxOffset", two)); decoAt = Pack(a, rec, deco);
                 var c = common(typeof(FloorAnim.Rec), typeof(Vector3)); c.Add(f(typeof(FloorAnim.Rec), "F", any)); c.Add(f(typeof(FloorAnim.Rec), "T", any)); foreach (var x in new[] { "CStart", "CChange", "CLast" }) c.Add(f(typeof(FloorAnim.Rec), x, col)); rec = new List<int>(c.GetRange(1, c.Count - 1));
                 c.Add(f(typeof(scrFloor), "tweenRot", typeof(Vector3))); c.Add(f(typeof(scrFloor), "opacity", n)); c.Add(f(typeof(scrFloor), "floorRenderer", any)); c.Add(f(typeof(scrFloor), "freeroamArea", any)); var tile = c.GetRange(c.Count - 4, 4);
                 c.Add(f(typeof(FloorRenderer), "material", any)); c.Add(f(typeof(FloorRenderer), "cachedColor", col)); c.Add(f(typeof(FloorRenderer), "deselectedColor", col)); tileAt = Pack(c, rec, tile);
@@ -101,9 +102,12 @@ namespace StutterFix
             return two ? 0 : one ? 1 : -1;
         }
 
+        // 숨은 장식(꺼졌거나 투명한 이미지 장식)은 값만 진행하고, 보이게 되는 순간 한 번 반영한다(InvisibleSkip 의 미루기 목록). 전에는 투명한 장식의 위치만 그렇게 했고, 꺼진 장식과
+        // 회전·크기는 매 프레임 엔진에 다시 썼다: WF 255초는 꺼진 장식 219개에 애니메이션 1,100개가 돌아 프레임당 590us 였다(2026-12-28)
+        private static int VeilNow() { if (!Shift || GpuDecoPlayer.Active) return 0; int v = MoveApply.EpsilonSkip ? 0 : 1; if (InvisibleSkip.Veiling) v |= Precheck.Active == 0 ? 6 : 2; return v & VeilMask; }
         private static void Prepare(int n, float td)
         {
-            if (dead.Length < n) dead = new int[n * 2]; frame.Asked = -1; frame.Td = td; frame.Dirty = frame.Touched = frame.Pairs = frame.Steps = frame.Stop = frame.Ahead = frame.Fetched = frame.Dead = 0; frame.Spread = Spread ? 1 : 0; Frames++;
+            if (dead.Length < n) dead = new int[n * 2]; frame.Asked = -1; frame.Td = td; frame.Dirty = frame.Touched = frame.Pairs = frame.Steps = frame.Stop = frame.Ahead = frame.Fetched = frame.Dead = 0; frame.Spread = Spread ? 1 : 0; frame.Veiled = 0; frame.Room = late.Length; frame.Veil = VeilNow(); Frames++;
         }
         // 네이티브가 처음 보는 이징에서 멈췄다: 게임의 이징 함수로 값을 채운다
         private static void Answer() { ref Ask q = ref asks[frame.Asked - 1]; q.Value = ZeroTween.Eval((Ease)q.Ease, q.To, q.Dur, q.Over, q.Period); Asks++; }
@@ -147,6 +151,7 @@ namespace StutterFix
         // 이번 LateUpdate 가 자리를 다시 잡을 장식을 알리고, 센 것을 돌려준다
         internal static void EndDecos(List<DecoAnim.Rec> recs, out int steps, out int pairs, out bool dirty)
         {
+            if (frame.Veiled > 0) { VeiledSum += frame.Veiled; for (int i = 0; i < frame.Veiled; i++) InvisibleSkip.Veil(MoveApply.At(late[frame.Room - 1 - i])); }
             if (frame.Touched > 0) late = MoveApply.Deferred(late, frame.Touched);
             steps = frame.Steps; pairs = frame.Pairs; dirty = frame.Dirty != 0; Steps += steps;
 #if DEV || AUTOTEST
@@ -180,14 +185,14 @@ namespace StutterFix
         }
         internal static int EndTiles(List<FloorAnim.Rec> recs)
         {
-            if (frame.Touched > 0 && (ObjFloorBatch.Grouped || TrackFloorBatch.Enabled)) for (int i = 0; i < frame.Touched; i++) ObjFloorBatch.PropTouch(recs[touched[i]].F.floorRenderer);   // 게임의 색 쓰기 뒤에 붙어 있던 알림
+            if (frame.Touched > 0 && (ObjFloorBatch.Grouped || TrackFloorBatch.Enabled)) for (int i = 0; i < frame.Touched; i++) { var r = recs[touched[i]]; ObjFloorBatch.TouchTag(r.F.floorRenderer, ref r.Tag); }   // 게임의 색 쓰기 뒤에 붙어 있던 알림
             Steps += frame.Steps; return frame.Steps;
         }
 
 #if DEV || AUTOTEST
         // 대조: 첫 구간을 네이티브로 돌린 결과를 적고, 되돌린 뒤 같은 구간을 원래 코드로 돌려 비트까지 비교한다(남는 것은 원래 코드의 결과)
         private static readonly AccessTools.FieldRef<scrDecoration, Color> shade = AccessTools.FieldRefAccess<scrDecoration, Color>("rendererColor");
-        internal static int Refused; private static long Watched, CheckDecos, Odds; internal static long Sights, Hidden; internal static void Odd(string what, int k) { Say(what, k, 0, 1); }
+        internal static int Refused, Waits; internal static long Veils; private static long Watched, CheckDecos, Odds, Late; internal static long Sights, Hidden; internal static void Odd(string what, int k) { Say(what, k, 0, 1); }
         private static int Bits(float v) { return BitConverter.SingleToInt32Bits(v); }
         private static void Put(List<int> l, float a) { l.Add(Bits(a)); }
         private static void Put(List<int> l, Vector2 v) { l.Add(Bits(v.x)); l.Add(Bits(v.y)); }
@@ -195,32 +200,37 @@ namespace StutterFix
         private static void Say(string what, int k, int a, int b) { Wrong++; if (First.Length < 500) First += " [" + what + " 칸 " + k + " " + a.ToString("x8") + "/" + b.ToString("x8") + "]"; }
         private static void Look(DecoAnim.Rec r, List<int> l)
         {
-            var d = r.D; l.Add(r.Running ? 1 : 0); Put(l, r.Pos); l.Add(r.Stepped ? 1 : 0); Put(l, r.FLast); Put(l, r.CLast); Put(l, r.VLast); if (!d) { for (int i = 0; i < 30; i++) l.Add(0); return; }
-            Put(l, d.pivotPosVec); Put(l, d.pivotOffsetVec); Put(l, d.rotAngle); Put(l, d.color); Put(l, d.opacity); Put(l, shade(d)); Put(l, d.scaleVec); l.Add(d.parallax && LateBatch.Clamped(d) ? 1 : 0); Put(l, d.parallax ? d.parallax.screenRelativePos : default(Vector2)); Put(l, d.parallax ? d.parallax.multiplier : default(Vector2));
-            var v = d as scrVisualDecoration; Put(l, v != null && v.spriteRenderer ? v.spriteRenderer.color : default(Color)); var c = d.childTransform; Vector3 p = c ? c.localPosition : default(Vector3); Put(l, p.x); Put(l, p.y); Put(l, p.z); l.Add(0); l.Add(0);
+            var d = r.D; l.Add(r.Running ? 1 : 0); Put(l, r.Pos); l.Add(r.Stepped ? 1 : 0); Put(l, r.FLast); Put(l, r.CLast); Put(l, r.VLast); if (!d) { for (int i = 0; i < 32; i++) l.Add(0); return; }
+            bool see = d.GetVisible(); Put(l, d.parallaxOffset); Put(l, d.pivotPosVec); Put(l, d.pivotOffsetVec); Put(l, d.rotAngle); Put(l, d.color); Put(l, d.opacity); Put(l, shade(d)); Put(l, d.scaleVec); l.Add(see && d.parallax && LateBatch.Clamped(d) ? 1 : 0); Put(l, see && d.parallax ? d.parallax.screenRelativePos : default(Vector2)); Put(l, d.parallax ? d.parallax.multiplier : default(Vector2));
+            var v = d as scrVisualDecoration; Put(l, v != null && v.spriteRenderer ? v.spriteRenderer.color : default(Color)); var c = d.childTransform; Vector3 p = see && c ? c.localPosition : default(Vector3); Put(l, p.x); Put(l, p.y); Put(l, p.z); l.Add(0); l.Add(0);
         }
-        private struct Kept { internal float Pos, Last, Angle, Opacity; internal bool Stepped, Clamp; internal Color Now, Colour, Shade, Sprite; internal Vector2 Size, Place, Off, Scale, Rel, Wide; }
+        private struct Kept { internal float Pos, Last, Angle, Opacity; internal bool Stepped, Clamp; internal Color Now, Colour, Shade, Sprite; internal Vector2 Size, Place, Off, Scale, Rel, Wide, Push; internal Vector3 Child; }
         private static int Compare(List<DecoAnim.Rec> recs, int from)
         {
             int n = Math.Min(recs.Count, from + 400), had = frame.Touched; var keep = new Kept[n];
             for (int i = from; i < n; i++)
             {
                 var r = recs[i]; var d = r.D; var k = new Kept { Pos = r.Pos, Last = r.FLast, Stepped = r.Stepped, Now = r.CLast, Size = r.VLast }; if (d)
-                { k.Angle = d.rotAngle; k.Opacity = d.opacity; k.Colour = d.color; k.Shade = shade(d); k.Place = d.pivotPosVec; k.Off = d.pivotOffsetVec; k.Scale = d.scaleVec; if (d.parallax) { k.Clamp = LateBatch.Clamped(d); k.Rel = d.parallax.screenRelativePos; k.Wide = d.parallax.multiplier; } var v = d as scrVisualDecoration; if (v != null && v.spriteRenderer) k.Sprite = v.spriteRenderer.color; }
+                { k.Angle = d.rotAngle; k.Opacity = d.opacity; k.Colour = d.color; k.Shade = shade(d); k.Place = d.pivotPosVec; k.Off = d.pivotOffsetVec; k.Push = d.parallaxOffset; if (d.childTransform) k.Child = d.childTransform.localPosition; k.Scale = d.scaleVec; if (d.parallax) { k.Clamp = LateBatch.Clamped(d); k.Rel = d.parallax.screenRelativePos; k.Wide = d.parallax.multiplier; } var v = d as scrVisualDecoration; if (v != null && v.spriteRenderer) k.Sprite = v.spriteRenderer.color; }
                 keep[i] = k;
             }
             int at = Go(recs, from, n); var a = new List<int>(); var b = new List<int>(); for (int i = from; i < at; i++) Look(recs[i], a);
             for (int i = from; i < at; i++)
             {
                 var r = recs[i]; var d = r.D; var k = keep[i]; r.Pos = k.Pos; r.FLast = k.Last; r.Stepped = k.Stepped; r.CLast = k.Now; r.VLast = k.Size; if (!d) continue;
-                d.rotAngle = k.Angle; d.opacity = k.Opacity; d.color = k.Colour; shade(d) = k.Shade; d.pivotPosVec = k.Place; d.pivotOffsetVec = k.Off; d.scaleVec = k.Scale; if (d.parallax) { LateBatch.SetClamped(d, k.Clamp); d.parallax.screenRelativePos = k.Rel; d.parallax.multiplier = k.Wide; } var v = d as scrVisualDecoration; if (v != null && v.spriteRenderer) v.spriteRenderer.color = k.Sprite;
+                d.rotAngle = k.Angle; d.opacity = k.Opacity; d.color = k.Colour; shade(d) = k.Shade; d.pivotPosVec = k.Place; d.pivotOffsetVec = k.Off; d.parallaxOffset = k.Push; if (d.childTransform) { var was = d.childTransform.localPosition; if (was.x != k.Child.x || was.y != k.Child.y || was.z != k.Child.z) d.childTransform.localPosition = k.Child; } d.scaleVec = k.Scale; if (d.parallax) { LateBatch.SetClamped(d, k.Clamp); d.parallax.screenRelativePos = k.Rel; d.parallax.multiplier = k.Wide; } var v = d as scrVisualDecoration; if (v != null && v.spriteRenderer) v.spriteRenderer.color = k.Sprite;
             }
             if (Precheck.Active != 0) for (int i = from; i < at; i++) { Watched++; if (recs[i].Key == 11 || !recs[i].D || !recs[i].Running) continue; int bits = InvisibleSkip.WatchBits(recs[i].D); if (bits > 0) Say("지켜보는 장식", recs[i].Key, 0, bits); else if (bits == 0 && Odds++ < 12) Lg.I("[애니메이션 한 번에] 안 그리는 목록에 있는데 색이 보임: 키 " + recs[i].Key + ", " + InvisibleSkip.HiddenState(recs[i].D)); } CheckDecos += at - from;
             int before = MoveApply.LateCount; DecoAnim.Plain(from, at, frame.Td); for (int i = from; i < at; i++) Look(recs[i], b); int size = a.Count / Math.Max(1, at - from);
             for (int k = 0; k < a.Count; k++) if (a[k] != b[k]) { Say(recs[from + k / size].Key + " " + (recs[from + k / size].D ? recs[from + k / size].D.GetType().Name : "?"), k % size, a[k], b[k]); }
             var where = new Dictionary<long, scrDecoration>(); for (int i = from; i < at; i++) if (recs[i].D) where[TileRest.Address(recs[i].D)] = recs[i].D;
-            var seen = new HashSet<scrDecoration>(); for (int i = had; i < frame.Touched; i++) if (where.TryGetValue(late[i], out var d)) seen.Add(d); else Say("모르는 장식", 0, 0, 1); foreach (var d in seen) if (!MoveApply.WillLate(d)) Say("미룸 빠짐", 0, 0, 1);
-            if (before == 0 && MoveApply.LateCount != seen.Count) Say("미룸 수", 1, seen.Count, MoveApply.LateCount); Checks += at - from; return at;
+            // 원래 코드가 이번에 다시 정한 것만 비교한다: 위치·회전축(키 1~4)은 모두, 회전은 회전만, 크기는 크기만(나머지는 원래 코드에서도 지난번 카메라로 정해진 채다)
+            var asked = new Dictionary<scrDecoration, int>(); for (int i = from; i < at; i++) { var d = recs[i].D; int key = recs[i].Key; if (!d || d.GetVisible() || d.hitbox != 0) continue; asked.TryGetValue(d, out int m); asked[d] = m | (key <= 4 ? 15 : key == 5 ? 9 : key == 7 || key == 8 ? 5 : 1); }
+            foreach (var p in asked) { int off = InvisibleSkip.Same(p.Key); if (off >= 0) Veils++; if (off > 0 && (off & p.Value) != 0) Say("숨은 장식 반영", p.Value, 0, off); } int left = InvisibleSkip.LazySeen(out int all); Waits = Math.Max(Waits, all); if (left > 0) Say("보이는데 미룸", left, all, 1);
+            var shift = new HashSet<scrDecoration>(); for (int i = from; i < at; i++) { int key = recs[i].Key; if (key <= 5 || key == 7 || key == 8) shift.Add(recs[i].D); }   // 시차 오프셋만 움직이는 것은 원래 코드가 미룸에 알리지 않는다
+            var seen = new HashSet<scrDecoration>(); for (int i = had; i < frame.Touched; i++) if (where.TryGetValue(late[i], out var d)) { if (shift.Contains(d)) seen.Add(d); } else Say("모르는 장식", 0, 0, 1); // 보이는 장식은 LateUpdate 가 어차피 자리를 잡으므로 적어 두었는지는 상관없다(불투명도가 음수인 것도 여기에 든다). 안 보이는 것만 똑같아야 한다
+            int mine = 0, theirs = 0; foreach (var d in seen) if (!d.GetVisible()) { mine++; if (!MoveApply.WillLate(d)) Say("미룸 빠짐", 0, 0, 1); }
+            if (before == 0) { foreach (var d in MoveApply.LateOnes()) if (d && !d.GetVisible()) theirs++; if (theirs != mine) Say("미룸 수", 1, mine, theirs); } Late += mine; Checks += at - from; return at;
         }
         private struct TileKept { internal float Pos, Last, Opacity; internal bool Stepped; internal Vector3 Now, Turn, P, S; internal Quaternion Q; internal Color Last4, Mat, Cached, Plain; }
         private static void Look(FloorAnim.Rec r, List<int> l)
@@ -247,10 +257,10 @@ namespace StutterFix
             string s = "목록 정리 대조 " + Packs + "번, 색 " + (FloorAnim.Colors ? "켬" : "끔") + " " + FloorAnim.ColorTweens + "개, 진짜 DOTween 과 나란히 " + FloorAnim.VerifyN + "개 " + FloorAnim.VerifySteps + "번 다름 " + FloorAnim.VerifyMismatch + FloorAnim.First + ", 타일 [" + FloorAnim.Kinds() + "], 켬 " + Enabled + " 상태 " + state + " " + Why + " wide " + wide + ", 묶음 " + Frames + ", 기록 " + Steps + ", 이징 " + Asks + ", 돌아옴 " + Back + " (" + string.Join(" ", Stops) + "), 음악 반응 계산 " + LowEnd.FftRun + "/건너뜀 " + LowEnd.FftSkipped + ", 대조 " + Checks + " 다름 " + Wrong + First;
             if (arg == "volume") { int n = 0; float first = -1, last = -1; string near = ""; var c = scrConductor.instance; foreach (var x in scrLevelMaker.instance.listFloors) if (x && AccessTools.FieldRefAccess<scrFloor, TrackColorType>(x, "specialColorType") == TrackColorType.Volume) { n++; if (first < 0) first = (float)x.entryTime; last = (float)x.entryTime; if (Math.Abs(x.entryTime - c.songposition_minusi) < 3 && near.Length < 90) near += " " + x.seqID + (x.floorRenderer.renderer.isVisible ? "보임" : "") + x.floorRenderer.color; } s = "Volume 타일 " + n + "개, " + first.ToString("F1") + "~" + last.ToString("F1") + "초, 값 " + scrVfxPlus.instance.vTrackerFloat.output + ", 가까운 타일" + near + "; " + s; }
             if (arg == "wrong" || arg == "right") frame.Wide = arg == "wrong" ? 1 - wide : wide;   // 대조가 잡아내는지: 일부러 다르게 반올림한다
-            s += ", 장식 대조 " + CheckDecos + ", 목록에 있는데 보임 " + Odds + ", 미리 확인 중 " + Watched + ", 끝 확인 " + Sights + "개 중 안 보임 " + Hidden + ", 배치";
+            s += ", 장식 대조 " + CheckDecos + ", 목록에 있는데 보임 " + Odds + ", 미리 확인 중 " + Watched + ", 끝 확인 " + Sights + "개 중 안 보임 " + Hidden + ", 숨은 장식 " + (Shift ? "켬" : "꺼짐") + " " + VeilMask + " " + VeiledSum + "개 반영 대조 " + Veils + " 자리 미룸 대조 " + Late + " 미룬 최대 " + Waits + " 음수 " + InvisibleSkip.LazyOdd + InvisibleSkip.LazyLook + " 켜져서 반영 " + InvisibleSkip.Shows + "번(" + InvisibleSkip.ShowTimes + "초), 배치";
             foreach (var p in new[] { "D", "Key", "Running", "FLast", "VStart", "VLast", "CStart", "CLast", "FEnd" }) s += " " + p + "=" + Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(AccessTools.Field(typeof(DecoAnim.Rec), p));
             if (arg == "left") { var l = new List<KeyValuePair<string, int>>(left); l.Sort((x, y) => y.Value - x.Value); s += " | 남긴 것(묶음당)"; for (int i = 0; i < l.Count && i < 14; i++) s += " | " + l[i].Key + " " + (l[i].Value / (float)Math.Max(1, Frames)).ToString("F1"); s += " 짝 " + pairs; }
-            if (arg == "reset") { left.Clear(); pairs = 0; Frames = Steps = Back = Asks = Checks = Wrong = 0; First = ""; Array.Clear(Stops, 0, Stops.Length); } return s;
+            if (arg == "reset") { left.Clear(); pairs = 0; Frames = Steps = Back = Asks = Checks = Wrong = Veils = VeiledSum = 0; Waits = InvisibleSkip.Shows = 0; InvisibleSkip.ShowTimes = ""; InvisibleSkip.LazyOdd = 0; InvisibleSkip.LazyLook = ""; First = ""; Array.Clear(Stops, 0, Stops.Length); } return s;
         }
 #endif
     }

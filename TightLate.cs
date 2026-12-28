@@ -390,7 +390,7 @@ namespace StutterFix
             if (e.Rejected) return 7;
             // Exact GetVisible equivalence for non-mask, hitbox-free visual decorations.
             if (d.hitbox != 0 || v.isMask() || meshOn(v)) return 2;
-            if (!allowHidden && (!rendererOn(d) || rendererColor(d).a == 0f)) return 3;
+            if (!allowHidden && (!rendererOn(d) || rendererColor(d).a == 0f || InvisibleSkip.Below(v))) return 3;
             if ((object)d.followPlanet != null || d.stickToFloor || d.lockRotation || d.lockScale) return 4;
             var p = d.parallax; var pivot = d.pivotTrans;
             if ((object)p == null || (object)pivot == null || !inited(p) || !isDeco(p)

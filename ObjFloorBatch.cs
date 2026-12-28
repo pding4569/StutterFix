@@ -1165,7 +1165,7 @@ namespace StutterFix
                     if (!r || r.sortingOrder != g.SortOrder || r.sortingLayerID != g.SortLayer) continue;
                     if (ConstKeyFast(m.M) != g.Key || !ReferenceEquals(r.sharedMaterial, m.M)) { Dissolve(index, "returned"); return; }
                     if (!Same(r.localToWorldMatrix.m23, g.ZT)) { Dissolve(index, "returned-z"); return; }
-                    TileGhost.Forget(m.Fl); m.Out = false; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true; BindNative(m); if (g.SortLayerRaw == int.MinValue) m.NOk = false;
+                    TileGhost.Forget(m.Fl); m.Out = false; epoch++; byId[r.GetInstanceID()] = m; r.forceRenderingOff = true; BindNative(m); if (g.SortLayerRaw == int.MinValue) m.NOk = false;
                     m.Vis = r.enabled && m.Go.activeInHierarchy; m.L2W = r.localToWorldMatrix; m.T.hasChanged = false; ReadProps(m); Write(g, m);
                     continue;
                 }
@@ -1265,7 +1265,7 @@ namespace StutterFix
         static readonly Dictionary<int, Member> byId = new Dictionary<int, Member>();
         static void Register(Member m)
         {
-            TileGhost.Forget(m.Fl); byId[m.R.GetInstanceID()] = m; byId[m.Go.GetInstanceID()] = m;
+            epoch++; TileGhost.Forget(m.Fl); byId[m.R.GetInstanceID()] = m; byId[m.Go.GetInstanceID()] = m;
             if (m.Fl) byId[m.Fl.GetInstanceID()] = m;
             if (m.FR) byId[m.FR.GetInstanceID()] = m;
             if (m.D) byId[m.D.GetInstanceID()] = m;
@@ -1343,7 +1343,7 @@ namespace StutterFix
             m.Out = true; m.Vis = false;
             int o = m.Slot * 16; for (int k = 0; k < 16; k++) g.MData[o + k] = 0f;   // 그 칸은 그리지 않음
             if (m.Slot < g.Lo) g.Lo = m.Slot; if (m.Slot > g.Hi) g.Hi = m.Slot;
-            if (m.R) { m.R.forceRenderingOff = false; byId.Remove(m.R.GetInstanceID()); }
+            if (m.R) { m.R.forceRenderingOff = false; epoch++; byId.Remove(m.R.GetInstanceID()); }
             Ejects++;
             Lg.I("[타일 장식 묶기] 장식 하나가 정렬 키를 떠나 원래대로 그림 (순서 " + (m.R ? m.R.sortingOrder : 0) + ")");
         }
@@ -1430,6 +1430,23 @@ namespace StutterFix
         }
 
         internal static bool Grouped { get { return groups.Count > 0; } }
+        // 색이 매 프레임 바뀌는 타일의 묶음 자리를 기억한다(번호로 찾기 대신). byId 가 바뀌면 epoch 이 올라 다시 찾는다
+        internal struct Tag { internal FloorRenderer Look; internal object M; internal int At; }
+        private static int epoch = 1;
+        internal static void TouchTag(FloorRenderer look, ref Tag tag)
+        {
+            if (TrackFloorBatch.Enabled) TrackFloorBatch.PropTouch(look);
+            if (groups.Count == 0 || (object)look == null) return;
+            if (tag.At != epoch || !ReferenceEquals(tag.Look, look)) { Member f; byId.TryGetValue(look.GetInstanceID(), out f); tag.At = epoch; tag.Look = look; tag.M = f; }
+            var m = (Member)tag.M;
+#if DEV || AUTOTEST
+            Member real; byId.TryGetValue(look.GetInstanceID(), out real); TagChecks++; if (real != null) TagHits++; if (!ReferenceEquals(real, m)) TagWrong++;
+#endif
+            if (m != null) { m.PropDirty = true; Wake(m); }
+        }
+#if DEV || AUTOTEST
+        internal static long TagChecks, TagHits, TagWrong;
+#endif
         public static void PropTouch(UnityEngine.Object __instance)
         {
             TrackFloorBatch.PropTouch(__instance);
@@ -1439,7 +1456,7 @@ namespace StutterFix
 
         static void Dissolve(int index, string why)
         {
-            var g = groups[index]; groups.RemoveAt(index);
+            var g = groups[index]; groups.RemoveAt(index); epoch++;
             foreach (var m in g.Ms) { if (m.R) m.R.forceRenderingOff = false; if (m.R) byId.Remove(m.R.GetInstanceID()); }
             if (groups.Count == 0) byId.Clear();
             if (g.Go) UnityEngine.Object.Destroy(g.Go);

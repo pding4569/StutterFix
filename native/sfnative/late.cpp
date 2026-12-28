@@ -51,7 +51,8 @@ char* module_;
 
 struct Slot { char* deco; int mark, angle; float turn[4], made[4]; char* key; int epoch, full; };   // mark: 4 * ownership version + 1 (the GPU places it) + 2 (managed code only); angle: bits of the angle that turn belongs to
 // made/key/epoch/full: what the managed part of a particle (its size, the camera scale) or of a tile shape (outline, version of the outlines) was made from
-struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; u64 text, object, particle, look, view; float zoom, turn, rx, ry, rw, rh, tile; int epoch, general, touched, wide, floorKind, planetKind, sizes, editor, stick, frame, held; const u64* poked; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
+struct Frame { u64 type, camera, parent; int parentIndex, detached, mark, mask; float x, y; int done, owned; u64 text, object, particle, look, view; float zoom, turn, rx, ry, rw, rh, tile; int epoch, general, touched, wide, floorKind, planetKind, sizes, editor, stick, frame, held, below; const u64* poked; };   // type: vtable pointer of scrVisualDecoration; parent: hierarchy of the decoration manager
+static_assert(sizeof(Frame) == 184, "LateBatch.Frame");
 // Field offsets, filled in by the managed side in this order.
 enum { PTR, HITBOX, MASKING, MESH_ON, SHOWN, ALPHA, PLANET, STICK, LOCK_ROT, LOCK_SCALE, PARALLAX, PIVOT, PLACE, ANGLE, EXTENT, FACTOR, IMAGE, SHIFT, START_ROT,
     P_INITED, P_DECO, P_OWNER, P_PIVOT, P_CAMERA, P_CLAMP, P_KEEP_X, P_KEEP_Y, P_START, P_CAM, P_MX, P_MY, P_END, P_REL, D_TEXT, TEXT_A, D_KIND, D_FLOOR, FLOOR_A, FLOOR_LOOK, LOOK_MESH, MESH_KEY, D_BORDER, D_PLANET, D_SYSTEM, D_INNER, D_GIZMO, S_SYSTEM, S_INNER, S_LOCAL, S_HAS_LOCAL, S_GIZMO, S_HAS_EDITOR, D_TILE, D_ORIGIN, D_COLOR, D_OPACITY, D_SPRITE, LINES_D, LINES_P, LINES };
@@ -76,6 +77,9 @@ extern "C" int __stdcall sf_late_init(char* module)
 }
 
 // list: the decorations, slot: one record per place in the list (kept between frames). Returns how many places were left to the managed code (rest, ascending).
+// a sprite that is kept from being drawn (forceRenderingOff)
+inline bool Unseen(const char* sprite, int ptr) { const char* q = sprite ? P(sprite, ptr) : nullptr; return q && B(q, SPRITE_OFF) != 0; }
+
 extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, const int* o, Frame* f, int* rest)
 {
     enum { N = 16 }; if (!module_ || (reinterpret_cast<size_t>(slot) & 15)) return -1;
@@ -122,6 +126,7 @@ extern "C" int __stdcall sf_late_decos(char* const* list, Slot* slot, int n, con
                 else continue;
             }
             else if (I(d, o[HITBOX]) != 0 || B(d, o[MESH_ON]) || !B(d, o[SHOWN]) || (F(d, o[ALPHA]) == 0.0f && I(d, o[MASKING]) != f->mask) ||   // a mask counts as visible at any alpha
+                 (f->below && F(d, o[ALPHA]) < 0.0f && I(d, o[MASKING]) != f->mask && !B(d, o[STICK]) && Unseen(P(d, o[D_SPRITE]), o[PTR])) ||   // drawn by nobody although the game calls it visible: put to sleep by the managed side
                  P(d, o[PLANET]) || (!general && (B(d, o[LOCK_ROT]) || B(d, o[LOCK_SCALE])))) continue;
             else if (B(d, o[STICK]))
             {

@@ -151,7 +151,7 @@ namespace StutterFix
         #endif
 
         // 순서 표시는 시험 빌드에만 걸려 있어 배포판과 달랐다(2026-12-27). GPU 장식이 든 빌드는 모두 같게 하고, GPU 장식이 꺼진 맵에서는 바로 돌아온다
-        public static void WakePost(scrVisualDecoration __instance) { Wake(__instance);
+        public static void WakePost(scrVisualDecoration __instance) { InvisibleSkip.Shown(__instance); Wake(__instance);
 #if DEV || AUTOTEST || GPUDECO
             if (GpuDecoPlayer.Available) DecoBake.CollapseMarkDirty(__instance);
 #endif
@@ -402,7 +402,7 @@ namespace StutterFix
             if (d.hitbox != 0) return false;
             var t = d.GetType();
             if (t == typeof(scrVisualDecoration))
-                return disableShader && !meshOnRef((scrVisualDecoration)d) && !d.GetVisible();
+                return disableShader && !meshOnRef((scrVisualDecoration)d) && (!d.GetVisible() || InvisibleSkip.Below((scrVisualDecoration)d));
             // 오브젝트 장식(타일·행성 모양, 2026-11-23): 숨었을 때 원래 LogicUpdate 는 GetVisible 만 보고 끝난다
             // (UpdateShader 는 scrDecoration 의 빈 함수, 히트박스 없음). 보임을 바꾸는 곳은 SetVisible(rendererEnabled)과
             // ApplyColor(타일 불투명도 -> floor.SetOpacity)뿐이라 그 둘에서 깨운다. Lost 는 프레임당 1,600여 개를 이 경로로 훑었다.
