@@ -142,9 +142,14 @@ namespace StutterFix
             return false;
         }
         // 지금 떠 있는 글꼴 가운데 이미 글자를 더한 적이 있는 것은 미리 읽는다(곡 중 처음 보는 글자가 나와도 표를 읽느라 멈추지 않게).
+        // 글꼴은 게임 것이라 맵이 바뀌어도 그대로다. 편집기 안에서 다시 열 때는 메모리에 앞 맵의 오브젝트가 많아 찾기만 137ms(Arche)라 장면마다 한 번만.
+        internal static bool WarmOnce = true; private static int warmedFor;
         internal static void Warm()
         {
             if (!Enabled || load == null) return; int n = 0; long t0 = Stopwatch.GetTimestamp();
+            var game = scnGame.instance; int id = game ? game.GetInstanceID() : 0;
+            if (WarmOnce && id != 0 && id == warmedFor && fonts.Count > 0) return;
+            warmedFor = id;
             foreach (var f in Resources.FindObjectsOfTypeAll<TMP_FontAsset>())
             {
                 if (f == null || f.atlasPopulationMode != AtlasPopulationMode.Dynamic || f.sourceFontFile == null || f.glyphTable == null || f.glyphTable.Count == 0) continue;

@@ -2315,6 +2315,10 @@ namespace StutterFix
                     openPhase = 0; return true;
                 case "rebuilddeco":   // 되돌리기·장식 빼기 때처럼 장식을 모두 지우고 다시 만든다
                     { var rw = System.Diagnostics.Stopwatch.StartNew(); ed.UpdateDecorationObjects(); Log(string.Format("[장식 다시] {0:F0}ms", rw.Elapsed.TotalMilliseconds)); return true; }
+                case "gcbegin":   // 점진적 GC 한 바퀴를 시작만 시킨다(편집 중 자동으로 시작된 것 흉내)
+                    { var gm = UnityEngine.Scripting.GarbageCollector.GCMode; bool on = UnityEngine.Scripting.GarbageCollector.CollectIncremental(1000000); Log("[GC 시작] 방식 " + gm + " 남음 " + on + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true; }
+                case "matcount": Log("[재질 수] " + Resources.FindObjectsOfTypeAll<Material>().Length + " | 섞기 재질 지움 " + LeakGuard.BlendMaterialsFreed + " 그림 재질 지움 " + LeakGuard.SpriteMaterialsFreed); return true;
+                case "bakecount": Log("[처음 값 기록] " + (GpuDecoPlayer.RuntimeInitialized ? DecoBake.InitialCount.ToString() : "없음") + " | 그림 건너뜀 " + ImagePrefetch.LoadedSkipped + " | VRAM 게임 " + SystemMonitor.VramGameMB.ToString("F0") + "MB 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true;
                 case "fpahead": Log("[지문] " + LoadFix.AheadCheck() + " | 층 " + BgCamSkip.LayerSame + "/" + BgCamSkip.LayerDiff); return true;
                 case "jsonscale": Log("[JSON 시험]" + JsonBench.Run(ADOBase.levelPath, arg.Trim() == "one", arg.Trim() == "verify")); return true;
                 case "texput": Log("[그림 넣기] " + TexPut.State()); return true;

@@ -266,7 +266,25 @@ namespace StutterFix
         // 그 밖의 것은 게임이 어차피 다시 쓰지 않으므로 내린다. 게임에 들어 있는 이미지(isInternal)와 번들은 건드리지 않는다.
         private static FieldInfo csInternal, csBundle, csModified;
 
-        private static void FreePreviousLevel(TextureManager holder, System.Collections.IDictionary cached, string dir)
+        // now: 편집기 안에서 다른 맵을 열 때. 게임은 앞 맵 그림을 하나도 내리지 않으므로(scnGame.levelEditor 가 비어 MarkAllUnused 가 안 불림) 우리가 내리는데,
+        // 비어 있는 VRAM 을 재기 전에 바로 지워야 새 맵이 앞 맵만큼 덜 비어 있다고 보고 더 줄이지 않는다.
+        // 지워도 드라이버는 이 프레임 안에 돌려주지 않아(DD -> Windflower: 지운 직후에도 3,567MB) 잰 값에서 지운 만큼을 따로 뺀다:
+        // (게임이 쓰는 양 - 그림이 하나도 없을 때 쓰던 양) x 내린 그림의 몫.
+        internal static bool FreeFirst = true; private static float emptyGameMB = -1f, freedShare; private static int freedFrame = -1;
+        internal static double FreePrevMs;
+        private static double Nominal(Texture2D t)
+        {
+            if (!t) return 0;
+            var f = t.format; double b = f == TextureFormat.DXT1 ? 0.5 : f == TextureFormat.BC7 || f == TextureFormat.DXT5 ? 1 : f == TextureFormat.RGB24 ? 3 : 4;
+            return (double)t.width * t.height * b;
+        }
+        private static float FreedCredit(bool integrated)
+        {
+            float game = integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramGameMB;
+            if (freedFrame != Time.frameCount) return 0f;
+            return Math.Max(0f, game - (emptyGameMB > 0 ? emptyGameMB : 400f)) * freedShare;
+        }
+        private static void FreePreviousLevel(TextureManager holder, System.Collections.IDictionary cached, string dir, bool now = false)
         {
             try
             {
@@ -281,13 +299,22 @@ namespace StutterFix
                 }
                 var unload = AccessTools.Method(typeof(TextureManager), "UnloadSprite");
                 if (unload == null) return;
-                var drop = new List<object>();
+                var drop = new List<object>(); long t0 = Stopwatch.GetTimestamp(); double all = 0, gone = 0;
+                // 새 맵이 쓰는 이름이 아니면 파일을 열어 볼 것도 없이 내린다(그림 수천 장의 파일 확인을 줄임)
+                HashSet<string> wanted = null;
+                if (now && scnGame.instance is scnGame g && g)
+                {
+                    wanted = new HashSet<string>(ImageNames(g), StringComparer.Ordinal);
+                    foreach (var ev in g.events) if (ev.eventType == ADOFAI.LevelEventType.CustomBackground && evData(ev).TryGetValue("bgImage", out var bg) && bg is string bn) wanted.Add(bn);
+                }
                 foreach (System.Collections.DictionaryEntry e in cached)
                 {
                     var key = e.Key as string;
                     var sp = e.Value;
                     if (key == null || sp == null) continue;
                     if ((bool)csInternal.GetValue(sp) || (bool)csBundle.GetValue(sp)) continue;
+                    double size = now ? Nominal((sp as TextureManager.CustomSprite)?.texture) : 0; all += size;
+                    if (wanted != null && !wanted.Contains(key)) { drop.Add(e.Key); gone += size; continue; }
                     bool usable = false;
                     try
                     {
@@ -295,10 +322,19 @@ namespace StutterFix
                         usable = fi.Exists && fi.LastWriteTimeUtc == (DateTime)csModified.GetValue(sp);
                     }
                     catch { }
-                    if (!usable) drop.Add(e.Key);
+                    if (!usable) { drop.Add(e.Key); gone += size; }
                 }
-                foreach (var k in drop) { try { unload.Invoke(holder, new[] { k }); } catch { } }
-                if (drop.Count > 0) Lg.I("[이미지] 이전 맵 이미지 " + drop.Count + "장을 내림 (남은 것 " + cached.Count + "장)");
+                foreach (var k in drop)
+                    try
+                    {
+                        var tex = now ? (cached[k] as TextureManager.CustomSprite)?.texture : null;
+                        unload.Invoke(holder, new[] { k });
+                        if (tex) UnityEngine.Object.DestroyImmediate(tex);
+                    }
+                    catch { }
+                if (now && drop.Count > 0) { ExtTex.Flush(); GL.Flush(); freedFrame = Time.frameCount; freedShare = all > 0 ? (float)(gone / all) : 0f; }
+                FreePrevMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                if (drop.Count > 0) Lg.I("[이미지] 이전 맵 이미지 " + drop.Count + "장을 내림 (남은 것 " + cached.Count + "장) " + FreePrevMs.ToString("F0") + "ms");
             }
             catch (Exception ex) { Lg.I("[이미지] 이전 맵 이미지 내리기 실패: " + ex.Message); }
         }
@@ -712,6 +748,10 @@ namespace StutterFix
 #endif
                 float used = integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramUsedMB;
                 if (used <= 0) used = 1500f;   // 아직 못 읽었으면 게임 화면·메뉴 몫으로 어림
+                float credit = FreedCredit(integrated);
+                if (credit > 0) { used = Math.Max(used - credit, 0f); Lg.I("[이미지] 앞 맵 그림 몫 " + credit.ToString("F0") + "MB 는 곧 비는 것으로 봄 (게임 " + SystemMonitor.VramGameMB.ToString("F0") + "MB, 그림 없을 때 " + emptyGameMB.ToString("F0") + "MB)"); }
+                else if (g.imgHolder != null && g.imgHolder.customSprites.Count < 4)
+                { float game = integrated ? SystemMonitor.SharedGameMB : SystemMonitor.VramGameMB; if (game > 0 && (emptyGameMB < 0 || game < emptyGameMB)) emptyGameMB = game; }
                 double freeMB = totalMB * 0.9 - used;
                 string info = string.Format("이미지 {0}장 원본 약 {1:F0}MB, 비어 있는 VRAM 약 {2:F0}MB{4}, 3072 보다 큰 이미지 {3}장", count, needMB, freeMB, big, PcTune.Integrated ? " (내장 그래픽: RAM 의 35% 기준)" : "");
                 // VRAM 맞춤 압축(실험): 넘칠 맵이면 줄이기 대신 큰 이미지부터 BC7(원본 해상도, 1/4)로. 예산에 들어가면 줄이지 않는다.
@@ -947,6 +987,10 @@ namespace StutterFix
                 string dir = Path.GetDirectoryName(__instance.levelPath);
                 UploadBudget.Begin();
                 sideNow = MaxSide > 0 ? MaxSide : MaxSide == Auto ? VramGuard.CapFor(__instance.levelPath) : 0;
+                bool freed = false;
+                if (FreeFirst && scnEditor.instance && spritesField != null && !string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase)
+                    && spritesField.GetValue(__instance.imgHolder) is System.Collections.IDictionary held && held.Count > 0)
+                { freed = true; FreePreviousLevel(__instance.imgHolder, held, dir, true); }
                 if (!string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase)) { fitPaths = null; FitNote = ""; }   // 다른 맵의 압축 계획을 쓰지 않는다
                 if (MaxSide == Auto)
                 {
@@ -975,7 +1019,7 @@ namespace StutterFix
                 var list = new List<Item>();
                 var seen = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase); var exact = new Dictionary<string, Item>(StringComparer.Ordinal);
                 var cached = spritesField != null ? spritesField.GetValue(__instance.imgHolder) as System.Collections.IDictionary : null;
-                if (cached != null && !string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase))
+                if (!freed && cached != null && !string.Equals(__instance.levelPath, VramGuard.Level, StringComparison.OrdinalIgnoreCase))
                     FreePreviousLevel(__instance.imgHolder, cached, dir);
 
                 // 같은 맵을 다시 여는데 이미 올라온 이미지가 지금 한도와 다른 크기면(자동이 이번부터 줄이기로 했거나 한도를 바꿈)

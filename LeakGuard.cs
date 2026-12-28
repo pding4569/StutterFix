@@ -71,7 +71,7 @@ namespace StutterFix
             ExitFix.ForgetLevelRecords(true);
             try { if ((object)game != null && game == null) game.levelData = null; } catch { }
             try { if ((object)vfx != null && vfx == null && vfx.effects != null) vfx.effects.Clear(); } catch { }
-            DropMaterials(TakeMaterials(mgr));
+            slow.Clear(); DropMaterials(TakeMaterials(mgr));
             // 타일마다 자기 장식 목록을 들고 있다. Quartz 의 MenuTweaks.lastMuteConductor 는 옛 지휘자 -> scnGame -> scrLevelMaker.listFloors 로 지난 맵 전체를 붙잡았다
             try
             {
@@ -100,8 +100,19 @@ namespace StutterFix
         internal static long DecoMaterialsFreed;
         private static readonly AccessTools.FieldRef<scrDecorationManager, List<scrDecoration>> allDecos = AccessTools.FieldRefAccess<scrDecorationManager, List<scrDecoration>>("allDecorations");
         private static readonly AccessTools.FieldRef<scrVisualDecoration, Material> decoMeshMat = AccessTools.FieldRefAccess<scrVisualDecoration, Material>("meshRendererMat");
+        // 섞기(블렌드) 장식은 효과마다 재질을 하나 더 만들고(BlendModeEffect.CreateBlendMaterial) 장식을 지워도 아무도 지우지 않는다: 편집기 안에서
+        // Windflower 를 두 번 열면 4,691개가 남았다. 그 장식만 쓰는 것(한 번만 나오고 실행 중에 만든 것)만 함께 지운다.
+        internal static bool BlendToo = true; internal static long BlendMaterialsFreed;
+        private static readonly AccessTools.FieldRef<BlendModes.BlendModeEffect, Material> blendMat = AccessTools.FieldRefAccess<BlendModes.BlendModeEffect, Material>("blendMaterial");
+        private static readonly AccessTools.FieldRef<BlendModes.BlendModeEffect, bool> blendShare = AccessTools.FieldRefAccess<BlendModes.BlendModeEffect, bool>("shareMaterial");
+        private static void TakeBlend(scrVisualDecoration v, BlendModes.BlendModeEffect e, Dictionary<Material, scrVisualDecoration> own)
+        {
+            if ((object)e == null || blendShare(e)) return; var m = blendMat(e); if ((object)m == null) return;
+            own[m] = own.ContainsKey(m) ? null : v;   // 둘 이상이 쓰면 건드리지 않는다
+        }
         private static List<KeyValuePair<scrVisualDecoration, Material>> TakeMaterials(scrDecorationManager mgr)
         {
+            Dictionary<Material, scrVisualDecoration> own = BlendToo ? new Dictionary<Material, scrVisualDecoration>() : null;
             var list = new List<KeyValuePair<scrVisualDecoration, Material>>();
             try
             {
@@ -110,16 +121,66 @@ namespace StutterFix
                 {
                     var v = d as scrVisualDecoration; if ((object)v == null) continue;
                     var m = decoMeshMat(v); if ((object)m != null && !DecoMeshMat.IsShared(m)) list.Add(new KeyValuePair<scrVisualDecoration, Material>(v, m));
+                    if (own != null) { TakeBlend(v, v.blendModeEffect, own); TakeBlend(v, v.meshBlendModeEffect, own); }
                 }
+                if (own != null) foreach (var kv in own) if ((object)kv.Value != null && kv.Key != null && kv.Key.GetInstanceID() < 0) { list.Add(new KeyValuePair<scrVisualDecoration, Material>(kv.Value, kv.Key)); BlendMaterialsFreed++; }
             }
             catch { }
             return list;
         }
         private static void DropMaterials(List<KeyValuePair<scrVisualDecoration, Material>> list)   // 주인이 정말 지워진 것만 (다른 모드가 지우기를 막았으면 그대로 둔다)
         { foreach (var kv in list) try { if (kv.Key == null && kv.Value != null) { UnityEngine.Object.DestroyImmediate(kv.Value); DecoMaterialsFreed++; } } catch { } }
+        // 그림 렌더러도 .material 을 읽을 때 제 재질을 하나씩 만드는데(SetBlendMode) 유니티는 렌더러가 지워져도 그 재질을 지우지 않는다. 장면을 바꾸면 자산 정리가
+        // 치우지만, 편집기 안에서 다시 열거나 되돌리면 장식 수만큼 남는다(Arche 한 번에 28,828개). 지우는 데 시간이 들어 편집 화면에서 프레임마다 조금씩 지운다.
+        internal static bool SpritesToo = true; internal static long SpriteMaterialsFreed; private const double SlowMs = 0.5;
+        private static readonly Stack<Material> slow = new Stack<Material>(); private static List<KeyValuePair<scrVisualDecoration, Material>> spriteTaken;
+        private static void TakeSprites(scrDecorationManager mgr)
+        {
+            spriteTaken = null; if (!SpritesToo) return;
+            try
+            {
+                var all = allDecos(mgr); if (all == null || all.Count < 100) return;
+                var list = new List<KeyValuePair<scrVisualDecoration, Material>>(all.Count); var seen = new HashSet<Material>(); bool same = false;
+                foreach (var d in all)
+                {
+                    var v = d as scrVisualDecoration; if ((object)v == null || !v || !v.spriteRenderer) continue;
+                    var m = v.spriteRenderer.sharedMaterial; if (!m || m.GetInstanceID() >= 0 || DecoMeshMat.IsShared(m)) continue;
+                    if (!seen.Add(m)) same = true; list.Add(new KeyValuePair<scrVisualDecoration, Material>(v, m));
+                }
+                if (same)   // 둘 이상이 함께 쓰는 재질은 그 장식 것이 아니다
+                {
+                    var times = new Dictionary<Material, int>(); foreach (var kv in list) { times.TryGetValue(kv.Value, out int c); times[kv.Value] = c + 1; }
+                    list.RemoveAll(kv => times[kv.Value] > 1);
+                }
+                spriteTaken = list;
+            }
+            catch (Exception ex) { spriteTaken = null; SpritesToo = false; Lg.I("[누수] 그림 재질 모으기 실패 - 끔: " + ex.Message); }
+        }
+        private static void QueueSprites()
+        {
+            var list = spriteTaken; spriteTaken = null; if (list == null) return;
+            foreach (var kv in list) if (kv.Key == null) slow.Push(kv.Value);
+        }
+        private static void FreeSlowly()
+        {
+            if (Hitch.Playing) return; var ed = scnEditor.instance; if (!ed) { slow.Clear(); return; }   // 편집기를 떠났으면 장면 정리가 치운다(붙잡고 있으면 안 된다)
+            if (ed.playMode) return;
+            long end = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(SlowMs * System.Diagnostics.Stopwatch.Frequency / 1000);
+            while (slow.Count > 0)
+            {
+                for (int i = 0; i < 16 && slow.Count > 0; i++) { var m = slow.Pop(); if (m) { UnityEngine.Object.DestroyImmediate(m); SpriteMaterialsFreed++; } }
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > end) break;
+            }
+            if (slow.Count == 0) slow.TrimExcess();
+        }
         // 편집기가 장식을 전부 지우고 다시 만들 때
-        public static void ClearDecoPrefix(scrDecorationManager __instance, out List<KeyValuePair<scrVisualDecoration, Material>> __state) { __state = Enabled && SceneRelease ? TakeMaterials(__instance) : null; }
-        public static void ClearDecoPostfix(List<KeyValuePair<scrVisualDecoration, Material>> __state) { if (__state != null) DropMaterials(__state); }
+        public static void ClearDecoPrefix(scrDecorationManager __instance, out List<KeyValuePair<scrVisualDecoration, Material>> __state) { __state = Enabled && SceneRelease ? TakeMaterials(__instance) : null; if (__state != null) TakeSprites(__instance); }
+        public static void ClearDecoPostfix(scrDecorationManager __instance, List<KeyValuePair<scrVisualDecoration, Material>> __state)
+        {
+            if (__state != null) { DropMaterials(__state); QueueSprites(); }
+            try { if (GpuDecoPlayer.RuntimeInitialized) DecoBake.DecorationsCleared(__instance); } catch (Exception ex) { Lg.I("[누수] 지운 장식 기록 놓기 실패: " + ex.Message); }
+            FlashSkip.AfterClear();
+        }
 
         // 지워진 장식 관리자의 목록·사전 필드를 모두 비운다 (allDecorations, taggedDecorations 등)
         private static void ClearLists(scrDecorationManager mgr)
@@ -209,6 +270,7 @@ namespace StutterFix
         }
         internal static void Tick()
         {
+            if (slow.Count > 0) FreeSlowly();
             if (censusAt < 0f || Time.realtimeSinceStartup < censusAt || Hitch.Playing) return;
             censusAt = -1f;
             Census(censusWhy);

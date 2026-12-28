@@ -71,7 +71,7 @@ namespace StutterFix
                 try { types = asm.GetTypes(); } catch (ReflectionTypeLoadException ex) { types = ex.Types; } catch { continue; }
                 foreach (var t in types)
                 {
-                    if (t == null || t.ContainsGenericParameters) continue;
+                    if (t == null || t.ContainsGenericParameters || t.FullName != null && t.FullName.IndexOf("AdaptivePerformance", StringComparison.Ordinal) >= 0) continue;   // 그 형식의 정적 생성자가 이 게임에서 엔진을 죽인다
                     FieldInfo[] sf;
                     try { sf = t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly); } catch { continue; }
                     foreach (var fi in sf)

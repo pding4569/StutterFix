@@ -30,7 +30,7 @@ namespace StutterFix
         internal static bool EarlyRejected = true;   // 캐시에 '화질 미달(원본 사용)' 로 적힌 그림은 원본을 미리 푼다
         static long EarlyBytes => earlyBudget;
         const int EarlyPaths = 4096;
-        static EarlyBatch early, earlyForWorkers;
+        static EarlyBatch early, earlyForWorkers; internal static bool SkipLoaded = true; internal static int LoadedSkipped;
         static readonly List<EarlyBatch> retiringEarly = new List<EarlyBatch>();
         [ThreadStatic] static scnGame earlySource;
 
@@ -77,6 +77,9 @@ namespace StutterFix
                 if (dir == null) return;
                 string prefix = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var paths = new List<string>();
+                // 편집기 안에서 다시 열면 앞의 그림이 올라와 있다: 게임이 그대로 쓸 것(이름과 수정 시각이 같음)은 작업 스레드가 시각만 보고 건너뛴다.
+                // 예전에는 같은 맵을 다시 열 때 471장을 읽고 풀었다가 하나도 안 쓰고 버렸다(버리기만 메인 스레드 161ms, Arche).
+                var loaded = SkipLoaded && game.imgHolder != null ? game.imgHolder.customSprites : null; Dictionary<string, long> known = null;
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 // 같은 그림 이름 글자열은 한 번만 경로 계산(12-14 DD: 이벤트 17만 개마다 GetFullPath(Combine) 로 맵 읽기 표본의 60%). 처음 나온 순서·결과 목록 같음
                 var rawSeen = new HashSet<string>(StringComparer.Ordinal);
@@ -95,7 +98,11 @@ namespace StutterFix
                         string path;
                         try { path = Path.GetFullPath(Path.Combine(dir, image)); }
                         catch { continue; }
-                        if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && seen.Add(path)) paths.Add(path);
+                        if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && seen.Add(path))
+                        {
+                            paths.Add(path);
+                            if (loaded != null && loaded.TryGetValue(image, out var have) && have != null && have.texture) (known ?? (known = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)))[path] = have.fileLastModified.Ticks;
+                        }
                     }
                 }
                 if (paths.Count < 8) return;
@@ -103,7 +110,7 @@ namespace StutterFix
                     ? AssetDiskCache.Store : null;
                 int decodeSide = MaxSide > 0 ? MaxSide : 0;
                 earlyBudget = BudgetNow();
-                early = new EarlyBatch(game, Path.GetFullPath(earlyPath), paths, cache, decodeSide);
+                early = new EarlyBatch(game, Path.GetFullPath(earlyPath), paths, cache, decodeSide) { Known = known };
                 early.Start();
             }
             catch (Exception e)
@@ -267,6 +274,7 @@ namespace StutterFix
             bool cancelled, handedOff;
             long reserved;
             int index;
+            internal Dictionary<string, long> Known;
             internal readonly scnGame Game;
             internal readonly string Path;
             internal readonly int Frame;
@@ -304,12 +312,16 @@ namespace StutterFix
             internal void Handoff() { lock (sync) handedOff = true; }
             internal void Cancel()
             {
+                Result[] left;
                 lock (sync)
                 {
                     cancelled = true;
-                    foreach (var result in ready.Values) Free(result.Decoded);
+                    left = ready.Count > 0 ? new List<Result>(ready.Values).ToArray() : null;
                     ready.Clear();
                 }
+                if (left == null) return;
+                // 큰 덩어리 돌려주기는 페이지 수만큼 걸린다(471장 161ms): 다른 스레드에서
+                if (left.Length < 8 || !ThreadPool.QueueUserWorkItem(_ => { foreach (var result in left) Free(result.Decoded); })) foreach (var result in left) Free(result.Decoded);
             }
             bool Reserve(long bytes)
             {
@@ -351,6 +363,7 @@ namespace StutterFix
                 {
                     var file = new FileInfo(path);
                     result.Length = file.Length; result.Ticks = file.LastWriteTimeUtc.Ticks;
+                    if (Known != null && Known.TryGetValue(path, out long same) && same == result.Ticks) { Interlocked.Increment(ref LoadedSkipped); return; }
                     if (cache != null)
                     {
                         string key = AssetDiskCache.Bc7Key(path, 0);

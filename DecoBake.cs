@@ -236,6 +236,15 @@ namespace StutterFix
             CancelBuild(); initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = null; effectList = null; prepEffectSnapshot = null; prepFloors = null; status = "새 맵 스냅샷 대기";
             setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1;
         }
+        // 편집기가 장식을 모두 지웠다(되돌리기, 장식 빼기, 편집기 안에서 맵 열기): 관리자는 그대로라 지워진 장식의 처음 값 기록이 계속 쌓였다.
+        // Arche(2만 8,835개)는 네 번째에 '장식 상한'(10만 개)에 닿아 그 뒤로 GPU 장식이 켜지지 않았고, 지워진 장식 전부를 붙잡고 있었다.
+        internal static bool ClearedForget = true;
+        internal static int InitialCount => initial.Count;
+        internal static void DecorationsCleared(scrDecorationManager mgr)
+        {
+            if (!enabled || !ClearedForget || initial.Count == 0 || !ReferenceEquals(manager, mgr) || mgr.allDecorations.Count != 0) return;
+            DropLeftLevel();
+        }
         // 맵의 장면이 지워진 뒤: 장식을 열쇠로 쓰는 기록까지 모두 놓는다 (다음 맵의 첫 Setup 이 어차피 새로 만든다)
         internal static void DropLeftLevel()
         {

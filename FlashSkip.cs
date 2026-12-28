@@ -71,10 +71,14 @@ namespace StutterFix
 #endif
         private static int earlyFrame = -1; private static object earlyCam;
         // 게임 화면 장식 만들기 시작(ImagePrefetch.Begin) 때 부른다
-        internal static void FindEarly()
+        // 편집기에서 장식을 다시 만들 때는 이때 옛 장식이 아직 있어 훑을 것이 많다(Arche 104ms): 옛 장식을 지운 직후(ClearDecorations 뒤)로 미룬다.
+        internal static bool AfterOld = true; private static int laterFrame = -1;
+        internal static void AfterClear() { if (laterFrame < 0) return; bool now = laterFrame == Time.frameCount; laterFrame = -1; if (now) FindEarly(true); }
+        internal static void FindEarly(bool cleared = false)
         {
-            earlyFrame = -1;
+            earlyFrame = -1; laterFrame = -1;
             if (!Enabled || !Early) return;
+            if (AfterOld && !cleared) { var mgr = scrDecorationManager.instance; if (mgr && mgr.allDecorations != null && mgr.allDecorations.Count >= 500) { laterFrame = Time.frameCount; return; } }
             try { Find(); earlyFrame = Time.frameCount; earlyCam = scrCamera.instance; }
             catch (Exception e) { earlyFrame = -1; Lg.I("[번쩍임 건너뛰기] 장식 전 찾기 실패: " + e.Message); }
         }

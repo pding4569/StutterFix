@@ -303,7 +303,9 @@ namespace StutterFix
         // keep: 부른 쪽이 바로 이어서 막는다. 그 사이 잠깐 켜면 거기서 시작된 바퀴가 재생 준비 내내 따라다닌다(Exit GPU 장식 준비 550 -> 700ms).
         private static void EndLoadHold(string why, bool keep = false)
         {
-            if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1; if (!CarryHold) { keep = false; FreeMode(); }
+            if (loadHoldFrame < 0) return; int f = loadHoldFrame; loadHoldFrame = -1;
+            if (loadFrozen) { loadFrozen = false; try { if (GarbageCollector.GCMode == GarbageCollector.Mode.Disabled) GarbageCollector.GCMode = GarbageCollector.Mode.Manual; } catch { } }
+            if (!CarryHold) { keep = false; FreeMode(); }
             long heapNow = GC.GetTotalMemory(false), cleanMs = -1, after = heapNow;
             if (((heapNow - loadHoldHeap0) >> 20) >= LoadHoldCleanMB)
             {
@@ -312,7 +314,7 @@ namespace StutterFix
             if (!(why == "다음 프레임" && BeginPrepHold(after >> 20)) && !keep) FreeMode();
             Lg.I("[GC] 맵 열기 자동 GC 막기 끝(" + why + "): 프레임 " + (Time.frameCount - f) + "개 뒤, 힙 " + (loadHoldHeap0 >> 20) + "MB -> " + (heapNow >> 20) + "MB, 그 사이 GC " + (GC.CollectionCount(0) - loadHoldGc0) + "번" + (cleanMs >= 0 ? ", 한 번 정리 " + cleanMs + "ms -> " + (after >> 20) + "MB" : ""));
         }
-        private static bool parsePaused;
+        private static bool parsePaused, loadFrozen; internal static bool FreezeUnfinished = true;
         private static long parseT0, parseHeap0; private static int parseGc0;
         public static void ParsePrefix(object[] __args)
         {
@@ -341,6 +343,7 @@ namespace StutterFix
                 // 이미 진행 중인 바퀴가 있으면 힙이 작은 지금 끝낸다. 그대로 두면 불러오기 내내 늘어나는 힙을 따라가며 다시 훑는다(DD 불러오기 +0.9초).
                 double drained = 0; bool more = false;
                 if (CarryHold && LoadHold) { GarbageCollector.GCMode = GarbageCollector.Mode.Manual; drained = DrainCycle(ParseDrainMs, out more); }
+                loadFrozen = FreezeUnfinished && more;
                 parseHeap0 = GC.GetTotalMemory(false); parseGc0 = GC.CollectionCount(0); parseT0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
                 parsePaused = true;
@@ -355,7 +358,9 @@ namespace StutterFix
             parsePaused = false;
             try
             {
-                GarbageCollector.GCMode = LoadHold ? GarbageCollector.Mode.Manual : GarbageCollector.Mode.Enabled;
+                // 못 끝낸 바퀴가 있으면 여는 동안 완전히 멈춰 둔다(Disabled). 수동(Manual)은 새 바퀴만 막아, 할당할 때마다 남은 바퀴가 불어나는 힙을 따라가며 훑었다
+                // (편집기 안에서 DD 연달아 열기: 2.9 -> 5.6초). 다음 프레임에 EndLoadHold 가 원래대로 돌린다.
+                GarbageCollector.GCMode = LoadHold ? (loadFrozen ? GarbageCollector.Mode.Disabled : GarbageCollector.Mode.Manual) : GarbageCollector.Mode.Enabled;
                 if (LoadHold) { loadHoldFrame = Time.frameCount; loadHoldGc0 = GC.CollectionCount(0); loadHoldHeap0 = GC.GetTotalMemory(false); }
                 double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - parseT0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 Lg.I(string.Format("[맵 파일 읽기] GC 멈춤 {0:F0}ms(그중 이벤트로 바꾸기 {4:F0}ms{5}), 힙 {1}MB -> {2}MB (그 사이 GC {3}번){6}", ms, parseHeap0 / 1048576, GC.GetTotalMemory(false) / 1048576, GC.CollectionCount(0) - parseGc0, DecodeFix.LastDecodeMs, ParallelDecode.Last.Length > 0 ? ": " + ParallelDecode.Last : "", FastJson.HandOffs > 0 || FastJson.NameHits > 0 ? ", 이름 조회 해석 넘겨받음 " + FastJson.HandOffs + "번·곡 이름 기억 " + FastJson.NameHits + "번" : ""));
