@@ -39,6 +39,10 @@ namespace StutterFix
                 {
                     setCollider = AccessTools.MethodDelegate<Action<scrDecoration, bool>>(sc);   // 가상 호출 (scrObjectDecoration 도 원래대로)
                     h.Hook(tog, prefix: new HarmonyMethod(typeof(LoadFix), nameof(ToggleReverse)));
+                    var clear = AccessTools.Method(typeof(scrDecorationManager), "ClearDecorations", Type.EmptyTypes);
+                    if (clear != null) h.Hook(clear, prefix: new HarmonyMethod(typeof(LoadFix), nameof(BeforeClear)) { priority = Priority.First });
+                    var leave = AccessTools.Method(typeof(scrLoader), "LoadScene", new[] { typeof(string) });
+                    if (leave != null) h.Hook(leave, prefix: new HarmonyMethod(typeof(LoadFix), nameof(BeforeLeave)));
                 }
                 if (Edition.Dev)
                 {
@@ -129,6 +133,30 @@ namespace StutterFix
 #endif
             ToggleTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; ColCalls += all.Count;
             return false;
+        }
+
+        // 장식을 모두 지우기 직전(편집기 안에서 맵 열기·되돌리기·장식 빼기)과 장면을 떠나기 직전에 충돌 상자를 넣은 반대 순서로 먼저 뺀다 (2026-12-28).
+        // 물리 엔진(b2Body::DestroyFixture)은 한 줄로 이어진 목록을 가장 나중 것부터 훑어 찾는데, 게임은 가장 오래된 장식부터 지워서 매번 끝까지 간다:
+        // Arche(장식 28,835개) 장면 치우기 2.9초 중 2.25초. 곧 지워질 것들이라 끄는 것 말고 남는 차이는 없다.
+        internal static bool LeaveReverse = true; internal static long Leaves; internal static double LeaveMs;
+        public static void BeforeClear(scrDecorationManager __instance) { Detach(__instance); }
+        public static void BeforeLeave() { if (ADOBase.isLevelEditor) Detach(scrDecorationManager.instance); }
+        private static void Detach(scrDecorationManager mgr)
+        {
+            if (!LeaveReverse || !ReverseToggle || setCollider == null || !mgr) return;
+            var all = allRef(mgr); if (all == null || all.Count < 1000) return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool moves = false;
+            try
+            {
+                moves = PhysMoves.Begin(all);
+                for (int i = all.Count - 1; i >= 0; i--) { var d = all[i]; if (d) setCollider(d, false); if ((i & 255) == 0) WindowGhost.Tick(); }
+            }
+            catch (Exception ex) { LeaveReverse = false; Lg.I("[로딩] 지우기 전 충돌 상자 빼기 실패 - 끔: " + ex.Message); }
+            finally { if (moves) PhysMoves.End(); }
+            Leaves++; LeaveMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+#if AUTOTEST
+            Lg.I(string.Format("[로딩] (시험) 지우기 전 충돌 상자 {0}개 빼기 {1:F1}ms", all.Count, LeaveMs));
+#endif
         }
 
         // 편집으로 나갈 때의 켜기 (2026-12-20). 물체 장식(scrObjectDecoration)의 SetCollider(true)는 충돌 상자 둘을 껐다가 쓰는 쪽만 다시 켠다.

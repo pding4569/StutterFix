@@ -2301,6 +2301,20 @@ namespace StutterFix
                 case "decotree": Log("[장식 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "decotree-" + arg + ".txt")) + " | 덜 복제 " + DecoTrim.Made + " 채움 " + DecoTrim.Filled + " 이유 " + (DecoTrim.Why ?? "-")); return true;
                 case "floortree": Log("[타일 나무] " + DecoTree.Run(System.IO.Path.Combine(modDir, "floortree-" + arg + ".txt"), true)); return true;
                 case "toplanet": Log("[장식 종류] " + DecoTree.ToPlanet(int.Parse(arg))); return true;
+                case "openhere":   // 사용자가 편집기에서 맵을 여는 길(OpenLevelCo) 그대로: 편집기 장면을 다시 부르지 않는다
+                    if (openPhase == 0)
+                    {
+                        if (ed == null || ed.playMode) throw new Exception("편집 상태가 아님");
+                        long oh = System.Diagnostics.Stopwatch.GetTimestamp(); openPhase = 9; waitSec = now;
+                        ed.StartCoroutine((System.Collections.IEnumerator)AccessTools.Method(typeof(scnEditor), "OpenLevelCo").Invoke(ed, new object[] { arg }));
+                        Log(string.Format("[여기서 열기] 첫 부름 {0:F0}ms", (System.Diagnostics.Stopwatch.GetTimestamp() - oh) * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+                        return false;
+                    }
+                    if (loadingField != null && (bool)loadingField.GetValue(ed)) return false;
+                    if (now - waitSec < 1f || !SamePath(ADOBase.levelPath, arg)) return false;
+                    openPhase = 0; return true;
+                case "rebuilddeco":   // 되돌리기·장식 빼기 때처럼 장식을 모두 지우고 다시 만든다
+                    { var rw = System.Diagnostics.Stopwatch.StartNew(); ed.UpdateDecorationObjects(); Log(string.Format("[장식 다시] {0:F0}ms", rw.Elapsed.TotalMilliseconds)); return true; }
                 case "fpahead": Log("[지문] " + LoadFix.AheadCheck() + " | 층 " + BgCamSkip.LayerSame + "/" + BgCamSkip.LayerDiff); return true;
                 case "jsonscale": Log("[JSON 시험]" + JsonBench.Run(ADOBase.levelPath, arg.Trim() == "one", arg.Trim() == "verify")); return true;
                 case "texput": Log("[그림 넣기] " + TexPut.State()); return true;
