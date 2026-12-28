@@ -707,6 +707,7 @@ UiProf.Install(harmony);
                 Try(() => GameMemo.Install(harmony));   // 게임 읽기 전용 속성 기억 (GameMemo.cs)
                 Try(GameMemo.InstallGuiGate);   // UMM 창이 닫혀 있을 때 GUILayout 준비 건너뛰기 (GameMemo.cs)   // 고급 필터 형식 찾기 기억 (TypeCache.cs)
 
+                Try(() => ShapeReuse.Install(harmony));   // 움직이는 타일 모양 장식의 메시 다시 쓰기 (ShapeReuse.cs)
                 Try(() => MeshWarm.Install(harmony));   // 색 바꾸기가 곡 중에 만들 타일 메시 미리 만들기 (MeshWarm.cs)
 
                 Try(() => SoundWarm.Install(harmony));   // 곡 중에 처음 쓰는 효과음 미리 불러오기 (SoundWarm.cs)

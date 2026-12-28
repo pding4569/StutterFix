@@ -2317,6 +2317,8 @@ namespace StutterFix
                     { var rw = System.Diagnostics.Stopwatch.StartNew(); ed.UpdateDecorationObjects(); Log(string.Format("[장식 다시] {0:F0}ms", rw.Elapsed.TotalMilliseconds)); return true; }
                 case "gcbegin":   // 점진적 GC 한 바퀴를 시작만 시킨다(편집 중 자동으로 시작된 것 흉내)
                     { var gm = UnityEngine.Scripting.GarbageCollector.GCMode; bool on = UnityEngine.Scripting.GarbageCollector.CollectIncremental(1000000); Log("[GC 시작] 방식 " + gm + " 남음 " + on + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true; }
+                case "shapeverify": Log("[모양 대조] " + (arg == "fresh" ? ShapeReuse.Fresh() : ShapeReuse.Verify(arg == "bend"))); return true;
+                case "meshcache": Log("[메시 표] " + FloorMesh.cache.Count + "개, 전체 메시 " + Resources.FindObjectsOfTypeAll<Mesh>().Length + " | " + arg); return true;
                 case "matcount": Log("[재질 수] " + Resources.FindObjectsOfTypeAll<Material>().Length + " | 섞기 재질 지움 " + LeakGuard.BlendMaterialsFreed + " 그림 재질 지움 " + LeakGuard.SpriteMaterialsFreed); return true;
                 case "bakecount": Log("[처음 값 기록] " + (GpuDecoPlayer.RuntimeInitialized ? DecoBake.InitialCount.ToString() : "없음") + " | 그림 건너뜀 " + ImagePrefetch.LoadedSkipped + " | VRAM 게임 " + SystemMonitor.VramGameMB.ToString("F0") + "MB 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true;
                 case "fpahead": Log("[지문] " + LoadFix.AheadCheck() + " | 층 " + BgCamSkip.LayerSame + "/" + BgCamSkip.LayerDiff); return true;

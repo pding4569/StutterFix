@@ -150,7 +150,7 @@ namespace StutterFix
         internal static void ForgetLevelRecords(bool left)
         {
             try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); FfxReuse.ForgetKept(); } catch { }
-            try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } try { FfxSort.ForgetLevel(); } catch { }
+            try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { ShapeReuse.ForgetLevel(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } try { FfxSort.ForgetLevel(); } catch { }
 #if DEV || AUTOTEST || GPUDECO
             if (left) try { DecoBake.DropLeftLevel(); } catch { }
 #endif
