@@ -2428,7 +2428,7 @@ namespace StutterFix
 #if AUTOTEST
             long scanStart = LoadRAudit.Start();
 #endif
-            var sceneRenderers = BgCamSkip.ScanNow(); ObjRoom.Check("맵 열기");
+            var sceneRenderers = BgCamSkip.ScanNow(); ObjRoom.Check("맵 열기"); HierFit.Check("맵 열기");
 #if AUTOTEST
             LoadRAudit.End("bgcam.scan", scanStart);
             scanStart = LoadRAudit.Start();

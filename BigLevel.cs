@@ -46,6 +46,13 @@ namespace StutterFix
                 }
             }
             catch (Exception ex) { Lg.I("[큰 맵] 설치 실패: " + ex.Message); }
+            try   // 옛 형식(pathData) 맵: 처음부터 Floors 밑에 복제한다. Flower(타일 2,640개, 변환 15,850개) 가벼운 구간 세 곳 +1.3~2.5%, 무거운 구간 차이 없음
+            {
+                var str = AccessTools.Method(typeof(scrLevelMaker), "InstantiateStringFloors"); strCalls = 0;
+                if (str != null) h.Hook(str, prefix: new HarmonyMethod(typeof(BigLevel), nameof(StrPrefix)), transpiler: new HarmonyMethod(typeof(BigLevel), nameof(StrTranspiler)), finalizer: new HarmonyMethod(typeof(BigLevel), nameof(StrFinalizer)));
+                strReady = strCalls == 2; if (!strReady) Lg.I("[타일 각자] 옛 형식 맵: 게임 코드 모양이 달라 쓰지 않음 (" + strCalls + "곳)");
+            }
+            catch (Exception ex) { strReady = false; Lg.I("[타일 각자] 옛 형식 맵: " + ex.Message); }
             // 편집기에서 물체를 누르거나 끌면 게임이 그 물체의 transform.parent 를 확인 없이 쓴다. 각자 둔 타일은 부모가 없어 예외가 나므로 빈 물체를 준다.
             // 빈 물체에는 게임이 찾는 부품(장식, 타일, 이벤트 표시)이 하나도 없어 "Floors" 를 봤을 때와 결과가 같다.
             guarded = true;
@@ -60,6 +67,32 @@ namespace StutterFix
             }
         }
         private static bool guarded; private static int parents;
+        private static bool strReady, strActive; private static int strCalls;
+        public static void StrPrefix(scrLevelMaker __instance)
+        {
+            int n = __instance.leveldata == null ? 0 : __instance.leveldata.Length + 1;
+            strActive = Enabled && strReady && n >= ApartMin && (ADOBase.isLevelEditor ? guarded : ADOBase.isScnGame);
+        }
+        public static Exception StrFinalizer(Exception __exception) { strActive = false; return __exception; }
+        public static GameObject StrMake(GameObject original, Vector3 position, Quaternion rotation, Transform parent)
+        {
+            if (!strActive) return UnityEngine.Object.Instantiate(original, position, rotation, parent);
+            Skips++; return UnityEngine.Object.Instantiate(original, position, rotation);
+        }
+        public static void StrParent(Transform child, Transform parent) { if (strActive) { Skips++; return; } child.parent = parent; }
+        public static System.Collections.Generic.IEnumerable<CodeInstruction> StrTranspiler(System.Collections.Generic.IEnumerable<CodeInstruction> code)
+        {
+            var parent = AccessTools.PropertySetter(typeof(Transform), "parent"); var make = AccessTools.Method(typeof(BigLevel), nameof(StrMake)); var set = AccessTools.Method(typeof(BigLevel), nameof(StrParent));
+            foreach (var ci in code)
+            {
+                if (ci.operand is System.Reflection.MethodInfo m)
+                {
+                    if (m == parent) { ci.opcode = System.Reflection.Emit.OpCodes.Call; ci.operand = set; strCalls++; }
+                    else if (m.Name == "Instantiate" && m.ReturnType == typeof(GameObject) && m.GetParameters().Length == 4) { ci.operand = make; strCalls++; }
+                }
+                yield return ci;
+            }
+        }
         public static Transform ParentOf(Transform t) { var p = t.parent; if ((object)p == null) { NumObj(null); p = dummy.transform; } return p; }
         public static System.Collections.Generic.IEnumerable<CodeInstruction> ParentTranspiler(System.Collections.Generic.IEnumerable<CodeInstruction> code)
         {

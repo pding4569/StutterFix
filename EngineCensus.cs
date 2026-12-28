@@ -21,6 +21,23 @@ namespace StutterFix
         static void Add(Dictionary<string, int> d, string k) { d.TryGetValue(k, out int v); d[k] = v + 1; }
 
         // 진단: 변환 계층(같은 뿌리 아래 전부)의 크기. 엔진은 계층 안에서 하나만 움직여도 그 계층 전체를 훑는다(TransformChangeDispatch)
+        // 시험: hierfit on = 용량을 실제 수에 맞춤(조금 여유), off = 원래 용량으로 되돌림(칸 순서는 채운 순서 그대로)
+        private static readonly Dictionary<Transform, int> fitted = new Dictionary<Transform, int>();
+        internal static string HierFit(bool on)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew(); int n = 0; long a = 0, b = 0;
+            if (on)
+            {
+                foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    if (t.parent != null) continue; int cap = t.hierarchyCapacity, c = t.hierarchyCount; if (cap < 512) continue;
+                    int want = c + System.Math.Max(64, c / 64); if (!fitted.ContainsKey(t)) fitted[t] = cap; if (want >= cap) continue;
+                    t.hierarchyCapacity = want; n++; a += cap; b += t.hierarchyCapacity;
+                }
+            }
+            else { foreach (var kv in fitted) if (kv.Key) { a += kv.Key.hierarchyCapacity; kv.Key.hierarchyCapacity = kv.Value; b += kv.Value; n++; } fitted.Clear(); }
+            return (on ? "맞춤 " : "되돌림 ") + n + "개, 용량 합 " + a + " -> " + b + " (" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms)";
+        }
         internal static string Hierarchies()
         {
             var all = new List<Transform>(); foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None)) if (t.parent == null) all.Add(t);

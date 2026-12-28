@@ -2469,6 +2469,8 @@ namespace StutterFix
                 case "alphaprobe": Log("[alphaprobe] " + HitMeterAlphaProbe.Run()); return true;
                 case "overlayskip": Log("[overlayskip] skipped=" + PerfOverlay.RedrawSkipped + " cap=" + Main.Config.OverlayRedrawCap); return true;
                 case "metershow": Log("[metershow] " + EngineCensus.MeterShow()); return true;
+                case "hierstate": Log("[hierstate] " + HierFit.State() + " | 떼기 " + DecoDetach.State()); return true;
+                case "hierfit": Log("[hierfit] " + EngineCensus.HierFit(arg != "off")); return true;
                 case "hiercensus": Log("[hiercensus] " + EngineCensus.Hierarchies()); return true;
                 case "floorapart": Log("[floorapart] " + BigLevel.Apart(arg.Trim())); return true;
                 case "mouse": Log("[mouse] " + Mouse(ed, arg.Trim())); return true;

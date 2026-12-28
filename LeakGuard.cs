@@ -177,6 +177,7 @@ namespace StutterFix
         public static void ClearDecoPrefix(scrDecorationManager __instance, out List<KeyValuePair<scrVisualDecoration, Material>> __state) { __state = Enabled && SceneRelease ? TakeMaterials(__instance) : null; if (__state != null) TakeSprites(__instance); }
         public static void ClearDecoPostfix(scrDecorationManager __instance, List<KeyValuePair<scrVisualDecoration, Material>> __state)
         {
+            HierFit.AfterClear(__instance);
             if (__state != null) { DropMaterials(__state); QueueSprites(); }
             try { if (GpuDecoPlayer.RuntimeInitialized) DecoBake.DecorationsCleared(__instance); } catch (Exception ex) { Lg.I("[누수] 지운 장식 기록 놓기 실패: " + ex.Message); }
             FlashSkip.AfterClear();

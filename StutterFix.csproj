@@ -105,6 +105,7 @@
     <Compile Include="PlayWorkers.cs" />
     <Compile Include="PortalLean.cs" />
     <Compile Include="ObjRoom.cs" />
+    <Compile Include="HierFit.cs" />
     <Compile Include="QuartzTitleFix.cs" />
     <Compile Include="GuiProxy.cs" />
     <Compile Include="MouseSkip.cs" />

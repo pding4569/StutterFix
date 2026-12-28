@@ -32,6 +32,8 @@ namespace StutterFix
         // (원본 UpdatePosition 과 비트 비교 20,577번 불일치 0, 떼기·되붙이기 전후 화면 픽셀 0 차이로 확인).
         internal static bool CpuEnabled = true;
         internal static int CpuMinDecos = 1000;
+        // 장식 수가 적어도 묶음의 변환이 많으면(scam: 장식 582개, 변환 7,512개) 같은 이유로 이득이다: scam 무거운 구간 +1.9~3.0%. 7777(498개, 4,387개)은 차이 없음
+        internal static int CpuMinNodes = 6000;
         private static bool cpuDriven;
         internal static long CpuStarts;
         internal static bool DetachActive { get { return mode != 0 && offCount > 0; } }
@@ -57,7 +59,7 @@ namespace StutterFix
 #if DEV || AUTOTEST || GPUDECO
             if (GpuDecoPlayer.Active || GpuDecoPlayer.Pending) return;   // GPU 장식이 켜져 있으면 그쪽(ActiveTick)이 맡는다
 #endif
-            if (total < CpuMinDecos || !identity) { CpuLost(); return; }
+            if (!identity || total < CpuMinDecos && (total < 64 || mode == 0 && p.hierarchyCount < CpuMinNodes)) { CpuLost(); return; }   // 떼는 중에는 수가 줄므로 시작할 때만 본다
             int before = mode;
             ActiveTick(p, total, total);
             if (mode != 0) { if (!cpuDriven) { cpuDriven = true; CpuStarts++; Lg.I("[장식 떼기] CPU 경로 시작: 장식 " + total + "개"); } }
