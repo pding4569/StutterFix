@@ -1326,6 +1326,7 @@ namespace StutterFix
                 case "scriptskip": return ScriptPath.Step(arg.Trim());
                 case "gpuexact": return GpuExactCensus.Step(arg.Trim());
                 case "engknob": return EngineKnob.Step(arg.Trim());
+                case "objroom": { int room = 0; if (arg.Trim() == "off") ObjRoom.Enabled = false; else if (arg.Trim() == "on") ObjRoom.Enabled = true; else int.TryParse(arg.Trim(), out room); Log("[물체 표] 켬 " + ObjRoom.Enabled + " " + ObjRoom.Look("지금", room)); return true; }
                 case "workers": { if (int.TryParse(arg.Trim(), out var many)) Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = many; Log("[작업 스레드] " + PlayWorkers.State() + " " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + "/" + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount); return true; }
                 case "presentpath": return PresentPath.Step(arg.Trim());
 #endif

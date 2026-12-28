@@ -58,6 +58,7 @@ namespace StutterFix
 
         public static void Postfix(LevelData levelData)
         {
+            ObjRoom.Check("재생 준비");
             if (!Enabled) return;
             try { Run(levelData); } catch (Exception ex) { Lg.I("[소리 미리 불러오기] 실패: " + ex.Message); }
         }

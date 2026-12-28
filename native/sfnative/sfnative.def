@@ -233,3 +233,4 @@ EXPORTS
     sf_final_view @230
     sf_walk_ahead @231
     sf_walk_status @232
+    sf_object_room @233
