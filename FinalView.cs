@@ -27,7 +27,7 @@ namespace StutterFix
 #endif
 
         // 장면의 렌더러를 찾은 김에(BgCamSkip.Scan: 맵을 연 뒤, 장면이 바뀔 때)
-        internal static void Found(Renderer[] list) { others.Clear(); foreach (var r in list) if (r && r.gameObject.layer == 20) others.Add(r); next = 0;
+        internal static void Found(List<Renderer> layer20) { others.Clear(); others.AddRange(layer20); next = 0;
             // 그 카메라나 그 층에 붙은 캔버스가 있으면 사각형만으로는 모자라다(렌더러 목록에는 안 나온다)
             canvas = null; var o = owner ? owner : scrCamera.instance; var oc = o ? o.Overlaycam : null;
             foreach (var c in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None)) if (c.isRootCanvas && c.renderMode != RenderMode.ScreenSpaceOverlay && (c.gameObject.layer == 20 || c.renderMode == RenderMode.ScreenSpaceCamera && c.worldCamera && ReferenceEquals(c.worldCamera, oc))) { canvas = c.name; break; } }

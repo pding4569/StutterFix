@@ -294,12 +294,13 @@ namespace StutterFix
                 for (int i = 0; i < Math.Min(EarlyThreads, OffloadWorkerCount); i++)
                 {
                     var thread = new Thread(Work) { Name = "StutterFix.Image.Early", IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal };
-                    thread.Start();
                     threads.Add(thread);
                 }
+                starter = StartAside(threads.ToArray(), () => { lock (sync) cancelled = true; });
             }
-            internal bool Finished => threads.TrueForAll(thread => !thread.IsAlive);
-            internal void Join() { foreach (var thread in threads) thread.Join(5000); }
+            Thread starter;
+            internal bool Finished => (starter == null || !starter.IsAlive) && threads.TrueForAll(thread => !thread.IsAlive);
+            internal void Join() { try { starter?.Join(5000); foreach (var thread in threads) thread.Join(5000); } catch (ThreadStateException) { } }
             internal void Handoff() { lock (sync) handedOff = true; }
             internal void Cancel()
             {

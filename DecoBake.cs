@@ -291,7 +291,8 @@ namespace StutterFix
                 if (placementReason != null) row.Reasons.Add(placementReason);
                 if (d.stickToFloor) row.Reasons.Add("바닥 부착");
                 if (d.followPlanet != null) row.Reasons.Add("행성 추종");
-                if (row.Initial.Any(v => !DecoBakeCore.Finite(v))) row.Reasons.Add("초기값 비유한");
+                bool finite = true; foreach (float v in row.Initial) if (!DecoBakeCore.Finite(v)) { finite = false; break; }
+                if (!finite) row.Reasons.Add("초기값 비유한");
                 if (!DecoBakeCore.Finite(row.OriginalX) || !DecoBakeCore.Finite(row.OriginalY)
                     || !DecoBakeCore.Finite(row.GlobalX) || !DecoBakeCore.Finite(row.GlobalY)) row.Reasons.Add("초기값 비유한");
                 initial[d] = row;

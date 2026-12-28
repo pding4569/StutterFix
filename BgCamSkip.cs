@@ -92,7 +92,11 @@ namespace StutterFix
 
         internal static string State()
         {
-            return "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
+            return
+#if AUTOTEST
+                "layers=" + LayerSame + "/" + LayerDiff + " " +
+#endif
+                "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
                 + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " 바로 그림=" + Drawn + " " + (solo ? string.Join("+", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(lay, solos), r => r.name)) : "-") + " " + SoloWhy + " 지우기=" + (S ? S.clearFlags + "" : "-") + "/" + (M ? M.clearFlags + "" : "-") + " 필터=" + Hooks() + " clearOn=" + (clearOn ? clearOn.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
         }
 
@@ -155,17 +159,25 @@ namespace StutterFix
             RenderTexture.active = prev;
         }
 
+#if AUTOTEST
+        internal static bool LayerCheck; internal static long LayerSame, LayerDiff;
+#endif
+        static readonly List<Renderer> over = new List<Renderer>();
         static Renderer[] Scan()
         {
             scanWanted = false;
             l10.Clear(); l11.Clear(); flash.Clear();
             var renderers = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            foreach (var r in renderers)
+            var layers = ObjRoom.Layers(renderers); over.Clear();   // 엔진 호출로 하나씩이면 Arche(렌더러 약 8만 개) 약 100ms
+            for (int i = 0; i < renderers.Length; i++)
             {
-                int layer = r.gameObject.layer;
-                if (layer == 10) l10.Add(r); else if (layer == 11) l11.Add(r);
+                int layer = layers != null ? layers[i] : renderers[i].gameObject.layer;
+#if AUTOTEST
+                if (LayerCheck && layer != renderers[i].gameObject.layer) LayerDiff++; else LayerSame++;
+#endif
+                if (layer == 10) l10.Add(renderers[i]); else if (layer == 11) l11.Add(renderers[i]); else if (layer == 20) over.Add(renderers[i]);
             }
-            FinalView.Found(renderers);
+            FinalView.Found(over);
             if (owner)
             {
                 if (owner.flashPlusRendererBg) flash.Add(owner.flashPlusRendererBg);

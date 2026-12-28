@@ -581,6 +581,74 @@ namespace StutterFix
             }
         }
 
+        // 값을 새로 재야 하는 장식이 많으면(맵을 막 열었을 때) 여러 코어로 먼저 잰다. 두 지문(EventHash·DataHash)의 값을 사전 한 번 훑기로 같이 구해
+        // 각자의 기억에 넣어 두고, 아래의 원래 반복문은 그 기억을 원래 검사대로 쓴다. 도중에 문제가 있으면 넣지 않는다(원래 길로 잰다).
+        internal static bool FpLanes = true; internal static long FpAhead; internal static double FpAheadMs;
+        private static void HashAhead(List<scrDecoration> all)
+        {
+            int n = all.Count, m = 0; if (n < 1000) return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            var dicts = new Dictionary<string, object>[n]; var at = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                var d = all[i]; var ev = (object)d == null ? null : d.sourceLevelEvent; var dict = ev == null ? null : dataRef(ev);
+                if (dict == null || ReferenceEquals(fpDict[i], dict) && fpVer[i] == verRef(dict)) continue;
+                dicts[m] = dict; at[m++] = i;
+            }
+            if (m < 1000) return;
+            var one = new long[m]; var two = new long[m]; var kind = new byte[m]; int next = 0; bool failed = false;
+            const int Step = 256;
+            System.Threading.Tasks.Parallel.For(0, Math.Max(2, Math.Min(5, Environment.ProcessorCount - 1)), lane =>
+            {
+                try
+                {
+                    for (int s; !failed && (s = System.Threading.Interlocked.Add(ref next, Step) - Step) < m;)
+                        for (int i = s, e = Math.Min(m, s + Step); i < e; i++) kind[i] = BothHashes(dicts[i], out one[i], out two[i]);
+                }
+                catch { failed = true; }
+            });
+            if (failed) return;
+            var list = ADOBase.customLevel != null ? ADOBase.customLevel.decorations : null; bool data = DecoFpCache && DataReady(list);
+            for (int i = 0; i < m; i++)
+            {
+                int k = at[i]; int ver = verRef(dicts[i]);
+                fpDict[k] = (kind[i] & 1) != 0 ? dicts[i] : null; fpVer[k] = ver; fpHash[k] = one[i];
+                if (data && (kind[i] & 2) != 0) dfpCache[all[k].sourceLevelEvent] = new DfpEntry { D = dicts[i], Ver = ver, H = two[i] };
+            }
+            FpAhead += m; FpAheadMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+#if AUTOTEST
+        // 지금 기억해 둔 두 지문을 원래 함수로 다시 재 대조한다
+        internal static string AheadCheck()
+        {
+            var all = allRef(scrDecorationManager.instance); int a = 0, ad = 0, b = 0, bd = 0; bool keep = DecoFpCache;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var ev = all[i].sourceLevelEvent; var dict = dataRef(ev);
+                if (i < fpDict.Length && ReferenceEquals(fpDict[i], dict) && fpVer[i] == verRef(dict)) { a++; if (EventHash(dict, out bool st) != fpHash[i] || !st) ad++; }
+                if (dfpCache.TryGetValue(ev, out var c) && ReferenceEquals(c.D, dict) && c.Ver == verRef(dict)) { b++; DecoFpCache = false; if (DataHash(ev) != c.H) bd++; DecoFpCache = keep; }
+            }
+            return "여러 코어 " + FpAhead + "개 " + FpAheadMs.ToString("F1") + "ms, 지문1 " + a + " 다름 " + ad + ", 지문2 " + b + " 다름 " + bd + " / 장식 " + all.Count;
+        }
+#endif
+        // 1 = EventHash 의 stable, 2 = DataHash 의 plain
+        private static byte BothHashes(Dictionary<string, object> dict, out long one, out long two)
+        {
+            bool stable = true, plain = true; long a = dict.Count, b = 1469598103934665603L;
+            unchecked
+            {
+                foreach (var kv in dict)
+                {
+                    object v = kv.Value; bool text = v is string;
+                    if (stable && !text && v is System.Collections.IEnumerable) stable = false;
+                    if (plain && v != null && !text && !(v is ValueType)) plain = false;
+                    long kh = kv.Key.GetHashCode(), vh = ValueHash(v);
+                    a += kh * 31 + vh; b = (b ^ kh) * 1099511628211L; b = (b ^ vh) * 1099511628211L;
+                }
+            }
+            one = a; two = b; return (byte)((stable ? 1 : 0) | (plain ? 2 : 0));
+        }
+
         private static long Fingerprint()
         {
             var mgr = scrDecorationManager.instance;
@@ -589,6 +657,7 @@ namespace StutterFix
             unchecked
             {
                 long h = 1469598103934665603L ^ all.Count; bool cache = FpReady(all.Count); int at = -1;
+                if (cache && FpLanes) HashAhead(all);
                 foreach (var d in all)
                 {
                     at++;
@@ -689,14 +758,17 @@ namespace StutterFix
 #if AUTOTEST
         internal static bool DataHashVerify; internal static long DataHashChecked, DataHashDiff;
 #endif
+        private static bool DataReady(List<ADOFAI.LevelEvent> list)
+        {
+            if (!dfpTried) { dfpTried = true; try { dfpVersion = AccessTools.FieldRefAccess<Dictionary<string, object>, int>("_version"); } catch { dfpVersion = null; } }
+            if (!ReferenceEquals(list, dfpList)) { dfpCache.Clear(); dfpList = list; }
+            return dfpVersion != null;
+        }
         private static long DataHash(ADOFAI.LevelEvent ev)
         {
             var d = ev.GetData();
             if (d == null) return 3;
-            if (!dfpTried) { dfpTried = true; try { dfpVersion = AccessTools.FieldRefAccess<Dictionary<string, object>, int>("_version"); } catch { dfpVersion = null; } }
-            var list = ADOBase.customLevel != null ? ADOBase.customLevel.decorations : null;
-            if (!ReferenceEquals(list, dfpList)) { dfpCache.Clear(); dfpList = list; }
-            bool use = DecoFpCache && dfpVersion != null;
+            bool use = DataReady(ADOBase.customLevel != null ? ADOBase.customLevel.decorations : null) && DecoFpCache;
             int ver = use ? dfpVersion(d) : 0;
             if (use && dfpCache.TryGetValue(ev, out var c) && ReferenceEquals(c.D, d) && c.Ver == ver) { DecoFpHits++; return c.H; }
             long h = 1469598103934665603L; bool plain = true;

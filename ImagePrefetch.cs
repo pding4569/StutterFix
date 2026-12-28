@@ -91,7 +91,16 @@ namespace StutterFix
         private static int consumed;   // 메인 스레드가 마지막으로 가져간 순번
         private static bool running;
         internal static bool Running { get { return running; } }   // 실시간 모니터가 "불러오는 중" 을 가릴 때 쓴다
-        private static Thread[] workers = new Thread[0];
+        private static Thread[] workers = new Thread[0]; private static Thread starter;
+        // Mono 의 Thread.Start 는 새 스레드가 실제로 돌기 시작할 때까지 기다린다. 코어가 다 바쁜 맵 열기에서 낮은 우선순위 스레드를 하나씩 켜면
+        // 메인 스레드가 하나에 5~15ms 씩 섰다(DD 47ms, Arche 48ms). 켜는 일만 하는 스레드 하나에 맡긴다.
+        internal static bool AsideOn = true;
+        private static Thread StartAside(Thread[] list, Action failed)
+        {
+            if (!AsideOn) { foreach (var t in list) t.Start(); return null; }
+            var s = new Thread(() => { try { foreach (var t in list) t.Start(); } catch { failed(); } }) { IsBackground = true, Name = "StutterFix.Start", Priority = System.Threading.ThreadPriority.AboveNormal };
+            s.Start(); return s;
+        }
 
         private static int used, fallback, notReady;
         private static double waitMs;
@@ -1076,9 +1085,9 @@ namespace StutterFix
                 for (int i = 0; i < n; i++)
                 {
                     workers[i] = new Thread(Work) { IsBackground = true, Name = "StutterFix.Image" + i, Priority = System.Threading.ThreadPriority.BelowNormal };
-                    workers[i].Start();
                 }
-                for (int i = 0; i < extN; i++) { workers[n + i] = new Thread(ExtLoop) { IsBackground = true, Name = "StutterFix.ImageExt" + i }; workers[n + i].Start(); }
+                for (int i = 0; i < extN; i++) workers[n + i] = new Thread(ExtLoop) { IsBackground = true, Name = "StutterFix.ImageExt" + i };
+                starter = StartAside(workers, () => { lock (gate) { running = false; Monitor.PulseAll(gate); } });
                 WarmFiles.ImagesStart();
                 Lg.I("[이미지] " + list.Count + "장 미리 풀기 시작 (작업 스레드 " + n + "개" + (TexCompress.Planned ? ", DXT 로 미리 압축: " + (Compat.Pacl2Lossy ? "PACL2 손실 압축" : "저사양 옵션") : "") + (Compat.QuartzPreloadsYielded > 0 ? ", Quartz 미리 불러오기 대신 " + Compat.QuartzPreloadsYielded + "번" : "") + ")");
             }
@@ -2412,6 +2421,7 @@ namespace StutterFix
                 ws = workers;
                 workers = new Thread[0];
             }
+            try { starter?.Join(5000); } catch { } starter = null;
             foreach (var t in ws) { try { t.Join(5000); } catch { } }
             lock (gate)
             {

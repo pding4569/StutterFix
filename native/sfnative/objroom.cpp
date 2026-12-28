@@ -16,6 +16,26 @@ int known = 1;   // 1 아직, 0 맞음, 음수 안 씀
 inline unsigned Limit(unsigned cells) { return cells * 2 / 3; }
 }
 
+// 렌더러의 관리 객체 배열에서 게임오브젝트의 층을 한 번에 읽는다: [관리+0x10] = 렌더러, [렌더러+0x20] = 게임오브젝트, [+0x40] = 층 (EngineRead.MoreOk 가 바이트로 확인)
+// 하나에 캐시에 없는 줄 셋이라 앞의 것을 미리 읽는다. 모르는 것(null)은 -1.
+extern "C" int __stdcall sf_object_layers(char* const* objects, int n, int* layers)
+{
+    constexpr int A = 24; int bad = 0;
+    for (int i = 0; i < n + 2 * A; i++)
+    {
+        if (i < n && objects[i] != nullptr) _mm_prefetch(objects[i] + 0x10, _MM_HINT_T0);
+        const int j = i - A; if (j >= 0 && j < n && objects[j] != nullptr) { char* c = *reinterpret_cast<char**>(objects[j] + 0x10); if (c != nullptr) _mm_prefetch(c + 0x20, _MM_HINT_T0); }
+    }
+    for (int i = 0; i < n + A; i++)
+    {
+        if (i < n && objects[i] != nullptr) { char* c = *reinterpret_cast<char**>(objects[i] + 0x10); if (c != nullptr) _mm_prefetch(*reinterpret_cast<char**>(c + 0x20) + 0x40, _MM_HINT_T0); }
+        const int j = i - A; if (j < 0 || j >= n) continue;
+        char* c = objects[j] != nullptr ? *reinterpret_cast<char**>(objects[j] + 0x10) : nullptr; char* g = c != nullptr ? *reinterpret_cast<char**>(c + 0x20) : nullptr;
+        if (g == nullptr) { layers[j] = -1; bad++; } else layers[j] = *reinterpret_cast<int*>(g + 0x40);
+    }
+    return bad;
+}
+
 // want: 적어도 이만큼은 비어 있게(0 = 보기만). out: 칸 수, 쓰는 수, 빈칸(전), 빈칸(후), 걸린 us
 extern "C" int __stdcall sf_object_room(char* base, int want, long long* out)
 {

@@ -610,7 +610,8 @@ namespace StutterFix
             if (__0 is TextureManager.CustomSprite cs) Ensure(cs.texture);
             else if (__0 is Sprite sprite) Ensure(sprite.texture);
         }
-        static void BeforeSetup(MethodBase __originalMethod) { Count(__originalMethod); if (prepared) Replan(); }
+        static long setups;
+        static void BeforeSetup() { setups++; if (prepared) Replan(); }   // 장식마다 불린다: 함수 이름으로 세면 Arche 열기에 약 0.1초(MethodBase 넣기 + 이름 잇기)
         static void BeforeMove(ffxMoveDecorationsPlus __instance) => GuardMove(__instance);
         static void BeforeFastMove(ffxMoveDecorationsPlus __0) => GuardMove(__0);
         static void GuardMove(ffxMoveDecorationsPlus fx)
