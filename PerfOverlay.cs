@@ -246,10 +246,12 @@ namespace StutterFix
             MeasureFrame();
             if (show <= 0f) return;
 
-            cpuBar = Approach(cpuBar, Pct(SystemMonitor.CpuTotal), 8f);
-            gpuBar = Approach(gpuBar, Pct(SystemMonitor.Gpu3D), 8f);
-            vramBar = Approach(vramBar, VramFrac(), 8f);
-            ramBar = Approach(ramBar, Pct(SystemMonitor.RamLoad), 8f);
+            // 막대·글자 값은 4ms 에 한 번(그리는 것은 모니터 주사율까지만이다). 지난 시간은 모아서 넘긴다
+            lookDt += dt; if (Own.Lean && lookDt < 0.004f) return; dt = lookDt; lookDt = 0f;
+            cpuBar = Approach(cpuBar, Pct(SystemMonitor.CpuTotal), 8f, dt);
+            gpuBar = Approach(gpuBar, Pct(SystemMonitor.Gpu3D), 8f, dt);
+            vramBar = Approach(vramBar, VramFrac(), 8f, dt);
+            ramBar = Approach(ramBar, Pct(SystemMonitor.RamLoad), 8f, dt);
             flash = Mathf.MoveTowards(flash, 0f, dt / 0.6f);
 
             histTimer -= dt;
@@ -332,7 +334,7 @@ namespace StutterFix
         private static float Max(float[] a) { float m = 0; for (int i = 0; i < a.Length; i++) if (a[i] > m) m = a[i]; return m; }
         private static float VramFrac() { float t = SystemInfo.graphicsMemorySize; return t > 0 && SystemMonitor.VramUsedMB > 0 ? Mathf.Clamp01(SystemMonitor.VramUsedMB / t) : 0f; }
         private static float Pct(float v) { return v < 0 ? 0f : Mathf.Clamp01(v / 100f); }
-        private static float Approach(float cur, float target, float speed) { return cur + (target - cur) * (1f - Mathf.Exp(-speed * Time.unscaledDeltaTime)); }
+        private float lookDt; private static float Approach(float cur, float target, float speed, float dt) { return cur + (target - cur) * (1f - Mathf.Exp(-speed * dt)); }
         private static float EaseOut(float t) { t = 1f - Mathf.Clamp01(t); return 1f - t * t * t; }
         private static void SaveConfig() { try { Main.Config.Save(Main.Entry); } catch { } }
 
@@ -1570,7 +1572,7 @@ namespace StutterFix
                 var t = toasts[i];
                 float y;
                 if (!toastY.TryGetValue(t, out y)) y = ty;
-                y = Approach(y, ty, 14f);   // 새 알림이 끼면 한 칸씩 밀려난다
+                y = Approach(y, ty, 14f, Time.unscaledDeltaTime);   // 새 알림이 끼면 한 칸씩 밀려난다
                 toastY[t] = y;
 
                 float age = now - t.Time;

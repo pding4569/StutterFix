@@ -13,7 +13,7 @@ namespace StutterFix
     internal static class BlurLean
     {
         internal const string Id = "StutterFix.BlurLean";
-        [DllImport("sfnative")] private static extern IntPtr sf_blur_event();
+        [DllImport("sfnative")] private static extern IntPtr sf_blur_event(); [DllImport("sfnative")] private static extern IntPtr sf_blur_plain_event(); private static IntPtr plain;
         [DllImport("sfnative")] private static extern void sf_blur_status(out Status s);
         [DllImport("sfnative")] private static extern void sf_blur_twin(int on);
         [StructLayout(LayoutKind.Sequential)] private struct Status { public ulong DepthPasses, EmptyPasses, Seen, Swapped, NotEmpty, TwinChecked, TwinBad, TwinPixels; public uint TwinMax, Learned, Bytes, Format; }
@@ -36,7 +36,7 @@ namespace StutterFix
                 var comp = cam.GetComponent(type) ?? cam.GetComponentInChildren(type, true); if (!comp) return;
                 var shader = AccessTools.Field(type, "shader").GetValue(comp) as Shader; if (!shader || !shader.isSupported) return;
                 IntPtr call = sf_blur_event(); if (call == IntPtr.Zero) { failed = true; return; }
-                Learn(shader, call); depthBegin = One(call, 1); depthEnd = One(call, 2); sceneBegin = One(call, 3); blurBegin = One(call, 4); blurEnd = One(call, 5);
+                Learn(shader, call); plain = sf_blur_plain_event(); depthBegin = One(call, 1); depthEnd = One(call, 2); sceneBegin = One(call, 3); blurBegin = One(call, 4); blurEnd = One(call, 5);
                 if (!patched) { kind = AccessTools.FieldRefAccess<object, int>(AccessTools.Field(type, "filterType")); new Harmony(Id).Hook(draw, prefix: new HarmonyMethod(typeof(BlurLean), nameof(Before)), finalizer: new HarmonyMethod(typeof(BlurLean), nameof(After))); patched = true; }
                 learned = true; Lg.I("[움직임 흐림] 준비됨");
             }
@@ -58,7 +58,7 @@ namespace StutterFix
         private static void After(bool __state) { if (__state) Graphics.ExecuteCommandBuffer(blurEnd); }
         private static void Attach(Camera c) { if (!c) return; camera = c; c.AddCommandBuffer(CameraEvent.AfterDepthTexture, depthEnd); c.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, sceneBegin); Camera.onPreRender += PreRender; }
         internal static int Buffers(Camera c) { return camera is object && ReferenceEquals(c, camera) ? 2 : 0; }   // 이 카메라에 우리가 달아 둔 명령 버퍼 수(깊이 그림이 없어도 된다: 본 장면 시작에서 정리한다)
-        private static void PreRender(Camera c) { if (ReferenceEquals(c, camera)) Graphics.ExecuteCommandBuffer(depthBegin); }
+        private static void PreRender(Camera c) { if (!ReferenceEquals(c, camera)) return; if (Own.Lean && plain != IntPtr.Zero) GL.IssuePluginEvent(plain, 1); else Graphics.ExecuteCommandBuffer(depthBegin); }
         private static void Detach()
         {
             if (camera) { camera.RemoveCommandBuffer(CameraEvent.AfterDepthTexture, depthEnd); camera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, sceneBegin); }

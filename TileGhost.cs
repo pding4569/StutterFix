@@ -183,8 +183,8 @@ namespace StutterFix
             // 숨긴 발광의 색은 매 프레임(엔진 함수를 거치지 않고 읽는다), 나머지 검사는 8프레임에 한 번씩 돌아가며
             bool direct = EngineRead.SpriteOk;
             for (int i = dim.Count - 1; i >= 0; i--) { var e = dim[i]; long p = EngineRead.Ptr(e.G); if (p == 0 || (direct ? EngineRead.SpriteAlpha(p) : e.G.color.a) != 0f) Glow(e, false); }
-            // 한 바퀴에 8프레임 또는 32ms 중 긴 쪽(1000 FPS 에서 8프레임은 8ms: 가벼운 구간에서 프레임당 약 9us 였다)
-            int round = Lean ? Mathf.Clamp((int)(0.032f / Mathf.Max(Time.unscaledDeltaTime, 0.0005f)), 8, 64) : 8;
+            // 한 바퀴에 8프레임 또는 128ms(60 FPS 의 8프레임) 중 긴 쪽. 늦게 보는 동안 그 타일은 여전히 투명하거나 화면 밖이라 그림은 같다
+            int round = !Lean ? 8 : Own.Lean ? Mathf.Clamp((int)(0.128f / Mathf.Max(Time.unscaledDeltaTime, 0.0005f)), 8, 256) : Mathf.Clamp((int)(0.032f / Mathf.Max(Time.unscaledDeltaTime, 0.0005f)), 8, 64);
             for (int left = (live.Count + round - 1) / round; left > 0 && live.Count > 0; left--)
             {
                 if (sweep >= live.Count) sweep = 0; var e = live[sweep++];

@@ -168,6 +168,8 @@
     <Compile Include="GameShape.cs" />
     <Compile Include="MeshWarm.cs" />
     <Compile Include="ShapeReuse.cs" />
+    <Compile Include="OwnLean.cs" />
+    <Compile Include="HitMeterNap.cs" />
     <Compile Include="DecoDiag.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="SoundWarm.cs" />
     <Compile Include="HitSoundBatch.cs" />

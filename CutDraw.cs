@@ -15,6 +15,7 @@ namespace StutterFix
     internal static class CutDraw
     {
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern IntPtr sf_cut_event();
+        [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern IntPtr sf_cut_row_event(IntPtr rows); private static IntPtr rowEvent;
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern void sf_cut_config(int mode, int cell, int merge, int most);
         [DllImport("sfnative", CallingConvention = CallingConvention.StdCall)] private static extern unsafe void sf_cut_status(Status* s);
         [StructLayout(LayoutKind.Sequential)]
@@ -112,14 +113,14 @@ namespace StutterFix
             if (on == watching) return; watching = on; if (on) Camera.onPreRender += PreRender; else Camera.onPreRender -= PreRender;
             if (on && pass == null)
             {
-                slots = Marshal.AllocHGlobal(Slots * 64); pass = new CommandBuffer[Slots];   // 놓지 않는다(512바이트): 이미 기록된 이벤트가 읽을 수 있다
+                slots = Marshal.AllocHGlobal(Slots * 64); rowEvent = sf_cut_row_event(slots); pass = new CommandBuffer[Slots];   // 놓지 않는다(512바이트): 이미 기록된 이벤트가 읽을 수 있다
                 for (int i = 0; i < Slots; i++) { pass[i] = new CommandBuffer { name = "StutterFix.CutDraw.행렬" }; pass[i].IssuePluginEventAndData(callback, 6, slots + i * 64); }
             }
         }
         private static unsafe void PreRender(Camera c)
         {
             if (!ReferenceEquals(c, camera) || begin == null) return;
-            slot = (slot + 1) % Slots; var m = GL.GetGPUProjectionMatrix(c.projectionMatrix, true) * c.worldToCameraMatrix; *(Matrix4x4*)(slots + slot * 64) = m; Graphics.ExecuteCommandBuffer(pass[slot]);
+            slot = (slot + 1) % Slots; var m = GL.GetGPUProjectionMatrix(c.projectionMatrix, true) * c.worldToCameraMatrix; *(Matrix4x4*)(slots + slot * 64) = m; if (Own.Lean && rowEvent != IntPtr.Zero) GL.IssuePluginEvent(rowEvent, slot); else Graphics.ExecuteCommandBuffer(pass[slot]);
         }
         // 후크·셰이더 알아보기·표 계산 버퍼. 곡 밖에서 한 번만(곡 중 첫 붙이기에서 하면 그 프레임이 길어진다)
         private static void Prepare()

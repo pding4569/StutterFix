@@ -242,7 +242,7 @@ namespace StutterFix
 
         internal static void Shutdown()
         {
-            HitMeterDirectKill = false;
+            HitMeterDirectKill = false; HitMeterNap.WakeAll();
             ClearHandles();
             Fast = Slow = KillFast = KillSlow = HandKilled = 0;
             swapped = tickSwapped = handSwapped = 0;
@@ -288,11 +288,12 @@ namespace StutterFix
             cr.SetAlpha(1f);   // 지난 눈금이 남긴 렌더러 투명도 (정점 색은 원래 코드가 방금 시작 색으로 넣었다)
             var shaderSlot = HitMeterShaderAlpha.TryAttach(target);
             Color cur = start;
-            return DOTween.To(() => cur, x => { cur = x; if (!ProbeNoAlpha) HitMeterShaderAlpha.Write(shaderSlot, cr, x.a / a0); }, endValue, duration).SetTarget(target);
+            var tween = DOTween.To(() => cur, x => { cur = x; if (!ProbeNoAlpha) HitMeterShaderAlpha.Write(shaderSlot, cr, x.a / a0); }, endValue, duration).SetTarget(target);
+            HitMeterNap.Add(tween, shaderSlot, cr, a0); return tween;
         }
         // 측정 전용(화면이 달라진다): 눈금 투명도 쓰기를 막아 캔버스 다시 묶기 비용의 상한을 잰다.
         internal static bool ProbeNoAlpha;
 
-        internal static string Summary() { return string.Format("오차 막대 눈금 가볍게 {0}개 (원래대로 {1}개), Kill 직접 {2}/검색 {3}, 손 종료 {4}", Fast, Slow, KillFast, KillSlow, HandKilled); }
+        internal static string Summary() { return string.Format("오차 막대 눈금 가볍게 {0}개 (원래대로 {1}개), Kill 직접 {2}/검색 {3}, 손 종료 {4}", Fast, Slow, KillFast, KillSlow, HandKilled) + ", 묶어 계산 " + HitMeterNap.State(); }
     }
 }

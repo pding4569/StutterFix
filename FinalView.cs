@@ -19,11 +19,11 @@ namespace StutterFix
 
         internal static bool Enabled = true, Off; internal static long Drawn; internal static string Why = "아직";
         private static readonly Call call = Draw; private static int code = 1;   // code: 1 아직, 0 됨, 음수 안 함
-        private static scrCamera owner; private static Camera cam; private static GameObject quad; private static Transform place, eye; private static MeshRenderer look; private static MeshFilter shape; private static Mesh mesh; private static Material material;
+        private static scrCamera owner; private static Camera cam; private static GameObject quad; private static Transform place; private static MeshRenderer look; private static MeshFilter shape; private static Mesh mesh; private static Material material;
         private static Matrix4x4 at, view, lens; private static Color back; private static CommandBuffer cb; private static bool fit; private static int next, cameras; private static float nextTime; private static Delegate a0, a1, a2;
         private static readonly List<Renderer> others = new List<Renderer>(); private static Camera[] all = new Camera[8]; private static readonly List<MonoBehaviour> parts = new List<MonoBehaviour>();
 #if DEV || AUTOTEST
-        internal static bool Force, Bend;   // Force: 멈춘 화면에서도(그림 비교용), Bend: 대조군(행렬을 조금 어긋나게)
+        internal static bool Force, Bend; internal static long Checked, Wrong;   // Force: 멈춘 화면에서도(그림 비교용), Bend: 대조군(행렬을 조금 어긋나게)
 #endif
 
         // 장면의 렌더러를 찾은 김에(BgCamSkip.Scan: 맵을 연 뒤, 장면이 바뀔 때)
@@ -32,7 +32,7 @@ namespace StutterFix
             canvas = null; var o = owner ? owner : scrCamera.instance; var oc = o ? o.Overlaycam : null;
             foreach (var c in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None)) if (c.isRootCanvas && c.renderMode != RenderMode.ScreenSpaceOverlay && (c.gameObject.layer == 20 || c.renderMode == RenderMode.ScreenSpaceCamera && c.worldCamera && ReferenceEquals(c.worldCamera, oc))) { canvas = c.name; break; } }
 
-        private static string canvas; private static int wide, high;
+        private static string canvas; private static int wide, high, lookId; private static bool fresh = true; internal static long Builds;
         // 매 프레임, 그리기 전
         internal static void Step(scrCamera sc)
         {
@@ -46,14 +46,21 @@ namespace StutterFix
                 if (!ReferenceEquals(sc, owner)) { Release(); owner = sc; next = 0; }
                 // 꺼진 카메라는 화면 크기가 바뀌어도 비율을 다시 계산하지 않는다: 한 프레임 원래대로 그리게 하고 다음 프레임에 다시 맡는다
                 int sw = Screen.width, sh = Screen.height; if (sw != wide || sh != high) { wide = sw; high = sh; next = 0; if (Off) { Release(); return; } }
-                if (Time.frameCount >= next && Time.unscaledTime >= nextTime || next == 0 || Camera.allCamerasCount + (Off ? 1 : 0) != cameras || !ReferenceEquals(Camera.onPreCull, a0) || !ReferenceEquals(Camera.onPreRender, a1) || !ReferenceEquals(Camera.onPostRender, a2)) { next = Time.frameCount + 30; nextTime = Time.unscaledTime + 0.1f; string no = Look(sc); fit = no == null; Why = no ?? "됨"; }
-                want = fit && quad.activeInHierarchy && !sc.enableCustomFPS && !FrameGen.Active && !ScreenEffects.Enabled && !Fsr.Active && !HalfRender.Enabled;
-                if (want) for (int i = 0; i < others.Count; i++) { var r = others[i]; if (r && !ReferenceEquals(r, look) && r.enabled && r.gameObject.activeInHierarchy) { want = false; break; } }
-                if (want && Off && cam.enabled) want = false;   // 다른 곳이 다시 켰다
+                if (Time.frameCount >= next && Time.unscaledTime >= nextTime || next == 0 || Camera.allCamerasCount + (Off ? 1 : 0) != cameras || !ReferenceEquals(Camera.onPreCull, a0) || !ReferenceEquals(Camera.onPreRender, a1) || !ReferenceEquals(Camera.onPostRender, a2)) { next = Time.frameCount + 30; nextTime = Time.unscaledTime + 0.1f; string no = Look(sc); fresh = true; fit = no == null; Why = no ?? "됨"; }
+                bool lean = Own.Lean && EngineRead.CamOk; long q = lean ? EngineRead.Ptr(quad) : 0, e = lean ? EngineRead.Ptr(cam) : 0; lean = q != 0 && e != 0; int seen = lean ? EngineRead.ActiveInHierarchy(q) : -1;
+                want = fit && (seen < 0 ? quad.activeInHierarchy : seen != 0) && !sc.enableCustomFPS && !FrameGen.Active && !ScreenEffects.Enabled && !Fsr.Active && !HalfRender.Enabled;
+                if (want) for (int i = 0; i < others.Count; i++) { var r = others[i]; long rp = lean ? EngineRead.Ptr(r) : 0; if (rp != 0 && EngineRead.RendererOk(rp) && !EngineRead.RendererEnabled(rp)) continue; if (r && !ReferenceEquals(r, look) && r.enabled && r.gameObject.activeInHierarchy) { want = false; break; } }
+                int on = lean ? EngineRead.BehaviourOn(e) : -1; if (want && Off && (on < 0 ? cam.enabled : on != 0)) want = false;   // 다른 곳이 다시 켰다
                 if (!want) { if (Off) Release(); return; }
                 if (code > 0) { code = SfNative.Ready && EngineRead.Module != 0 ? sf_final_view((IntPtr)EngineRead.Module, Marshal.GetFunctionPointerForDelegate(call)) : -100; if (code != 0) { Why = "엔진 코드 " + code; Lg.I("[마지막 그림] 안 씀: " + Why); return; } Lg.I("[마지막 그림] 준비됨"); }
-                Matrix4x4 p = place.localToWorldMatrix, v = cam.worldToCameraMatrix, l = cam.projectionMatrix; Color c = cam.backgroundColor; var m = look.sharedMaterial; var s = shape.sharedMesh;
-                if (cb == null || !ReferenceEquals(m, material) || !ReferenceEquals(s, mesh) || p != at || v != view || l != lens || c != back) { at = p; view = v; lens = l; back = c; material = m; mesh = s; Build(); }
+                // 재질·메시·값은 번호가 그대로면 지난번 것이다. Look 을 한 프레임에는 모두 새로 읽는다
+                Matrix4x4 p = place.localToWorldMatrix, v = cam.worldToCameraMatrix, l = cam.projectionMatrix; Color c = lean ? EngineRead.CamBack(e) : cam.backgroundColor; long lp = lean ? EngineRead.Ptr(look) : 0; int id = lp != 0 && EngineRead.RendererOk(lp) ? EngineRead.MaterialId(lp) : 0;
+                var m = id != 0 && id == lookId && !fresh && EngineRead.Ptr(material) != 0 ? material : look.sharedMaterial; lookId = id; var s = lean && !fresh && EngineRead.Ptr(mesh) != 0 ? mesh : shape.sharedMesh; fresh = false;
+#if DEV || AUTOTEST
+                if (BgCamSkip.LeanVerify && lean) { Checked++; if (!p.Equals(place.localToWorldMatrix) || !v.Equals(cam.worldToCameraMatrix) || !c.Equals(cam.backgroundColor) || !ReferenceEquals(m, look.sharedMaterial) || !ReferenceEquals(s, shape.sharedMesh) || EngineRead.BehaviourOn(e) == 1 != cam.enabled || EngineRead.ActiveInHierarchy(q) == 1 != quad.activeInHierarchy) Wrong++; }
+#endif
+                // 카메라 묶음은 거의 매 프레임 움직인다: 자리가 달라졌으면 행렬을 끝까지 견줄 것 없이 다시 묶는다
+                if (cb == null || !ReferenceEquals(m, material) || !ReferenceEquals(s, mesh) || lean && (p.m03 != at.m03 || p.m13 != at.m13) || p != at || v != view || l != lens || c != back) { at = p; view = v; lens = l; back = c; material = m; mesh = s; Build(); Builds++; }
                 if (!Off) { cam.enabled = false; Off = true; }
             }
             catch (Exception x) { Release(); code = -101; Why = x.GetType().Name; Lg.I("[마지막 그림] 안 씀: " + x); }
@@ -103,6 +110,6 @@ namespace StutterFix
         internal static void Release() { if (Off && cam) cam.enabled = true; Off = false; }
         internal static void Shutdown() { Release(); owner = null; if (code == 0) { sf_final_view((IntPtr)EngineRead.Module, IntPtr.Zero); code = 1; } if (cb != null) { cb.Release(); cb = null; } }
 
-        internal static string State() { return "켬 " + Enabled + ", 지금 " + (Off ? "사각형만" : "카메라") + ", 그림 " + Drawn + "번, " + Why + ", 층 20 렌더러 " + others.Count + (material ? ", " + material.shader.name + " 차례 " + material.renderQueue : ""); }
+        internal static string State() { return "켬 " + Enabled + ", 지금 " + (Off ? "사각형만" : "카메라") + ", 그림 " + Drawn + "번, 다시 묶음 " + Builds + ", " + Why + ", 층 20 렌더러 " + others.Count + (material ? ", " + material.shader.name + " 차례 " + material.renderQueue : ""); }
     }
 }

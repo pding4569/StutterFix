@@ -2319,6 +2319,7 @@ namespace StutterFix
                     { var gm = UnityEngine.Scripting.GarbageCollector.GCMode; bool on = UnityEngine.Scripting.GarbageCollector.CollectIncremental(1000000); Log("[GC 시작] 방식 " + gm + " 남음 " + on + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true; }
                 case "shapeverify": Log("[모양 대조] " + (arg == "fresh" ? ShapeReuse.Fresh() : ShapeReuse.Verify(arg == "bend"))); return true;
                 case "meshcache": Log("[메시 표] " + FloorMesh.cache.Count + "개, 전체 메시 " + Resources.FindObjectsOfTypeAll<Mesh>().Length + " | " + arg); return true;
+                case "ownlean": if (arg == "on" || arg == "off") Own.Lean = arg == "on"; Log("[우리 관리 일] " + Own.State() + " | 마지막 그림 " + FinalView.State() + " | 배경 " + BgCamSkip.LeanState() + ", 마지막 그림 대조 " + FinalView.Checked + " 다름 " + FinalView.Wrong + ", 배경 바로 그림 " + BgCamSkip.Drawn); return true;
                 case "matcount": Log("[재질 수] " + Resources.FindObjectsOfTypeAll<Material>().Length + " | 섞기 재질 지움 " + LeakGuard.BlendMaterialsFreed + " 그림 재질 지움 " + LeakGuard.SpriteMaterialsFreed); return true;
                 case "bakecount": Log("[처음 값 기록] " + (GpuDecoPlayer.RuntimeInitialized ? DecoBake.InitialCount.ToString() : "없음") + " | 그림 건너뜀 " + ImagePrefetch.LoadedSkipped + " | VRAM 게임 " + SystemMonitor.VramGameMB.ToString("F0") + "MB 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true;
                 case "fpahead": Log("[지문] " + LoadFix.AheadCheck() + " | 층 " + BgCamSkip.LayerSame + "/" + BgCamSkip.LayerDiff); return true;
@@ -2466,6 +2467,7 @@ namespace StutterFix
                         return true;
                     }
                 case "meterinfo": Log("[meterinfo] " + EngineCensus.MeterInfo()); return true;
+                case "meternap": if (arg == "on" || arg == "off") { HitMeterNap.Enabled = arg == "on"; if (arg == "off") HitMeterNap.WakeAll(); } else if (arg == "verify") HitMeterNap.Verify = true; else if (arg == "verify off") HitMeterNap.Verify = false; else if (arg == "bend") HitMeterNap.Bend = true; else if (arg == "unbend") HitMeterNap.Bend = false; Log("[눈금 묶음] " + HitMeterNap.State()); return true;
                 case "meternoalpha": HitMeterFade.ProbeNoAlpha = arg.Trim() == "on"; Log("[meternoalpha] " + HitMeterFade.ProbeNoAlpha); return true;
                 case "meteralpha": Log("[meteralpha] " + HitMeterShaderAlpha.Command(arg)); return true;
                 case "alphaprobe": Log("[alphaprobe] " + HitMeterAlphaProbe.Run()); return true;

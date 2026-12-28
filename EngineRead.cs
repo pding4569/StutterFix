@@ -110,6 +110,35 @@ namespace StutterFix
             int bit = *(int*)(mod + SysIndexRva);
             return (sc[idx] & (1UL << bit)) != 0 ? 1 : 0;
         }
+        // Camera: 기계어로 확인한 자리. 켜짐·끔은 BehaviourOn, 나머지는 [카메라+자리] 를 그대로 돌려주는 한 줄짜리 함수들이다
+        static bool camTried, camOk;
+        static readonly byte[] CamDepthGet = { 0xF3,0x0F,0x10,0x81,0x34,0x04,0x00,0x00,0xC3 }, CamMaskGet = { 0x8B,0x81,0x2C,0x04,0x00,0x00,0xC3 }, CamClearGet = { 0x8B,0x81,0x08,0x04,0x00,0x00,0xC3 },
+            CamRectGet = { 0x0F,0x10,0x81,0x1C,0x04,0x00,0x00,0x0F,0x11,0x02,0xC3 }, CamBackGet = { 0x0F,0x10,0x91,0x0C,0x04,0x00,0x00,0x0F,0x28,0xC2,0xF3,0x0F,0x11,0x12 }, CamTargetGet = { 0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x81,0xC1,0x3C,0x03,0x00,0x00,0xE8,0xDE,0x13,0x09,0x00 },
+            CamCmdGet = { 0x4C,0x8B,0x89,0x70,0x05,0x00,0x00,0x33,0xC0,0x44,0x8B,0xC0,0x4D,0x85,0xC9,0x74,0x20,0x48,0x8B,0x89,0x60,0x05,0x00,0x00,0x48,0x83,0xC1,0x10,0x0F,0x1F,0x40,0x00,0x03,0x01,0x48,0x8D,0x49,0x20,0x41,0xFF,0xC0,0x49,0x63,0xD0,0x49,0x3B,0xD1,0x72,0xEF,0xC3 };
+        internal static bool CamOk { get { if (!camTried) { camTried = true; camOk = MoreOk && Match(0x2DA830, BehaviourGetEnabled) && Match(0x75300, CamDepthGet) && Match(0x75450, CamMaskGet) && Match(0x75810, CamClearGet) && Match(0x76630, CamRectGet) && Match(0x757D0, CamBackGet) && Match(0x76B30, CamTargetGet) && Match(0x78D60, CamCmdGet); } return camOk; } }
+        internal static int BehaviourOn(long p) { return *(long*)(*(long*)p + 0xC8) == mod + 0x2DA830 ? *(byte*)(p + 0x28) != 0 ? 1 : 0 : -1; }   // -1: 원래 API 로 (CamOk 일 때만)
+        internal static int CamTargetId(long c) { return *(int*)(c + 0x33C); }
+        internal static int CamClear(long c) { return *(int*)(c + 0x408); }
+        internal static UnityEngine.Color CamBack(long c) { return *(UnityEngine.Color*)(c + 0x40C); }
+        internal static bool CamFull(long c) { float* r = (float*)(c + 0x41C); return r[0] == 0f && r[1] == 0f && r[2] == 1f && r[3] == 1f; }
+        internal static int CamMask(long c) { return *(int*)(c + 0x42C); }
+        internal static float CamDepth(long c) { return *(float*)(c + 0x434); }
+        internal static bool CamNoCommands(long c) { return *(long*)(c + 0x570) == 0; }
+        // 관리 객체 주소 목록에서 i 부터 처음으로 '켜졌을 수 있는' 것의 번호(없으면 n). 목록이 객체를 붙잡고 있어 주소는 그대로고, 지워진 객체는 [주소+0x10] 이 0 이다
+        internal static int NextOn(long[] at, int n, int i)
+        {
+            fixed (long* a = at) for (; i < n; i++) { long p = *(long*)(a[i] + 0x10); if (p != 0 && *(byte*)(p + 0x28) != 0) break; } return i;
+        }
+        internal static int NextLit(long[] at, int n, int i, int layer)   // 렌더러: 켜짐, 강제 끔 아님, 그 레이어, 활성(아직 계산 안 됨도 포함)
+        {
+            fixed (long* a = at) for (; i < n; i++)
+            {
+                long p = *(long*)(a[i] + 0x10); if (p == 0 || *(byte*)(p + 0x1BC) == 0 || *(byte*)(p + 0x138) != 0) continue;
+                long go = *(long*)(p + 0x20); if (*(int*)(go + 0x40) == layer && *(byte*)(go + 0x47) != 0) break;
+            }
+            return i;
+        }
+        internal static bool RowOk(long address, UnityEngine.Object o, bool renderer) { long p = Ptr(o); return p == 0 || *(long*)(address + 0x10) == p && (renderer ? RendererOk(p) : BehaviourOn(p) >= 0); }
         internal static bool RendererEnabled(long r) { return *(byte*)(r + 0x1BC) != 0; }
         internal static bool ForceOff(long r) { return *(byte*)(r + 0x138) != 0; }
         // SpriteRenderer.color 의 알파: SpriteRenderer_Get_Custom_PropColor 가 [R+0x1EC] 의 16바이트를 그대로 돌려준다

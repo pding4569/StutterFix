@@ -846,7 +846,7 @@ namespace StutterFix
             if (r.Running) { Killed++; Complete(r); }
             return false;
         }
-        public static void PlayingPrefix() { if (jobs.Count > 0) Flush(); }
+        public static void PlayingPrefix() { HitMeterNap.WakeAll(); if (jobs.Count > 0) Flush(); }
         public static void PlayingPostfix(List<Tween> __0, ref List<Tween> __result)
         {
             int n = 0;

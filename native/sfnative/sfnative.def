@@ -235,3 +235,5 @@ EXPORTS
     sf_walk_status @232
     sf_object_room @233
     sf_object_layers @234
+    sf_cut_row_event @235
+    sf_blur_plain_event @236

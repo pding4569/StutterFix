@@ -572,7 +572,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 Try(() => HitTextPoolAudit.Install(harmony));
 #endif
 
-                HitMeterFade.Install(harmony);
+                HitMeterFade.Install(harmony); HitMeterNap.Install(harmony);
 
                 HitMeterShaderAlpha.Enabled = Config.HitMeterShaderAlpha;
 
@@ -1634,9 +1634,10 @@ Try(RenderCallbackScan.Shutdown);
         private static void OnUpdateBody(UnityModManager.ModEntry modEntry, float dt)
 
         {
-            EditorPanelLazy.Tick();
-            PlayWorkers.Tick(); DecoDetach.Pump(); EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); TileRest.Tick(); ScriptRest.Tick(); MeshWarm.GameTick(); LoadFix.FpWarmTick();
-            LazySprite.DrainStep(); HitSoundBatch.LateResolve(); Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick();
+            bool all = Own.Due();   // 거짓이면 상태만 살피는 일은 쉰다(곡 중 4ms 간격, OwnLean.cs). 차례는 원래 그대로다
+            if (all) { EditorPanelLazy.Tick(); PlayWorkers.Tick(); }
+            DecoDetach.Pump(); if (all) { EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); } TileRest.Tick(); ScriptRest.Tick(); if (all) { MeshWarm.GameTick(); LoadFix.FpWarmTick(); }
+            LazySprite.DrainStep(); HitSoundBatch.LateResolve(); if (all) { Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick(); }
 
 
             // Ctrl+F5: 게임을 켠 채로 새 DLL을 불러온다. 옛 코드는 여기서 바로 빠져나가야 한다.
@@ -1674,9 +1675,9 @@ if (Edition.AutoTest && AutoTest.ReloadNow) { AutoTest.ReloadNow = false; Reques
 
             long q = System.Diagnostics.Stopwatch.GetTimestamp();
 
-            GcControl.Tick(dt); Tk(0, ref q);
+            GcControl.Tick(dt); Tk(0, ref q); if (!all && !Hitch.Playing) all = true;   // 방금 곡이 끝났다
 
-            RestartAdvisor.Tick(); if (Edition.AutoTest) {
+            if (all) RestartAdvisor.Tick(); if (Edition.AutoTest) {
 
 #if DEV || AUTOTEST
 
@@ -1684,7 +1685,7 @@ AutoTest.Tick();
 
 #endif
 
-} SettingsStore.Tick(); FrameGen.Tick(); TwoScale.Tick(); CutDraw.Tick(); BlurLean.Tick(); FilterLean.Tick(); FilterFuse.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); LowEnd.PriorityTick(); LowEnd.AutoTick(); LowEnd.MenuCapTick(); Updater.Tick(); TileCull.Tick(); HarmonyPageGuard.Hold(); LeakGuard.Tick(); Resilience.Tick(); if (Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
+} if (all) SettingsStore.Tick(); if (all || Config.FrameGenOutside >= 2) FrameGen.Tick(); if (all || Config.TwoScale) TwoScale.Tick(); CutDraw.Tick(); if (all) { BlurLean.Tick(); FilterLean.Tick(); FilterFuse.Tick(); FilterRest.Tick(); BarCut.Tick(); PcTune.Tick(); ThreadScheduling.Tick(); RenderThreadScheduling.Tick(); } if(FrameQueueDelay.Enabled)FrameQueueDelay.Tick(); if (all) LowEnd.PriorityTick(); LowEnd.AutoTick(); if (all) { LowEnd.MenuCapTick(); Updater.Tick(); } TileCull.Tick(); HarmonyPageGuard.Hold(); if (all) { LeakGuard.Tick(); Resilience.Tick(); } if (all && Hitch.Settled && Time.realtimeSinceStartup > 30f) Compat.LogSharedPatches(); Tk(1, ref q);
 
 #if DEV || AUTOTEST
 
@@ -1692,8 +1693,7 @@ AutoTest.Tick();
 
 #endif
 
-            FastJson.PrefetchTick();
-            JitWarm.Tick();
+            if (all) { FastJson.PrefetchTick(); JitWarm.Tick(); }
             AnimPool.Tick();
             TagIndex.Tick();
             GpuDecoPlayer.Tick();
@@ -1706,9 +1706,9 @@ AutoTest.Tick();
 
             MoveApply.Tick(); Tk(5, ref q);
 
-            VramGuard.Tick(); Tk(6, ref q);
+            if (all) VramGuard.Tick(); Tk(6, ref q);
 
-            ImagePrefetch.LogAfterLoad(); ImagePrefetch.TickEarly(); ImagePrefetch.BgTick(); GameScreenButton.Tick(); Tk(7, ref q);
+            if (all) { ImagePrefetch.LogAfterLoad(); ImagePrefetch.TickEarly(); ImagePrefetch.BgTick(); GameScreenButton.Tick(); } Tk(7, ref q);
 
 
 

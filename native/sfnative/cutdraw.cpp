@@ -701,6 +701,9 @@ int __stdcall sf_cut_notes(int on,char* out,int size)
     for(size_t i=0;i<notes.size() && at<size-160;i++) { auto& x=notes[i]; at+=sprintf_s(out+at,size-at,"%llu ps %p vs %p kind %d n %u stride %u bits %u\n",static_cast<unsigned long long>(x.count),x.k.ps,x.k.vs,x.k.kind,x.k.n,x.k.stride,x.k.bits); } if(rawAt && at+rawAt+2<size) at+=sprintf_s(out+at,size-at,"%s",rawNote); return at;
 }
 void* __stdcall sf_cut_event() { return reinterpret_cast<void*>(&Event); }
+// GL.IssuePluginEvent 로 부르는 길: 행렬 칸 번호만 넘긴다(명령 묶음 실행보다 메인 스레드가 가볍다)
+static char* rowBase; static void __stdcall RowEvent(int slot) { if(rowBase && slot>=0 && slot<8) Event(6,rowBase+slot*64); }
+void* __stdcall sf_cut_row_event(void* rows) { rowBase=static_cast<char*>(rows); return reinterpret_cast<void*>(&RowEvent); }
 void __stdcall sf_cut_config(int mode,int cell,int merge,int most) { most=std::max(4,most); { int id[4]; __cpuid(id,1); if(!(id[2]&(1<<19))) mode=0; }   // SSE4.1 이 없는 CPU 에서는 쓰지 않는다
     cfgCell=cell; cfgMerge=merge; cfgMost=most; cfgMode=mode; }   // 바뀐 값은 다음 장면부터, 옛 계획은 Begin 이 버린다
 void __stdcall sf_cut_status(SfCutStatus* out) { if(!out) return; AcquireSRWLockShared(&statLock); *out=published; ReleaseSRWLockShared(&statLock); }

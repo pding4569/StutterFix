@@ -230,6 +230,8 @@ void __stdcall Event(int id,void* data)
 uint32_t BlurRule() { return filters[1].st.rule; }
 extern "C" {
 void* __stdcall sf_blur_event() { return reinterpret_cast<void*>(&Event); }
+static void __stdcall PlainEvent(int id) { if(id>=1 && id<=5) Event(id,nullptr); }
+void* __stdcall sf_blur_plain_event() { return reinterpret_cast<void*>(&PlainEvent); }
 void __stdcall sf_blur_status(SfBlurStatus* out) { if(out) *out=st; }   // 진단용: 렌더 스레드와 겹쳐 읽어 값이 조금 어긋나도 된다
 void __stdcall sf_blur_twin(int on) { twin=on; if(on) { st.twinChecked=st.twinBad=st.twinPixels=0; st.twinMax=0; for(auto& f:filters) { f.st.twinChecked=f.st.twinBad=f.st.twinPixels=0; f.st.twinMax=0; } } }
 void __stdcall sf_filter_status(int k,SfFilterStatus* out) { if(out && k>=0 && k<FILTERS) *out=filters[k].st; }
