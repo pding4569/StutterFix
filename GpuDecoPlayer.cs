@@ -358,11 +358,23 @@ namespace StutterFix
         }
         static void BeforeControllerUpdate() => TryStart();
         // 에디터 재생에서는 scrController.Update 앞 후크가 불리지 않아 Tick 에서도 같은 시도를 한다(한 번만 켜진다).
+        // 편집기 재생을 첫 타일부터 시작할 때: 준비가 끝난 바로 그 프레임의 LateUpdate 뒤(그리기 전)에 켠다(2026-12-29).
+        // 예전에는 곡 시계가 시작된 뒤(두 프레임쯤 뒤) 켜서, 화면이 한 번 나온 다음 0.13초(Arche) 더 멈췄다. 첫 켜기에는 셰이더를 만들며
+        // 렌더 스레드를 기다리는 0.16초가 더 붙었다. 게임 화면이 시작 키 전에 켜는 것(preStart)과 같은 길이다. 중간 타일부터면 따라잡기가 있어 예전대로.
+        internal static bool EditorEarly = true; internal static int EditorEarlyStarts; static bool editorReady; internal static bool EditorReadyNow { get { return editorReady; } }
+        internal static void EditorReady()
+        {
+            if (!EditorEarly || !Product || !RuntimeInitialized || pending != null || lifetime.Blocked || !lifetime.Prepared || lifetime.Attempted) return;
+            var e = scnEditor.instance; if (!e || !e.playMode || GCS.checkpointNum != 0) return;
+            editorReady = true;
+            try { TryStart(); if (lifetime.Attempted && !lifetime.Blocked && DecoBake.GpuLiveActive) EditorEarlyStarts++; }
+            finally { editorReady = false; }
+        }
         static void TryStart()
         {
             if (!Product || lifetime.Blocked || !lifetime.Prepared) return;
             var c = ADOBase.controller; var song = scrConductor.instance;
-            bool preStart = DrawCollapsePolicy.PreStartActivate && c && c.gameworld && !c.paused && !(scnEditor.instance) && CurrentState(c) == States.Start; // 시작 키 전에는 따라잡을 효과가 없다(InCatchUp 은 다시 하기 뒤 몇 초 켜져 있어 활성화가 키를 누른 뒤로 밀렸다)
+            bool preStart = DrawCollapsePolicy.PreStartActivate && c && c.gameworld && !c.paused && (editorReady || !(scnEditor.instance) && CurrentState(c) == States.Start); // 시작 키 전에는 따라잡을 효과가 없다(InCatchUp 은 다시 하기 뒤 몇 초 켜져 있어 활성화가 키를 누른 뒤로 밀렸다)
 #if AUTOTEST
             if (c && song && !song.hasSongStarted && lifetime.Prepared && !lifetime.Attempted && (Time.frameCount % 240) == 0)
                 Lg.I("[GPU 장식] 시작 전 대기 점검: preStart " + preStart + " gameworld " + c.gameworld + " paused " + c.paused + " 상태 " + CurrentState(c) + " 따라잡기 " + EffectBudget.InCatchUp + " 에디터 " + (bool)scnEditor.instance + " 오디오정지 " + AudioListener.pause + " timeScale " + Time.timeScale);
@@ -371,7 +383,7 @@ namespace StutterFix
             if (scnEditor.instance && !scnEditor.instance.playMode) return;
             // 시작 직후 60프레임(따라잡기)에는 효과가 원본 경로로 도는 순간이 있어, 그때 켜면 곧바로 원본으로 복귀한다(편집기 중간 시작).
             // 이어받기가 켜져 있으면 따라잡는 중에 만들어진 네이티브 트윈도 GPU 가 받으므로 기다리지 않는다(로딩으로 멈춘 첫 프레임 바로 뒤에 켜서, 곡 0.6초의 190ms 끊김을 로딩에 붙인다).
-            if (song.songposition_minusi > 0.5 && (DrawCollapsePolicy.AdoptNativeTweens && DrawCollapsePolicy.ActivateInCatchUp ? EffectBudget.InReplay : EffectBudget.InCatchUp)) return;
+            if (!editorReady && song.songposition_minusi > 0.5 && (DrawCollapsePolicy.AdoptNativeTweens && DrawCollapsePolicy.ActivateInCatchUp ? EffectBudget.InReplay : EffectBudget.InCatchUp)) return;
             if (!lifetime.TryActivate()) return;
             // 첫 타일을 치기 전이면(현재 타일 0) 이 프레임의 켜기 비용은 곡 시작 처리로 본다.
             try { var fl = c.currFloor; if (fl != null && fl.seqID == 0) PerfOverlay.GraceForGpuDecoStart(); } catch { }

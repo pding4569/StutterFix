@@ -362,6 +362,7 @@ namespace StutterFix
         private static void Step()
         {
             lastStep = Time.frameCount;
+            if (ReadyNow && !early) try { GpuDecoPlayer.EditorReady(); } catch (Exception ex) { Lg.I("[GPU 장식] 재생 준비 프레임에 켜기 실패: " + ex.Message); }
             try
             {
                 if (!Hitch.Playing) blocked = needReset = false;

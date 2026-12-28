@@ -2132,7 +2132,10 @@ namespace StutterFix
             GpuRecoveryFault("activation_after_capture");
             for (int s = 0; s < gpuLiveSlices.Count; s++)
                 gpuLiveSlices[s].FlushDirty();ActMark("더티올리기");
-            gpuLiveTurnOnBakeTime = BakeTime;
+            // 곡 시계가 돌기 전에 켰으면(게임 화면의 시작 키 전, 편집기 재생 준비 프레임) 이 값은 지난 재생이 멈춘 시각이다. 그대로 적으면 이번 재생이 같은 시각에
+            // 일시정지된 채 꺼질 때 "방금 켰다"로 보고 값 되돌리기를 건너뛰어, 원본 장식이 곡 처음 상태로 나왔다(Exit 20.002146초, 2026-12-29). NaN 이면 늘 되돌린다.
+            var turnOnSong = scrConductor.instance;
+            gpuLiveTurnOnBakeTime = GpuDecoPlayer.EditorReadyNow || !turnOnSong || !turnOnSong.hasSongStarted ? double.NaN : BakeTime;
             gpuLiveEnabledAt = Time.realtimeSinceStartup;
             gpuLivePortalObserved = false;
             gpuLiveCurrentSlice = -1;
@@ -2329,7 +2332,7 @@ namespace StutterFix
             LogGpuLiveCost(reason);
 #endif
             GpuLog("on=False owned=0 originals_restored=" + restored + " reason=" + reason
-                +" song="+time.ToString("F6",Inv)
+                +" song="+time.ToString("F6",Inv)+" sync="+syncValues+" turn_on="+gpuLiveTurnOnBakeTime.ToString("F6",Inv)
                 +" resumed_recs="+resumed+" resume_expected="+(resume?.Count??0)+" unobserved_order="+unknownOrders
                 +" restore_ms="+((Stopwatch.GetTimestamp()-restoreBegin)*1000.0/Stopwatch.Frequency).ToString("F6",Inv));
         }

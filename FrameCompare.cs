@@ -196,6 +196,7 @@ namespace StutterFix
                 return true;
             }
             var a = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (a.Length == 2 && a[0] == "audit") { Full = a[1] == "on"; Log("audit=" + a[1]); return true; }
             if (a.Length == 2 && a[0] == "filters" && (a[1] == "off" || a[1] == "on"))
             {
                 p.RestoreCapture();
@@ -448,6 +449,8 @@ namespace StutterFix
             unchecked { foreach (string v in values) { foreach (char c in v) h = (h ^ c) * 1099511628211UL; h = (h ^ 0xFFFF) * 1099511628211UL; } }
             return h;
         }
+        // 장면의 렌더러를 모두 적어 두고 앞뒤를 비교(Arche 16만 개, 한 장에 14초). 같은 멈춤에서 두 번 찍어 같은지 보는 것으로 충분하므로 기본은 끔: framecmp audit on
+        internal static bool Full;
         FrameCompareState State()
         {
             var state = new FrameCompareState();
@@ -459,10 +462,10 @@ namespace StutterFix
             state.Entries.Add("screen", screen);
             // Only these game sprites animate via a material uniform. Read sharedMaterial
             // to avoid cloning it; ordinary renderer fields cannot detect this drift.
-            var planetSprites = new HashSet<int>(Resources.FindObjectsOfTypeAll<PlanetSprite>()
+            var planetSprites = !Full ? new HashSet<int>() : new HashSet<int>(Resources.FindObjectsOfTypeAll<PlanetSprite>()
                 .Where(p => p && p.gameObject.scene.IsValid() && p.meshRenderer)
                 .Select(p => p.meshRenderer.GetInstanceID()));
-            var renderers = Resources.FindObjectsOfTypeAll<Renderer>().Where(r => r && r.gameObject.scene.IsValid()).OrderBy(r => r.GetInstanceID()).ToArray();
+            var renderers = !Full ? new Renderer[0] : Resources.FindObjectsOfTypeAll<Renderer>().Where(r => r && r.gameObject.scene.IsValid()).OrderBy(r => r.GetInstanceID()).ToArray();
             foreach (var r in renderers)
             {
                 var entry = new FrameCompareState.Entry { Label = r.name.Replace('\n', ' ').Replace('\r', ' '),
