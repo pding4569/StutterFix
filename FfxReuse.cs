@@ -555,7 +555,7 @@ namespace StutterFix
         public static void PassPrefix(List<scrFloor> floors, List<LevelEvent> events)
         {
             if (verifying) return;
-            passCount++; if (!PrepEditing()) planJob = null;   // 재생의 붙이기가 시작되면 계획은 쓸모없다(지난 맵 이벤트를 붙잡지 않게)
+            passCount++; if (!PrepEditing()) { planJob = null; leftPath = ADOBase.levelPath ?? ""; }   // 재생의 붙이기가 시작되면 계획은 쓸모없다(지난 맵 이벤트를 붙잡지 않게)
             // 전체 타일을 다시 만드는 처리: 지금까지 붙은 누르는 소리 효과는 이 처리에서 없어지고, 필요한 것은 다시 Add 로 붙는다
             try { var allFloors = ADOBase.lm != null ? ADOBase.lm.listFloors : null; if (allFloors != null && floors != null && (ReferenceEquals(floors, allFloors) || floors.Count == allFloors.Count)) holdAdded = false; } catch { }
             inPass = Enabled && !ForceOff;

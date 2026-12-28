@@ -37,9 +37,16 @@ namespace StutterFix
             public Type[][] Plan; public LevelEvent[][] Ev; public bool Split; public float Bpm, Pitch; public int Decoded, Track, Planned, SkipInactive, SkipNull;
             public int Floor, Pos; public GameObject Host; public int HostUsed; public Parked P;
             public float Since; public int Frames; public double Ms; public bool Done, Logged;
+            public List<Component> Old; public List<GameObject> OldTiles; public int Dropped;   // 지난 맵이 타일에 남긴 것
             public readonly List<ffxRecolorFloorPlus> Recolors = new List<ffxRecolorFloorPlus>();
         }
         private static PrepState prep;
+        // 남겨 둔 효과가 어느 맵의 것인가. 편집기 안에서 다른 맵을 열면(Ctrl+O) 타일 물체가 다시 쓰여 지난 맵의 효과가 그대로 붙어 있는데,
+        // 예전에는 '남겨 둔 것이 있다 = 이 맵을 한 번 재생했다'로 보고 미리 붙이기를 건너뛰어 첫 재생이 전부 새로 붙였다
+        // (DD 19만 4천 개, Arche 10만 2천 개, 2026-12-29). 다른 맵의 것이면 쉬는 프레임에 조금씩 지우고 새로 연 맵처럼 미리 붙인다.
+        private static string leftPath;
+        internal static bool ClearLeft = true;
+        internal static int ClearedLeft;
         private static Dictionary<LevelEventType, Type> prepMap;
 
         private static Dictionary<LevelEventType, Type> PrepMap()
@@ -108,12 +115,17 @@ namespace StutterFix
                 if (p != null && !p.Logged && p.Plan != null) PrepLog(p);
                 prep = p = new PrepState { Floors = floors, FloorCount = floors.Count, Path = path, Pass = passCount, Since = Time.unscaledTime };
                 Prune();   // 지난 맵의 것(지워진 물체)은 빼고 본다
-                if (pending.Count > 0 || parked.Count > 0) { p.Done = p.Logged = true; return; }
+                if (pending.Count > 0 || parked.Count > 0)
+                {
+                    if (!ClearLeft || leftPath == path) { p.Done = p.Logged = true; return; }
+                    p.Old = new List<Component>(pending); p.OldTiles = new List<GameObject>(parked.Keys);
+                }
             }
 #if AUTOTEST
             PrepTrace.Tick(p);
 #endif
             if (Time.unscaledTime - p.Since < PreparkWait || Time.unscaledDeltaTime > 0.1f) return;   // 맵 열기 바로 뒤·무거운 프레임은 건너뜀
+            if (p.Old != null) { DropLeft(p); return; }
             if (p.Plan == null) { int r = PrepPlan(p, game, false); if (r == 0) return; if (r < 0) { p.Done = p.Logged = true; return; } }
             PrepRun(p);
 #if AUTOTEST
@@ -224,6 +236,33 @@ namespace StutterFix
         }
 
         private static readonly Stopwatch prepSw = new Stopwatch();
+        // 지난 맵이 남긴 효과를 한 프레임 몫만큼 지운다. 그 사이 다시 쓰였거나(pending 에서 빠짐) 지워진 것은 건너뛴다
+        private static void DropLeft(PrepState p)
+        {
+            prepSw.Restart();
+            long budget = (long)(PreparkBudgetMs * Stopwatch.Frequency / 1000.0);
+            while (prepSw.ElapsedTicks < budget)
+            {
+                int n = p.OldTiles.Count;
+                if (n > 0)
+                {
+                    var go = p.OldTiles[n - 1]; p.OldTiles.RemoveAt(n - 1);
+                    if (parked.TryGetValue(go, out var q)) { parked.Remove(go); foreach (var t in q.ByType.Values) p.Dropped += t.Effects.Count; DestroyParked(q); }
+                    continue;
+                }
+                n = p.Old.Count;
+                if (n == 0) { p.Old = null; p.OldTiles = null; ClearedLeft += p.Dropped; break; }
+                var c = p.Old[n - 1]; p.Old.RemoveAt(n - 1);
+                if (!pending.Remove(c)) continue;
+                if (trackOurs.Remove(c)) { var go = c != null ? c.gameObject : null; if (!ReferenceEquals(go, null)) trackParked.Remove(go); }
+                age.Remove(c); ours.Remove(c);
+                if (c != null) { UnityEngine.Object.DestroyImmediate(c); p.Dropped++; }
+            }
+            p.Frames++; p.Ms += prepSw.Elapsed.TotalMilliseconds;
+#if AUTOTEST
+            if (p.Old == null) Lg.I(string.Format("[효과 미리 붙이기] 지난 맵이 남긴 효과 {0}개 지움, {1}프레임 {2:F0}ms", p.Dropped, p.Frames, p.Ms));
+#endif
+        }
         // 게임 화면(목록에서 연 맵): 맵 열기 프레임 안, 장식 복제를 기다리는 동안(DecoBatch) 미리 붙인다.
         // 타일은 RemakePath 에서 이미 만들어졌고 이벤트도 풀려 있다. 붙인 것은 ApplyEventsToFloors 가 편집기 첫 재생과 같은 길(Revive)로 쓴다.
         internal static bool GameWait = true;
@@ -255,7 +294,7 @@ namespace StutterFix
 
         private static void PrepRun(PrepState p)
         {
-            prepSw.Restart();
+            prepSw.Restart(); leftPath = p.Path;
             long budget = (long)(PreparkBudgetMs * Stopwatch.Frequency / 1000.0);
             int k = 0;
             while (p.Floor < p.FloorCount)
