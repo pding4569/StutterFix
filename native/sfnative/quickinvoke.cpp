@@ -84,6 +84,12 @@ void* __fastcall Quick(void* method, void* obj, void** params, void** exc)
 }
 }
 
+// 그 함수를 적어 둔 칸과 그 기계어 주소(walkahead.cpp)
+const char* QuickSlot(void* method, const char** code)
+{
+    unsigned i = At(method); for (int k = 0; k < Reach; k++, i = (i + 1) & (Slots - 1)) { const Slot& s = table[i]; if (s.method == method) { *code = static_cast<const char*>(s.code); return reinterpret_cast<const char*>(&s); } if (s.method == nullptr) break; } return nullptr;
+}
+
 // how: 0 끔, 1 켬, 2 켬 + 부를 때마다 mono 의 표와 대조, 3 일부러 틀리게 대조. 돌려주는 값 0 = 됨, 음수 = 안 함. 메인 스레드에서만 부른다
 extern "C" int __stdcall sf_quick_invoke(char* module, int how)
 {

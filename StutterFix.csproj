@@ -103,6 +103,7 @@
     <Compile Include="BgCamSkip.cs" />
     <Compile Include="FinalView.cs" />
     <Compile Include="PlayWorkers.cs" />
+    <Compile Include="PortalLean.cs" />
     <Compile Include="QuartzTitleFix.cs" />
     <Compile Include="GuiProxy.cs" />
     <Compile Include="MouseSkip.cs" />

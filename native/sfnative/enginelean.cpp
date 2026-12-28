@@ -26,6 +26,7 @@
 #include <cstring>
 #include "nearpage.h"
 #include "codeledger.h"
+extern int walkOn; void Walk(char* t, int which);   // walkahead.cpp
 
 typedef unsigned long long u64;
 namespace {
@@ -61,6 +62,7 @@ const int Most = 2048; unsigned char rest[Most]; char* first; u64 axes; int at; 
 char* P(const char* p, int o) { return *reinterpret_cast<char* const*>(p + o); }
 int& I(char* p, int o) { return *reinterpret_cast<int*>(p + o); }
 
+void* fromUpdate;   // CallUpdateMethod 안에서 부른 자리의 다음 주소
 inline unsigned char Read(const char* t)
 {
     const char* const hold = P(t, SCRIPT_HOLD); if (hold == nullptr || *reinterpret_cast<const volatile int*>(hold + HOLD_USES) == 0) return 0;
@@ -70,9 +72,9 @@ __declspec(noinline) unsigned char KindCheck(char* t)
 {
     const unsigned char a = Read(t), b = kind(t); total[KIND_CHECKED]++; if (a != (mode[0] == 3 ? b ^ 1 : b)) total[KIND_WRONG]++; return b;
 }
-unsigned char __fastcall QuickKind(char* t)
+unsigned char __fastcall QuickKind(char* t, int which)   // which: CallUpdateMethod 이 부를 때만 뜻이 있다(0 Update, 1 LateUpdate)
 {
-    if (__readgsdword(0x48) != owner) return kind(t); total[KIND_CALLS]++; if (mode[0] >= 2) return KindCheck(t); return Read(t);
+    if (__readgsdword(0x48) != owner) return kind(t); total[KIND_CALLS]++; if (walkOn && _ReturnAddress() == fromUpdate) Walk(t, which & 1); if (mode[0] >= 2) return KindCheck(t); return Read(t);
 }
 
 // 모든 조이스틱의 모든 축 값이 0인가(비트까지)
@@ -276,7 +278,7 @@ extern "C" int __stdcall sf_engine_lean(char* module, int what, int how)
         axis = reinterpret_cast<Axis>(module + 0x55E1D0); size = reinterpret_cast<Size>(module + 0xE38B20); queue = reinterpret_cast<Queue>(module + 0x674BD0); if (*manager == nullptr || *canvases == nullptr || *dispatch == nullptr) return -25;
         const unsigned mine[] = { 0x778E60, CallAt, 0x557F0, 0x7793C0, 0xE44A10, 0x6752C0, 0x675960 }; for (const unsigned at_ : mine) if (CodeTaken(module + at_, 8)) return -28;
         if (!stub) stub = NearPage(reinterpret_cast<uint64_t>(base + CallAt)); if (!stub) return -26; memset(stub, 0xCC, 4096);
-        kind = reinterpret_cast<Kind>(Door(0, base + 0x778E60, 5, reinterpret_cast<const void*>(&QuickKind))); Door(1, base + 0x55E1D0, 4, reinterpret_cast<const void*>(&QuickAxis)); find = reinterpret_cast<Find>(Door(2, base + 0x557F0, 5, reinterpret_cast<const void*>(&CheckFind)));
+        fromUpdate = base + 0x779C74; kind = reinterpret_cast<Kind>(Door(0, base + 0x778E60, 5, reinterpret_cast<const void*>(&QuickKind))); Door(1, base + 0x55E1D0, 4, reinterpret_cast<const void*>(&QuickAxis)); find = reinterpret_cast<Find>(Door(2, base + 0x557F0, 5, reinterpret_cast<const void*>(&CheckFind)));
         valid = reinterpret_cast<Kind>(Door(3, base + 0x7793C0, 7, reinterpret_cast<const void*>(&CheckValid)));
         memcpy(stub + 512, FindCode, sizeof FindCode); const FindFast c = CheckFind; memcpy(stub + 640, FindCheck, sizeof FindCheck); memcpy(stub + 640 + sizeof FindCheck, &c, 8); memcpy(stub + 768, ValidCode, sizeof ValidCode); quickFind = reinterpret_cast<FindFast>(stub + 512); quickValid = reinterpret_cast<Kind>(stub + 768);
         rect = reinterpret_cast<Rect>(Door(4, base + 0xE44A10, 5, reinterpret_cast<const void*>(&QuickRect)));

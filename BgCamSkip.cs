@@ -67,7 +67,7 @@ namespace StutterFix
 
         internal static void Shutdown()
         {
-            Enabled = false; Release(); RemoveLoop(); owner = null;
+            Enabled = false; Release(); RemoveLoop(); owner = null; if (soloDraw != null) { soloDraw.Release(); soloDraw = null; }
             if (preCullHooked) { Camera.onPreCull -= PreCull; preCullHooked = false; }
         }
 
@@ -93,8 +93,10 @@ namespace StutterFix
         internal static string State()
         {
             return "enabled=" + Enabled + " frames=" + Frames + " skipS=" + SkipS + " skipM=" + SkipM + " l10=" + l10.Count + " l11=" + l11.Count + " flash=" + flash.Count
-                + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " clearOn=" + (clearOn ? clearOn.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
+                + " videos=" + videos.Length + " sOff=" + sOff + " mOff=" + mOff + " 바로 그림=" + Drawn + " " + (solo ? string.Join("+", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(lay, solos), r => r.name)) : "-") + " " + SoloWhy + " 지우기=" + (S ? S.clearFlags + "" : "-") + "/" + (M ? M.clearFlags + "" : "-") + " 필터=" + Hooks() + " clearOn=" + (clearOn ? clearOn.name : "-") + " last=" + LastBlock + " | S blocks: " + Top(BlockS) + "| M blocks: " + Top(BlockM);
         }
+
+        static string Hooks() { var sb = new System.Text.StringBuilder(); foreach (var h in hooksM) if (h && h.enabled) sb.Append(h.GetType().Name.Replace("CameraFilterPack_", "")).Append(safeM.Contains(h) ? "(안전) " : " "); return sb.Length == 0 ? "-" : sb.ToString(); }
 
         static void InstallLoop()
         {
@@ -137,7 +139,7 @@ namespace StutterFix
             if (sOff && S) S.enabled = true;
             if (mOff && M) M.enabled = true;
             sOff = mOff = false;
-            clearOn = null; pFrame = -1;
+            clearOn = null; pFrame = -1; solo = null; solos = 0; for (int k = 0; k < Most; k++) { seen[k] = null; seenMat[k] = null; }
         }
 
         static void PreCull(Camera cam)
@@ -149,7 +151,7 @@ namespace StutterFix
 #if DEV || AUTOTEST
             if (Bend) pColor.g += pColor.g > 0.5f ? -0.004f : 0.004f;
 #endif
-            GL.Clear(pClearDepth, pClearColor, pColor);
+            if (pClearDepth || pClearColor) GL.Clear(pClearDepth, pClearColor, pColor); if (solo != null && ReferenceEquals(cam, C)) DrawSolo(cam.targetTexture);
             RenderTexture.active = prev;
         }
 
@@ -194,7 +196,7 @@ namespace StutterFix
             { hooksFrame = Time.frameCount; hooksTime = Time.unscaledTime; countS = cs; countM = cm; ReadHooks(S, hooksS); ReadHooks(M, hooksM); }
 
             bool skipS = false, skipM = false;
-            string block = Common(sc);
+            string block = Common(sc); solo = null;
             if (block == null)
             {
                 string bs = CamBlock(S, l11, 11);
@@ -202,6 +204,7 @@ namespace StutterFix
                 string bm = CamBlock(M, l10, 10);
                 skipS = bs == null && (S.clearFlags == CameraClearFlags.SolidColor || S.clearFlags == CameraClearFlags.Depth || S.clearFlags == CameraClearFlags.Nothing);
                 skipM = bm == null && (M.clearFlags == CameraClearFlags.Depth || M.clearFlags == CameraClearFlags.Nothing);
+                if (!skipM && Direct && bm != null && (bm.StartsWith("renderer", StringComparison.Ordinal) || bm == "flash") && (M.clearFlags == CameraClearFlags.Depth || M.clearFlags == CameraClearFlags.Nothing)) { solo = Solo(); if (solo != null) skipM = true; } if (solo == null) solos = 0;
                 // M 이 명령 버퍼·동영상과 함께 그리면 S 는 그대로 둔다. 화면 필터는 괜찮다: 예전에 7777 140초에서 본 2픽셀 차이는
                 // 설정과 상관없이 그 장면이 스스로 두 그림을 오가는 것이었다(2026-12-28, 여섯 맵 16장면에서 끔·켬 그림이 같음. 가벼운 구간 +0.5%, 무거운 구간 +0.2%).
                 if (skipS && !skipM && !(bm.StartsWith("renderer", StringComparison.Ordinal) || bm == "flash" || bm == "disabled" || bm == "inactive" || HookS && bm.StartsWith("hook", StringComparison.Ordinal))) skipS = false;
@@ -227,18 +230,65 @@ namespace StutterFix
                 if (M.clearFlags == CameraClearFlags.Depth) clearDepth = true;
                 target = C;
             }
-            if (!clearColor && !clearDepth) target = null;
+            if (!clearColor && !clearDepth && solo == null) target = null;
 
             clearOn = target; pClearColor = clearColor; pClearDepth = clearDepth; pColor = color; pFrame = target ? Time.frameCount : -1;
 
             SetCam(S, skipS, ref sOff);
             SetCam(M, skipM, ref mOff);
             if (skipS) SkipS++;
-            if (skipM) SkipM++;
+            if (skipM) SkipM++; if (solo != null) Drawn++;
+        }
+
+        // M 이 그릴 것이 넷까지면 카메라(보임 검사, 목록 만들기, 정렬: 30us 안팎) 대신 그것만 M 의 행렬로 차례대로 바로 그린다 (2026-12-28).
+        // 차례는 정렬 층과 순서로 정해진다. 둘 다 같은 것이 있으면 엔진의 다른 규칙(거리 등)이 끼므로 하지 않는다.
+        // 88개 구간 가운데 40곳이 그랬다: 사용자 지정 배경 그림(Arche·Flower·Timeline), 번쩍임 사각형(DD·PLUM·HELLO·Lost), 기본 배경(Exit).
+        internal static bool Direct = true; internal static long Drawn; internal static string SoloWhy = "";
+        const int Most = 4; static int solos; static readonly Renderer[] lay = new Renderer[Most], seen = new Renderer[Most]; static readonly Material[] layMat = new Material[Most], seenMat = new Material[Most]; static readonly bool[] seenFit = new bool[Most]; static readonly long[] layAt = new long[Most];
+        static Renderer solo; static int soloW, soloH; static CommandBuffer soloDraw;
+        static Renderer Solo()
+        {
+            solos = 0; for (int i = 0; i < l10.Count; i++) if (Live(l10[i], 10) && !Add(l10[i])) return null;
+            for (int i = 0; i < flash.Count; i++) { bool had = false; for (int k = 0; k < solos; k++) had |= ReferenceEquals(lay[k], flash[i]); if (!had && Live(flash[i], 10) && !Add(flash[i])) return null; }
+            if (solos == 0) return null; for (int i = 0; i < videos.Length; i++) if (videos[i] && videos[i].isActiveAndEnabled) { if (Counting) SoloWhy = "동영상"; return null; }
+            for (int k = 0; k < solos; k++)
+            {
+                var one = lay[k]; var m = one.sharedMaterial; layMat[k] = m;
+                if (!ReferenceEquals(one, seen[k]) || !ReferenceEquals(m, seenMat[k])) { seen[k] = one; seenMat[k] = m; seenFit[k] = Fit(one, m); } if (!seenFit[k]) return null;
+            }
+            // 꺼진 카메라는 대상의 크기가 바뀌어도 비율을 다시 계산하지 않는다: 바뀐 프레임은 카메라가 그린다
+            var rt = M.targetTexture; if (rt.width != soloW || rt.height != soloH) { soloW = rt.width; soloH = rt.height; return null; } return lay[0];
+        }
+        static bool Add(Renderer r)
+        {
+            if (solos == Most) { if (Counting) SoloWhy = "너무 많음"; return false; } long at = ((long)SortingLayer.GetLayerValueFromID(r.sortingLayerID) << 32) + r.sortingOrder; int k = solos;
+            while (k > 0 && layAt[k - 1] > at) { layAt[k] = layAt[k - 1]; lay[k] = lay[k - 1]; k--; } if (k > 0 && layAt[k - 1] == at) { if (Counting) SoloWhy = "순서가 같음 " + lay[k - 1].name + "/" + r.name; return false; }
+            layAt[k] = at; lay[k] = r; solos++; return true;
+        }
+        static readonly ShaderTagId lightMode = new ShaderTagId("LightMode"); static readonly List<Material> mats = new List<Material>();
+        static bool Fit(Renderer r, Material m)
+        {
+            SoloWhy = ""; if (!m || !m.shader) { SoloWhy = "재질 없음"; return false; } r.GetSharedMaterials(mats); int n = mats.Count; mats.Clear(); var sr = r as SpriteRenderer;
+            if (n != 1 || m.passCount != 1 || m.shader.FindPassTagValue(0, lightMode) != ShaderTagId.none) SoloWhy = "재질 " + m.shader.name + " " + n + "/" + m.passCount;
+            else if (m.renderQueue <= 2500) SoloWhy = "불투명 " + m.shader.name;   // 불투명한 것은 순서와 상관없이 먼저 그려진다
+            else if (sr != null ? sr.maskInteraction != SpriteMaskInteraction.None : !(r is MeshRenderer)) SoloWhy = "종류 " + r.GetType().Name;
+            return SoloWhy == "";
+        }
+        static void DrawSolo(RenderTexture to)
+        {
+            if (soloDraw == null) soloDraw = new CommandBuffer { name = "StutterFix.배경 하나" }; soloDraw.Clear(); soloDraw.SetRenderTarget(to); var p = M.projectionMatrix;
+#if DEV || AUTOTEST
+            if (BendSolo) p.m02 += 0.002f;
+#endif
+            soloDraw.SetViewProjectionMatrices(M.worldToCameraMatrix, p); 
+#if DEV || AUTOTEST
+            if (BendSolo) solos--;
+#endif
+            for (int k = 0; k < solos; k++) soloDraw.DrawRenderer(lay[k], layMat[k], 0, 0); Graphics.ExecuteCommandBuffer(soloDraw);
         }
 
 #if DEV || AUTOTEST
-        internal static bool Bend;   // 대조군: 지우는 색을 한 단계 다르게
+        internal static bool Bend, BendSolo;   // 대조군: 지우는 색을 한 단계 다르게, 배경 하나를 조금 옆에
 #endif
         internal static bool HookS = true;   // M 에 화면 필터가 있어도 빈 S 는 쉬게 한다(끄는 것은 시험용)
         internal static bool Lean = true; static float hooksTime;   // Lean: 엔진 값을 바로 읽기(EngineRead 가 기계어를 확인한 버전에서만). 끄는 것은 시험용
