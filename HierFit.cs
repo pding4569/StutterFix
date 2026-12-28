@@ -22,7 +22,7 @@ namespace StutterFix
             try
             {
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), before = Fits; string s = "";
-                var mgr = scrDecorationManager.instance; if (mgr) s += One(mgr.transform, 64);
+                var mgr = scrDecorationManager.instance; if (mgr && !DecoDetach.DetachActive) s += One(mgr.transform, 64);   // 장식을 떼어 둔 동안은 곧 다시 붙는다
                 var ed = scnEditor.instance; if (ed) s += One(ed.transform.root, 1500);   // 화면 부품은 편집하는 동안 몇백 개씩 는다. 빠듯하면 엔진이 두 배로 키운다
                 var lm = ADOBase.lm; if (lm && lm.listFloors != null && lm.listFloors.Count > 0 && lm.listFloors[0]) s += One(lm.listFloors[0].transform.root, 64);
                 var hits = HitTexts(); if (hits) s += One(hits.root, 64);
