@@ -120,7 +120,8 @@ namespace StutterFix
             var mgr = scrDecorationManager.instance;
             var all = mgr == null ? null : allRef(mgr);
             if (all == null) return true;
-            if (__0) return !ToggleOn(all);
+            if (__0) return !(BoxLater.StopOnAll(all) || ToggleOn(all));
+            BoxLater.PlayOff();
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
 #if AUTOTEST
             long world = PhysMoves.World(all);
@@ -143,7 +144,7 @@ namespace StutterFix
         public static void BeforeLeave() { if (ADOBase.isLevelEditor) Detach(scrDecorationManager.instance); }
         private static void Detach(scrDecorationManager mgr)
         {
-            if (!LeaveReverse || !ReverseToggle || setCollider == null || !mgr) return;
+            BoxLater.Forget(); if (!LeaveReverse || !ReverseToggle || setCollider == null || !mgr) return;
             var all = allRef(mgr); if (all == null || all.Count < 1000) return;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool moves = false;
             try
@@ -168,9 +169,8 @@ namespace StutterFix
         private static AccessTools.FieldRef<scrObjectDecoration, PolygonCollider2D> polyRef;
         private static AccessTools.FieldRef<scrObjectDecoration, Collider2D> activeColRef;
         private static bool onToggleTried;
-        private static bool ToggleOn(List<scrDecoration> all)
+        private static void BoxRefs()
         {
-            if (!SkipOnToggle) return false;
             if (!onToggleTried)
             {
                 onToggleTried = true;
@@ -182,21 +182,34 @@ namespace StutterFix
                 }
                 catch (Exception ex) { activeColRef = null; Lg.I("[로딩] 충돌 상자 켜기 줄이기 안 씀: " + ex.Message); }
             }
+        }
+        private static bool ToggleOn(List<scrDecoration> all)
+        {
+            if (!SkipOnToggle) return false;
+            BoxRefs();
             if (activeColRef == null) return false;
-            for (int i = 0; i < all.Count; i++)   // 원래는 foreach
-            {
-                var d = all[i];
-                if (d is scrObjectDecoration o)
-                {
-                    var box = boxRef(o); var poly = polyRef(o); var act = activeColRef(o);
-                    if (box != null && poly != null && act != null && box.gameObject.activeSelf && act.enabled
-                        && (ReferenceEquals(act, box) ? !poly.enabled : ReferenceEquals(act, poly) && !box.enabled)) { OnToggleSkipped++; continue; }
-                }
-                setCollider(d, true); OnToggleRan++;
-            }
+            for (int i = 0; i < all.Count; i++) BoxOn(all[i]);   // 원래는 foreach
             return true;
         }
+        internal static List<scrDecoration> Decorations() { var m = scrDecorationManager.instance; return m == null ? null : allRef(m); }
+        internal static void BoxOn(scrDecoration d)
+        {
+            if (!onToggleTried) BoxRefs();
+            if (activeColRef != null && d is scrObjectDecoration o)
+            {
+                var box = boxRef(o); var poly = polyRef(o); var act = activeColRef(o);
+                if (box != null && poly != null && act != null && box.gameObject.activeSelf && act.enabled
+                    && (ReferenceEquals(act, box) ? !poly.enabled : ReferenceEquals(act, poly) && !box.enabled)) { OnToggleSkipped++; return; }
+            }
+            setCollider(d, true); OnToggleRan++;
+        }
 #if AUTOTEST
+        internal static string BoxCount()
+        {
+            var all = Decorations(); if (all == null) return "-"; int on = 0, half = 0;
+            foreach (var d in all) { var b = colField.GetValue(d) as Behaviour; if (!b) continue; bool e = b.enabled; if (d is scrObjectDecoration o && activeColRef != null) { var a = activeColRef(o); e = a && a.enabled; } bool g = b.gameObject.activeSelf; if (e && g) on++; else if (e || g) half++; }
+            return on + "/" + all.Count + (half > 0 ? " 반만 " + half : "");
+        }
         // 편집기 클릭이 쓰는 물리 검사(scnEditor.ObjectsAtMouse 와 같은 레이)의 결과가 원래 방식(껐다 켜기)과 같은지: 물체 장식 자리마다
         // 지금 클릭 순서를 찍어 앞서 찍은 것들과 비교한다 (나가기를 되풀이했을 때 원래 방식이 늘 같은 순서를 주는지). 값: 맞은 것 집합/정렬 뒤 순서/맨 위
         private static readonly List<KeyValuePair<string, string[][]>> clickShots = new List<KeyValuePair<string, string[][]>>();
@@ -206,10 +219,10 @@ namespace StutterFix
             int mask = LayerMask.GetMask("Foreground");
             Func<GameObject, int> key = g => { var r = g.GetComponentInParent<Renderer>(); if (r != null) return r.sortingOrder; var c = g.GetComponentInParent<Canvas>(); return c != null ? c.sortingOrder : g.layer; };
             Physics2D.SyncTransforms();
-            var shot = new List<string[]>(); int ties = 0;
+            var shot = new List<string[]>(); int ties = 0, step = Math.Max(1, all.Count / 3000), at = 0;
             foreach (var d in all)
             {
-                if (!(d is scrObjectDecoration) || d == null) continue;
+                if (d == null || !(d is scrObjectDecoration) && at++ % step != 0) continue;
                 var hits = Physics2D.RaycastAll(d.transform.position, Vector2.zero, 0f, mask);
                 var go = new GameObject[hits.Length]; for (int k = 0; k < go.Length; k++) go[k] = hits[k].collider.gameObject;
                 Array.Sort(go, (x, y) => key(y).CompareTo(key(x)));   // scnEditor.ObjectsAtMouse 와 같은 정렬
@@ -307,7 +320,7 @@ namespace StutterFix
         internal static double EarlyMs;
         public static void PlayPrefix(scnEditor __instance)
         {
-            inEditorPlay = true; earlyToggled = false; EarlyMs = 0;
+            inEditorPlay = true; earlyToggled = false; EarlyMs = 0; if (ReverseToggle && setCollider != null) BoxLater.PlayBegin();
             if (!EarlyToggle || !ReverseToggle || setCollider == null) return;
             try
             {
@@ -319,7 +332,7 @@ namespace StutterFix
                 if (decos == null || __instance.floors.Count <= decos.Count * 2) return;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 earlyToggled = true;
-                ToggleReverse(false);
+                ToggleReverse(false); BoxLater.PlayBegin();
                 EarlyMs = sw.Elapsed.TotalMilliseconds;
             }
             catch (Exception ex) { EarlyToggle = false; Lg.I("[로딩] 충돌 상자 먼저 끄기 실패 - 끔: " + ex.Message); }
@@ -330,7 +343,7 @@ namespace StutterFix
             inEditorPlay = false; inReload = false; skipping = false;
             if (__exception != null && earlyToggled)
                 try { scrDecorationManager.instance.ToggleClickableBoxColliderForLevelEditor(true); } catch { }
-            earlyToggled = false;
+            earlyToggled = false; BoxLater.PlayEnd();
             return __exception;
         }
         public static void ReloadPrefix()
@@ -963,6 +976,7 @@ namespace StutterFix
         {
             WindowGhost.Tick();
             if (retrying && __0) { RetrySkips++; return false; }
+            if (BoxLater.Skip(__0)) return false;
             return true;
         }
         // TransitionFix 가 다시 하기 끝에서 장식 다시 설정을 대신 부른 뒤(Setup 이 에디터 충돌 상자를 켠다) 다시 끈다

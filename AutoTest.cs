@@ -537,6 +537,12 @@ namespace StutterFix
                 case "fxloop":   // fxloop | on | off | bend | unbend: 바뀐 것이 없는 다시 재생의 효과 되살리기
                     if (arg == "on" || arg == "off") FfxReuse.LoopKeep = arg == "on"; else if (arg == "bend" || arg == "unbend") FfxReuse.LoopBend = arg == "bend";
                     Log("[fxloop] " + FfxReuse.LoopState()); return true;
+                case "boxlater":   // boxlater | on | off | click(지금 누른 것처럼 모두 켬)
+                    if (arg == "on" || arg == "off") BoxLater.PlayOn = BoxLater.StopOn = arg == "on"; else if (arg == "click") BoxLater.Clicked();
+                    Log("[클릭 상자] " + BoxLater.State() + " | 켜진 상자 " + LoadFix.BoxCount()); return true;
+                case "decokeep":   // decokeep | on | off: 지난 되돌리기 그대로인 장식 건너뛰기
+                    if (arg == "on" || arg == "off") ExitFix.KeepOn = arg == "on";
+                    Log("[장식 그대로] " + ExitFix.KeepState()); return true;
                 case "fxsplit":
                     Log("[fxsplit] " + FfxReuse.SplitCommand(arg)); return true;
 #endif

@@ -648,6 +648,7 @@ UiProf.Install(harmony);
                 TransitionFix.Install(harmony);
 
                 Try(() => ExitFix.Install(harmony));   // 편집으로 나가기 멈춤 (ExitFix.cs)
+                Try(() => BoxLater.Install(harmony));   // 편집기 클릭 상자 켜는 때 (BoxLater.cs)
                 Try(() => LoadAAPlay.Install(harmony));
 
                 Try(() => { FfxReuse.Install(harmony); FfxReuse.InstallMakeLevel(harmony); FfxReuse.InstallTrack(harmony); });   // 효과 컴포넌트 다시 쓰기 (FfxReuse.cs)
@@ -1371,7 +1372,7 @@ ParticleTextWatch.Install(harmony);
             Try(LowEnd.Shutdown);
 
             Try(PhysicsPause.Shutdown);
-            Try(EditPhysRest.Shutdown);
+            Try(BoxLater.Shut); Try(ExitFix.KeepForget); Try(EditPhysRest.Shutdown);
 
             Try(TileCull.Shutdown);
 
@@ -1637,7 +1638,7 @@ Try(RenderCallbackScan.Shutdown);
         {
             bool all = Own.Due();   // 거짓이면 상태만 살피는 일은 쉰다(곡 중 4ms 간격, OwnLean.cs). 차례는 원래 그대로다
             if (all) { EditorPanelLazy.Tick(); PlayWorkers.Tick(); }
-            DecoDetach.Pump(); if (all) { EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); } TileRest.Tick(); ScriptRest.Tick(); if (all) { MeshWarm.GameTick(); LoadFix.FpWarmTick(); }
+            DecoDetach.Pump(); BoxLater.Tick(); if (all) { EditPhysRest.Tick(); FfxReuse.PreparkTick(); FloorMatReset.IdleTick(); ExitFix.OpenShownTick(); ExtTex.Tick(); } TileRest.Tick(); ScriptRest.Tick(); if (all) { MeshWarm.GameTick(); LoadFix.FpWarmTick(); }
             LazySprite.DrainStep(); HitSoundBatch.LateResolve(); if (all) { Compat.PumpQuartzPreloadGuard(); Compat.WarmQuartzXPerfect(); Foreign.Tick(); }
 
 

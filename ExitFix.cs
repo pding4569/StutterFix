@@ -32,7 +32,7 @@ namespace StutterFix
     //   Battle Against A True Hero, 7777, Plum - Timeline 에서 가볍게 한 장식 전부 원래 방식과 같음, 매니저 목록도 같음.
     //   검증이 잡은 것: 태그 없는 장식을 Setup 이 "NO TAG" 목록에 넣었다가 곧바로 빼는 동작(따라 하게 고침).
     //   검증기 시험("sabotage"): 500개마다 하나씩 정렬·위치·색·태그 목록을 일부러 틀리게 하면 4종류 모두 잡음.
-    internal static partial class ExitFix
+    internal static unsafe partial class ExitFix
     {
         internal static bool Enabled = true;
         internal static bool Verify;   // (개발자용) exit-verify.txt
@@ -73,6 +73,7 @@ namespace StutterFix
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrVisualDecoration) && (m.Name == "SetDepth" || m.Name == "SetMaskingDepth" || m.Name == "UpdateHitbox"))
                         h.Hook(m, prefix: touch);
+                var mt = AccessTools.Method(typeof(scrVisualDecoration), "SetMaskingTarget"); if (mt == null) KeepOn = false; else h.Hook(mt, prefix: new HarmonyMethod(typeof(ExitFix), nameof(MaskTouch)));
                 if (Edition.Dev)
                 {
                     Verify = System.IO.File.Exists(System.IO.Path.Combine(Main.Entry.Path, "exit-verify.txt"));
@@ -87,8 +88,8 @@ namespace StutterFix
         }
 
         internal static bool Exiting, PlayStarting;
-        public static void SwitchPrefix() { Exiting = true; }
-        public static Exception SwitchFinalizer(Exception __exception) { Exiting = false; return __exception; }
+        public static void SwitchPrefix() { Exiting = true; if (Enabled) BoxLater.StopBegin(); }
+        public static Exception SwitchFinalizer(Exception __exception) { Exiting = false; BoxLater.StopEnd(); return __exception; }
         // 에디터 재생 시작(scnEditor.Play): 재생 준비 끝의 다시 설정(FinishCustomLevelLoading)도 같은 방식. 편집 화면에서 손대지 않은 장식은
         // 지난 다시 설정(나가기) 뒤 그대로다. 편집으로 바뀐 장식은 Setup 을 거치거나(표시) 이벤트 값이 바뀌어(지문) 원래대로 한다.
         public static void PlayPrefix() { PlayStarting = true; }
@@ -135,7 +136,7 @@ namespace StutterFix
         {
             if (filled > 0) Array.Clear(bases, 0, filled);
             filled = 0; baseList = null; baseCount = 0; haveBase = baseFromOpen = false;
-            touched.Clear(); ForgetObjects();
+            touched.Clear(); ForgetObjects(); KeepForget();
         }
 #if AUTOTEST
         internal static bool FlushOnLoad = true;
@@ -194,7 +195,7 @@ namespace StutterFix
                     block = LoadAAPlay.GameRetryBlock(__instance);
                     if (block == null && Light(__instance, true)) { lightRan = true; haveBase = false; LoadAAPlay.GameRetryDone(); return false; }
                 }
-                catch (Exception ex) { Fallbacks++; block = ex.GetType().Name; Lg.I("[다시 하기] 연 직후 값으로 가볍게 실패, 원래대로: " + ex.Message); }
+                catch (Exception ex) { keepNow = false; Fallbacks++; block = ex.GetType().Name; Lg.I("[다시 하기] 연 직후 값으로 가볍게 실패, 원래대로: " + ex.Message); }
                 LoadAAPlay.GameBlock = block;
                 LoadAAPlay.GameRetryDone();
                 haveBase = false;
@@ -204,7 +205,7 @@ namespace StutterFix
             if (!baseFromOpen && ((Exiting || PlayStarting || restartOk) && ADOBase.isLevelEditor || GameRestartReset) && Enabled && haveBase)
             {
                 try { if (Light(__instance, false)) { lightRan = true; haveBase = false; return false; } }
-                catch (Exception ex) { Fallbacks++; Lg.I("[나가기] 가볍게 다시 설정 실패, 원래대로: " + ex.Message); }
+                catch (Exception ex) { keepNow = false; Fallbacks++; Lg.I("[나가기] 가볍게 다시 설정 실패, 원래대로: " + ex.Message); }
             }
             haveBase = false;   // 원래 다시 설정 중에는 표시하지 않는다(끝나면 새로 찍는다)
             return true;
@@ -236,6 +237,7 @@ namespace StutterFix
             filled = all.Count;
             for (int i = 0; i < all.Count; i++)
             {
+                if (KeepSkips(i)) continue;   // 지난번 값 그대로
                 bases[i] = default(Base);
                 var v = all[i] as scrVisualDecoration;
                 if ((object)v == null || v == null) continue;
@@ -250,6 +252,7 @@ namespace StutterFix
                 try { Read(v, ref b); } catch { b.Ok = false; }   // 읽다 실패한 장식만 원래대로
             }
             CaptureObjects(all);
+            KeepAfter(all);
             baseList = all; baseCount = all.Count;
             touched.Clear();
             haveBase = true;
@@ -504,12 +507,13 @@ namespace StutterFix
             tagged.Clear(); ForgetPass();
             mgr.hitboxEventTags.Clear();
             mgr.hitboxEventTagDecorations.Clear();
-            int light = 0, full = 0;
+            int light = 0, full = 0, kept = 0; KeepBegin(all, floors);
 #if AUTOTEST
             whyFirst = first;
 #endif
             for (int i = 0; i < all.Count; i++)
             {
+                if (keepNow && KeepOne(i, all, mgr, dir, sprites, tagged, editor)) { kept++; invalidate?.Invoke(all[i]); lightIdx?.Add(i); if (Sabotage && kept % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)all[i], kept / 500); continue; }
                 var d = all[i];
                 bool done = false;
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
@@ -528,6 +532,7 @@ namespace StutterFix
                 }
                 d.hitOnce = false;
             }
+            KeepEnd(kept); light += kept;
             ForgetPass();
             try { Dormancy.MarkHitboxDirty(); } catch { }
 #if AUTOTEST
@@ -535,7 +540,7 @@ namespace StutterFix
 #endif
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             LightTotal += light; FullTotal += full;
-            LastLine = string.Format("장식 {0}개 중 판 중에 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms);
+            LastLine = string.Format("장식 {0}개 중 판 중에 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms) + (kept > 0 ? " (지난 그대로 " + kept + "개)" : "");
             Lg.I(Label + " " + LastLine);
             if (Verify) RunVerify(mgr, all, lightIdx, alphaBefore, tileBefore, refreshBefore);
             if (first)
@@ -588,6 +593,7 @@ namespace StutterFix
         }
         public static bool ColliderPrefix(scrObjectDecoration __instance, bool enable)
         {
+            if (BoxLater.Skip(enable)) return false;
             if (!ReferenceEquals(colliderOf, __instance) || !enable) { if (ReferenceEquals(colliderOf, __instance)) colliderWait = false; return true; }
             var e = editColl(__instance); e.enabled = false; polyColl(__instance).enabled = false; e.gameObject.SetActive(true);
             colliderWait = true; ColliderSkips++; return false;
@@ -705,7 +711,7 @@ namespace StutterFix
             if (soft) v.SetRotation(0f);
             SpriteAlphaMaskUtils.doRefreshMaskCache = true;
             v.cfpCache = CfpCache(v);
-            if (editor) v.SetCollider(true);
+            if (editor && !BoxLater.Hold) v.SetCollider(true);
             return true;
         }
 
@@ -728,7 +734,7 @@ namespace StutterFix
         {
             try
             {
-                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                BoxLater.VerifyBegin(); long t0 = System.Diagnostics.Stopwatch.GetTimestamp();   // 원래 방식은 상자를 켜 둔다
                 var a = new List<StateDump.Item>[lightIdx.Count];
                 for (int k = 0; k < lightIdx.Count; k++) a[k] = StateDump.Deco(all[lightIdx[k]]);
                 var ga = StateDump.Manager(mgr);

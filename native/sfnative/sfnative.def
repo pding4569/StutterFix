@@ -237,3 +237,4 @@ EXPORTS
     sf_object_layers @234
     sf_cut_row_event @235
     sf_blur_plain_event @236
+    sf_keep_decos @237

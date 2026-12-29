@@ -152,6 +152,8 @@
     <Compile Include="RenderThreadScheduling.cs" />
     <Compile Include="TimerResolutionInfo.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="ExitFix.cs" />
+    <Compile Include="DecoKeep.cs" />
+    <Compile Include="BoxLater.cs" />
     <Compile Include="ExitFixCfp.cs" />
     <Compile Include="ExitFixObj.cs" />
     <Compile Include="StateDump.cs" />

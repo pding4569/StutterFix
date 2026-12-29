@@ -186,7 +186,7 @@ namespace StutterFix
             if (soft) o.SetRotation(0f);
             SpriteAlphaMaskUtils.doRefreshMaskCache = true;
             o.cfpCache = CfpCache(o);
-            if (editor) LightCollider(o);
+            if (editor && !BoxLater.Hold) LightCollider(o);
             ObjectLight++;
             return true;
         }
