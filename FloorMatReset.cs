@@ -95,10 +95,11 @@ namespace StutterFix
             if (!ReferenceEquals(source, src)) { source = src; ready = false; try { ready = Enabled && Off == "" && Read(src) && Probe(src); } catch (Exception ex) { Off = ex.Message; Lg.I("[타일 재질] 끔: " + ex.Message); } }
             if (!ready || !seeded.Contains(m))
             {
-                m.CopyPropertiesFromMaterial(src); Orig++;
+                TileSheet.Drop(m); m.CopyPropertiesFromMaterial(src); Orig++;
                 if (Enabled && Off == "" && seeded.Add(m)) order.Add(m);
                 return;
             }
+            if (TileSheet.IsOpen && TileSheet.Defaults(m, fId, fVal, vId, vVal, tId, tVal)) { Fast++; return; }   // 모아서 쓰는 중 (TileSheet)
             for (int i = 0; i < fId.Length; i++) m.SetFloat(fId[i], fVal[i]);
             for (int i = 0; i < vId.Length; i++) m.SetVector(vId[i], vVal[i]);
             for (int i = 0; i < tId.Length; i++) m.SetTexture(tId[i], tVal[i]);
@@ -106,6 +107,18 @@ namespace StutterFix
 #if AUTOTEST
             if (Verify) Check(m, src);
 #endif
+        }
+
+        // Copy 와 같되, 게임이 바로 이어서 쓰는 세 값(타일마다 다른 무늬 자리, 잠깐 넣는 포탈 아이콘과 그 크기)은 처음부터 그 값으로 (TileKeep)
+        private static readonly int uvId = Shader.PropertyToID("_UV2Offset"), iconId = Shader.PropertyToID("_IconTex"), iconScaleId = Shader.PropertyToID("_IconScale");
+        internal static void CopyTile(Material m, Material src, Vector4 uv, Texture icon, float iconScale)
+        {
+            if (!ReferenceEquals(source, src) || !ready || !seeded.Contains(m)) { Copy(m, src); m.SetVector(uvId, uv); m.SetTexture(iconId, icon); m.SetFloat(iconScaleId, iconScale); return; }
+            if (TileSheet.IsOpen && TileSheet.Defaults(m, fId, fVal, vId, vVal, tId, tVal)) { TileSheet.Moved(m, uv, icon, iconScale); Fast++; return; }
+            for (int i = 0; i < fId.Length; i++) m.SetFloat(fId[i], fId[i] == iconScaleId ? iconScale : fVal[i]);
+            for (int i = 0; i < vId.Length; i++) m.SetVector(vId[i], vId[i] == uvId ? uv : vVal[i]);
+            for (int i = 0; i < tId.Length; i++) m.SetTexture(tId[i], tId[i] == iconId ? icon : tVal[i]);
+            Fast++;
         }
 
         private static bool Read(Material src)

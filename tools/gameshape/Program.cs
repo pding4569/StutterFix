@@ -21,7 +21,7 @@ static class Program
             ctx.Resolving += (c, n) => { var p = Path.Combine(managed, n.Name + ".dll"); return File.Exists(p) ? c.LoadFromAssemblyPath(p) : null; };
             var m = ctx.LoadFromAssemblyPath(Path.GetFullPath(path)).ManifestModule;
             Console.WriteLine(path + "\n  판 " + m.ModuleVersionId + (GameShape.Known(m) ? " (확인한 판)" : ""));
-            foreach (var (name, make, want) in new (string, Func<Module, ulong>, ulong)[] { ("DecodeWant", GameShape.DecodeHash, GameShape.DecodeWant), ("SplitWant", GameShape.SplitHash, GameShape.SplitWant), ("MoveStartWant", GameShape.MoveStartHash, GameShape.MoveStartWant) })
+            foreach (var (name, make, want) in new (string, Func<Module, ulong>, ulong)[] { ("DecodeWant", GameShape.DecodeHash, GameShape.DecodeWant), ("SplitWant", GameShape.SplitHash, GameShape.SplitWant), ("MoveStartWant", GameShape.MoveStartHash, GameShape.MoveStartWant), ("AdvWant", GameShape.AdvHash, GameShape.AdvWant) })
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 try { ulong v = make(m); Console.WriteLine($"  {name} = 0x{v:X16}UL {(v == want ? "같음" : "다름")} {sw.ElapsedMilliseconds}ms"); }

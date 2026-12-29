@@ -160,7 +160,7 @@ namespace StutterFix
         {
             var map = PrepMap(); int max = 0; foreach (var k in map.Keys) max = Math.Max(max, (int)k);
             var j = new PlanJob { Source = events, SourceCount = events.Count, Events = events.ToArray(), FloorCount = floorCount, Kind = new Type[max + 1], Solo = new bool[max + 1] };
-            foreach (var kv in map) if (GetInfo(kv.Value).ok) { j.Kind[(int)kv.Key] = kv.Value; j.Solo[(int)kv.Key] = EditorConstants.soloTypes.Contains(kv.Key); }
+            foreach (var kv in map) if (GetInfo(kv.Value).ok && !GetInfo(kv.Value).Leave) { j.Kind[(int)kv.Key] = kv.Value; j.Solo[(int)kv.Key] = EditorConstants.soloTypes.Contains(kv.Key); }
             return j;
         }
         private static PlanJob PlanStart(List<LevelEvent> events, int floorCount)

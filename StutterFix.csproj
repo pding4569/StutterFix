@@ -167,6 +167,7 @@
     <Compile Include="FfxTrack.cs" />
     <Compile Include="FfxKeep.cs" />
     <Compile Include="FfxLoop.cs" />
+    <Compile Include="FfxAdv.cs" />
     <Compile Include="MoveDecoPreDecode.cs" />
     <Compile Include="GameShape.cs" />
     <Compile Include="MeshWarm.cs" />
@@ -190,6 +191,7 @@
     <Compile Include="RecolorFast.cs" />
     <Compile Include="FloorMatReset.cs" />
     <Compile Include="TileKeep.cs" />
+    <Compile Include="TileSheet.cs" />
     <Compile Include="ScrubLists.cs" />
     <Compile Include="TileSim.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="TileCost.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />

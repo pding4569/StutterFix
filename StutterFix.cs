@@ -692,6 +692,7 @@ UiProf.Install(harmony);
                 Try(() => FloorEvents.Install(harmony));   // 편집기에서 타일을 고를 때 이벤트를 종류마다 다시 훑지 않기 (FloorEvents.cs)
                 Try(() => GlowReuse.Install(harmony));   // 타일 초기화 때 위 발광을 지우고 새로 만들지 않고 되돌려 쓰기 (GlowReuse.cs)
                 Try(() => TileKeep.Install(harmony));   // 편집기 재생 때 안 바뀐 타일을 처음부터 다시 놓지 않기 (TileKeep.cs)
+                Try(() => TileSheet.Install(harmony));   // 타일 재질 쓰기를 모아 다른 것만 (TileSheet.cs)
                 Try(() => ScrubFix.Install(harmony));   // 곡 중간부터 재생: 지나간 효과를 한 번에 지우기 (ScrubFix.cs)
                 Try(() => TypeCache.Install(harmony));
                 Try(() => PrefabCheck.Install(harmony));
@@ -1377,7 +1378,7 @@ ParticleTextWatch.Install(harmony);
             Try(TileCull.Shutdown);
 
             Try(RecolorDefer.Shutdown);
-            Try(FloorMatReset.Forget); Try(TileKeep.Forget);
+            Try(FloorMatReset.Forget); Try(TileKeep.Forget); Try(TileSheet.Shut);
 
             Try(HalfRender.Shutdown);
             Try(TwoScale.Shutdown);

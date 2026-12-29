@@ -55,6 +55,24 @@ namespace StutterFix
 
         // ── 끼워 넣기 ──
         // 편집 화면이면 돌아가는 곳 뒤의 네 자리: events.FindAll(되풀이), events.FindAll(조건), foreach (events), ApplyEvent + 첫 카메라 효과
+        // 타일마다 이벤트를 훑는 반복은 이벤트 하나하나에서 "justThisTile" 을 사전에서 찾지만(DD 78,000개, 20ms), 그 값을 읽는 것은 두 종류뿐이다.
+        internal static bool JustOn = true;
+        private static IEnumerable<CodeInstruction> JustIl(IEnumerable<CodeInstruction> source)
+        {
+            var code = new List<CodeInstruction>(source); if (!GameShape.Split) return code;
+            int at = -1, n = 0;
+            for (int i = 2; i < code.Count; i++)
+                if (code[i].operand is MethodInfo m && m.Name == "TryGet" && m.DeclaringType == typeof(LevelEvent) && m.IsGenericMethod && m.GetGenericArguments()[0] == typeof(bool)
+                    && code[i - 2].opcode == OpCodes.Ldstr && (string)code[i - 2].operand == "justThisTile") { at = i; n++; }
+            if (n == 1) Put(code[at], nameof(JustThisTile)); else Lg.I("[이벤트 값] 자리 " + n + "개 - 원래대로");
+            return code;
+        }
+        public static bool JustThisTile(LevelEvent e, string key, out bool value)
+        {
+            var t = e.eventType;
+            if (JustOn && t != LevelEventType.ColorTrack && t != LevelEventType.PositionTrack) { value = false; return false; }
+            return e.TryGet<bool>(key, out value);
+        }
         private static IEnumerable<CodeInstruction> LoopIl(IEnumerable<CodeInstruction> source)
         {
             var code = new List<CodeInstruction>(source); loopReady = false;
@@ -227,7 +245,7 @@ namespace StutterFix
 #endif
         private static void LoopReplay()
         {
-            var l = loop; l.Valid = false; LoopRuns++; int same = 0, again = 0, fresh = 0;
+            AdvBegin(); var l = loop; l.Valid = false; LoopRuns++; int same = 0, again = 0, fresh = 0;
             var floors = passFloors; float bpm = l.Bpm, pitch = l.Pitch;
             for (int i = 0; i < l.CondFloors.Count; i++) floors[l.CondFloors[i]].hasConditionalChange = true;
             var manager = scrDecorationManager.instance; bool none = manager == null, tags = none || manager.hitboxEventTagDecorations.Count > 0;
@@ -250,6 +268,7 @@ namespace StutterFix
                             if (c.Event.eventType == LevelEventType.RecolorTrack && !e.enabled) e.enabled = true;   // 타일 색은 쓰이면 스스로 꺼진다
                             same++; KeptDecode++;
                         }
+                        else if (advQuick && !edited && e is ffxSetFilterAdvancedPlus adv && ReferenceEquals(e.sourceLevelEvent, c.Event) && e.floorID == c.Floor && e.crotchet == c.Crotchet) { AdvAgain(adv); same++; }
                         else
                         {
                             GetInfo(e.GetType()).reset(e); if (!e.enabled) e.enabled = true; e.Awake();

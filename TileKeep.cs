@@ -17,13 +17,15 @@ namespace StutterFix
     // 건너뛰는 것은 (1) 재질을 기본 재질에서 다시 복사, (2) 위 발광 객체 되돌리기, (3) 곧바로 덮어써지는 그리기 순서·아이콘 쓰기뿐이다.
     // 원래대로 하는 경우: 정지(맵 열기) 뒤 이벤트를 한 번이라도 더 입혔음, 타일 각도·모양이 다름, 포탈·자유 이동·가짜 타일,
     // 발광이 지금 보임, 반짝임(복사 표시)을 준 타일, 게임 코드 모양이 다름.
+    //
+    // 정지 때도(2026-12-29) 재질은 모두 되돌리되, 이미 그대로인 것(발광의 이름·부모, 곧바로 덮어써지는 아이콘·각도·색)은 다시 쓰지 않는다.
     internal static class TileKeep
     {
-        internal static bool Enabled = true, CleanLater = true;
+        internal static bool Enabled = true, CleanLater = true, StopOn = true; internal static long Stops, StopTiles;
         internal static long Kept, Full, Passes;
         internal static string Why = "";
 
-        private static bool installed, inPlay, quick;
+        private static bool installed, inPlay, quick, stopping;
         private static int stage;   // 0 모름, 1 타일을 새로 놓음, 2 그 위에 이벤트를 한 번 입힘(편집 화면), 3 더 입힘
         private static scrLevelMaker maker; private static List<scrFloor> list; private static int count; private static float[] angles; private static TileShape shape; private static bool big;
         private static readonly HashSet<scrFloor> flashed = new HashSet<scrFloor>();
@@ -111,16 +113,16 @@ namespace StutterFix
 
         public static void Begin(scrLevelMaker __instance)
         {
-            quick = tail = false; Why = ""; slow.Clear();
-            if (!installed || !inPlay) return;
+            quick = tail = false; Why = ""; slow.Clear(); stopping = !inPlay && ExitFix.Exiting && StopOn;
+            if (!installed || !inPlay && !stopping) return;
             Why = Refuse(__instance); quick = Why == null;
-            if (quick) { Why = ""; Passes++; }
+            if (quick) { Why = ""; if (stopping) Stops++; else Passes++; }
         }
         private static string Refuse(scrLevelMaker lm)
         {
             if (!Enabled) return "꺼짐";
-            if (stage != 2) return stage == 3 ? "편집 화면에서 이벤트를 다시 입힘" : "새로 놓은 상태가 아님";
-            if (!ReferenceEquals(lm, maker) || !ReferenceEquals(lm.listFloors, list) || list.Count != count || lm.floorAngles == null || lm.floorAngles.Length != angles.Length || count != angles.Length + 1) return "타일 수";
+            if (!stopping && stage != 2) return stage == 3 ? "편집 화면에서 이벤트를 다시 입힘" : "새로 놓은 상태가 아님";
+            if (angles == null || !ReferenceEquals(lm, maker) || !ReferenceEquals(lm.listFloors, list) || list.Count != count || lm.floorAngles == null || lm.floorAngles.Length != angles.Length || count != angles.Length + 1) return "타일 수";
             if (ADOBase.controller == null || ADOBase.controller.tileShape != shape || Big(lm) != big) return "타일 모양";
             var a = lm.floorAngles; for (int i = 0; i < angles.Length; i++) if (a[i] != angles[i]) return "타일 각도";
             var g = scnGame.instance; var data = RDConstants.data;
@@ -139,6 +141,7 @@ namespace StutterFix
         public static Exception End(scrLevelMaker __instance, Exception __exception)
         {
             bool was = quick; quick = false; stage = 0; tail = was && __exception == null && tailSites == 3;
+            if (was && stopping && __exception == null) { stage = 1; flashed.Clear(); return null; }   // 새로 놓은 것과 같다(타일 수·각도·모양도 그대로)
             if (!installed || __exception != null || was) return __exception;   // 빠른 길 뒤에는 바로 재생된다: 다음 정지 때 다시 새로 놓는다
             maker = __instance; list = __instance.listFloors; count = list == null ? 0 : list.Count;
             if (__instance.floorAngles == null || ADOBase.controller == null) return __exception;
@@ -169,9 +172,20 @@ namespace StutterFix
 #if AUTOTEST
             if (Bend && floor.seqID == 7) { Kept++; return false; }   // 일부러 틀리게: 대조가 잡아내는지
 #endif
+            if (!stopping && TileSheet.IsOpen) { Full++; slow.Add(floor); return true; }   // 재질을 모아 쓰는 중에는 바로 쓰지 않는다
+            if (stopping && (floor.usedCustomFloorIcon || floor.seqID < 0 || floor.seqID >= scrFloor.randomOffsets.Count || !TilePrep.NoPortal(floor) || !GlowReuse.Plain(floor))) { Full++; slow.Add(floor); return true; }
             var t = floor.thisTransform; t.SetPositionAndRotation(position, Quaternion.identity); t.localScale = Vector3.one;
             if (!later) { var fx = FfxReuse.EffectsForCleanup(floor.gameObject); for (int i = 0; i < fx.Length; i++) FfxReuse.Destroy(fx[i]); }
 
+            if (stopping)
+            {
+                // 곡 중에 바뀌었을 수 있는 재질은 원래처럼 모두 되돌린다. 게임은 이어서 모든 타일에 포탈 아이콘을 잠깐 넣는다
+                FloorMatReset.CopyTile(fr.material, source, scrFloor.randomOffsets[floor.seqID], portal.texture, portalRatio);
+                resetValues(floor); lastIcon(floor) = portal; iconRatio(floor) = portalRatio;
+                GlowReuse.Fresh1(floor); var g = glow.gameObject; if (g.activeSelf != glowOn) g.SetActive(glowOn);
+                TileRest.Set(floor, fr.renderer.isVisible); ranStart(floor) = false; StopTiles++;
+                return false;
+            }
             var outline = lastOutline(floor);
             // 편집 화면의 LateUpdate 가 투명도를 재질에 써 두었으면 새 재질의 값으로 되돌린다(재생 뒤 첫 LateUpdate 가 다시 쓴다)
             float shown = lastAlpha(floor); if (floor.opacity != alpha || shown != float.MinValue && shown != alpha) fr.material.SetFloat(alphaId, alpha);
@@ -211,22 +225,23 @@ namespace StutterFix
         }
         public static void TailAngle(scrFloor f, bool rotate) { if (!tail || slow.Contains(f)) f.UpdateAngle(rotate); }
         public static void TailColor(scrFloor f, Color c) { if (!tail || slow.Contains(f)) f.SetTileColor(c); }
-        public static void TailOrder(scrFloor f, int o) { if (!tail || slow.Contains(f)) f.SetSortingOrder(o); }
+        public static void TailOrder(scrFloor f, int o) { if (!tail || stopping || slow.Contains(f)) f.SetSortingOrder(o); }
         public static Exception TailEnd(Exception __exception) { tail = false; slow.Clear(); return __exception; }
 
-        internal static string State() { return "켬 " + Enabled + ", 설치 " + installed + ", 그대로 쓴 재생 " + Passes + "번, 타일 " + Kept + "개(원래대로 " + Full + ")" + (string.IsNullOrEmpty(Why) ? "" : ", 이번 원래대로: " + Why); }
+        internal static string State() { return "켬 " + Enabled + ", 설치 " + installed + ", 그대로 쓴 재생 " + Passes + "번, 타일 " + Kept + "개(원래대로 " + Full + "), 정지 " + Stops + "번 " + StopTiles + "개" + (string.IsNullOrEmpty(Why) ? "" : ", 이번 원래대로: " + Why); }
 
 #if AUTOTEST
         // 검증: 이벤트를 다 입힌 직후와 재생 준비가 끝난 직후, 모든 타일의 스크립트 값·변환·재질 속성·자식 객체·효과를 찍어 두 재생끼리 비교
         internal static bool Bend; internal static string DumpAs;
         private sealed class Shot { public List<long[]> H = new List<long[]>(); public List<string[]> K = new List<string[]>(); }
         private static readonly Dictionary<string, Shot> shots = new Dictionary<string, Shot>(); private static readonly Dictionary<long, string[]> names = new Dictionary<long, string[]>();
-        private static void Take(string name)
+        internal static void Take(string name)
         {
             var s = new Shot(); shots[name] = s; StateDump.FxByContent = true;
             try
             {
-                int n = 0; var all = ADOBase.lm.listFloors; int step = all.Count > 3000 ? all.Count / 1500 : 1;
+                int n = 0; var all = new List<scrFloor>(ADOBase.lm.listFloors); foreach (var area in ADOBase.lm.listFreeroam) foreach (scrFloor g in area) all.Add(g);   // 자유 이동 격자 타일도
+                int step = all.Count > 3000 ? all.Count / 1500 : 1;
                 foreach (var f in all)
                 {
                     StateDump.FxDeep = n++ % step == 0;

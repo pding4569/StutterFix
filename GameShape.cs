@@ -20,13 +20,14 @@ namespace StutterFix
             "fb63caec-cafd-4f16-b465-a2f54fd038b5",   // r150
             "162256db-7a5c-4444-8003-22fe606d4c38",   // r152 (12-23)
         };
-        internal const ulong DecodeWant = 0x3DCFC2CD644AD03CUL, SplitWant = 0x4B2C84AE93C07F5DUL, MoveStartWant = 0xCA393FB5AB9754F7UL;
+        internal const ulong DecodeWant = 0x3DCFC2CD644AD03CUL, SplitWant = 0x4B2C84AE93C07F5DUL, MoveStartWant = 0xCA393FB5AB9754F7UL, AdvWant = 0x20438C72F556449CUL;
 
         internal static bool Force;   // 시험: 확인한 판이어도 내용으로 확인한다
         internal static string State = "";
         internal static Action<string> Say = s => { };
 
-        private static bool? decode, split, moveStart;
+        private static bool? decode, split, moveStart, adv;
+        internal static bool AdvFilter { get { return adv ?? (adv = Same("고급 필터", AdvWant, AdvHash)).Value; } }
         internal static bool Decode { get { return decode ?? (decode = Same("장식 이동 풀기", DecodeWant, DecodeHash)).Value; } }
         internal static bool Split { get { return split ?? (split = Same("효과 나눠 붙이기", SplitWant, SplitHash)).Value; } }
         internal static bool MoveStart { get { return moveStart ?? (moveStart = Same("타일 이동 시작", MoveStartWant, MoveStartHash)).Value; } }
@@ -96,6 +97,14 @@ namespace StutterFix
                 if (b[i + 4] == 0x04 && (b[i] == 0x7D || b[i] == 0x7C) && (b[i + 1] | b[i + 2] << 8 | b[i + 3] << 16) == (tok & 0xFFFFFF)) n++;
             h.Add("쓰는 곳 " + n);
             return h.Value;
+        }
+
+        // 고급 필터 효과를 되돌려 쓰는 데 기대는 함수들(FfxAdv.cs)
+        internal static ulong AdvHash(Module m)
+        {
+            var h = new Hash(); var t = T(m, "ffxSetFilterAdvancedPlus"); h.Fields(t);
+            foreach (var n in new[] { ".ctor", "Awake", "Decode", "Setup", "SetupVariables", "StartEffect", "OnDestroy", "ResetVariables", "CleanVariables" }) h.Named(t, n);
+            h.Named(T(m, "ffxPlusBase"), "AdjustDurationForHardbake"); return h.Value;
         }
 
         private static byte[] file;

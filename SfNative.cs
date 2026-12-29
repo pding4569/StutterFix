@@ -47,6 +47,7 @@ namespace StutterFix
         internal static bool BatchReady;  // 타일 묶음의 가만히 있는 것 거르기(ObjFloorBatch.cs)
         internal static bool TileReady;   // 타일 쉬기(TileRest.cs)
         internal static bool StepReady;  // 애니메이션 한 번에(AnimStep.cs)
+        internal static bool SheetReady; // 타일 재질 묶음(TileSheet.cs)
         internal static bool KeepReady;  // 장식 되돌리기 비교(DecoKeep.cs)
         internal static bool LateReady;  // 장식 위치 한 번에(LateBatch.cs)
         internal static bool BehReady;   // 할 일 없는 스크립트 쉬기(ScriptRest.cs)
@@ -125,6 +126,7 @@ namespace StutterFix
                 FxReady = GetProcAddress(mod, "sf_fx_map") != IntPtr.Zero && GetProcAddress(mod, "sf_fx_set") != IntPtr.Zero;
                 StepReady = GetProcAddress(mod, "sf_step_init") != IntPtr.Zero && GetProcAddress(mod, "sf_step_tiles") != IntPtr.Zero && GetProcAddress(mod, "sf_step_unseen") != IntPtr.Zero;
                 KeepReady = GetProcAddress(mod, "sf_keep_decos") != IntPtr.Zero;
+                SheetReady = GetProcAddress(mod, "sf_sheet_init") != IntPtr.Zero && GetProcAddress(mod, "sf_sheet_texture") != IntPtr.Zero && GetProcAddress(mod, "sf_sheet_differ") != IntPtr.Zero;
                 LateReady = GetProcAddress(mod, "sf_late_init") != IntPtr.Zero && GetProcAddress(mod, "sf_late_decos") != IntPtr.Zero;
                 BehReady = GetProcAddress(mod, "sf_beh_init") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_move_before") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_listed") != IntPtr.Zero && GetProcAddress(mod, "sf_beh_on_after") != IntPtr.Zero;
                 BatchReady = GetProcAddress(mod, "sf_batch_quiet") != IntPtr.Zero;

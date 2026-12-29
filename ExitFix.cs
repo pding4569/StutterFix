@@ -513,7 +513,7 @@ namespace StutterFix
 #endif
             for (int i = 0; i < all.Count; i++)
             {
-                if (keepNow && KeepOne(i, all, mgr, dir, sprites, tagged, editor)) { kept++; invalidate?.Invoke(all[i]); lightIdx?.Add(i); if (Sabotage && kept % 500 == 0) Sabotage1(mgr, (scrVisualDecoration)all[i], kept / 500); continue; }
+                if (keepNow && KeepOne(i, all, mgr, dir, sprites, tagged, editor)) { kept++; invalidate?.Invoke(all[i]); lightIdx?.Add(i); if (Sabotage && kept % BreakEvery(all) == 0) Sabotage1(mgr, (scrVisualDecoration)all[i], kept / BreakEvery(all)); continue; }
                 var d = all[i];
                 bool done = false;
                 if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
@@ -521,7 +521,7 @@ namespace StutterFix
                     done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
                 else if ((!first || FirstObjects) && i < objs.Length && objs[i].Ok && ReferenceEquals(objs[i].D, d) && d != null && !touched.Contains(d))
                     done = LightObject(objs[i].D, ref objs[i], floors, tagged, editor);
-                if (done) { light++; invalidate?.Invoke(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % 500 == 0 && d is scrVisualDecoration) Sabotage1(mgr, (scrVisualDecoration)d, light / 500); }
+                if (done) { light++; invalidate?.Invoke(d); if (lightIdx != null) lightIdx.Add(i); if (Sabotage && light % BreakEvery(all) == 0 && d is scrVisualDecoration) Sabotage1(mgr, (scrVisualDecoration)d, light / BreakEvery(all)); }
                 else
                 {
 #if AUTOTEST
@@ -715,8 +715,9 @@ namespace StutterFix
             return true;
         }
 
-        // (개발자용, 검증기 시험) 가볍게 한 장식 500개마다 하나씩 일부러 틀리게: 검증이 잡아내는지 본다
+        // (개발자용, 검증기 시험) 가볍게 한 장식 몇 개마다 하나씩(많아야 500개마다) 일부러 틀리게: 검증이 잡아내는지 본다
         internal static bool Sabotage;
+        private static int BreakEvery(List<scrDecoration> all) { return Math.Max(1, Math.Min(500, all.Count / 8)); }   // 장식이 적은 맵에서도 틀린 것이 생기게
         private static void Sabotage1(scrDecorationManager mgr, scrVisualDecoration v, int k)
         {
             switch (k % 4)

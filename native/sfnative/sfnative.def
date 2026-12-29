@@ -238,3 +238,6 @@ EXPORTS
     sf_cut_row_event @235
     sf_blur_plain_event @236
     sf_keep_decos @237
+    sf_sheet_init @238
+    sf_sheet_texture @239
+    sf_sheet_differ @240

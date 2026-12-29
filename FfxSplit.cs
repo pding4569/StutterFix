@@ -257,7 +257,7 @@ namespace StutterFix
             var floor = slot.split ?? OpenSplit(go, slot);
             if (floor == null) return go;
             var info = TypeInfo<T>.Value;
-            bool keep = KeepSplit && info.ok;
+            bool keep = KeepSplit && info.ok && !info.Leave;
             splitAdded++;
             if (floor.Queue != null && floor.Queue.ByType.TryGetValue(typeof(T), out var q))
             {

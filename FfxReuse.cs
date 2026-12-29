@@ -81,7 +81,7 @@ namespace StutterFix
         }
 
         // ── 종류별 정보 ──
-        private sealed class Info { public bool ok; public string why; public Action<object> reset; public FieldInfo[] fields; }
+        private sealed class Info { public bool ok, Leave; public string why; public Action<object> reset; public FieldInfo[] fields; }
         private static readonly Dictionary<Type, Info> infos = new Dictionary<Type, Info>();
         private static readonly string[] Messages = { "Start", "Update", "LateUpdate", "FixedUpdate", "OnEnable", "OnDisable", "OnDestroy", "OnBecameVisible", "OnBecameInvisible",
             "OnGUI", "OnRenderObject", "OnWillRenderObject", "OnPreCull", "OnPreRender", "OnPostRender", "OnRenderImage", "OnValidate", "Reset", "OnApplicationFocus", "OnApplicationPause",
@@ -117,7 +117,7 @@ namespace StutterFix
             {
                 foreach (var m in x.GetMethods(D))
                 {
-                    if (Array.IndexOf(Messages, m.Name) >= 0 && !m.IsStatic && !EmptyBody(m) && !IdleStart(x, m)) { inf.why = "유니티 메시지 " + x.Name + "." + m.Name; return; }
+                    if (Array.IndexOf(Messages, m.Name) >= 0 && !m.IsStatic && !EmptyBody(m) && !IdleStart(x, m) && !Leaves(t, m, inf)) { inf.why = "유니티 메시지 " + x.Name + "." + m.Name; return; }
                     if (m.Name == "Awake" && !m.IsStatic && m.GetParameters().Length == 0)
                     {
                         // 유니티가 부를 Awake 가 ffxPlusBase.Awake 를 덮어쓴 것이어야 가상 호출로 같은 함수를 부를 수 있다
@@ -287,7 +287,7 @@ namespace StutterFix
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
         {
             bool destroyHere = __originalMethod.Name == "ResetFloor" || __originalMethod.Name == "ApplyEventsToFloors";
-            if (__originalMethod.Name == "ApplyEventsToFloors") instructions = LoopIl(instructions);
+            if (__originalMethod.Name == "ApplyEventsToFloors") instructions = LoopIl(JustIl(instructions));
             foreach (var ins in instructions)
             {
                 var mi = ins.operand as MethodInfo;
@@ -337,7 +337,8 @@ namespace StutterFix
                 UnityEngine.Object.DestroyImmediate(o);
                 return;
             }
-            bool added = pending.Add(f), skim = inPass && (passPaused || planned) && LoopType(f.GetType());
+            bool added = pending.Add(f); if (added && f is ffxSetFilterAdvancedPlus) AdvLeave(f);
+            bool skim = inPass && (passPaused || planned) && LoopType(f.GetType());
             if (skim && !added) return;   // 이미 남겨 둔 것이고, 이번에는 줄에서 꺼내 쓰지 않는다
             var go = f.gameObject;
             Unlink(f);

@@ -89,6 +89,18 @@ namespace StutterFix
         }
 
         internal static readonly long[] Refused = new long[9];
+        // 프리팹 값으로 되돌리면 새로 만든 것과 같아지는 발광인가
+        internal static bool Plain(scrFloor f) { return Why(f.topGlow.gameObject, f) == 0; }
+        // 새로 만든 발광이 Awake 까지 지난 모습(크기 1.28). 이름·부모는 그대로다
+        internal static void Fresh1(scrFloor f)
+        {
+            var r = f.topGlow; var v = r.GetComponent<ToggleVisible>(); var t = r.transform;
+            r.color = pColor; r.sprite = pSprite; r.enabled = pOn;
+            v.enabled = pTvOn; v.ignoreIfDisabled = pt.ignoreIfDisabled; v.scriptToToggle = f;
+            t.SetLocalPositionAndRotation(pPos, pRot); t.localScale = new Vector3(1.28f, 1.28f, pScale.z);
+            if (t.GetSiblingIndex() != t.parent.childCount - 1) t.SetAsLastSibling();
+            Reused++;
+        }
         private static int Why(GameObject go, scrFloor f)
         {
             var r = f.topGlow;

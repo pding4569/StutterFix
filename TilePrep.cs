@@ -56,6 +56,7 @@ namespace StutterFix
 
         // ── 포털 ──
         internal static void Forget() { noPortal.Clear(); }
+        internal static bool NoPortal(scrFloor f) { return Enabled && noPortal.Contains(f); }
         public static void Spawned(scrFloor __instance) { noPortal.Remove(__instance); }
         public static scrPortalParticles[] Portals(Component floor)
         {
