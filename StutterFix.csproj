@@ -364,6 +364,7 @@
     <Compile Include="DecoAnim.Bake.cs" />
     <Compile Include="DecoBake.cs" />
     <Compile Include="DecoBake.G1.cs" />
+    <Compile Include="DecoBake.EditorKeep.cs" />
     <Compile Include="FreeFpsProbe.cs" Condition="'$(Edition)' != 'Player' Or '$(AutoTestBuild)' == '1'" />
     <Compile Include="BigLevel.cs" />
     <Compile Include="PcTune.cs" />

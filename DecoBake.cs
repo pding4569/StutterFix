@@ -54,7 +54,7 @@ namespace StutterFix
             ForgetPlayerPrepIdentity();
             baselineObjects = null; baselineIds = null; baselineDecorations = null; baselineEvents = null;
 #if AUTOTEST || GPUDECO
-            baselineVisualFlags = null;
+            editorSnap = null; baselineVisualFlags = null;
             baselineImageSelectors = null; ClearGpuImagePlan();
 #endif
             baselineSupported = -1; baselineSortedCount = 0;
@@ -248,8 +248,34 @@ namespace StutterFix
         // 맵의 장면이 지워진 뒤: 장식을 열쇠로 쓰는 기록까지 모두 놓는다 (다음 맵의 첫 Setup 이 어차피 새로 만든다)
         internal static void DropLeftLevel()
         {
-            ForgetLevel(); initial.Clear(); g1Initial.Clear(); manager = null;
+            ForgetLevel(); initial.Clear(); g1Initial.Clear(); manager = null; stale.Clear();
             g1EventGuards.Clear(); g1EventGuards.TrimExcess(); g1DepthSets.Clear(); g1EventDepths.Clear();
+        }
+        internal static bool ReRecord = true; internal static int ReRecorded;
+#if AUTOTEST
+        internal static readonly Dictionary<string, int> reWhy = new Dictionary<string, int>();
+        internal static string ReWhy() { var s = string.Join(", ", reWhy.OrderByDescending(x => x.Value).Take(12).Select(x => x.Key + "=" + x.Value)); reWhy.Clear(); return s; }
+        private static void CountWhy(DecoBakeCore.Decoration a, DecoBakeCore.Decoration b, G1Initial x, G1Initial y)
+        {
+            void C(string k, bool same) { if (!same) { reWhy.TryGetValue(k, out int n); reWhy[k] = n + 1; } }
+            C("원래위치", a.OriginalX.Equals(b.OriginalX) && a.OriginalY.Equals(b.OriginalY)); C("전역위치", a.GlobalX.Equals(b.GlobalX) && a.GlobalY.Equals(b.GlobalY));
+            C("그림크기", a.ScaleUnitsX.Equals(b.ScaleUnitsX) && a.ScaleUnitsY.Equals(b.ScaleUnitsY));
+            for (int i = 0; i < a.Initial.Length; i++) C("값" + i, a.Initial[i].Equals(b.Initial[i]));
+            foreach (var w in b.Reasons) C("+이유 " + w, a.Reasons.Contains(w)); foreach (var w in a.Reasons) C("-이유 " + w, b.Reasons.Contains(w));
+            C("부가 유무", (x == null) == (y == null)); if (x == null || y == null) return;
+            C("보임", x.Visible == y.Visible); C("깊이", x.Depth == y.Depth); C("마스크", x.Mask == y.Mask); C("대상", x.Target == y.Target); C("부드럽게", x.Smooth == y.Smooth);
+            C("텍스처크기", x.Width == y.Width && x.Height == y.Height); C("크롭", x.Crop.Equals(y.Crop)); C("텍스처배율", x.TextureScale.Equals(y.TextureScale));
+            C("마스크범위", x.CustomRange == y.CustomRange && x.FrontLayer == y.FrontLayer && x.FrontOrder == y.FrontOrder && x.BackLayer == y.BackLayer && x.BackOrder == y.BackOrder);
+        }
+#endif
+        private static bool SameRow(DecoBakeCore.Decoration a, DecoBakeCore.Decoration b)
+        {
+            bool F(float x, float y) => BitConverter.SingleToInt32Bits(x) == BitConverter.SingleToInt32Bits(y);
+            if (a.Id != b.Id || !F(a.OriginalX, b.OriginalX) || !F(a.OriginalY, b.OriginalY) || !F(a.GlobalX, b.GlobalX) || !F(a.GlobalY, b.GlobalY)
+                || !F(a.ScaleUnitsX, b.ScaleUnitsX) || !F(a.ScaleUnitsY, b.ScaleUnitsY) || a.Initial.Length != b.Initial.Length || a.Reasons.Count != b.Reasons.Count) return false;
+            for (int i = 0; i < a.Initial.Length; i++) if (!F(a.Initial[i], b.Initial[i])) return false;
+            foreach (var why in b.Reasons) if (!a.Reasons.Contains(why)) return false;
+            return true;
         }
         internal static string CaptureSkip; internal static int CaptureSkipped;
         private static void SetupPostfix(scrDecoration __instance)
@@ -263,48 +289,13 @@ namespace StutterFix
                 if (manager != d.manager) { initial.Clear(); g1Initial.Clear(); ForgetTrim(); ClearBaseline(); manager = d.manager; setupMs = setupFrameMs = setupFrameMaxMs = 0; setupFrame = -1; }
                 if (CaptureSkip != null) return;   // GpuDecoPlayer.BeforeDecorations: 이번 열기는 준비가 거절될 것이 확실
                 // Setup can run again during seek. Never replace pre-scrub values with animated values.
-                if (initial.ContainsKey(d)) return;
+                // 편집기에서는 다시 볼 것으로 표시만 한다(RefreshEdited 가 되돌리기가 모두 끝난 수집 직전에 다시 읽는다). 여기서 바로 적으면 안 된다:
+                // 편집 뒤 첫 재생의 첫 되돌리기는 타일 위치 이벤트가 붙기 전이라 위치가 틀리다(Exit 3,508개).
+                if (initial.ContainsKey(d)) { if (ReRecord && scnEditor.instance) stale.Add(d); return; }
                 if (playerPrepKept) ClearPlayerPrepSnapshot(); // New objects must be captured normally before the next PreparePlayer.
                 if (baselineObjects != null) throw new InvalidOperationException("기준 스냅샷 재사용 거부: 새 장식 객체 Setup; 맵 다시 open 필요");
                 if (initial.Count >= MaxDecorations && !initial.ContainsKey(d)) throw new InvalidOperationException("장식 상한");
-                var row = new DecoBakeCore.Decoration { Id = d.GetInstanceID(), Initial = new float[DecoBakeCore.Channels], OriginalX = d.startPos.x, OriginalY = d.startPos.y };
-                if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<Vector2>("position", out var sourcePosition))
-                {
-                    // Same multiply/order as SetPlacementType(Global), without calling a setter.
-                    var global = sourcePosition * ADOBase.controller.tileSize;
-                    row.GlobalX = global.x; row.GlobalY = global.y;
-                }
-                else row.Reasons.Add("Global 기준 원본 위치 없음");
-                var c = d.color; var p = d.parallax == null ? Vector2.zero : d.parallax.multiplier;
-                row.Initial = new[] { d.pivotPosVec.x, d.pivotPosVec.y, d.pivotOffsetVec.x, d.pivotOffsetVec.y, d.rotAngle,
-                    d.scaleVec.x, d.scaleVec.y, c.r, c.g, c.b, c.a, d.opacity, p.x, p.y, d.parallaxOffset.x, d.parallaxOffset.y };
-                if (d is scrVisualDecoration visual && visual.spriteRenderer != null && visual.spriteRenderer.sprite != null)
-                {
-                    var size = visual.spriteRenderer.sprite.bounds.size;
-                    var multiplier = d.trueScaleMultiplier;
-                    row.ScaleUnitsX = Math.Abs(size.x * multiplier.x); row.ScaleUnitsY = Math.Abs(size.y * multiplier.y);
-                }
-                if (!(d is scrVisualDecoration)) row.Reasons.Add("이미지 이외 장식");
-                if (d.useHitbox || d.hitboxEvents.Count != 0) row.Reasons.Add("히트박스/충돌");
-                if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<MaskingType>("maskingType", out var mask) && mask != MaskingType.None) row.Reasons.Add("초기 마스크");
-                if (d.parallax == null) row.Reasons.Add("시차 부품 없음");
-                bool fastSetup = Main.Config?.LoadRDecoSetup == true;
-                var placementReason = DecoBakeCore.PlacementReason(fastSetup ? PlacementName(d.placementType) : d.placementType.ToString(), d.stickToFloor);
-#if AUTOTEST
-                if (LoadRAudit.Check)
-                {
-                    var other = DecoBakeCore.PlacementReason(fastSetup ? d.placementType.ToString() : PlacementName(d.placementType), d.stickToFloor);
-                    LoadRAudit.Setup(placementReason == other);
-                }
-#endif
-                if (placementReason != null) row.Reasons.Add(placementReason);
-                if (d.stickToFloor) row.Reasons.Add("바닥 부착");
-                if (d.followPlanet != null) row.Reasons.Add("행성 추종");
-                bool finite = true; foreach (float v in row.Initial) if (!DecoBakeCore.Finite(v)) { finite = false; break; }
-                if (!finite) row.Reasons.Add("초기값 비유한");
-                if (!DecoBakeCore.Finite(row.OriginalX) || !DecoBakeCore.Finite(row.OriginalY)
-                    || !DecoBakeCore.Finite(row.GlobalX) || !DecoBakeCore.Finite(row.GlobalY)) row.Reasons.Add("초기값 비유한");
-                initial[d] = row;
+                initial[d] = CaptureRow(d);
                 CaptureG1Initial(d);
             }
             catch (Exception e) { Fail("초기값 수집 " + e.Message); }
@@ -314,6 +305,79 @@ namespace StutterFix
                 if (setupFrame != Time.frameCount) { setupFrame = Time.frameCount; setupFrameMs = 0; }
                 setupFrameMs += ms; setupMs += ms; setupFrameMaxMs = Math.Max(setupFrameMaxMs, setupFrameMs);
             }
+        }
+        private static DecoBakeCore.Decoration CaptureRow(scrDecoration d)
+        {
+            var row = new DecoBakeCore.Decoration { Id = d.GetInstanceID(), Initial = new float[DecoBakeCore.Channels], OriginalX = d.startPos.x, OriginalY = d.startPos.y };
+            if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<Vector2>("position", out var sourcePosition))
+            {
+                // Same multiply/order as SetPlacementType(Global), without calling a setter.
+                var global = sourcePosition * ADOBase.controller.tileSize;
+                row.GlobalX = global.x; row.GlobalY = global.y;
+            }
+            else row.Reasons.Add("Global 기준 원본 위치 없음");
+            var c = d.color; var p = d.parallax == null ? Vector2.zero : d.parallax.multiplier;
+            row.Initial = new[] { d.pivotPosVec.x, d.pivotPosVec.y, d.pivotOffsetVec.x, d.pivotOffsetVec.y, d.rotAngle,
+                d.scaleVec.x, d.scaleVec.y, c.r, c.g, c.b, c.a, d.opacity, p.x, p.y, d.parallaxOffset.x, d.parallaxOffset.y };
+            if (d is scrVisualDecoration visual && visual.spriteRenderer != null && visual.spriteRenderer.sprite != null)
+            {
+                var size = visual.spriteRenderer.sprite.bounds.size;
+                var multiplier = d.trueScaleMultiplier;
+                row.ScaleUnitsX = Math.Abs(size.x * multiplier.x); row.ScaleUnitsY = Math.Abs(size.y * multiplier.y);
+            }
+            if (!(d is scrVisualDecoration)) row.Reasons.Add("이미지 이외 장식");
+            if (d.useHitbox || d.hitboxEvents.Count != 0) row.Reasons.Add("히트박스/충돌");
+            if (d.sourceLevelEvent != null && d.sourceLevelEvent.TryGet<MaskingType>("maskingType", out var mask) && mask != MaskingType.None) row.Reasons.Add("초기 마스크");
+            if (d.parallax == null) row.Reasons.Add("시차 부품 없음");
+            bool fastSetup = Main.Config?.LoadRDecoSetup == true;
+            var placementReason = DecoBakeCore.PlacementReason(fastSetup ? PlacementName(d.placementType) : d.placementType.ToString(), d.stickToFloor);
+#if AUTOTEST
+            if (LoadRAudit.Check)
+            {
+                var other = DecoBakeCore.PlacementReason(fastSetup ? d.placementType.ToString() : PlacementName(d.placementType), d.stickToFloor);
+                LoadRAudit.Setup(placementReason == other);
+            }
+#endif
+            if (placementReason != null) row.Reasons.Add(placementReason);
+            if (d.stickToFloor) row.Reasons.Add("바닥 부착");
+            if (d.followPlanet != null) row.Reasons.Add("행성 추종");
+            bool finite = true; foreach (float v in row.Initial) if (!DecoBakeCore.Finite(v)) { finite = false; break; }
+            if (!finite) row.Reasons.Add("초기값 비유한");
+            if (!DecoBakeCore.Finite(row.OriginalX) || !DecoBakeCore.Finite(row.OriginalY)
+                || !DecoBakeCore.Finite(row.GlobalX) || !DecoBakeCore.Finite(row.GlobalY)) row.Reasons.Add("초기값 비유한");
+            return row;
+        }
+        // 편집기에서 고친 것 반영(2026-12-29): 장식 설정을 고치면 같은 장식 객체에 Setup 을 다시 부르고, 타일이나 타일 위치 이벤트를 고치면 장식은 그대로 둔 채
+        // 자리만 옮긴다. 처음 만들 때 한 번 적은 기록만 쓰면 이동 이벤트의 기준 위치, 마스크, 깊이, 그림 크기가 고치기 전 값이었다.
+        // 이 함수를 부르는 때(효과 준비 직후)에는 게임의 되돌리기가 모두 끝나 장식이 재생 시작 상태다. Setup 을 다시 부른 장식은 모두 다시 읽고,
+        // 나머지는 바뀔 수 있는 것이 자리뿐이라 자리만 견준다.
+        private static readonly HashSet<scrDecoration> stale = new HashSet<scrDecoration>(FfxReuse.RefEq<scrDecoration>.I);
+        private static readonly List<scrDecoration> moved = new List<scrDecoration>();
+        internal static void RefreshEdited()
+        {
+            if (!ReRecord || !scnEditor.instance || initial.Count == 0) { stale.Clear(); return; }
+            foreach (var kv in initial)
+            {
+                var d = kv.Key; var had = kv.Value;
+                if (stale.Contains(d) || d.startPos.x != had.OriginalX || d.startPos.y != had.OriginalY || d.pivotPosVec.x != had.Initial[0] || d.pivotPosVec.y != had.Initial[1]) moved.Add(d);
+            }
+            stale.Clear();
+            int changed = 0;
+            foreach (var d in moved)
+            {
+                if (!d) continue;
+                var had = initial[d]; var row = CaptureRow(d);
+                g1Initial.TryGetValue(d, out var g1Had); g1Initial.Remove(d); CaptureG1Initial(d); g1Initial.TryGetValue(d, out var g1Now);
+                if (SameRow(had, row) && G1Initial.Same(g1Had, g1Now)) continue;
+#if AUTOTEST
+                CountWhy(had, row, g1Had, g1Now);
+                double far = Math.Max(Math.Abs(had.OriginalX - row.OriginalX), Math.Abs(had.OriginalY - row.OriginalY)); string band = far == 0 ? "위치차 0" : far < 1e-3 ? "위치차 <0.001" : far < 0.1 ? "위치차 <0.1" : "위치차 큼";
+                reWhy.TryGetValue(band, out int bn); reWhy[band] = bn + 1;
+#endif
+                initial[d] = row; changed++;
+            }
+            moved.Clear(); ReRecorded += changed;
+            if (changed > 0 && (playerPrepKept || baselineObjects != null)) ClearPlayerPrepSnapshot();
         }
         // PlacementReason only distinguishes these four names. Every other enum value follows its default branch.
         static string PlacementName(DecPlacementType type)

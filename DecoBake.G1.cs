@@ -16,6 +16,13 @@ namespace StutterFix
             internal Vector2 Crop, TextureScale;
             internal MaskingType Mask;
             internal string Target;
+            internal static bool Same(G1Initial a, G1Initial b)
+            {
+                if (a == null || b == null) return a == b;
+                return a.Visible==b.Visible && a.Smooth==b.Smooth && a.CustomRange==b.CustomRange && a.Depth==b.Depth && a.FrontLayer==b.FrontLayer && a.FrontOrder==b.FrontOrder
+                    && a.BackLayer==b.BackLayer && a.BackOrder==b.BackOrder && a.Width==b.Width && a.Height==b.Height && a.Crop.Equals(b.Crop) && a.TextureScale.Equals(b.TextureScale)
+                    && a.Mask==b.Mask && a.Target==b.Target;
+            }
         }
         static readonly Dictionary<scrDecoration,G1Initial> g1Initial = new Dictionary<scrDecoration,G1Initial>();
         // 곡 중 깊이가 바뀌는 장식의 모든 깊이(처음 깊이 포함). 깊이 인스턴스를 켰을 때만 채운다.

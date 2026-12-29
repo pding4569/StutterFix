@@ -17,6 +17,7 @@ namespace StutterFix
     {
         internal static bool KeepDecode = true;
         internal static int KeptDecode, KeepStale, KeepBad;
+        internal static int MoveDecoFresh;   // 장식 이동 효과의 값을 이벤트에서 새로 푼 횟수 (GPU 장식이 지난 표를 다시 써도 되는지 본다)
         private static class KeepType<T> { internal static readonly bool Yes = typeof(T) == typeof(ffxMoveDecorationsPlus) || typeof(T) == typeof(ffxRecolorFloorPlus) || typeof(T) == typeof(ffxMoveFloorPlus); }
 
         private struct Stamp { internal LevelEvent Event; internal Dictionary<string, object> Data; internal Dictionary<string, bool> Off; internal int DataVersion, OffVersion; }

@@ -57,7 +57,7 @@ namespace StutterFix
             gpuMergeDirtyGroups.Clear();
             foreach(var w in gpuMergeWindows)
             {
-                foreach(var r in w.Draw.Renderers)if(r){r.enabled=false;UnityEngine.Object.Destroy(r.gameObject);}
+                foreach(var r in w.Draw.Renderers)if(r){r.enabled=false;DropObject(r.gameObject);}
                 w.Draw.Dispose();
             }
             gpuMergeWindows.Clear();gpuRenderMergePrepared=false;

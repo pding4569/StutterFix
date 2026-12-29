@@ -430,6 +430,7 @@ namespace StutterFix
         public static void DecodeMeasured(ffxPlusBase effect, LevelEvent evnt)
         {
             if (TryKeep(effect, evnt)) return;
+            if (effect is ffxMoveDecorationsPlus) MoveDecoFresh++;
             if (!measuringSplit) { effect.Decode(evnt); if (inPass) NoteDecoded(effect); return; }
             long start = Stopwatch.GetTimestamp();
             effect.Decode(evnt);

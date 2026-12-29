@@ -561,6 +561,15 @@ namespace StutterFix
 #if AUTOTEST || GPUDECO
         // Same selector read as ApplyImage; no sprite creation or resolution.
         internal static string GpuImageSelector(ffxMoveDecorationsPlus fx)=>imgUsed(fx)?tImg(fx)??string.Empty:null;
+        // 이미지 목록이 바뀐 횟수: 이미지 파일을 고치면 게임이 옛 그림을 지우고 새로 넣는다
+        private static AccessTools.FieldRef<Dictionary<string, TextureManager.CustomSprite>, int> spriteListVersion;
+        internal static long SpriteListVersion()
+        {
+            var mgr=scrDecorationManager.instance;if(!mgr)return -1;
+            var holder=imageHolderRef(mgr);var list=holder==null?null:spritesRef(holder);if(list==null)return -2;
+            if(spriteListVersion==null)spriteListVersion=AccessTools.FieldRefAccess<Dictionary<string, TextureManager.CustomSprite>, int>("_version");
+            return ((long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(list)<<32)|(uint)spriteListVersion(list);
+        }
         internal static bool TryGpuImageSprite(string selector,out TextureManager.CustomSprite sprite)
         {
             sprite=null;var mgr=scrDecorationManager.instance;if(!mgr)return false;

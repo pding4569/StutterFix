@@ -367,6 +367,7 @@ namespace StutterFix
                 c.Decode(e);
             }
             finally { if (reg) splitHosts.Remove(host); }
+            if (c is ffxMoveDecorationsPlus) MoveDecoFresh++;
             NoteDecoded(c);
             c.sourceLevelEvent = e;
             p.Decoded++;

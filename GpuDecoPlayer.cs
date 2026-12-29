@@ -550,6 +550,14 @@ namespace StutterFix
         }
         // 라운드 사이에 남겨 두는 GPU 준비 결과의 식별값과, 통합 구간 계획의 준비 시점 상태.
         static ulong gpuPreparedHash;
+        // 편집기: 위 해시에는 깊이·합성 방식·고정 그림·타일 반복처럼 GPU 에 올린 내용만 바꾸는 설정이 들어 있지 않다. 장식 이벤트 전체의 지문과
+        // 이미지 목록의 바뀐 횟수(파일을 고쳐 다시 읽은 것)까지 지난 준비와 같을 때만 그 준비를 다시 쓴다. 게임 화면에서는 고칠 수 없어 보지 않는다.
+        static long gpuPreparedDeco; internal static bool DecoSigOn = true;
+        static long EditorDecoSig()
+        {
+            if (!DecoSigOn || !scnEditor.instance) return 0;
+            unchecked { return LoadFix.DecorationFingerprint() * 1099511628211L ^ FastMove.SpriteListVersion(); }
+        }
         static bool[] gpuCollapseIncludedPrepared;
         static bool gpuReusedRound;
         static readonly List<int> gpuFallbackExcludedItems=new List<int>();
@@ -620,7 +628,7 @@ namespace StutterFix
         {
             var game = ADOBase.customLevel;
             var data = game ? game.levelData : null;
-            if (scnEditor.instance || !game || data == null || floors == null
+            if (!game || data == null || floors == null
                 || data.levelEvents == null || data.decorations == null || !ADOBase.controller
                 || scrConductor.instance?.song == null || !scrVfxPlus.instance) return 0;
             unchecked
@@ -671,13 +679,14 @@ namespace StutterFix
         {
             ForgetPlayerPrepIdentity();
             baselineObjects = null; baselineIds = null; baselineDecorations = null; baselineEvents = null;
-            baselineVisualFlags = null; baselineImageSelectors = null;
+            baselineVisualFlags = null; baselineImageSelectors = null; editorSnap = null;
             baselineSupported = -1; baselineSortedCount = 0;
             table = null; effectList = null; prepEffectSnapshot = null; prepFloors = null;
         }
-        static bool TryReusePlayerPreparation(List<scrFloor> floors)
+        static bool TryReusePlayerPreparation(List<scrFloor> floors, long decoSig)
         {
-            if (!playerPrepReuseEnabled || !playerPrepKept || scnEditor.instance || gpuRecoveryBlocked || !gpuLastRestoreComplete
+            bool editor = scnEditor.instance; EditorWhy = editor ? "준비 결과 없음" : "";
+            if (!playerPrepReuseEnabled || !playerPrepKept || editor && !EditorReuse || gpuRecoveryBlocked || !gpuLastRestoreComplete
                 || status.StartsWith("중단:", StringComparison.Ordinal) || collector != null || job != null
                 || !ReferenceEquals(playerPrepGame, ADOBase.customLevel) || !playerPrepGame
                 || !ReferenceEquals(playerPrepLevel, playerPrepGame.levelData) || playerPrepFingerprint == 0
@@ -688,17 +697,23 @@ namespace StutterFix
                 || !SameBaselineObjects(gpuLiveBaseline, baselineObjects)) return false;
             try
             {
+                EditorWhy = "타일 시각이나 설정";
                 if (PlayerPrepFingerprint(floors) != playerPrepFingerprint) return false;
+                if (editor && (EditorWhy = EditorDifference(floors, decoSig)) != null) return false;
                 ValidateBaseline();
                 var effects = scrVfxPlus.instance.effects;
-                if (effects.Count != prepEffectSnapshot.Length) return false;
-                for (int i = 0; i < effects.Count; i++)
-                    if (!effects[i] || !ReferenceEquals(effects[i], prepEffectSnapshot[i])) return false;
+                if (editor) prepEffectSnapshot = DecoBakeCore.CaptureSchedule(effects, MaxEvents);   // 장식 효과의 순서는 위에서 견줬고, 필터처럼 새로 만든 것만 다르다
+                else
+                {
+                    if (effects.Count != prepEffectSnapshot.Length) return false;
+                    for (int i = 0; i < effects.Count; i++)
+                        if (!effects[i] || !ReferenceEquals(effects[i], prepEffectSnapshot[i])) return false;
+                }
                 // New generation/clock, same immutable table. Bind the current
                 // live list; PrepVfx may have replaced its List wrapper.
                 CancelBuild(true);
                 effectList = effects; prepFloors = floors; ready = true;
-                status = "준비됨 (수집·표 재사용)";
+                status = "준비됨 (수집·표 재사용)"; if (editor) EditorReused++;
                 playerPrepKept = false;
                 return true;
             }
@@ -724,7 +739,7 @@ namespace StutterFix
             var saved = (Ids: baselineIds, Decorations: baselineDecorations, Events: baselineEvents,
                 Flags: baselineVisualFlags, Selectors: baselineImageSelectors, Table: table,
                 Schedule: prepEffectSnapshot, Sorted: baselineSortedCount, Supported: baselineSupported);
-            int expectedCount = table.Decorations.Length;
+            int expectedCount = table.Decorations.Length; var savedSnap = editorSnap; ulong savedPrint = playerPrepFingerprint;
             ClearPlayerPrepSnapshot();
             BeginPrepCollection(floors, true);
             while (collector != null) { if (!collector.MoveNext()) collector = null; }
@@ -751,6 +766,7 @@ namespace StutterFix
             baselineVisualFlags = saved.Flags; baselineImageSelectors = saved.Selectors;
             table = saved.Table; prepEffectSnapshot = saved.Schedule;
             baselineSortedCount = saved.Sorted; baselineSupported = saved.Supported;
+            editorSnap = savedSnap; playerPrepFingerprint = savedPrint;
             return true;
         }
 #endif
@@ -779,10 +795,11 @@ namespace StutterFix
             // 파괴된 장식(맵을 다시 불러온 경우) 항목은 정리한다. 살아 있는 것은 처음 Setup 기록을 그대로 쓴다.
             int deadCount = 0;
             if (initial.Count > 0) { var dead = initial.Keys.Where(k => !k).ToArray(); deadCount = dead.Length; foreach (var k in dead) initial.Remove(k); }
+            RefreshEdited();
             bool cacheCandidate = gpuLivePrepared && !gpuRecoveryBlocked && gpuLastRestoreComplete && gpuLiveSlices.Count > 0 && gpuScope != null && gpuScope.WholeSong
                 && gpuLivePreparedFast == Main.Config.GpuDecoFastPrepare
                 && gpuPreparedHash != 0 && gpuLiveManager == manager && manager == scrDecorationManager.instance && CollapseArraysAlive();
-            if (!cacheCandidate) { if (gpuLivePrepared || gpuLiveSlices.Count > 0) DisposeGpuLive(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
+            if (!cacheCandidate) { if (gpuLivePrepared || gpuLiveSlices.Count > 0) DisposeBeforePrepare(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
 #if AUTOTEST
             Lg.I("[GPU 장식] 메모리: 관리 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB, 프로세스 개인 " + (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20)
                 + "MB, 유니티 할당 " + (UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20) + "MB, 그래픽 드라이버 " + (UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() >> 20) + "MB");
@@ -796,7 +813,11 @@ namespace StutterFix
             GpuDecoNativeBatch.Enabled = true;
             GpuDecoCopy.Enabled = true; GpuDecoCopy.EightUavEnabled = true; GpuDecoCopy.MaskedEnabled = true; // 연구 계획의 nativecopy on8masked 와 같다
             gpuCollapsePrepare = true;
-            bool prepReuse = cacheCandidate && TryReusePlayerPreparation(floors);
+            long decoSig = EditorDecoSig();
+            bool prepReuse = cacheCandidate && TryReusePlayerPreparation(floors, decoSig);
+#if AUTOTEST
+            Lg.I("[GPU 장식] 편집기 표 재사용 " + EditorReused + "번, 이번: " + (prepReuse ? "재사용" : cacheCandidate ? "다시 모음 - " + EditorWhy : "다시 모음 - 지난 준비 없음") + ", 새로 적은 처음 상태 " + ReRecorded);
+#endif
             if (!prepReuse)
             {
                 PrepStage("collect");
@@ -818,7 +839,7 @@ namespace StutterFix
             if (prepReuse && playerPrepVerify && !VerifyPlayerPreparation(floors))
             {
                 prepReuse = cacheCandidate = false;
-                DisposeGpuLive(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0;
+                DisposeBeforePrepare(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0;
             }
 #endif
             PrepStage("table_checks");
@@ -860,15 +881,16 @@ namespace StutterFix
             bool reuse = false;
             if (cacheCandidate)
             {
-                reuse = prepReuse || (SameBaselineObjects(gpuLiveBaseline, baselineObjects) && PlayerSetupHash() == gpuPreparedHash);
+                reuse = prepReuse || (decoSig == gpuPreparedDeco && SameBaselineObjects(gpuLiveBaseline, baselineObjects) && PlayerSetupHash() == gpuPreparedHash);
                 if (reuse) gpuLiveBaseline = baselineObjects; // 같은 객체·같은 순서라 새 배열로 바꿔 끼운다
-                else { DisposeGpuLive(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
+                else { DisposeBeforePrepare(); ClearGpuImagePlan(); gpuScope = GpuDecoScopePlan.Song(); gpuPreparedHash = 0; }
             }
             if (PrepDue()) yield return null;
             PrepStage("image_timeline");
             if (!reuse && gpuImageCandidate) CompilePlayerImages(); // 재사용이면 남겨 둔 이미지 계획(같은 내용)을 그대로 쓴다
             long p3 = Stopwatch.GetTimestamp();HpMark("이미지계획");
             {
+                if (!reuse) DecoDetach.BeforePrepare();
                 var live = PrepareGpuLiveSteps();
                 try
                 {
@@ -893,7 +915,7 @@ namespace StutterFix
             }
             if (!reuse)
             {
-                gpuPreparedHash = PlayerSetupHash();
+                gpuPreparedHash = PlayerSetupHash(); gpuPreparedDeco = decoSig;
                 gpuCollapseIncludedPrepared = gpuCollapseIncludedSaved != null ? (bool[])gpuCollapseIncludedSaved.Clone() : (gpuCollapseIncluded != null ? (bool[])gpuCollapseIncluded.Clone() : null);
                 if (gpuCollapseIncludedSaved == null) SaveCollapseBaseState();
                 gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
@@ -936,14 +958,14 @@ namespace StutterFix
             // every full collection invalidate this identity before doing work.
             playerPrepGame = ADOBase.customLevel;
             playerPrepLevel = playerPrepGame ? playerPrepGame.levelData : null;
-            try { if (!prepReuse) playerPrepFingerprint = PlayerPrepFingerprint(floors); }
+            try { if (!prepReuse) { playerPrepFingerprint = PlayerPrepFingerprint(floors); CaptureEditor(floors, decoSig); } }
             catch { ForgetPlayerPrepIdentity(); }
             long p4 = Stopwatch.GetTimestamp();
             double f = 1000.0 / Stopwatch.Frequency;
             Lg.I("[GPU 장식] 준비 " + ((p4 - p0) * f).ToString("F0") + "ms" + (prepReuse ? " (수집·표 재사용)" : reuse ? " (이전 준비 결과 재사용)" : "") + ": 수집 " + ((p1 - p0) * f).ToString("F0") + ", 표 만들기 대기 " + ((p2 - p1) * f).ToString("F0")
                 + ", 이미지 계획 " + ((p3 - p2) * f).ToString("F0") + ", GPU 준비 " + ((p4 - p3) * f).ToString("F0"));
         }
-        // 정상 종료한 게임 화면만 CPU 준비 결과도 보존한다. 편집기는 매번 전체 수집한다.
+        // 정상 종료한 판의 CPU 준비 결과도 보존한다. 편집기는 다음 재생에서 아무것도 바뀌지 않았을 때만 쓴다(DecoBake.EditorKeep.cs).
         internal static void EndRoundPlayerKeep()
         {
             gpuPlanPreBuilt = false;
@@ -953,7 +975,7 @@ namespace StutterFix
             catch { ReleasePlayerLevel(); return; }
             if (!gpuLastRestoreComplete || gpuRecoveryBlocked) { ReleasePlayerLevel(); return; }
             CancelBuild();
-            playerPrepKept = playerPrepReuseEnabled && !scnEditor.instance && playerPrepFingerprint != 0 && table != null;
+            playerPrepKept = playerPrepReuseEnabled && (!scnEditor.instance || EditorReuse && editorSnap != null) && playerPrepFingerprint != 0 && table != null;
             if (!playerPrepKept) ClearPlayerPrepSnapshot();
 #if !DEV && !AUTOTEST
             DecoAnim.ClearGpuRecordMetadata();

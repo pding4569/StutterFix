@@ -189,7 +189,7 @@ namespace StutterFix
             try {SetEnabled(false);}catch {errors++;}
             try {commands?.Dispose();}catch {errors++;}finally {commands=null;}
             foreach(var buffer in buffers)try {buffer.Dispose();}catch {errors++;} buffers.Clear();
-            foreach(var go in objects)try {if(go)UnityEngine.Object.Destroy(go);}catch {errors++;} objects.Clear();renderers.Clear();
+            foreach(var go in objects)try {if(go)DecoBake.DropObject(go);}catch {errors++;} objects.Clear();renderers.Clear();
             foreach(var mesh in meshes)try {if(mesh)UnityEngine.Object.Destroy(mesh);}catch {errors++;} meshes.Clear();
             BufferCount=0;
             if(errors!=0)Lg.I("[gpudeco] shared_static_dispose_errors="+errors);

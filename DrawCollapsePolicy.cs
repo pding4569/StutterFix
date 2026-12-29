@@ -182,9 +182,45 @@ namespace StutterFix
         internal static bool KeepAfterBarrier=true; // 262초 픽셀 최대 차이 4(0.4% 픽셀). GPU 병목에서는 폴백 14개의 전체 재평가를 없애 FPS +
         internal const float TieNudge=2e-4f;
         internal const int MaxSpans=3000; // 혼합 모드 장식은 하나씩 구간(원래도 장식마다 화면 복사 + 그리기)이라 DD 는 1276
+        // 줄 정렬. 다시 재생할 때는 지난번과 같은 순서로 들어오는 일이 많다: 지난번 순서대로 놓아 보고 이미 정렬돼 있으면 끝(Arche 4만 줄 31ms).
+        // 아니면 줄(56바이트) 대신 번호만 정렬한다. 키가 모두 다르면 정렬 결과는 하나뿐이라 어느 길로 가도 같다.
+        internal static bool SortHint=true; internal static long SortKept,SortDone;
+        private static int[] sortOrder; private static SceneRenderOrder.Key[] sortKeys; private static Row[] sortRows;
+        private sealed class ByKey:IComparer<int> { public int Compare(int a,int b)=>sortKeys[a].CompareTo(sortKeys[b]); }
+        private static readonly ByKey byKey=new ByKey();
+        internal static void SortRows(List<Row> rows)
+        {
+            int n=rows.Count;
+#if AUTOTEST
+            var old=SortVerify?new List<Row>(rows):null;
+#endif
+            if(!SortHint || n<2){rows.Sort((a,b)=>a.Key.CompareTo(b.Key));return;}
+            sortKeys=new SceneRenderOrder.Key[n];sortRows=new Row[n];rows.CopyTo(sortRows);
+            for(int i=0;i<n;i++)sortKeys[i]=sortRows[i].Key;
+            bool sorted=sortOrder!=null && sortOrder.Length==n;
+            if(sorted)for(int i=1;i<n;i++)if(sortKeys[sortOrder[i-1]].CompareTo(sortKeys[sortOrder[i]])>=0){sorted=false;break;}
+            if(sorted)SortKept++;
+            else
+            {
+                if(sortOrder==null || sortOrder.Length!=n){sortOrder=new int[n];for(int i=0;i<n;i++)sortOrder[i]=i;}
+                Array.Sort(sortOrder,byKey);SortDone++;
+            }
+            for(int i=0;i<n;i++)rows[i]=sortRows[sortOrder[i]];
+            sortKeys=null;sortRows=null;
+#if AUTOTEST
+            if(old!=null)
+            {
+                old.Sort((a,b)=>a.Key.CompareTo(b.Key));SortChecked+=n;
+                for(int i=0;i<n;i++)if(old[i].Key.CompareTo(rows[i].Key)!=0 || old[i].Owned!=rows[i].Owned || old[i].Renderer!=rows[i].Renderer)SortWrong++;
+            }
+#endif
+        }
+#if AUTOTEST
+        internal static bool SortVerify; internal static long SortChecked,SortWrong;
+#endif
         internal static List<int[]> Plan(List<Row> rows)
         {
-            rows.Sort((a,b)=>a.Key.CompareTo(b.Key));
+            SortRows(rows);
             for(int i=1;i<rows.Count;i++)
                 if(rows[i].Key.SameMaterialTie(rows[i-1].Key) && (rows[i].Owned || rows[i-1].Owned))
                     throw new InvalidOperationException("drawcollapse ambiguous material tie layer="+rows[i].Key.Layer+" order="+rows[i].Key.Order+" queue="+rows[i].Key.Queue+" dist="+rows[i].Key.Distance.ToString("R")+" mat="+rows[i].Key.Material+" owned="+rows[i].Owned+"/"+rows[i-1].Owned+" dist0="+rows[i-1].Key.Distance.ToString("R"));

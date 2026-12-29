@@ -197,7 +197,7 @@ namespace StutterFix
 #endif
             public void Dispose()
             {
-                if(Renderer){Renderer.enabled=false;UnityEngine.Object.Destroy(Renderer.gameObject);}
+                if(Renderer){Renderer.enabled=false;DropObject(Renderer.gameObject);}
                 Vertices?.Dispose();Map?.Dispose();
                 if(Mesh)UnityEngine.Object.Destroy(Mesh);
                 if(Material && !SharedMat)UnityEngine.Object.Destroy(Material);
@@ -760,6 +760,7 @@ namespace StutterFix
                 all.Where(t=>CollapseSize(t)>0).GroupBy(CollapseTier).Select(g=>g.Count()).ToArray(),SystemInfo.maxTextureArraySlices);
         }
         static readonly string[] BlendNames={"_SrcBlend","_DstBlend","_BlendOp"};
+        static readonly int[] BlendIds={Shader.PropertyToID("_SrcBlend"),Shader.PropertyToID("_DstBlend"),Shader.PropertyToID("_BlendOp")};
         static Material DrawCollapseMaterial(GpuLiveRow row)
         {
             if(!row.R)return null;
@@ -767,8 +768,30 @@ namespace StutterFix
             row.R.GetSharedMaterials(gpuCollapseMaterials);
             return row.Key.Slot<gpuCollapseMaterials.Count?gpuCollapseMaterials[row.Key.Slot]:null;
         }
+        // 엔진 메모리에서 바로 읽어 꺼진 것(대부분)을 먼저 거른다. 1 = 그려지지 않음이 확실, 0 = 원래대로 물어본다
+        internal static bool QuickOff=true;
+        static bool SurelyOff(Renderer r)
+        {
+            if(!QuickOff)return false;
+            long p=EngineRead.Ptr(r);
+            if(p==0)return true;                                   // 파괴됨
+            if(!EngineRead.RendererOk(p))return false;
+            bool off=!EngineRead.RendererEnabled(p) || EngineRead.ForceOff(p);
+#if AUTOTEST
+            if(DrawCollapsePolicy.SortVerify){offChecked++;if(off!=(!r.enabled || r.forceRenderingOff))offWrong++;}
+#endif
+            return off;
+        }
+#if AUTOTEST
+        static long offChecked,offWrong;
+        internal static string PlanCheck(string arg)
+        {
+            if(arg=="on"){DrawCollapsePolicy.SortVerify=true;}else if(arg=="off")DrawCollapsePolicy.SortVerify=false;
+            return "정렬: 그대로 "+DrawCollapsePolicy.SortKept+"번, 다시 "+DrawCollapsePolicy.SortDone+"번, 대조 "+DrawCollapsePolicy.SortChecked+"줄 다름 "+DrawCollapsePolicy.SortWrong+" | 꺼짐 대조 "+offChecked+" 다름 "+offWrong;
+        }
+#endif
         static bool DrawCollapseBarrierActive(GpuLiveRow row)
-            =>row.R && row.R.enabled && row.R.gameObject.activeInHierarchy && !row.R.forceRenderingOff
+            =>!SurelyOff(row.R) && row.R && row.R.enabled && row.R.gameObject.activeInHierarchy && !row.R.forceRenderingOff
                 && (!(row.R is SpriteRenderer sprite) || sprite.sprite && sprite.color.a>0);
         static bool gpuCollapseKeysValid,gpuCollapseScanned;
         static Vector3 gpuCollapseKeyCamPos,gpuCollapseKeyFwd;
@@ -923,7 +946,7 @@ namespace StutterFix
         static int CR(int id)=>id<gpuInstBase?id:gpuInstItem[id-gpuInstBase];
         static GpuLiveRow CRow(int id)=>id<gpuInstBase?gpuCollapseOwnedRows[id]:gpuInstRows[id-gpuInstBase];
         static bool DepthItem(int item)=>gpuItemInstIds!=null && gpuItemInstIds.ContainsKey(item);
-        static int SpanGameLayer(int id){var row=CRow(id);return DepthItem(CR(id))?DepthGameLayer(RowDepth(row)):row.R.gameObject.layer;}
+        static int SpanGameLayer(int id){var row=CRow(id);if(DepthItem(CR(id)))return DepthGameLayer(RowDepth(row));if(QuickOff && EngineRead.MoreOk){long p=EngineRead.Ptr(row.R);if(EngineRead.RendererOk(p)){long go=EngineRead.GameObjectOf(p);if(go!=0)return EngineRead.LayerOf(go);}}return row.R.gameObject.layer;}
         // 계획 때: 깊이가 바뀌는 통합 항목마다 다른 깊이의 줄을 더한다. 그 깊이 묶음에 켜진 장벽이 있거나 같은 재질의 줄이 이미 있으면
         // (원래도 순서가 재질·ID 동점 규칙에 달림) 그 항목은 통합에서 빼고 독립 렌더러로 둔다.
         static void BuildDepthInstanceRows(List<DrawCollapsePolicy.Row> rows,GpuLiveSlice source,Dictionary<(int,int,int,float,int),long> activeMin)
@@ -1556,7 +1579,7 @@ namespace StutterFix
             float[] BlendOf(Material m)
             {
                 int id=m.GetInstanceID();if(blendOf.TryGetValue(id,out var v))return v;
-                v=new[]{float.NaN,float.NaN,float.NaN};for(int q=0;q<3;q++)if(m.HasProperty(BlendNames[q]))v[q]=m.GetFloat(BlendNames[q]);
+                v=new[]{float.NaN,float.NaN,float.NaN};for(int q=0;q<3;q++)if(m.HasProperty(BlendIds[q]))v[q]=m.GetFloat(BlendIds[q]);
                 blendOf.Add(id,v);return v;
             }
             for(int planIndex=0;planIndex<plan.Count;planIndex++)
@@ -1572,11 +1595,14 @@ namespace StutterFix
                     "drawcollapse span crosses camera culling layers");
                 // 블렌드 상태와 큐가 같은 구간은 재질 하나를 공유한다(엔진의 CanFlattenSharedMaterialData 해시 비용을 구간 수만큼 안 낸다).
                 var blend=new float[3];int bi=0;
-                for(;bi<3;bi++)
                 {
-                    float have=BlendOf(first.M)[bi],expected=!float.IsNaN(have)?have:(bi==0?1:bi==1?10:0);
-                    foreach(int i in items){float v=BlendOf(CRow(i).M)[bi];if(!float.IsNaN(v) && v!=expected)RequireLive(false,"drawcollapse incompatible blend states "+BlendNames[bi]);}
-                    blend[bi]=expected;
+                    var have=BlendOf(first.M);
+                    for(;bi<3;bi++)blend[bi]=!float.IsNaN(have[bi])?have[bi]:(bi==0?1:bi==1?10:0);
+                    foreach(int i in items)
+                    {
+                        var v=BlendOf(CRow(i).M);
+                        for(int q=0;q<3;q++)if(!float.IsNaN(v[q]) && v[q]!=blend[q])RequireLive(false,"drawcollapse incompatible blend states "+BlendNames[q]);
+                    }
                 }
                 bool noDirect=supportsNoDirect && gpuCollapseArrayOnly!=null
                     && items.All(i=>(uint)CR(i)<(uint)gpuCollapseArrayOnly.Length && gpuCollapseArrayOnly[CR(i)]);
@@ -1985,8 +2011,8 @@ namespace StutterFix
             }
             if(prepared && gpuLiveSlices.Count==1 && full)
                 for(int i=0;i<gpuCollapseIncluded.Length;i++)
-                    guard.Check(gpuCollapseIncluded[i] || DrawCollapseTextureFallback(i) || MergeHidden(i),
-                        "drawcollapse visible item outside prepared window item="+i);
+                    if(!(gpuCollapseIncluded[i] || DrawCollapseTextureFallback(i) || MergeHidden(i)))
+                        guard.Check(false,"drawcollapse visible item outside prepared window item="+i);
             // 보조 렌더러(소유 장식마다 최대 3개, 수만 개)는 진입 때 전부, 재생 중에는 프레임당 일부씩 순환 점검한다
             // (전부 훑으면 enabled/gameObject/active 속성 읽기가 프레임당 수십만 번이라 수십 ms 가 든다).
             {
@@ -1996,6 +2022,7 @@ namespace StutterFix
                 {
                     int ai=full?n:gpuCollapseAuxCursor++%acount;
                     var r=gpuCollapseAuxiliaries[ai];
+                    if(SurelyOff(r.R))continue;
                     guard.Check(!r.R || !r.R.enabled || !r.R.gameObject.activeInHierarchy || r.R.forceRenderingOff,
                         "drawcollapse omitted auxiliary became visible");
                 }

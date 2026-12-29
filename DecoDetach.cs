@@ -36,6 +36,7 @@ namespace StutterFix
         internal static int CpuMinNodes = 6000;
         private static bool cpuDriven;
         internal static long CpuStarts;
+        internal static bool EditGuard = true;   // 편집 화면에서는 떼기 시작하지 않는다 + GPU 장식을 새로 준비하기 전에 전부 되붙인다
         internal static bool DetachActive { get { return mode != 0 && offCount > 0; } }
 
 #if DEV || AUTOTEST
@@ -60,6 +61,13 @@ namespace StutterFix
             if (GpuDecoPlayer.Active || GpuDecoPlayer.Pending) return;   // GPU 장식이 켜져 있으면 그쪽(ActiveTick)이 맡는다
 #endif
             if (!identity || total < CpuMinDecos && (total < 64 || mode == 0 && p.hierarchyCount < CpuMinNodes)) { CpuLost(); return; }   // 떼는 중에는 수가 줄므로 시작할 때만 본다
+            if (mode != 2 && EditGuard)
+            {
+                // 편집으로 돌아온 뒤에도 재생 상태(Hitch.Playing)는 조금 늦게 꺼진다. 그 사이에 떼기 시작하거나, GPU 장식이 꺼져 되붙이던 것을 다시 떼면 떼어 둔 채로 편집 화면에 남고,
+                // 다음 재생의 GPU 장식 준비가 "부모가 다르다"며 전부 거절했다(2026-12-29, Exit·Timeline 에서 장식을 고친 뒤의 재생).
+                var editor = scnEditor.instance;
+                if (editor && !editor.playMode) { waitFrames = 0; if (mode == 1) BeginReattach(); return; }   // 되붙이는 중(3)이면 그대로 이어서 붙인다
+            }
             int before = mode;
             ActiveTick(p, total, total);
             if (mode != 0) { if (!cpuDriven) { cpuDriven = true; CpuStarts++; Lg.I("[장식 떼기] CPU 경로 시작: 장식 " + total + "개"); } }
@@ -108,6 +116,14 @@ namespace StutterFix
             StepReattach(Hitch.Playing ? BudgetMs : 4.0);
         }
         internal static void FinishReattach() { if (offCount > 0) { if (mode != 3) { mode = 3; pos = 0; rank = 0; } StepReattach(double.MaxValue); } else if (mode != 0) Release(); }
+        // GPU 장식을 새로 준비하기 직전: 준비는 장식이 관리자 밑에 붙어 있다고 보고 자격을 살핀다
+        internal static void BeforePrepare()
+        {
+            if (!EditGuard || offCount == 0) return;
+            int left = offCount; long t0 = Stopwatch.GetTimestamp();
+            FinishReattach();
+            Lg.I("[장식 떼기] GPU 장식 준비 전에 되붙임 " + left + "개 " + ((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency).ToString("F1") + "ms");
+        }
         private static void StepReattach(double budgetMs)
         {
             long t0 = Stopwatch.GetTimestamp(), limit = budgetMs >= 1e9 ? long.MaxValue : (long)(budgetMs * Stopwatch.Frequency / 1000.0);

@@ -1468,6 +1468,9 @@ namespace StutterFix
                         foreach (var f in UnityEngine.Object.FindObjectsByType<scrFlash>(FindObjectsInactive.Include, FindObjectsSortMode.None)) { var rr = f.GetComponent<Renderer>(); if (rr) { rr.material.color = col; cn++; } }
                         Log("[flashcolor] " + col + " renderers=" + cn); return true;
                     }
+#if AUTOTEST
+                case "plancheck": Log("[plancheck] " + DecoBake.PlanCheck(arg)); return true;
+#endif
                 case "decodetach": Log("[decodetach] " + DecoDetach.Command(arg)); return true;
                 case "fillcensus": return FillCensus.Step(arg);
                 case "jitprobe":
@@ -2305,6 +2308,7 @@ namespace StutterFix
                     if (openPhase == 0)
                     {
                         if (ed == null || ed.playMode) throw new Exception("편집 상태가 아님");
+                        AccessTools.FieldRefAccess<scnEditor, bool>("_unsavedChanges")(ed) = false;   // 저장할지 묻는 창을 띄우지 않게(시험으로 고친 것은 버린다)
                         long oh = System.Diagnostics.Stopwatch.GetTimestamp(); openPhase = 9; waitSec = now;
                         ed.StartCoroutine((System.Collections.IEnumerator)AccessTools.Method(typeof(scnEditor), "OpenLevelCo").Invoke(ed, new object[] { arg }));
                         Log(string.Format("[여기서 열기] 첫 부름 {0:F0}ms", (System.Diagnostics.Stopwatch.GetTimestamp() - oh) * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -2329,6 +2333,30 @@ namespace StutterFix
                 case "fontstate": Log("[글꼴 상태] 켬 " + FontFeat.Enabled + " 받은 글자 " + FontFeat.Served + " 글꼴 " + FontFeat.Fonts + " 읽기 " + FontFeat.LoadMs.ToString("F1") + "ms 맡긴 조회 " + FontFeat.Passed + "번 " + FontFeat.PassMs.ToString("F1") + "ms(최대 " + FontFeat.PassMax.ToString("F1") + ") 버리기 " + FontFeat.RestMs.ToString("F1") + "ms 대조 " + FontFeat.Checked + " 다름 " + FontFeat.Wrong); return true;
                 case "keepedit": Log("[편집 흉내] " + FfxReuse.EditSome(int.Parse(arg))); return true;
                 case "keepstate": Log("[풀어 둔 값] " + FfxReuse.KeepState()); return true;
+                case "trackshift":   // 편집기에서 타일 위치 이벤트를 하나 더하기(이벤트 더하기와 같은 길): trackshift <타일> <x,y>
+                {
+                    var q = arg.Split(' '); var edi = scnEditor.instance; var ic = System.Globalization.CultureInfo.InvariantCulture; var xy = q[1].Split(',');
+                    var e = new ADOFAI.LevelEvent(int.Parse(q[0]), ADOFAI.LevelEventType.PositionTrack); e["positionOffset"] = new UnityEngine.Vector2(float.Parse(xy[0], ic), float.Parse(xy[1], ic)); e.disabled["positionOffset"] = false;
+                    ADOBase.customLevel.levelData.levelEvents.Add(e); edi.ApplyEventsToFloors();
+                    AccessTools.FieldRefAccess<scnEditor, bool>("_unsavedChanges")(edi) = true;
+                    Log("[타일 밀기] " + arg + " 마지막 타일 자리 " + ADOBase.lm.listFloors[ADOBase.lm.listFloors.Count - 1].transform.position.ToString("F2")); return true;
+                }
+                case "rewhy": Log("[다시 적은 까닭] " + DecoBake.ReWhy()); return true;
+                case "decoset":   // 편집기에서 장식 설정 고치기(속성 칸을 고친 것과 같은 길): decoset <속성> <값|+x,y> <시작> <건너뛰기> <개수>
+                {
+                    var q = arg.Split(' '); var edi = scnEditor.instance; var evs = ADOBase.customLevel.levelData.decorations; int done = 0, from = int.Parse(q[2]), step = int.Parse(q[3]), most = int.Parse(q[4]);
+                    for (int i = from; i < evs.Count && done < most; i += step)
+                    {
+                        var e = evs[i]; if (!e.active || !e.TryGet<object>(q[0], out var old) || old == null) continue;
+                        object v; var t = old.GetType(); var ic = System.Globalization.CultureInfo.InvariantCulture;
+                        if (t.IsEnum) v = Enum.Parse(t, q[1]); else if (old is UnityEngine.Vector2 o2) { bool add = q[1][0] == '+'; var xy = q[1].TrimStart('+').Split(','); v = new UnityEngine.Vector2(float.Parse(xy[0], ic), float.Parse(xy[1], ic)) + (add ? o2 : UnityEngine.Vector2.zero); }
+                        else if (q[1] == "next") { v = evs[(i + step) % evs.Count].TryGet<object>(q[0], out var nx) ? nx : old; }
+                        else v = Convert.ChangeType(q[1], t, ic);
+                        e[q[0]] = v; edi.UpdateDecorationObject(e); done++;
+                    }
+                    AccessTools.FieldRefAccess<scnEditor, bool>("_unsavedChanges")(edi) = true;   // 진짜 편집은 저장 안 됨 표시를 켠다
+                    Log("[장식 고치기] " + q[0] + " = " + q[1] + ": " + done + "개, 새로 적은 처음 상태 누적 " + DecoBake.ReRecorded + "개"); return true;
+                }
 #endif
                 case "tilesig": Log("[타일 상태 기록] "+TileSig.Run(modDir,arg)); Log("[색 바꾸기 미루기] "+RecolorDefer.State); return true;
                 case "matstate": Log("[재질 만들기] "+MatProbe.State); return true;

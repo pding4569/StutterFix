@@ -1973,6 +1973,13 @@ namespace StutterFix
         // Captures all 16 live logical channels and any in-flight DecoAnim.Recs on owned decorations at turn-on.
         static void CaptureInitialGpuLiveState()
         {
+#if AUTOTEST
+            {   // 켜는 순간의 기준 위치와 표가 쓰는 기준 위치가 같은가 (기준 위치는 애니메이션으로는 바뀌지 않는다)
+                int off = 0; double worst = 0;
+                foreach (var kv in initial) { var x = kv.Key; if (!x || x.placementType == DecPlacementType.Global) continue; double far = Math.Max(Math.Abs(x.startPos.x - kv.Value.OriginalX), Math.Abs(x.startPos.y - kv.Value.OriginalY)); if (far != 0) { off++; worst = Math.Max(worst, far); } }
+                Lg.I("[GPU 장식] 기준 위치 대조: " + initial.Count + "개 중 다름 " + off + "개, 가장 큰 차이 " + worst.ToString("R", Inv) + " | 까닭 " + ReWhy());
+            }
+#endif
             ResetGpuLiveSourcePool();
             Array.Clear(gpuMasterRecOrder,0,gpuMasterRecOrder.Length);Array.Clear(gpuMasterEngineOrder,0,gpuMasterEngineOrder.Length);
             Array.Clear(gpuMasterOrderObserved,0,gpuMasterOrderObserved.Length);
@@ -2342,6 +2349,19 @@ namespace StutterFix
             try {StopGpuLive("Application.quitting",false);DisposeGpuLive();GpuLog("shutdown_disposed=True native_contexts="+GpuDecoCopy.ActiveContexts);}
             catch(Exception e) {GpuLog("shutdown_disposed=False reason="+e.GetType().Name);}
         }
+        // 옛 준비를 지우고 같은 프레임에 새로 준비할 때(편집한 뒤의 첫 재생) 쓴다. Destroy 는 프레임 끝에야 지워서, 새 준비가 장면의 렌더러를 모을 때
+        // 옛 GPU 장식 렌더러가 남아 '다른 물체'로 잡혔다: 같은 재질끼리 순서를 정할 수 없다며 포기하거나 맡을 장식이 0개가 됐다(2026-12-29).
+        static bool gpuDisposeNow; internal static bool DisposeNowOn = true;
+        internal static void DropObject(GameObject g)
+        {
+            if (!g) return;
+            if (gpuDisposeNow && DisposeNowOn) UnityEngine.Object.DestroyImmediate(g); else UnityEngine.Object.Destroy(g);
+        }
+        static void DisposeBeforePrepare()
+        {
+            gpuDisposeNow = true;
+            try { DisposeGpuLive(); } finally { gpuDisposeNow = false; }
+        }
         internal static void DisposeGpuLive()
         {
             TightLate.ClearGpuList();
@@ -2385,7 +2405,7 @@ namespace StutterFix
             for (int i = gpuLiveSlices.Count - 1; i >= 0; i--)
                 gpuLiveSlices[i].Dispose();
             gpuLiveSlices.Clear();
-            if (gpuLiveRoot) UnityEngine.Object.Destroy(gpuLiveRoot);
+            DropObject(gpuLiveRoot);
             gpuLiveRoot = null;
             if (gpuLiveBundle)
             {
