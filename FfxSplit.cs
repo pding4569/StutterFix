@@ -140,14 +140,14 @@ namespace StutterFix
 
         public static ffxPlusBase[] ComponentEffectsForCleanup(Component x)
         {
-            if (splitFloors.Count != 0) RemoveSplitFloor(x.gameObject);
-            return x.GetComponents<ffxPlusBase>();
+            var go = x.gameObject; if (splitFloors.Count != 0) RemoveSplitFloor(go);
+            return CleanupList(go);
         }
 
         public static ffxPlusBase[] EffectsForCleanup(GameObject go)
         {
             if (splitFloors.Count != 0) RemoveSplitFloor(go);
-            return go.GetComponents<ffxPlusBase>();
+            return CleanupList(go);
         }
 
         // 타일 되돌리기(ResetFloor)에서 효과 치우기를 건너뛰어도 되나: 곧이어 ApplyEventsToFloors 가 타일마다 똑같이 치운다.
@@ -201,7 +201,7 @@ namespace StutterFix
                 }
             }
             revived.Clear();
-            if (parked.Count == 0) return;
+            if (parked.Count == 0 || passPaused) return;   // 편집 화면의 붙이기는 효과를 쓰지 않으므로 나이를 먹이지 않는다(여러 번 편집하면 다음 재생이 전부 새로 붙였다)
             List<GameObject> old = null;
             foreach (var kv in parked)
                 if (kv.Key == null || ++kv.Value.Age >= MaxAge) { DestroyParked(kv.Value); (old ?? (old = new List<GameObject>())).Add(kv.Key); }
@@ -254,27 +254,8 @@ namespace StutterFix
         {
             reused = null;
             if (!splitPass || !slot.active || slot.logical.Count < SplitThreshold || !CanSplit<T>()) return go;
-            var floor = slot.split;
-            if (floor == null && !splitFloors.TryGetValue(go, out floor))
-            {
-                if (!go.activeInHierarchy) return go;
-                var owner = go.GetComponent<scrFloor>();
-                if (owner == null) return go;
-                floor = new SplitFloor(owner, slot.logical);
-                splitFloors.Add(go, floor);
-                if (parked.Count > 0 && parked.TryGetValue(go, out var p))
-                {
-                    parked.Remove(go);
-                    foreach (var h in p.Hosts)
-                    {
-                        if (h == null) continue;
-                        splitHosts.Add(h, owner); floor.Hosts.Add(h); floor.KeepHosts.Add(h);
-                        if (!StayOff) h.SetActive(true);
-                    }
-                    floor.Queue = p; revived.Add(floor);
-                }
-            }
-            slot.split = floor;
+            var floor = slot.split ?? OpenSplit(go, slot);
+            if (floor == null) return go;
             var info = TypeInfo<T>.Value;
             bool keep = KeepSplit && info.ok;
             splitAdded++;
@@ -289,7 +270,7 @@ namespace StutterFix
                     Revive<T>(c, info);
                     floor.Kept.Add(c);
                     SplitRevived++;
-                    reused = (T)(Component)c;
+                    reused = (T)(Component)c; addHosted = true;
                     return go;   // 다시 썼으면 호출자는 host를 쓰지 않는다. 네이티브 gameObject 읽기 생략.
                 }
                 q.Used = i;
@@ -308,10 +289,36 @@ namespace StutterFix
             if (keep) floor.KeepUsed++; else floor.DropUsed++;
             return cur;
         }
-        private static void NoteKept(Slot slot, GameObject host, Component added)
+        private static bool NoteKept(Slot slot, GameObject host, Component added)
         {
             var f = slot.split;
-            if (f != null && ReferenceEquals(host, f.KeepHost) && added is ffxPlusBase e) f.Kept.Add(e);
+            if (f != null && ReferenceEquals(host, f.KeepHost) && added is ffxPlusBase e) { f.Kept.Add(e); return true; }
+            return false;
+        }
+        // 타일의 나눠 붙이기를 연다(지난번 남긴 것이 있으면 꺼내 놓는다). 못 여는 타일이면 null
+        private static SplitFloor OpenSplit(GameObject go, Slot slot)
+        {
+            if (!splitFloors.TryGetValue(go, out var floor))
+            {
+                if (!go.activeInHierarchy) return null;
+                var owner = go.GetComponent<scrFloor>();
+                if (owner == null) return null;
+                floor = new SplitFloor(owner, slot.logical);
+                splitFloors.Add(go, floor);
+                if (parked.Count > 0 && parked.TryGetValue(go, out var p))
+                {
+                    parked.Remove(go);
+                    foreach (var h in p.Hosts)
+                    {
+                        if (h == null) continue;
+                        splitHosts.Add(h, owner); floor.Hosts.Add(h); floor.KeepHosts.Add(h);
+                        if (!StayOff) h.SetActive(true);
+                    }
+                    floor.Queue = p; revived.Add(floor);
+                }
+            }
+            slot.split = floor;
+            return floor;
         }
 
         internal static long sgCalls, sgTicks, sgMax;

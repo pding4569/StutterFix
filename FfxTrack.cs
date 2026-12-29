@@ -69,6 +69,7 @@ namespace StutterFix
         public static ffxFloorDisappearPlus TrackDisappear(GameObject go) { return (ffxFloorDisappearPlus)TrackAdd<ffxFloorDisappearPlus>(go, false); }
         private static ffxPlusBase TrackAdd<T>(GameObject go, bool appear) where T : ffxPlusBase
         {
+            if (clean.Count != 0) clean.Remove(go);
             TrackPair p;
             if (trackParked.Count > 0 && trackParked.TryGetValue(go, out p))
             {

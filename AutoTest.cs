@@ -534,6 +534,9 @@ namespace StutterFix
                 case "ffxreuse":
                     FfxReuse.ForceOff = arg == "off"; Log("효과 재사용 " + (FfxReuse.ForceOff ? "끔" : "켬")); return true;
 #if AUTOTEST
+                case "fxloop":   // fxloop | on | off | bend | unbend: 바뀐 것이 없는 다시 재생의 효과 되살리기
+                    if (arg == "on" || arg == "off") FfxReuse.LoopKeep = arg == "on"; else if (arg == "bend" || arg == "unbend") FfxReuse.LoopBend = arg == "bend";
+                    Log("[fxloop] " + FfxReuse.LoopState()); return true;
                 case "fxsplit":
                     Log("[fxsplit] " + FfxReuse.SplitCommand(arg)); return true;
 #endif

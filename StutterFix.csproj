@@ -164,6 +164,7 @@
     <Compile Include="FfxPrepark.cs" />
     <Compile Include="FfxTrack.cs" />
     <Compile Include="FfxKeep.cs" />
+    <Compile Include="FfxLoop.cs" />
     <Compile Include="MoveDecoPreDecode.cs" />
     <Compile Include="GameShape.cs" />
     <Compile Include="MeshWarm.cs" />

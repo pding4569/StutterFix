@@ -287,6 +287,7 @@ namespace StutterFix
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
         {
             bool destroyHere = __originalMethod.Name == "ResetFloor" || __originalMethod.Name == "ApplyEventsToFloors";
+            if (__originalMethod.Name == "ApplyEventsToFloors") instructions = LoopIl(instructions);
             foreach (var ins in instructions)
             {
                 var mi = ins.operand as MethodInfo;
@@ -332,14 +333,15 @@ namespace StutterFix
             if (!verifying && !ReferenceEquals(f, null) && ParkTrack(f)) return;
             if (!Enabled || ForceOff || verifying || ReferenceEquals(f, null) || !GetInfo(f.GetType()).ok || checkpointHeld.Contains(f) || !ours.Contains(f))
             {
-                if (!ReferenceEquals(f, null)) { pending.Remove(f); age.Remove(f); ours.Remove(f); }
+                if (!ReferenceEquals(f, null)) { pending.Remove(f); age.Remove(f); ours.Remove(f); logicalIndex.Remove(f); }
                 UnityEngine.Object.DestroyImmediate(o);
                 return;
             }
-            pending.Add(f);
+            bool added = pending.Add(f), skim = inPass && (passPaused || planned) && LoopType(f.GetType());
+            if (skim && !added) return;   // 이미 남겨 둔 것이고, 이번에는 줄에서 꺼내 쓰지 않는다
             var go = f.gameObject;
             Unlink(f);
-            if (inPass)
+            if (inPass && !skim)
             {
                 var s = SlotOf(go);
                 Touch(go, s);
@@ -372,7 +374,7 @@ namespace StutterFix
             if (!slots.TryGetValue(go, out s))
             {
                 s = new Slot { active = go.activeInHierarchy };
-                slots[go] = s;
+                slots[go] = s; if (clean.Count != 0) clean.Remove(go);
                 order[go] = s.logical;   // 이번 붙이기의 순서를 바로 쓴다 (붙이는 중에 게임이 찾아도 맞게)
             }
             lastSlotGo = go; lastSlot = s;
@@ -397,10 +399,11 @@ namespace StutterFix
             if (typeof(T) == typeof(ffxSetHoldsound)) holdAdded = true;
             if (!inPass)
             {
+                if (clean.Count != 0) clean.Remove(go);
                 return AddMeasured<T>(go);
             }
             if (!ReferenceEquals(lazy, null)) FinishLazy();
-            var s = SlotOf(go);
+            var s = SlotOf(go); addIndex = s.logical.Count; addHosted = false; addKept = s.active;
             T r;
             EffectQueue q;
             if (s.active && s.byType.TryGetValue(typeof(T), out q) && q.Used < q.Effects.Count)
@@ -419,7 +422,7 @@ namespace StutterFix
                 else
                 {
                     r = AddMeasured<T>(host);
-                    if (ReferenceEquals(host, go)) ours.Add(r); else NoteKept(s, host, r);
+                    if (ReferenceEquals(host, go)) ours.Add(r); else { addHosted = true; if (!NoteKept(s, host, r)) addKept = false; }
                     Fresh++;
 #if AUTOTEST
                     { var k = ReferenceEquals(host, go) ? TypeInfo<T>.Name : TypeInfo<T>.NameSplit; freshBy.TryGetValue(k, out int fv); freshBy[k] = fv + 1; }
@@ -552,7 +555,7 @@ namespace StutterFix
         // ── ApplyEventsToFloors 앞뒤 ──
         private static readonly Stopwatch passSw = new Stopwatch();
         private const int MaxAge = 8;   // 붙이기 8번 연속 안 쓰인 남겨 둔 효과는 지운다(편집을 되풀이하며 쌓이지 않게)
-        public static void PassPrefix(List<scrFloor> floors, List<LevelEvent> events)
+        public static void PassPrefix(List<scrFloor> floors, LevelData levelData, List<LevelEvent> events)
         {
             if (verifying) return;
             passCount++; if (!PrepEditing()) { planJob = null; leftPath = ADOBase.levelPath ?? ""; }   // 재생의 붙이기가 시작되면 계획은 쓸모없다(지난 맵 이벤트를 붙잡지 않게)
@@ -565,16 +568,19 @@ namespace StutterFix
             freshBy.Clear();
 #endif
             passSw.Restart();
-            BeginSplitPass(events);
-            BeginKeep(floors, events);
+            passFloors = floors; passLevel = levelData; passEvents = events;
+            passPaused = inPass && LoopKeep && loopReady && scrController.instance != null && scrController.instance.paused;   // 편집 화면: 게임이 효과를 붙이기 전에 돌아간다
+            BeginSplitPass(passPaused ? null : events);
+            if (!passPaused) BeginKeep(floors, events);
+            LoopPlan(floors);
             if (!inPass) return;
             // 지워진 물체(타일째 없어진 것)는 목록에서 뺀다
             Prune();
             // 이번 붙이기가 다시 만들 타일의 순서 기록은 붙이면서 새로 쓴다 (나머지 타일 기록은 그대로)
-            if (floors != null) foreach (var fl in floors) if (fl != null) order.Remove(fl.gameObject);
+            bool table = planned || passPaused && loop != null && loop.Valid && ReferenceEquals(loop.Floors, floors);   // 순서표를 그대로 둔다(남겨 둔 효과의 기록은 아무도 읽지 않는다)
+            if (floors != null && !table) foreach (var fl in floors) if (fl != null) order.Remove(fl.gameObject);
             // 표시는 남겨 둔 것이 붙은 오브젝트와 순서 기록이 남은 오브젝트 중 되돌려 쓴 적이 있는 것만 남긴다 (지워진 것은 뺀다)
-            if (touched.Count > 0) touched.RemoveWhere(g => g == null);
-            CleanLogical();
+            if (!table) CleanLogical();
             checkpointHeld.Clear();
             var all = ADOBase.lm != null ? ADOBase.lm.listFloors : floors;
             if (all != null) foreach (var f in all) if (f != null && f.onCheckpointEffects.Count > 0) foreach (var e in f.onCheckpointEffects) if (!ReferenceEquals(e, null)) checkpointHeld.Add(e);
@@ -586,6 +592,7 @@ namespace StutterFix
             PruneSplit(); PruneTrack();
             if (pending.Count > 0) pending.RemoveWhere(c => c == null);
             if (ours.Count > 0) ours.RemoveWhere(c => c == null);
+            if (clean.Count > 0) clean.RemoveWhere(g => g == null);
             if (swapped.Count > 0) swapped.RemoveWhere(c => c == null);
             if (touched.Count > 0) touched.RemoveWhere(g => g == null);
             if (age.Count > 0)
@@ -599,7 +606,7 @@ namespace StutterFix
         // 순서 기록에서 지워진 것·기록이 없어진 타일의 것을 뺀다
         private static void CleanLogical()
         {
-            logicalIndex.Clear();
+            logicalIndex.Clear(); logicalVersion++;
             var dead = new List<GameObject>();
             foreach (var kv in order)
             {
@@ -632,10 +639,12 @@ namespace StutterFix
                     }
                 }
             ClearSlots();
-            EndKeep();
+            if (!passPaused) EndKeep();
             EndParked();
             passSw.Stop();
             EndSplitPass();
+            bool replay = replayed; passPaused = planned = recording = replayed = false; takeQueue = null; takeFloor = null;
+            if (replay) Lg.I("[효과 되살리기] 이벤트가 그대로라 붙이기 반복을 건너뜀: 그대로 " + LoopSame + "개, 다시 풂 " + LoopAgain + "개, 새로 붙임 " + LoopFresh + "개" + (LoopEdited > 0 ? " (값이 바뀐 이벤트 " + LoopEdited + "개)" : ""));
             if (was && (Reused + Fresh > 1000 || Edition.Dev))
                 if (CoroutineChecked > 0) Lg.I("[효과 재사용] 코루틴 판정 대조 " + CoroutineChecked + "개 다름 " + CoroutineDiff);
                 Lg.I("[효과 재사용] 다시 씀 " + Reused + "개, 새로 붙임 " + Fresh + "개, 지움 " + Dropped + "개, 남겨 둔 것 " + pending.Count + "개, 순서가 다를 수 있는 오브젝트 " + touched.Count + "개 | " + passSw.ElapsedMilliseconds + "ms" + (Edition.Dev ? " | (개발자용) 빠른 찾기 " + QuickN + "번 중 다름 " + QuickDiff : ""));
@@ -707,7 +716,7 @@ namespace StutterFix
                     if (d != null) { diff++; if (diff <= 8) sb.Append(" | 타일 " + i + " #" + k + " " + d); }
                 }
             }
-            Lg.I("[효과 재사용 검증] 효과 " + comps + "개 중 원래 방식과 다른 것 " + diff + "개" + sb + " | 검증 " + sw.ElapsedMilliseconds + "ms");
+            Lg.I("[효과 재사용 검증] " + (LoopWhy.Length == 0 ? "되살린 재생, " : "") + "효과 " + comps + "개 중 원래 방식과 다른 것 " + diff + "개" + sb + " | 검증 " + sw.ElapsedMilliseconds + "ms");
         }
 
         // 본문이 ret 하나뿐인 함수 (빈 OnDestroy 등): 불려도 아무 일도 없다
@@ -754,8 +763,14 @@ namespace StutterFix
                     }
                     l.Add(new CompSnap { type = t, vals = vals });
                 }
+#if AUTOTEST
+                l.Add(TileSnap(floors[all.Count], cs));
+#endif
                 all.Add(l);
             }
+#if AUTOTEST
+            all.Add(HitSnap());
+#endif
             canon.Clear(); memo.Clear();
             return all;
         }
@@ -862,9 +877,34 @@ namespace StutterFix
             return (long)h;
         }
 
+#if AUTOTEST
+        // 타일이 들고 있는 효과 목록과 순서, 조건 표시, 치는 소리, 꺼진 효과 수 / 장식마다의 충돌 효과 목록
+        private static readonly string[] TileParts = { "plusEffects", "조건 표시", "setHitsound", "setGameSound", "꺼진 효과 수" };
+        private static string Named(Component c) { return ReferenceEquals(c, null) ? "null" : canon.TryGetValue(c, out var n) ? n : c == null ? "없어짐" : "밖"; }
+        private static CompSnap TileSnap(scrFloor f, ffxPlusBase[] cs)
+        {
+            var v = new long[TileParts.Length]; if (f == null) return new CompSnap { type = typeof(scrFloor), vals = v };
+            var sb = new System.Text.StringBuilder(); foreach (var e in f.plusEffects) sb.Append(Named(e)).Append(','); v[0] = Hash(sb); v[1] = f.hasConditionalChange ? 1 : 0;
+            sb.Clear(); sb.Append(Named(f.setHitsound)); v[2] = Hash(sb); sb.Clear(); sb.Append(Named(f.setGameSound)); v[3] = Hash(sb);
+            foreach (var e in cs) if (!e.enabled) v[4]++;
+            return new CompSnap { type = typeof(scrFloor), vals = v };
+        }
+        internal static int HitListed;
+        private static List<CompSnap> HitSnap()
+        {
+            var r = new List<CompSnap>(); var m = scrDecorationManager.instance; HitListed = 0; if (m == null) return r;
+            var sb = new System.Text.StringBuilder();
+            foreach (var d in m.allDecorations) { sb.Clear(); foreach (var e in d.hitboxEvents) { sb.Append(Named(e)).Append(','); HitListed++; } r.Add(new CompSnap { type = typeof(scrDecoration), vals = new[] { Hash(sb) } }); }
+            return r;
+        }
+#endif
         private static string CompareComp(CompSnap a, CompSnap b)
         {
             if (a.type != b.type) return "종류 " + a.type.Name + " 대 " + b.type.Name;
+#if AUTOTEST
+            if (a.type == typeof(scrFloor)) { for (int j = 0; j < a.vals.Length; j++) if (a.vals[j] != b.vals[j]) return "타일의 " + TileParts[j] + " 다름"; return null; }
+            if (a.type == typeof(scrDecoration)) return a.vals[0] != b.vals[0] ? "장식의 충돌 효과 다름" : null;
+#endif
             var fields = GetInfo(a.type).fields ?? AllFields(a.type);
             for (int j = 0; j < fields.Length; j++)
                 if (a.vals[j] != b.vals[j]) return a.type.Name + "." + fields[j].Name + " 다름";

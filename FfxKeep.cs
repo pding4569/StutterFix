@@ -20,7 +20,7 @@ namespace StutterFix
         internal static int MoveDecoFresh;   // 장식 이동 효과의 값을 이벤트에서 새로 푼 횟수 (GPU 장식이 지난 표를 다시 써도 되는지 본다)
         private static class KeepType<T> { internal static readonly bool Yes = typeof(T) == typeof(ffxMoveDecorationsPlus) || typeof(T) == typeof(ffxRecolorFloorPlus) || typeof(T) == typeof(ffxMoveFloorPlus); }
 
-        private struct Stamp { internal LevelEvent Event; internal Dictionary<string, object> Data; internal Dictionary<string, bool> Off; internal int DataVersion, OffVersion; }
+        private struct Stamp { internal LevelEvent Event; internal Dictionary<string, object> Data; internal Dictionary<string, bool> Off; internal int DataVersion, OffVersion, Floor, At; internal bool Active; }
         private static Stamp[] stamps; private static int stampCount;
         private static object[] scene;   // 지난 붙이기의 장면 조건
         private static float sceneTile; private static int sceneFloors;
@@ -37,7 +37,7 @@ namespace StutterFix
 
         internal static void ForgetKept()
         {
-            stamps = null; stampCount = 0; scene = null; stale = null; keepOn = false; lazy = null; lazyInfo = null; swapped.Clear();
+            stamps = null; stampCount = 0; scene = null; stale = null; keepOn = false; lazy = null; lazyInfo = null; swapped.Clear(); ForgetLoop();
         }
 
         private static bool Moves<V>(AccessTools.FieldRef<Dictionary<string, V>, int> version, V a, V b)
@@ -90,8 +90,8 @@ namespace StutterFix
         // 붙이기 시작: 지난번과 장면 조건이 같은지, 어떤 이벤트가 바뀌었는지 본다
         private static void BeginKeep(List<scrFloor> floors, List<LevelEvent> events)
         {
-            KeptDecode = KeepStale = 0; keepOn = false; stale = null; lazy = null;
-            if (!KeepDecode || !inPass || !splitReady || floors == null || events == null || ADOBase.customLevel == null || ADOBase.controller == null || !KeepReady()) { stamps = null; stampCount = 0; scene = null; return; }
+            KeptDecode = KeepStale = 0; keepOn = false; stale = null; lazy = null; loopEqual = loopOdd = false; loopChanged = null;
+            if (!KeepDecode || !inPass || !splitReady || floors == null || events == null || ADOBase.customLevel == null || ADOBase.controller == null || !KeepReady()) { stamps = null; stampCount = 0; scene = null; others = null; otherCount = 0; return; }
             var now = new object[] { floors, scnGame.suitableDecManager, scrCamera.instance, scrController.instance, scrConductor.instance, scrVfxPlus.instance, ADOBase.lm, ADOBase.customLevel };
             float tile = ADOBase.controller.tileSize;
             bool same = scene != null && stamps != null && sceneTile == tile && sceneFloors == floors.Count;
@@ -101,13 +101,21 @@ namespace StutterFix
             var old = stamps; int oldCount = stampCount, n = 0;
             if (old == null || old.Length < events.Count) stamps = new Stamp[events.Count];
             bool lined = same; Dictionary<LevelEvent, Stamp> byEvent = null; Stamp[] kept = old;
+            bool all = same; int on = 0, otherOld = otherCount; if (others == null) { others = new Stamp[256]; all = false; }   // 이벤트 전부가 지난번과 같은가 (효과 되살리기)
             for (int i = 0; i < events.Count; i++)
             {
                 var e = events[i];
-                if (e == null || !IsKeepEvent(e)) continue;
-                var s = new Stamp { Event = e, Data = eventData(e), Off = e.disabled };
+                if (e == null) { all = false; continue; }
+                var s = new Stamp { Event = e, Data = eventData(e), Off = e.disabled, Floor = e.floor, At = i, Active = e.active };
                 if (s.Data != null) s.DataVersion = dataVersion(s.Data);
                 if (s.Off != null) s.OffVersion = offVersion(s.Off);
+                if (!IsKeepEvent(e))
+                {
+                    if (e.active && (e.eventType == LevelEventType.CallMethod || e.eventType == LevelEventType.AddComponent)) loopOdd = true;
+                    if (all && (on >= otherOld || !SamePlace(ref others[on], ref s))) all = false;
+                    if (on == others.Length) Array.Resize(ref others, on * 2);
+                    others[on++] = s; continue;
+                }
                 if (same)
                 {
                     if (lined && (n >= oldCount || !ReferenceEquals(kept[n].Event, e)))
@@ -119,12 +127,25 @@ namespace StutterFix
                     }
                     Stamp o = default(Stamp);
                     bool ok = lined ? Same(ref kept[n], ref s) : byEvent.TryGetValue(e, out o) && Same(ref o, ref s);
+                    if (all && (!lined || !SamePlace(ref kept[n], ref s))) all = false;
                     if (!ok || s.Data == null || s.Off == null) { (stale ?? (stale = new HashSet<LevelEvent>(RefEq<LevelEvent>.I))).Add(e); KeepStale++; }
                 }
                 stamps[n++] = s;
             }
             for (int k = n; k < oldCount && k < stamps.Length; k++) stamps[k] = default(Stamp);
+            for (int k = on; k < otherOld; k++) others[k] = default(Stamp);
+            otherCount = on; loopEqual = all && n == oldCount && on == otherOld;
             stampCount = n; keepOn = same;
+        }
+        // 같은 이벤트가 같은 자리에 있나. 값만 바뀐 것은 따로 모아 그 이벤트만 다시 푼다 (정지하면 편집기가 멈춘 타일의 속성 창을 열며 같은 값을 다시 써서 바뀐 횟수가 늘기도 한다: HELLO).
+        // 되풀이·조건 이벤트는 다른 이벤트의 붙이기를 바꾸므로 값이 바뀌면 처음부터 한다
+        private static bool SamePlace(ref Stamp a, ref Stamp b)
+        {
+            if (!ReferenceEquals(a.Event, b.Event) || a.At != b.At || a.Floor != b.Floor || a.Active != b.Active) return false;
+            if (Same(ref a, ref b)) return true;
+            var t = b.Event.eventType; if (b.Data == null || b.Off == null || t == LevelEventType.RepeatEvents || t == LevelEventType.SetConditionalEvents) return false;
+            (loopChanged ?? (loopChanged = new HashSet<LevelEvent>(RefEq<LevelEvent>.I))).Add(b.Event);
+            return true;
         }
         private static bool Same(ref Stamp a, ref Stamp b)
         {
@@ -219,9 +240,20 @@ namespace StutterFix
 
 #if AUTOTEST
         // (시험) 편집 흉내: 이벤트 일부의 길이·끔 표시를 바꾸고, 가운데 이벤트 둘을 맞바꾸고, 하나를 빼서 맨 뒤로 옮긴다
+        // step 이 음수면 자리는 그대로 두고 값만 바꾼다(모든 종류, 시작 각도와 길이)
         internal static string EditSome(int step)
         {
             var all = ADOBase.customLevel.levelData.levelEvents; int changed = 0, seen = 0;
+            if (step < 0)
+            {
+                foreach (var e in all)
+                {
+                    if (++seen % -step != 0 || e.eventType == LevelEventType.RepeatEvents || e.eventType == LevelEventType.SetConditionalEvents || e.eventType == LevelEventType.SetSpeed) continue;   // 빠르기를 바꾸면 타일 시각이 바뀌어 되살리지 않는다
+                    if (e.TryGet<float>("angleOffset", out var a0)) { e["angleOffset"] = a0 + 15f; changed++; }
+                    if (e.TryGet<float>("duration", out var d0) && e.eventType != LevelEventType.Pause && e.eventType != LevelEventType.Hold && e.eventType != LevelEventType.FreeRoam) { e["duration"] = d0 + 0.5f; changed++; }
+                }
+                return "이벤트 " + all.Count + "개 중 값만 바꿈 " + changed;
+            }
             foreach (var e in all)
             {
                 if (!IsKeepEvent(e) || ++seen % step != 0) continue;
