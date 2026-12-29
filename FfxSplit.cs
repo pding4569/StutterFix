@@ -150,6 +150,10 @@ namespace StutterFix
             return go.GetComponents<ffxPlusBase>();
         }
 
+        // 타일 되돌리기(ResetFloor)에서 효과 치우기를 건너뛰어도 되나: 곧이어 ApplyEventsToFloors 가 타일마다 똑같이 치운다.
+        // 나눠 붙인 타일이 남아 있으면(이벤트 붙이기 시작 때 그 목록을 본다) 원래 순서대로 한다
+        internal static bool CleanupLater => installed && Enabled && !ForceOff && !verifying && splitFloors.Count == 0;
+
         private static void RemoveSplitFloor(GameObject go)
         {
             if (!splitFloors.TryGetValue(go, out var floor)) return;

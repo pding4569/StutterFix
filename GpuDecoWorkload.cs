@@ -18,6 +18,7 @@ namespace StutterFix
         internal struct ShownChange { internal double T; internal bool On; }
         static bool[] shownStart;static List<ShownChange>[] shownLater;
         internal struct WorkEstimate { internal bool Known; internal double Mean,Peak,Ms; internal int[] At; }
+        internal static bool WorkCacheOn=true;static object workTable;static double workEnd;static WorkEstimate workLast;
         internal static WorkEstimate EstimateWork(double end)
         {
             long begin=System.Diagnostics.Stopwatch.GetTimestamp();

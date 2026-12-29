@@ -20,7 +20,7 @@ namespace StutterFix
         static bool[] gpuCollapseArrayOnly;
         static int gpuCollapseOwnedCursor;
         static readonly List<Material> gpuCollapseMaterials=new List<Material>();
-        static readonly List<CollapseSpan> gpuCollapseSpans=new List<CollapseSpan>();
+        static readonly List<CollapseSpan> gpuCollapseSpans=new List<CollapseSpan>(),gpuCollapseLiveSpans=new List<CollapseSpan>();
         static readonly List<Texture> gpuCollapseArrays=new List<Texture>();
         // 배열을 GPU 에만 만든다(12-22). Texture2DArray 생성자는 같은 크기의 빈 사본을 시스템 메모리에 만들고 GPU 로 올린다:
         // MB 당 0.61~0.65ms (Exit 1,820MB 1,116ms, Arche 1,617MB 1,026ms). 내용은 곧바로 CopyTexture 로 모두 덮어쓴다.
@@ -768,20 +768,24 @@ namespace StutterFix
             row.R.GetSharedMaterials(gpuCollapseMaterials);
             return row.Key.Slot<gpuCollapseMaterials.Count?gpuCollapseMaterials[row.Key.Slot]:null;
         }
-        // 엔진 메모리에서 바로 읽어 꺼진 것(대부분)을 먼저 거른다. 1 = 그려지지 않음이 확실, 0 = 원래대로 물어본다
+        // 엔진 메모리에서 바로 읽어 그려지는지 먼저 가른다. 1 = 그려지지 않음이 확실, 0 = 그려짐이 확실, -1 = 원래대로 물어본다
         internal static bool QuickOff=true;
-        static bool SurelyOff(Renderer r)
+        static int QuickState(Renderer r)
         {
-            if(!QuickOff)return false;
+            if(!QuickOff)return -1;
             long p=EngineRead.Ptr(r);
-            if(p==0)return true;                                   // 파괴됨
-            if(!EngineRead.RendererOk(p))return false;
-            bool off=!EngineRead.RendererEnabled(p) || EngineRead.ForceOff(p);
+            if(p==0)return 1;                                      // 파괴됨
+            if(!EngineRead.RendererOk(p))return -1;
+            int s;
+            if(!EngineRead.RendererEnabled(p) || EngineRead.ForceOff(p))s=1;
+            else if(!EngineRead.MoreOk)s=-1;
+            else{int a=EngineRead.ActiveInHierarchy(EngineRead.GameObjectOf(p));s=a==0?1:a==1?0:-1;}
 #if AUTOTEST
-            if(DrawCollapsePolicy.SortVerify){offChecked++;if(off!=(!r.enabled || r.forceRenderingOff))offWrong++;}
+            if(DrawCollapsePolicy.SortVerify && s>=0){offChecked++;if((s==1)!=(!r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy))offWrong++;}
 #endif
-            return off;
+            return s;
         }
+        static bool SurelyOff(Renderer r)=>QuickState(r)==1;
 #if AUTOTEST
         static long offChecked,offWrong;
         internal static string PlanCheck(string arg)
@@ -791,8 +795,11 @@ namespace StutterFix
         }
 #endif
         static bool DrawCollapseBarrierActive(GpuLiveRow row)
-            =>!SurelyOff(row.R) && row.R && row.R.enabled && row.R.gameObject.activeInHierarchy && !row.R.forceRenderingOff
-                && (!(row.R is SpriteRenderer sprite) || sprite.sprite && sprite.color.a>0);
+        {
+            int q=QuickState(row.R);
+            if(q==1 || q<0 && !(row.R && row.R.enabled && row.R.gameObject.activeInHierarchy && !row.R.forceRenderingOff))return false;
+            return !(row.R is SpriteRenderer sprite) || sprite.sprite && sprite.color.a>0;
+        }
         static bool gpuCollapseKeysValid,gpuCollapseScanned;
         static Vector3 gpuCollapseKeyCamPos,gpuCollapseKeyFwd;
         static readonly HashSet<int> gpuCollapseDirtyIds=new HashSet<int>();
@@ -2030,13 +2037,6 @@ namespace StutterFix
             }
             if(gpuLiveCamera)
             {
-                // These are the small nonowned population, not all owned items.
-                foreach(var b in sweep)
-                {
-                    if(!b.R || !b.M)continue; // 파괴된 렌더러는 더 이상 그려지지 않는다.
-                    if(!DrawCollapseBarrierActive(b))continue;
-                    // 장벽 키가 움직이는 것(파티클 거리, 효과가 바꾸는 순서)은 정상이다. 구간 앞뒤 불변식은 아래 대표/장벽 순서 검사가 매 프레임 확인한다.
-                }
                 // Owned transforms are frozen by GPU ownership. A bounded sweep
                 // also catches foreign sort/material writes without a 23,547-row
                 // scan in every playback frame. Full entry checks visit them all.
@@ -2060,16 +2060,26 @@ namespace StutterFix
                     guard.Check(span.Renderer && span.Material,"drawcollapse representative lost");
                 // 장벽 하나당 정수(층,순서,큐) 비교로 구간 범위를 먼저 거른다. 범위 밖(구간 앞/뒤)이면 거리(bounds)를 읽지 않는다.
                 if(!DrawCollapsePolicy.SkipOrderSweep || full)
-                foreach(var barrier in sweep)
                 {
+                // 그리는 구간만 한 번 모은다. 장벽마다 다시 묻지 않는다(점검하는 동안 켜고 끄지 않는다)
+                gpuCollapseLiveSpans.Clear();
+                for(int si=0;si<gpuCollapseSpans.Count;si++)
+                {
+                    var one=gpuCollapseSpans[si];
+                    if(!one.Renderer || !one.Material)continue;
+                    if(GpuDecoPlayer.Product && !one.Renderer.enabled)continue; // 안 그리는 구간(끔·동적 제외)은 순서가 상관없다
+                    gpuCollapseLiveSpans.Add(one);
+                }
+                for(int bi=0,bn=sweep.Count;bi<bn;bi++)
+                {
+                    var barrier=sweep[bi];
                     if(!DrawCollapseBarrierActive(barrier))continue;
                     var r=barrier.R;
                     int bl=SortingLayer.GetLayerValueFromID(r.sortingLayerID),bo=r.sortingOrder,bq=barrier.M.renderQueue;
                     SceneRenderOrder.Key key=default;bool haveKey=false;
-                    foreach(var span in gpuCollapseSpans)
+                    for(int si=0;si<gpuCollapseLiveSpans.Count;si++)
                     {
-                        if(!span.Renderer || !span.Material)continue;
-                        if(GpuDecoPlayer.Product && !span.Renderer.enabled)continue; // 안 그리는 구간(끔·동적 제외)은 순서가 상관없다
+                        var span=gpuCollapseLiveSpans[si];
                         if(DcTriple(bl,bo,bq,span.First)<0 || DcTriple(bl,bo,bq,span.Last)>0)continue; // 구간 앞 또는 뒤: 안전
                         // 구간 범위 안/경계: 실제 거리까지 읽어 순서를 확인한다.
                         if(!haveKey){key=GpuDecoScene.SortKey(r,DrawCollapseMaterial(barrier),gpuLiveCamera,barrier.Key.Slot);haveKey=true;}
@@ -2088,6 +2098,7 @@ namespace StutterFix
                             +" plan_key="+DcKey(barrier.Key)+" judge="+DcKey(judge)+" order_now="+r.sortingOrder+" layer_now="+r.sortingLayerID+" mat_now="+(r.sharedMaterial?r.sharedMaterial.name:"null")+" mat_plan="+(barrier.M?barrier.M.name:"null")
                             +" active="+DrawCollapseBarrierActive(barrier)+" watch_idx="+gpuWatchRows.IndexOf(barrier)+" in_dict="+(gpuBarrierRowById!=null && gpuBarrierRowById.TryGetValue(r.GetInstanceID(),out var dr) && ReferenceEquals(dr,barrier))+" deco_owned="+(r.GetComponentInParent<scrVisualDecoration>() is scrVisualDecoration pv && gpuLiveMasterByDeco.ContainsKey(pv))+" parent="+(r.transform.parent?r.transform.parent.name:"-"));
                     }
+                }
                 }
             }
 #if AUTOTEST

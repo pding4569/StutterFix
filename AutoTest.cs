@@ -2321,6 +2321,13 @@ namespace StutterFix
                     { var rw = System.Diagnostics.Stopwatch.StartNew(); ed.UpdateDecorationObjects(); Log(string.Format("[장식 다시] {0:F0}ms", rw.Elapsed.TotalMilliseconds)); return true; }
                 case "gcbegin":   // 점진적 GC 한 바퀴를 시작만 시킨다(편집 중 자동으로 시작된 것 흉내)
                     { var gm = UnityEngine.Scripting.GarbageCollector.GCMode; bool on = UnityEngine.Scripting.GarbageCollector.CollectIncremental(1000000); Log("[GC 시작] 방식 " + gm + " 남음 " + on + " 힙 " + (GC.GetTotalMemory(false) >> 20) + "MB"); return true; }
+                case "tilekeep":   // 재생 때 안 바뀐 타일 그대로 쓰기: on|off|state|dump <이름>(다음 재생에서 모든 타일 찍기)|diff <가> <나>
+                {
+                    var q = arg.Split(' ');
+                    if (q[0] == "on" || q[0] == "off") TileKeep.Enabled = q[0] == "on"; else if (q[0] == "dump") TileKeep.DumpAs = q[1];
+                    else if (q[0] == "diff") { Log("[타일 대조] " + TileKeep.Diff(q[1], q[2])); return true; }
+                    Log("[타일 그대로] " + TileKeep.State()); return true;
+                }
                 case "shapeverify": Log("[모양 대조] " + (arg == "fresh" ? ShapeReuse.Fresh() : ShapeReuse.Verify(arg == "bend"))); return true;
                 case "meshcache": Log("[메시 표] " + FloorMesh.cache.Count + "개, 전체 메시 " + Resources.FindObjectsOfTypeAll<Mesh>().Length + " | " + arg); return true;
                 case "ownlean": if (arg == "on" || arg == "off") Own.Lean = arg == "on"; Log("[우리 관리 일] " + Own.State() + " | 마지막 그림 " + FinalView.State() + " | 배경 " + BgCamSkip.LeanState() + ", 마지막 그림 대조 " + FinalView.Checked + " 다름 " + FinalView.Wrong + ", 배경 바로 그림 " + BgCamSkip.Drawn); return true;

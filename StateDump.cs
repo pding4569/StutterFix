@@ -32,12 +32,15 @@ namespace StutterFix
         }
 
         internal static bool TweenHashMode;
+        internal static bool FxDeep = true;   // 거짓이면 효과는 종류·시각만 본다
+        internal static bool FxByContent;   // 효과 컴포넌트를 객체 번호 대신 종류로 본다(재생마다 다른 객체를 다시 쓴다)
         internal static long Hash(object v, int depth = 0)
         {
             unchecked
             {
                 if (v == null) return 7;
                 var uo = v as UnityEngine.Object;
+                if (FxByContent && v is ffxPlusBase fx) return fx == null ? -1 : 31 + fx.GetType().Name.GetHashCode() * 17L + (fx.enabled ? 1 : 0);
                 if (!ReferenceEquals(uo, null)) return uo == null ? -1 : uo.GetInstanceID();
                 if (v is string) return v.GetHashCode();
                 var t = v.GetType();
@@ -74,8 +77,28 @@ namespace StutterFix
             foreach (var fi in Fields(obj.GetType()))
             {
                 long h;
+                if (FxByContent && (fi.Name == "filterComponents" || fi.Name == "filterMonoBehaviours")) continue;   // 재생마다 새로 만드는 목록 객체
                 try { h = Hash(fi.GetValue(obj)); } catch { h = 3; }
                 o.Add(new Item(prefix + fi.Name, h));
+            }
+        }
+
+        // 재질 속성을 이름마다 따로
+        private static void Props(List<Item> o, string q, Material m)
+        {
+            var sh = m.shader; if (sh == null) return;
+            for (int i = 0, n = sh.GetPropertyCount(); i < n; i++)
+            {
+                int id = sh.GetPropertyNameId(i); if (!m.HasProperty(id)) continue; long h = 0;
+                switch (sh.GetPropertyType(i))
+                {
+                    case UnityEngine.Rendering.ShaderPropertyType.Color: h = m.GetColor(id).GetHashCode(); break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Vector: h = m.GetVector(id).GetHashCode(); break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Texture: var tx = m.GetTexture(id); h = tx == null ? 0 : tx.GetInstanceID(); break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Int: h = m.GetInteger(id); break;
+                    default: h = BitConverter.ToInt32(BitConverter.GetBytes(m.GetFloat(id)), 0); break;
+                }
+                o.Add(new Item(q + sh.GetPropertyName(i), h));
             }
         }
 
@@ -113,7 +136,9 @@ namespace StutterFix
         }
 
         // 장식 하나
-        internal static List<Item> Deco(scrDecoration d)
+        internal static List<Item> Deco(scrDecoration d) { return One(d); }
+        internal static List<Item> Tile(scrFloor f) { return One(f); }
+        private static List<Item> One(MonoBehaviour d)
         {
             var o = new List<Item>(256);
             if ((object)d == null || d == null) { o.Add(new Item("null", 0)); return o; }
@@ -145,7 +170,7 @@ namespace StutterFix
                         o.Add(new Item(q + "layer", r.sortingLayerID));
                         o.Add(new Item(q + "order", r.sortingOrder));
                         var mats = r.sharedMaterials;
-                        for (int m = 0; m < mats.Length; m++) o.Add(new Item(q + "mat" + m, MaterialHash(mats[m])));
+                        for (int m = 0; m < mats.Length; m++) { o.Add(new Item(q + "mat" + m, MaterialHash(mats[m]))); if (FxByContent && mats[m] != null) Props(o, q + "mat" + m + ".", mats[m]); }
                         var sr = r as SpriteRenderer;
                         if (sr != null)
                         {
@@ -169,7 +194,9 @@ namespace StutterFix
                     var b = c as Behaviour;
                     if (b != null) o.Add(new Item(q + "en", b.enabled ? 1 : 0));
                     if (ReferenceEquals(c, d)) continue;
+                    if (FxByContent && c is ffxPlusBase fxc && !FxDeep) { o.Add(new Item(q + "시작", fxc.startTime.GetHashCode() * 31L + fxc.duration.GetHashCode())); continue; }
                     if (c is MonoBehaviour) { AddFields(o, q + "f.", c); continue; }
+                    if (c is MeshFilter mf) { o.Add(new Item(q + "mesh", Hash(mf.sharedMesh))); continue; }
                     // 충돌체 등 엔진 컴포넌트 (물리 2D 어셈블리를 참조하지 않아 이름으로)
                     PropertyInfo[] props;
                     var ct = c.GetType();

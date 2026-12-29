@@ -870,7 +870,8 @@ namespace StutterFix
             // 매 프레임 훑는 장식이 적은 맵은 텍스처 준비 전에 물러난다. 거절은 G2 라 맵마다 기억되어 다음부터는 표도 만들지 않는다.
             {
                 double songEnd = floors.Max(f => f.entryTime);
-                var work = EstimateWork(songEnd);
+                var work = prepReuse && WorkCacheOn && ReferenceEquals(workTable, table) && workEnd == songEnd ? workLast : EstimateWork(songEnd);   // 표를 그대로 다시 쓰면 답도 같다
+                workTable = table; workEnd = songEnd; workLast = work; workLast.Ms = 0;
                 int minPeak = Main.Config == null ? 0 : Main.Config.GpuDecoMinWorkPeak;
                 Lg.I("[GPU 장식] 매 프레임 훑는 장식 추정: 평균 " + work.Mean.ToString("F0", Inv) + "개, 가장 많은 10% 구간 " + work.Peak.ToString("F0", Inv) + "개" + (work.Known ? "" : " (모름)") + " (" + work.Ms.ToString("F1", Inv) + "ms)");
 #if AUTOTEST
@@ -1079,7 +1080,7 @@ namespace StutterFix
             gpuPlanPreBuilt = false; DisposeGpuLive(); gpuPreparedHash = 0; gpuCollapseIncludedPrepared = null; gpuFallbackExcludedItems.Clear(); gpuFallbackBarrierRows.Clear();
             CancelBuild(); ClearBaseline(); table = null; // initial(처음 Setup 기록)은 남긴다: 다시 하기는 장식을 새로 Setup 하지 않을 수 있다
             effectList = null; prepEffectSnapshot = null; prepFloors = null;
-            DropEarlyTrim(); gpuImageBlock.Clear(); ForgetShapes(); shownStart = null; shownLater = null;
+            DropEarlyTrim(); gpuImageBlock.Clear(); ForgetShapes(); shownStart = null; shownLater = null; workTable = null;
 #if !DEV && !AUTOTEST
             DecoAnim.ClearGpuRecordMetadata();
 #endif
