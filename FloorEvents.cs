@@ -11,9 +11,10 @@ namespace StutterFix
     // DD(효과 20만 개)에서 편집으로 나갈 때(타일을 다시 고름) 153ms 였고, 타일을 누를 때마다 든다(2026-12-20 표본).
     // ShowTabsForFloor 가 도는 동안만, 처음 한 번 훑으며 그 타일의 이벤트를 종류별로 모아 두고 같은 순서의 새 목록으로 돌려준다.
     // 목록(List 의 변경 번호까지)이나 타일 번호가 바뀌면 다시 훑는다.
+    // ShowPanel(탭 누르기, 되돌리기)도 모든 탭에서 InspectorTab.SetSelected → GetSelectedFloorEvents 를 부른다: 되돌리기 한 번에 DD 96ms, Arche 59ms(2026-12-29 표본). 같은 방법으로.
     internal static class FloorEvents
     {
-        internal static bool Enabled = true;
+        internal static bool Enabled = true, PanelOn = true;
         internal static long Scans, Answers, Checked, Wrong;
 #if AUTOTEST
         internal static bool Verify;
@@ -30,6 +31,10 @@ namespace StutterFix
             if (show == null || get == null || AccessTools.Field(typeof(List<LevelEvent>), "_version") == null) { Lg.I("[타일 이벤트 찾기] 대상 없음 - 원래대로"); return; }
             versionRef = AccessTools.FieldRefAccess<List<LevelEvent>, int>("_version");
             h.Hook(show, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Enter)), finalizer: new HarmonyMethod(typeof(FloorEvents), nameof(Leave)));
+            int panels = 0;
+            foreach (var m in typeof(InspectorPanel).GetMethods(AccessTools.all))
+                if (m.Name == "ShowPanel" && m.DeclaringType == typeof(InspectorPanel) && !m.IsAbstract) { h.Hook(m, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(EnterPanel)), finalizer: new HarmonyMethod(typeof(FloorEvents), nameof(LeavePanel))); panels++; }
+            if (panels == 0) Lg.I("[타일 이벤트 찾기] ShowPanel 없음");
             h.Hook(get, prefix: new HarmonyMethod(typeof(FloorEvents), nameof(Find)));
         }
 
@@ -40,6 +45,9 @@ namespace StutterFix
             if (depth == 0) { source = null; floor = -1; byType.Clear(); }
             return __exception;
         }
+
+        public static void EnterPanel(ref bool __state) { __state = PanelOn; if (__state) depth++; }
+        public static Exception LeavePanel(Exception __exception, bool __state) { return __state ? Leave(__exception) : __exception; }
 
         public static bool Find(scnEditor __instance, int floorID, LevelEventType eventType, ref List<LevelEvent> __result)
         {

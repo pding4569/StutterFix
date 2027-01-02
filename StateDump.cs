@@ -34,6 +34,19 @@ namespace StutterFix
         internal static bool TweenHashMode;
         internal static bool FxDeep = true;   // 거짓이면 효과는 종류·시각만 본다
         internal static bool FxByContent;   // 효과 컴포넌트를 객체 번호 대신 종류로 본다(재생마다 다른 객체를 다시 쓴다)
+        internal static bool ByContent;   // 객체 번호 대신 내용으로(새로 만든 장식과 있던 장식 비교, DecoStay)
+        private static long Content(UnityEngine.Object o)
+        {
+            unchecked
+            {
+                if (o is Material m) return MaterialHash(m);
+                if (o is Mesh me) return 41 + me.vertexCount * 31L + me.bounds.GetHashCode();
+                if (o is GameObject g) return 43 + g.name.GetHashCode() * 31L + g.layer;
+                if (o is scrFloor f && ADOBase.lm != null && f.seqID >= 0 && f.seqID < ADOBase.lm.listFloors.Count && ReferenceEquals(ADOBase.lm.listFloors[f.seqID], f)) return 47 + f.seqID * 31L;
+                if (o is Component c) return 53 + c.GetType().Name.GetHashCode() * 31L + c.gameObject.name.GetHashCode();
+                return o.GetInstanceID();   // 그림·텍스처·글꼴은 다시 만들지 않는다
+            }
+        }
         internal static long Hash(object v, int depth = 0)
         {
             unchecked
@@ -41,7 +54,7 @@ namespace StutterFix
                 if (v == null) return 7;
                 var uo = v as UnityEngine.Object;
                 if (FxByContent && v is ffxPlusBase fx) return fx == null ? -1 : 31 + fx.GetType().Name.GetHashCode() * 17L + (fx.enabled ? 1 : 0);
-                if (!ReferenceEquals(uo, null)) return uo == null ? -1 : uo.GetInstanceID();
+                if (!ReferenceEquals(uo, null)) return uo == null ? -1 : ByContent ? Content(uo) : uo.GetInstanceID();
                 if (v is string) return v.GetHashCode();
                 var t = v.GetType();
                 if (t.IsPrimitive || t.IsEnum || t.IsValueType) return v.GetHashCode();
@@ -67,6 +80,11 @@ namespace StutterFix
                     long h = 17; int n = 0;
                     foreach (var x in en) { h = h * 31 + Hash(x, depth + 1); n++; }   // 순서대로
                     return h * 7 + n;
+                }
+                if (ByContent && !(v is ADOFAI.LevelEvent) && !(v is Type) && !(v is ADOFAI.LevelEventInfo))
+                {   // 내용으로: 형식 이름과 필드들
+                    long h = t.FullName.GetHashCode(); if (depth < 2) foreach (var fi in Fields(t)) { long x; try { x = Hash(fi.GetValue(v), depth + 1); } catch { x = 3; } h = h * 31 + x; }
+                    return h;
                 }
                 return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v);   // 그 밖의 클래스(이벤트, 커스텀 스프라이트 등)는 같은 객체인지
             }
@@ -96,7 +114,7 @@ namespace StutterFix
                     case UnityEngine.Rendering.ShaderPropertyType.Vector: h = m.GetVector(id).GetHashCode(); break;
                     case UnityEngine.Rendering.ShaderPropertyType.Texture: var tx = m.GetTexture(id); h = tx == null ? 0 : tx.GetInstanceID(); break;
                     case UnityEngine.Rendering.ShaderPropertyType.Int: h = m.GetInteger(id); break;
-                    default: h = BitConverter.ToInt32(BitConverter.GetBytes(m.GetFloat(id)), 0); break;
+                    default: float fv = m.GetFloat(id); h = ByContent && fv == 0f ? 0 : BitConverter.ToInt32(BitConverter.GetBytes(fv), 0); break;   // 내용 비교에서는 0 과 -0 을 같게
                 }
                 o.Add(new Item(q + sh.GetPropertyName(i), h));
             }
@@ -107,7 +125,7 @@ namespace StutterFix
             if (m == null) return 7;
             unchecked
             {
-                long h = m.GetInstanceID();
+                long h = ByContent ? 0 : m.GetInstanceID();
                 var sh = m.shader;
                 h = h * 31 + (sh == null ? 0 : sh.GetInstanceID());
                 h = h * 31 + m.renderQueue;

@@ -76,12 +76,13 @@ namespace StutterFix
         private static void KeepBegin(List<scrDecoration> all, List<scrFloor> floors)
         {
             bool ready = keepReady; keepNow = keepReady = false;   // 다시 찍을 때까지는 아무것도 믿지 않는다
-            if (!KeepOn || !ready || keepState != 2 || all.Count != keepCount || keepCount == 0 || floors.Count != floorCount || !SeeEye(out Eye eye)) return;
+            if (!KeepOn || !ready || keepState != 2 || all.Count != keepCount || keepCount == 0 || floors.Count != floorCount && !stayRun || !SeeEye(out Eye eye)) return;
             if (eye.W != keepEye.W || eye.H != keepEye.H || eye.Tile != keepEye.Tile || eye.Old != keepEye.Old || eye.Red != keepEye.Red || eye.Blue != keepEye.Blue || eye.Green != keepEye.Green) return;   // 화면에 묶인 장식의 자리 계산, 텍스처 반복 끄기, 따라가는 행성이 달라진다
             keepStill = SameEye(ref eye, ref keepEye); keepLook = keepStill ? "" : string.Format("{0}>{1} 돌기 {2}>{3} 크기 {4}>{5} 확대 {6}>{7} 화면 {8}>{9}", keepEye.At, eye.At, keepEye.Turn, eye.Turn, keepEye.Size, eye.Size, keepEye.Zoom, eye.Zoom, keepEye.Pixels, eye.Pixels); Array.Clear(keepMiss, 0, keepMiss.Length); Array.Clear(keepOut, 0, keepOut.Length); int same;
             fixed (byte* m = keepMark) fixed (int* o = keepAt) fixed (int* w = keepMiss) same = sf_keep_decos((long*)(TileRest.Address(decoItems(all)) + 0x20), keepStore, keepStride, keepCount, o, m, 1, w);
             if (same <= 0) return;
-            for (int i = 0; i < floorCount; i++) if (floorUse[i] != 0) { var f = floors[i]; bool ok = ReferenceEquals(f, floorSeen[i]) && Same(f.transform.position, floorAt[i]); if (!ok) { var p = f.transform.position; keepTile = i + (ReferenceEquals(f, floorSeen[i]) ? "" : " 다른 객체") + " " + floorAt[i].x.ToString("R") + "," + floorAt[i].y.ToString("R") + "," + floorAt[i].z.ToString("R") + ">" + p.x.ToString("R") + "," + p.y.ToString("R") + "," + p.z.ToString("R"); } floorUse[i] = ok ? (byte)1 : ReferenceEquals(f, floorSeen[i]) ? (byte)2 : (byte)3; }
+            int off = -1; for (int i = 0; i < floorCount; i++) if (floorUse[i] != 0) { var f = i < floors.Count ? floors[i] : null; bool own = (object)f != null && ReferenceEquals(f, floorSeen[i]), ok = own && Same(f.transform.position, floorAt[i]); if (!ok) off = i; floorUse[i] = ok ? (byte)1 : own ? (byte)2 : (byte)3; }
+            if (off >= 0) { if (off >= floors.Count) keepTile = off + " 없어짐"; else { var f = floors[off]; var p = f.transform.position; keepTile = off + (ReferenceEquals(f, floorSeen[off]) ? "" : " 다른 객체") + " " + floorAt[off].x.ToString("R") + "," + floorAt[off].y.ToString("R") + ">" + p.x.ToString("R") + "," + p.y.ToString("R"); } }
             if (tagLists.Length < tagNames.Count) { tagLists = new List<scrDecoration>[tagNames.Count + 32]; aimed = new int[tagLists.Length]; } else { Array.Clear(tagLists, 0, tagLists.Length); Array.Clear(aimed, 0, aimed.Length); }
             if (imageState.Length < imageNames.Count) imageState = new byte[imageNames.Count + 64]; else Array.Clear(imageState, 0, imageState.Length);
             keepNow = true;
@@ -100,7 +101,7 @@ namespace StutterFix
             if (imageState[image] != 1 && (imageState[image] == 2 || !KeepPicture(image, (scrVisualDecoration)all[i], mgr, dir, sprites))) { imageState[image] = 2; keepOut[4]++; keepMark[i] = 0; return false; }
             var d = all[i]; int tag = keepTag[i];
             if (tag >= 0) (tagLists[tag] ?? KeepList(tag, tagged)).Add(d);
-            else if (tag == -1) { if (!tagged.ContainsKey("NO TAG")) tagged["NO TAG"] = new List<scrDecoration>(); }   // 게임은 넣었다가 바로 뺀다: 빈 목록만 남는다
+            else if (tag == -1) { if (!tagged.TryGetValue("NO TAG", out var none)) tagged["NO TAG"] = none = new List<scrDecoration>(); if (stayRun) none.Add(d); }   // 게임은 넣었다가 바로 뺀다: 빈 목록만 남는다(새로 만들 때는 남는다)
             else foreach (int k in tagSets[-2 - tag]) (tagLists[k] ?? KeepList(k, tagged)).Add(d);
             int aim = keepAim[i];   // SetMaskingTarget: 지금까지 그 태그로 들어온 장식들의 마스크 캐시 갱신 알림(집합이라 한 번씩이면 된다)
             if (aim >= 0 && (tagLists[aim] != null || tagged.TryGetValue(tagNames[aim], out tagLists[aim]))) { var l = tagLists[aim]; for (int k = aimed[aim]; k < l.Count; k++) { var sv = l[k] as scrVisualDecoration; if ((object)sv != null) mgr.ForceUpdateAlphaMaskCache(sv); } aimed[aim] = l.Count; }
@@ -145,13 +146,18 @@ namespace StutterFix
                 keepRows = n + 64; keepStore = (byte*)UnsafeUtility.Malloc((long)keepStride * keepRows, 64, Unity.Collections.Allocator.Persistent);
                 keepMark = new byte[keepRows]; keepTag = new int[keepRows]; keepAim = new int[keepRows]; keepMask = new byte[keepRows]; keepImage = new int[keepRows]; keepFloor = new int[keepRows];
             }
-            if (!again || floors.Count != floorCount)
+            if (again && floors.Count != floorCount)
+            {   // 편집으로 타일 수가 달라졌다(DecoStay.cs): 적어 둔 타일을 새 수에 맞춘다
+                int m = floors.Count; if (floorSeen.Length < m) { Array.Resize(ref floorSeen, m + 64); Array.Resize(ref floorAt, m + 64); Array.Resize(ref floorUse, m + 64); }
+                int from = Math.Min(m, floorCount); Array.Clear(floorSeen, from, floorSeen.Length - from); Array.Clear(floorUse, from, floorUse.Length - from); floorCount = m;
+            }
+            if (!again)
             {
                 again = false; tagIds.Clear(); tagNames.Clear(); tagSizes.Clear(); tagSets.Clear(); imageIds.Clear(); imageNames.Clear(); imageSprites.Clear();
                 floorCount = floors.Count; if (floorSeen.Length < floorCount) { floorSeen = new scrFloor[floorCount]; floorAt = new Vector3[floorCount]; floorUse = new byte[floorCount]; } else { Array.Clear(floorSeen, 0, floorSeen.Length); Array.Clear(floorUse, 0, floorUse.Length); }
                 for (int i = 0; i < n; i++) keepMark[i] = 0;
             }
-            Array.Clear(keepNo, 0, keepNo.Length); if (scrDecorationManager.instance.taggedDecorations.TryGetValue("NO TAG", out var none) && none.Count != 0) return;
+            Array.Clear(keepNo, 0, keepNo.Length); if (scrDecorationManager.instance.taggedDecorations.TryGetValue("NO TAG", out var none) && none.Count != 0 && !stayFresh) return;
             for (int i = 0; i < n; i++)
             {
                 int was = keepMark[i]; if (was == 1) { keepMark[i] = 0; continue; }   // 그대로였다

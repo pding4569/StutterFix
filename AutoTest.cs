@@ -2333,10 +2333,26 @@ namespace StutterFix
                 case "tilekeep":   // 재생 때 안 바뀐 타일 그대로 쓰기: on|off|state|dump <이름>(다음 재생에서 모든 타일 찍기)|diff <가> <나>
                 {
                     var q = arg.Split(' ');
-                    if (q[0] == "on" || q[0] == "off") TileKeep.Enabled = q[0] == "on"; else if (q[0] == "dump") TileKeep.DumpAs = q[1]; else if (q[0] == "take") TileKeep.Take(q[1]); else if (q[0] == "stop") TileKeep.StopOn = q[1] == "on";
+                    if (q[0] == "on" || q[0] == "off") TileKeep.Enabled = q[0] == "on"; else if (q[0] == "dump") TileKeep.DumpAs = q[1]; else if (q[0] == "take") TileKeep.Take(q[1]); else if (q[0] == "edit") TileKeep.EditOn = q[1] == "on"; else if (q[0] == "zero") { Log("[타일 0] " + arg + TileKeep.Zero()); return true; } else if (q[0] == "stop") TileKeep.StopOn = q[1] == "on";
                     else if (q[0] == "diff") { Log("[타일 대조] " + TileKeep.Diff(q[1], q[2])); return true; }
                     Log("[타일 그대로] " + TileKeep.State()); return true;
                 }
+                case "tileahead": { TileAhead.Enabled = arg.Trim() != "off"; Log("[타일 앞당겨 부르기] " + TileAhead.State()); return true; }
+#if AUTOTEST
+                case "decostay":   // 편집에서 장식 다시 만들지 않기: on|off|full(다음 한 번은 원래대로)|bend|unbend|sig <이름>|cmp <가> <나>|drop
+                {
+                    var q = arg.Trim().Split(' '); string r = null;
+                    if (q[0] == "on" || q[0] == "off") ExitFix.StayOn = q[0] == "on"; else if (q[0] == "full") ExitFix.StayFull = true; else if (q[0] == "bend" || q[0] == "unbend") ExitFix.StayBend = q[0] == "bend"; else if (q[0] == "sig") r = "찍음 " + ExitFix.StaySig(q[1]); else if (q[0] == "cmp") r = "대조 " + ExitFix.StayCompare(q[1], q[2]); else if (q[0] == "colors") r = "색 " + ExitFix.StayColors(q[1]);
+                    Log("[장식 남기기] " + (r ?? ExitFix.StayState())); return true;
+                }
+                case "undoshare": { var v = arg.Trim(); if (v == "on" || v == "off") UndoShare.Enabled = v == "on"; else if (v == "verify" || v == "verify off") UndoShare.Verify = v == "verify"; else if (v == "bend" || v == "unbend") UndoShare.Bend = v == "bend"; Log("[편집 되돌리기] " + UndoShare.State()); return true; }
+                case "undo": case "redo":
+                { var uw = System.Diagnostics.Stopwatch.StartNew(); int un = scnEditor.instance.undoStates.Count, rn = scnEditor.instance.redoStates.Count; scnEditor.instance.UndoOrRedo(cmd == "redo"); Log(string.Format("[되돌리기] {0} {1:F1}ms, 남은 {2}/{3} -> {4}/{5}", cmd, uw.Elapsed.TotalMilliseconds, un, rn, scnEditor.instance.undoStates.Count, scnEditor.instance.redoStates.Count)); return true; }
+                case "remake": { var uw = System.Diagnostics.Stopwatch.StartNew(); scnEditor.instance.RemakePath(); Log(string.Format("[다시 놓기] {0:F1}ms {1}", uw.Elapsed.TotalMilliseconds, TileKeep.State())); return true; }
+                case "levelhash": Log("[맵 내용] " + arg.Trim() + " " + UndoShare.LevelHash()); return true;
+                case "tiletype": Log("[타일 치기] " + ExitFix.StayType(arg.Trim())); return true;   // tiletype <타일, 음수면 뒤에서> [각도]: 각도가 없으면 그 뒤 타일을 지운다
+#endif
+                case "preplean": { var v = arg.Trim(); if (v == "edit") { Log("[재생 준비 덜기] 고침: " + PrepLean.Edit()); return true; } if (v.StartsWith("rec ")) { PrepLean.Folder = modDir; PrepLean.RecordAs = v.Substring(4).Trim(); return true; } if (v == "bend" || v == "unbend") { PrepLean.Bend = v == "bend"; PrepLean.Forget(); return true; } if (v == "verify" || v == "verify off") { FfxReuse.ListVerify = v == "verify"; return true; } if (v == "on" || v == "off") { bool b = v == "on"; PrepLean.Enabled = PrepLean.AheadOn = PrepLean.IconOn = FfxReuse.TrackLean = FfxReuse.ListsOn = FfxReuse.AdvSplit = b; } Log("[재생 준비 덜기] " + PrepLean.State() + " | 등장 효과 빠르게 " + FfxReuse.TrackQuick + " 목록 기억 " + FfxReuse.ListHits + " 나눠 붙인 고급 필터 " + FfxReuse.AdvSplit); return true; }
                 case "advkeep": Log("[고급 필터 남기기] " + (arg.Trim() == "bend" || arg.Trim() == "unbend" ? "망가뜨림 " + (FfxReuse.AdvBend = arg.Trim() == "bend") : FfxReuse.SetKeepAdv(arg.Trim() != "off"))); return true;
                 case "advstate": Log("[고급 필터 기록] " + arg + " " + FfxReuse.AdvState()); return true;
                 case "tilesheet":   // 타일 재질 쓰기 모으기: on|off|verify|verify off|bend|unbend|state

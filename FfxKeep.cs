@@ -49,6 +49,7 @@ namespace StutterFix
             d.Clear(); return version(d) != v;
         }
 
+        internal static bool CountsChanges(AccessTools.FieldRef<Dictionary<string, object>, int> dv, AccessTools.FieldRef<Dictionary<string, bool>, int> ov) { return Moves<object>(dv, 1, 2) && Moves(ov, false, true); }
         private static bool KeepReady()
         {
             if (!keepTried)
@@ -104,6 +105,7 @@ namespace StutterFix
             bool all = same; int on = 0, otherOld = otherCount; if (others == null) { others = new Stamp[256]; all = false; }   // 이벤트 전부가 지난번과 같은가 (효과 되살리기)
             for (int i = 0; i < events.Count; i++)
             {
+                if ((i & 31) == 0) PrepLean.Events(events, i + 48);
                 var e = events[i];
                 if (e == null) { all = false; continue; }
                 var s = new Stamp { Event = e, Data = eventData(e), Off = e.disabled, Floor = e.floor, At = i, Active = e.active };
@@ -135,7 +137,7 @@ namespace StutterFix
             for (int k = n; k < oldCount && k < stamps.Length; k++) stamps[k] = default(Stamp);
             for (int k = on; k < otherOld; k++) others[k] = default(Stamp);
             otherCount = on; loopEqual = all && n == oldCount && on == otherOld;
-            stampCount = n; keepOn = same;
+            stampCount = n; keepOn = same; PrepLean.Compared(events, loopEqual, loopChanged);
         }
         // 같은 이벤트가 같은 자리에 있나. 값만 바뀐 것은 따로 모아 그 이벤트만 다시 푼다 (정지하면 편집기가 멈춘 타일의 속성 창을 열며 같은 값을 다시 써서 바뀐 횟수가 늘기도 한다: HELLO).
         // 되풀이·조건 이벤트는 다른 이벤트의 붙이기를 바꾸므로 값이 바뀌면 처음부터 한다

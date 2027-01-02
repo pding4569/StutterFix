@@ -19,13 +19,14 @@ namespace StutterFix
     // 발광이 지금 보임, 반짝임(복사 표시)을 준 타일, 게임 코드 모양이 다름.
     //
     // 정지 때도(2026-12-29) 재질은 모두 되돌리되, 이미 그대로인 것(발광의 이름·부모, 곧바로 덮어써지는 아이콘·각도·색)은 다시 쓰지 않는다.
+    // 편집할 때(타일을 놓거나 지우기, 되돌리기 등)도 게임은 모든 타일을 다시 놓는다. 있던 타일은 정지 때와 같은 길로 되돌리고, 새로 생긴 타일과 그사이 고른 적이 있는 타일은 원래대로 한다.
     internal static class TileKeep
     {
-        internal static bool Enabled = true, CleanLater = true, StopOn = true; internal static long Stops, StopTiles;
+        internal static bool Enabled = true, CleanLater = true, StopOn = true, EditOn = true; internal static long Stops, StopTiles, Edits, EditTiles;
         internal static long Kept, Full, Passes;
         internal static string Why = "";
 
-        private static bool installed, inPlay, quick, stopping;
+        private static bool canEdit, installed, inPlay, quick, stopping, editing; private static string path;
         private static int stage;   // 0 모름, 1 타일을 새로 놓음, 2 그 위에 이벤트를 한 번 입힘(편집 화면), 3 더 입힘
         private static scrLevelMaker maker; private static List<scrFloor> list; private static int count; private static float[] angles; private static TileShape shape; private static bool big;
         private static readonly HashSet<scrFloor> flashed = new HashSet<scrFloor>();
@@ -58,11 +59,13 @@ namespace StutterFix
                 h.Hook(apply, postfix: new HarmonyMethod(typeof(TileKeep), nameof(Applied)));
                 h.Hook(play, prefix: new HarmonyMethod(typeof(TileKeep), nameof(PlayIn)), finalizer: new HarmonyMethod(typeof(TileKeep), nameof(PlayOut)));
                 h.Hook(flash, prefix: new HarmonyMethod(typeof(TileKeep), nameof(Flashed)));
+                var select = AccessTools.DeclaredMethod(typeof(scnEditor), "ShowSelectedColor", new[] { typeof(scrFloor), typeof(float) }); canEdit = select != null;
+                if (canEdit) h.Hook(select, prefix: new HarmonyMethod(typeof(TileKeep), nameof(Flashed)));
                 installed = true;
             }
             catch (Exception ex) { Lg.I("[타일 그대로] 설치 실패, 원래대로: " + ex.Message); }
         }
-        internal static void Forget() { stage = 0; quick = tail = inPlay = false; slow.Clear(); maker = null; list = null; angles = null; source = null; portal = null; noIcon = noOutline = null; flashed.Clear(); }
+        internal static void Forget() { stage = 0; quick = tail = inPlay = false; slow.Clear(); maker = null; list = null; angles = null; path = null; source = null; portal = null; noIcon = noOutline = null; flashed.Clear(); }
 
         // scrFloor.Reset 에서 "아이콘 그림이 있나" 를 처음 묻기 전까지: 갈래도 지역 변수도 없는 값 되돌리기뿐이다.
         // 그 명령들을 그대로 옮긴 함수를 만든다. 모르는 명령이 하나라도 있으면 쓰지 않는다.
@@ -113,18 +116,24 @@ namespace StutterFix
 
         public static void Begin(scrLevelMaker __instance)
         {
-            quick = tail = false; Why = ""; slow.Clear(); stopping = !inPlay && ExitFix.Exiting && StopOn;
+            quick = tail = false; Why = ""; slow.Clear(); stopping = !inPlay && ExitFix.Exiting && StopOn; editing = !stopping && !inPlay && canEdit && EditOn && Editing(); if (editing) stopping = true;
             if (!installed || !inPlay && !stopping) return;
             Why = Refuse(__instance); quick = Why == null;
-            if (quick) { Why = ""; if (stopping) Stops++; else Passes++; }
+            if (quick) { Why = ""; if (editing) Edits++; else if (stopping) Stops++; else Passes++; }
+        }
+        private static bool Editing()
+        {
+            var ed = scnEditor.instance; var c = ADOBase.controller; var g = ADOBase.customLevel;
+            return stage >= 2 && ed != null && !ed.isLoading && !ed.playMode && c != null && c.paused && !Hitch.Playing && g != null && path != null && string.Equals(path, g.levelPath, StringComparison.Ordinal);
         }
         private static string Refuse(scrLevelMaker lm)
         {
             if (!Enabled) return "꺼짐";
             if (!stopping && stage != 2) return stage == 3 ? "편집 화면에서 이벤트를 다시 입힘" : "새로 놓은 상태가 아님";
-            if (angles == null || !ReferenceEquals(lm, maker) || !ReferenceEquals(lm.listFloors, list) || list.Count != count || lm.floorAngles == null || lm.floorAngles.Length != angles.Length || count != angles.Length + 1) return "타일 수";
+            if (editing) { if (angles == null || !ReferenceEquals(lm, maker) || !ReferenceEquals(lm.listFloors, list) || list.Count != count || lm.floorAngles == null) return "타일 목록"; }
+            else if (angles == null || !ReferenceEquals(lm, maker) || !ReferenceEquals(lm.listFloors, list) || list.Count != count || lm.floorAngles == null || lm.floorAngles.Length != angles.Length || count != angles.Length + 1) return "타일 수";
             if (ADOBase.controller == null || ADOBase.controller.tileShape != shape || Big(lm) != big) return "타일 모양";
-            var a = lm.floorAngles; for (int i = 0; i < angles.Length; i++) if (a[i] != angles[i]) return "타일 각도";
+            var a = lm.floorAngles; for (int i = 0; !editing && i < angles.Length; i++) if (a[i] != angles[i]) return "타일 각도";
             var g = scnGame.instance; var data = RDConstants.data;
             if (g == null || g.customWorldMaterial != null || data == null || scrVfx.instance == null || !ADOBase.controller.gameworld) return "장면";
             source = data.floorMeshDefault; portal = data.sprPortal;
@@ -141,11 +150,12 @@ namespace StutterFix
         public static Exception End(scrLevelMaker __instance, Exception __exception)
         {
             bool was = quick; quick = false; stage = 0; tail = was && __exception == null && tailSites == 3;
-            if (was && stopping && __exception == null) { stage = 1; flashed.Clear(); return null; }   // 새로 놓은 것과 같다(타일 수·각도·모양도 그대로)
-            if (!installed || __exception != null || was) return __exception;   // 빠른 길 뒤에는 바로 재생된다: 다음 정지 때 다시 새로 놓는다
+            if (was && editing && __exception == null) for (int i = count; i < list.Count; i++) slow.Add(list[i]);   // 새로 생긴 타일
+            else if (was && stopping && __exception == null) { stage = 1; flashed.Clear(); return null; }   // 새로 놓은 것과 같다(타일 수·각도·모양도 그대로)
+            if (!installed || __exception != null || was && !editing) return __exception;   // 빠른 길 뒤에는 바로 재생된다: 다음 정지 때 다시 새로 놓는다
             maker = __instance; list = __instance.listFloors; count = list == null ? 0 : list.Count;
             if (__instance.floorAngles == null || ADOBase.controller == null) return __exception;
-            angles = (float[])__instance.floorAngles.Clone(); shape = ADOBase.controller.tileShape; big = Big(__instance); stage = 1; flashed.Clear();
+            angles = (float[])__instance.floorAngles.Clone(); shape = ADOBase.controller.tileShape; big = Big(__instance); stage = 1; flashed.Clear(); path = ADOBase.customLevel != null ? ADOBase.customLevel.levelPath : null;
             return __exception;
         }
 
@@ -164,7 +174,7 @@ namespace StutterFix
 
         public static bool One(scrFloor floor, Vector3 position)
         {
-            if (!quick) return true;
+            if (!quick) return true; TileAhead.Near(TileAhead.Place, floor);
             var glow = floor.topGlow; var fr = floor.floorRenderer as FloorMeshRenderer;
             if ((object)fr == null || floor.isportal || floor.isFake || floor.freeroam || floor.freeroamGenerated || floor.isCustomPortal || floor.checkIsPortal
                 || glow == null || glow.isVisible || floor.bottomGlow != null || floor.iconsprite != null || floor.outlineSprite != null 
@@ -183,7 +193,7 @@ namespace StutterFix
                 FloorMatReset.CopyTile(fr.material, source, scrFloor.randomOffsets[floor.seqID], portal.texture, portalRatio);
                 resetValues(floor); lastIcon(floor) = portal; iconRatio(floor) = portalRatio;
                 GlowReuse.Fresh1(floor); var g = glow.gameObject; if (g.activeSelf != glowOn) g.SetActive(glowOn);
-                TileRest.Set(floor, fr.renderer.isVisible); ranStart(floor) = false; StopTiles++;
+                TileRest.Set(floor, fr.renderer.isVisible); ranStart(floor) = false; if (editing) EditTiles++; else StopTiles++;
                 return false;
             }
             var outline = lastOutline(floor);
@@ -228,11 +238,16 @@ namespace StutterFix
         public static void TailOrder(scrFloor f, int o) { if (!tail || stopping || slow.Contains(f)) f.SetSortingOrder(o); }
         public static Exception TailEnd(Exception __exception) { tail = false; slow.Clear(); return __exception; }
 
-        internal static string State() { return "켬 " + Enabled + ", 설치 " + installed + ", 그대로 쓴 재생 " + Passes + "번, 타일 " + Kept + "개(원래대로 " + Full + "), 정지 " + Stops + "번 " + StopTiles + "개" + (string.IsNullOrEmpty(Why) ? "" : ", 이번 원래대로: " + Why); }
+        internal static string State() { return "켬 " + Enabled + ", 설치 " + installed + ", 그대로 쓴 재생 " + Passes + "번, 타일 " + Kept + "개(원래대로 " + Full + "), 정지 " + Stops + "번 " + StopTiles + "개, 편집 " + Edits + "번 " + EditTiles + "개" + (string.IsNullOrEmpty(Why) ? "" : ", 이번 원래대로: " + Why); }
 
 #if AUTOTEST
         // 검증: 이벤트를 다 입힌 직후와 재생 준비가 끝난 직후, 모든 타일의 스크립트 값·변환·재질 속성·자식 객체·효과를 찍어 두 재생끼리 비교
         internal static bool Bend; internal static string DumpAs;
+        internal static string Zero()
+        {
+            string s = ""; foreach (int i in new[] { 0, 1, 2 }) { var f = ADOBase.lm.listFloors[i]; var fr = f.floorRenderer as FloorMeshRenderer; s += " [" + i + " seq " + f.seqID + " 재질 " + fr.material.GetVector("_UV2Offset").ToString("F4") + " 목록 " + scrFloor.randomOffsets[i].ToString("F4") + " 가짜 " + f.isFake + " 자유 " + f.freeroam + " 같은 재질 " + ReferenceEquals(fr.material, fr.renderer.sharedMaterial) + "]"; }
+            return s;
+        }
         private sealed class Shot { public List<long[]> H = new List<long[]>(); public List<string[]> K = new List<string[]>(); }
         private static readonly Dictionary<string, Shot> shots = new Dictionary<string, Shot>(); private static readonly Dictionary<long, string[]> names = new Dictionary<long, string[]>();
         internal static void Take(string name)

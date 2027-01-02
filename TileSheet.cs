@@ -120,8 +120,8 @@ namespace StutterFix
         private static int Find(Material m)
         {
             int c = cur; if (ReferenceEquals(mats[c], m)) return c;
-            if (++c < count && ReferenceEquals(mats[c], m)) return cur = c;
-            if (ReferenceEquals(mats[0], m)) return cur = 0;
+            if (++c < count && ReferenceEquals(mats[c], m)) { if ((c & 15) == 0) TileAhead.Near(TileAhead.Paint, c); return cur = c; }
+            if (ReferenceEquals(mats[0], m)) { TileAhead.Near(TileAhead.Paint, 0); return cur = 0; }
             if (index == null) { index = new Dictionary<Material, int>(count, new RefEq()); for (int i = 0; i < count; i++) if ((object)mats[i] != null) index[mats[i]] = i; }
             return index.TryGetValue(m, out c) ? cur = c : -1;
         }
@@ -191,7 +191,7 @@ namespace StutterFix
                 floors = list; count = n; index = null;
             }
             pass++; missed = 0; cur = 0; table.Clear(); for (int k = 0; k < names.Length; k++) { lastTex[k] = null; lastNo[k] = -1; } for (int k = 0; k < firstRow.Length; k++) { firstRow[k] = -1; known[k] = -1; }
-            IsOpen = true;
+            IsOpen = true; PrepLean.NewWindow();
         }
         private static void Close()
         {

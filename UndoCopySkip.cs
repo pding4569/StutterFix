@@ -52,7 +52,8 @@ namespace StutterFix
 
         public static LevelData CopyIf(LevelData src, bool dataHasChanged)
         {
-            if (!Enabled || dataHasChanged) return src.Copy();
+            if (dataHasChanged) return UndoShare.Copy(src);
+            if (!Enabled) return src.Copy();
             Skipped++;
             return null;
         }

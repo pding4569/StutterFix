@@ -241,3 +241,5 @@ EXPORTS
     sf_sheet_init @238
     sf_sheet_texture @239
     sf_sheet_differ @240
+    sf_ahead @241
+    sf_walk @242

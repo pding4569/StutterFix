@@ -226,6 +226,28 @@ static void Arrays(const char** t, int n)   // t: engine transforms whose +0x28 
         _mm_prefetch(P(h, 0x20) + 4 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x50) + 8 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x28) + 4 * k, _MM_HINT_T0); _mm_prefetch(P(h, 0x70) + 4 * k, _MM_HINT_T0);
     }
 }
+// Asks for the memory that a loop over n objects is about to read: the fields at own[] of every object, then the field at `then` of what its via[] references point to. Reads references only.
+extern "C" void __stdcall sf_ahead(const char* const* p, int n, const int* own, int owns, const int* via, int vias, int then)
+{
+    for (int i = 0; i < n; i++) if (p[i]) for (int k = 0; k < owns; k++) _mm_prefetch(p[i] + own[k], _MM_HINT_T0);
+    for (int i = 0; i < n; i++) if (p[i]) for (int k = 0; k < vias; k++) { const char* q = P(p[i], via[k]); if (q) _mm_prefetch(q + then, _MM_HINT_T0); }
+}
+// The same for objects that hang together: every node is a reference at `at` inside the node `from` (-1: the object itself), and `lines` of it are asked for (-1: everything up to line[0]).
+// All n objects take one step at a time, so the waits for one step overlap. Reads references only.
+struct Step { int from, at, lines, line[4]; };
+extern "C" void __stdcall sf_walk(const char* const* p, int n, const Step* step, int count)
+{
+    enum { MANY = 16, DEEP = 24 }; const char* v[DEEP][MANY]; if (n > MANY || count > DEEP) return;
+    for (int k = 0; k < count; k++)
+    {
+        const Step& s = step[k];
+        for (int i = 0; i < n; i++)
+        {
+            const char* q = s.from < 0 ? p[i] : v[s.from][i]; if (q && s.from >= 0) q = P(q, s.at); v[k][i] = q; if (!q) continue;
+            if (s.lines < 0) for (int o = 0; o < s.line[0]; o += 64) _mm_prefetch(q + o, _MM_HINT_T0); else for (int l = 0; l < s.lines; l++) _mm_prefetch(q + s.line[l], _MM_HINT_T0);
+        }
+    }
+}
 extern "C" void __stdcall sf_prefetch_floors(const char* const* floor, int n, const int* o, int place)
 {
     const char *d[32], *e[32], *t[32], *w[192]; int many = 0; if (n > 32) n = 32; const int nf = o[8], nr = o[9]; const int *ff = o + 10, *fr = ff + nf;

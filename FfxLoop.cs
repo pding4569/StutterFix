@@ -50,7 +50,7 @@ namespace StutterFix
 
         private static void ForgetLoop()
         {
-            loop = null; loopChanged = null; others = null; otherCount = 0; loopEqual = false; clean.Clear(); passFloors = null; passLevel = null; passEvents = null; planned = recording = replayed = passPaused = false;
+            loop = null; loopChanged = null; others = null; otherCount = 0; loopEqual = false; clean.Clear(); lists.Clear(); passFloors = null; passLevel = null; passEvents = null; planned = recording = replayed = passPaused = false;
         }
 
         // ── 끼워 넣기 ──
@@ -243,7 +243,7 @@ namespace StutterFix
 #if AUTOTEST
         internal static bool LoopBend;   // (시험) 일부러 틀리게: 200개에 하나의 시작 시각을 민다
 #endif
-        private static void LoopReplay()
+        private static unsafe void LoopReplay()
         {
             AdvBegin(); var l = loop; l.Valid = false; LoopRuns++; int same = 0, again = 0, fresh = 0;
             var floors = passFloors; float bpm = l.Bpm, pitch = l.Pitch;
@@ -251,8 +251,10 @@ namespace StutterFix
             var manager = scrDecorationManager.instance; bool none = manager == null, tags = none || manager.hitboxEventTagDecorations.Count > 0;
             var calls = l.Calls; var changed = loopChanged; int n = l.Count, cond = 0, conds = l.Conds.Count, at = -1;
             Slot s = null; GameObject go = null; List<ffxPlusBase> plus = null;
+            bool ahead = PrepLean.Ready(); long* near = stackalloc long[32];
             for (int i = 0; i < n; i++)
             {
+                if ((i & 31) == 0 && ahead) { int m = 0; for (int k = i + 48; k < i + 80 && k < n; k++) { var x = calls[k].Fx; near[m++] = ReferenceEquals(x, null) ? 0 : TileRest.Address(x); } PrepLean.Some(near, m); }
                 ref var c = ref calls[i]; bool[] info = null;
                 if (cond < conds && l.Conds[cond].Key == i) info = l.Conds[cond++].Value;
                 if (c.Kind != Fresh_)
@@ -364,10 +366,27 @@ namespace StutterFix
         {
             if (!Skimming) { if (clean.Count != 0) clean.Remove(go); return go.GetComponents<ffxPlusBase>(); }
             if (clean.Contains(go)) return noEffects;
+            long at = ListsOn && EngineRead.ListOk ? EngineRead.Ptr(go) : 0; if (at != 0 && lists.TryGetValue(go, out var was) && SameList(at, was)) { if (was.All) clean.Add(go); else clean.Remove(go); ListHits++;
+#if AUTOTEST
+                if (ListVerify) { var now = go.GetComponents<ffxPlusBase>(); bool eq = now.Length == was.Effects.Length; for (int i = 0; eq && i < now.Length; i++) eq = ReferenceEquals(now[i], was.Effects[i]); if (!eq) ListOdd++; }
+#endif
+                return was.Effects; }
             var a = go.GetComponents<ffxPlusBase>(); bool all = true;
             for (int i = 0; i < a.Length; i++) { var t = a[i].GetType(); if (!LoopType(t) && t != typeof(ffxFloorAppearPlus) && t != typeof(ffxFloorDisappearPlus)) { all = false; break; } }
             if (all) clean.Add(go); else clean.Remove(go);
+            // 맨 뒤 컴포넌트가 이 목록의 마지막 효과일 때만 기억한다: 새로 붙는 것은 늘 맨 뒤에 오므로, 개수와 맨 뒤가 그대로이고 효과가 모두 살아 있으면 목록도 그대로다
+            if (at != 0 && a.Length != 0) { int n = EngineRead.ComponentCountOf(at); long last = EngineRead.Component(at, n - 1); if (last == EngineRead.Ptr(a[a.Length - 1])) lists[go] = new Listed { Effects = a, Count = n, Last = last, All = all }; else lists.Remove(go); }
             return a;
+        }
+        private struct Listed { internal ffxPlusBase[] Effects; internal int Count; internal long Last; internal bool All; }
+        private static readonly Dictionary<GameObject, Listed> lists = new Dictionary<GameObject, Listed>(RefEq<GameObject>.I); internal static bool ListsOn = true; internal static long ListHits;
+#if AUTOTEST
+        internal static bool ListVerify; internal static long ListOdd;
+#endif
+        private static bool SameList(long go, Listed l)
+        {
+            if (EngineRead.ComponentCountOf(go) != l.Count || EngineRead.Component(go, l.Count - 1) != l.Last) return false;
+            for (int i = 0; i < l.Effects.Length; i++) if (EngineRead.Ptr(l.Effects[i]) == 0) return false; return true;
         }
 #if AUTOTEST
         internal static string LoopState()

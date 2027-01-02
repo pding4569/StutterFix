@@ -177,7 +177,7 @@ namespace StutterFix
                 if (!tagged.TryGetValue(tag, out l)) { l = new List<scrDecoration>(); tagged[tag] = l; }
                 l.Add(o);
             }
-            for (int k = 0; k < b.RemoveTags.Length; k++) tagged[b.RemoveTags[k]].RemoveAll(o.Equals);
+            if (!stayRun) for (int k = 0; k < b.RemoveTags.Length; k++) tagged[b.RemoveTags[k]].RemoveAll(o.Equals);
             if (soft) { o.scaleVec = b.Scale; o.parallaxOffset = b.ParOff; o.SetPosition(o.startPos, b.PivotOff); o.SetScale(b.Scale); o.SetColor(b.Col); o.SetOpacity(b.Opa); Restored++; }
             else o.SetPosition(o.startPos, o.pivotOffsetVec);
             opacityLast(o.floor) = float.MinValue;   // Setup 의 아이콘 설정이 남기는 표시: 다음 LateUpdate 가 투명도·아이콘 색·빛 색을 다시 쓴다

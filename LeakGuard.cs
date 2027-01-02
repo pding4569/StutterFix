@@ -203,7 +203,7 @@ namespace StutterFix
         public static void EditorStartPrefix()
         {
             FloorMatReset.Forget();
-            TileKeep.Forget(); TileSheet.Forget();
+            TileKeep.Forget(); TileSheet.Forget(); PrepLean.Forget();
             if (!Enabled) return;
             try
             {

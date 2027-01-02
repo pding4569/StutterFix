@@ -148,7 +148,7 @@ namespace StutterFix
         {
             if (ReferenceEquals(opened, null) || ExitFix.PlayStarting) return;
             invalidated ??= reason;
-            ExitFix.ForgetOpen();
+            if (!ExitFix.OpenToEdit()) ExitFix.ForgetOpen();
         }
 
         public static void FinishReset(scrDecorationManager manager)

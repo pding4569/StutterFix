@@ -113,7 +113,12 @@ namespace StutterFix
         private static readonly int uvId = Shader.PropertyToID("_UV2Offset"), iconId = Shader.PropertyToID("_IconTex"), iconScaleId = Shader.PropertyToID("_IconScale");
         internal static void CopyTile(Material m, Material src, Vector4 uv, Texture icon, float iconScale)
         {
-            if (!ReferenceEquals(source, src) || !ready || !seeded.Contains(m)) { Copy(m, src); m.SetVector(uvId, uv); m.SetTexture(iconId, icon); m.SetFloat(iconScaleId, iconScale); return; }
+            if (!ReferenceEquals(source, src) || !ready || !seeded.Contains(m)) 
+            {
+                Copy(m, src);
+                if (TileSheet.IsOpen) { TileSheet.Moved(m, uv, icon, iconScale); return; }   // 모아서 쓰는 중에 재질에 바로 쓰면 창을 닫을 때 기본값으로 덮인다(첫 타일의 무늬 자리)
+                m.SetVector(uvId, uv); m.SetTexture(iconId, icon); m.SetFloat(iconScaleId, iconScale); return;
+            }
             if (TileSheet.IsOpen && TileSheet.Defaults(m, fId, fVal, vId, vVal, tId, tVal)) { TileSheet.Moved(m, uv, icon, iconScale); Fast++; return; }
             for (int i = 0; i < fId.Length; i++) m.SetFloat(fId[i], fId[i] == iconScaleId ? iconScale : fVal[i]);
             for (int i = 0; i < vId.Length; i++) m.SetVector(vId[i], vId[i] == uvId ? uv : vVal[i]);

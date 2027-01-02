@@ -444,6 +444,13 @@ namespace StutterFix
             catch (Exception ex) { fpFromOpen = false; Lg.I("[로딩] 맵 연 뒤 장식 지문 실패: " + ex.Message); }
         }
 
+        // 편집에서 장식을 다시 만들지 않고 되돌린 뒤(DecoStay.cs): 새로 만든 직후와 같은 상태다
+        internal static void StayFingerprint()
+        {
+            haveFp = false; if (!SkipDoubleReset || openSkipOff) return;
+            lastFp = Fingerprint(); haveFp = true; fpFromOpen = true;
+        }
+
         // 판정: (1) 두 다시 설정 사이에 쓰이는 태그·히트박스 목록이 새로 만든 직후와 다시 설정한 뒤 같은가,
         // (2) 다시 설정의 결과가 그 앞 상태(새로 만든 직후 / 다시 설정한 뒤)와 상관없이 같은가 = 다시 설정 1번 뒤 대 2번 뒤.
         // 건너뛰면 재생 준비 끝의 다시 설정은 "새로 만든 직후" 위에서, 안 건너뛰면 "다시 설정한 뒤" 위에서 돈다. (2)가 같으면 결과가 같다.
@@ -799,6 +806,13 @@ namespace StutterFix
 #if AUTOTEST
         internal static bool DataHashVerify; internal static long DataHashChecked, DataHashDiff;
 #endif
+        internal static long DecoDataHash(ADOFAI.LevelEvent ev) { return DataHash(ev); }
+        // 되돌리기(UndoShare)가 목록만 새것으로 바꾸고 장식 이벤트 대부분을 그대로 돌려준 경우: 재 둔 값을 버리지 않는다(Arche 93ms). 값은 이벤트마다 사전의 변경 번호로 확인하므로 목록이 달라도 맞다
+        internal static bool KeepHashes = true;
+        internal static void DecoListMoved(List<ADOFAI.LevelEvent> from, List<ADOFAI.LevelEvent> to)
+        {
+            if (KeepHashes && from != null && to != null && ReferenceEquals(from, dfpList) && dfpCache.Count <= to.Count * 2L + 1000) dfpList = to;
+        }
         private static bool DataReady(List<ADOFAI.LevelEvent> list)
         {
             if (!dfpTried) { dfpTried = true; try { dfpVersion = AccessTools.FieldRefAccess<Dictionary<string, object>, int>("_version"); } catch { dfpVersion = null; } }

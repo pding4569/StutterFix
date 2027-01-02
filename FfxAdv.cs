@@ -15,7 +15,8 @@ namespace StutterFix
     //         Setup 이 하는 일이 "이미 붙은 필터를 찾아 적기"뿐이라(필터 기록 넣기는 이미 들어 있어 바뀌지 않고, 처음 값 저장은 두 번째부터 늘 거짓) 찾아 둔 것을 적는다.
     internal static partial class FfxReuse
     {
-        internal static bool KeepAdv = true, AdvQuickOn = true; internal static long AdvLeft, AdvQuick, AdvFull;
+        internal static bool KeepAdv = true, AdvQuickOn = true, AdvSplit = true;   // AdvSplit: 효과가 많은 타일에 나눠 붙인 것도
+        internal static long AdvLeft, AdvQuick, AdvFull;
         private struct AdvSeen { internal GameObject Target; internal Component Found; internal int Times; }
         private static readonly Dictionary<string, AdvSeen> advFore = new Dictionary<string, AdvSeen>(StringComparer.Ordinal), advBack = new Dictionary<string, AdvSeen>(StringComparer.Ordinal);
         private static Action<ffxSetFilterAdvancedPlus> advEnd; private static readonly List<GameObject> advNone = new List<GameObject>(0);

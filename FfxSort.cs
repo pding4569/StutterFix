@@ -107,6 +107,7 @@ namespace StutterFix
             bool same = n == prevN && n > 1;
             for (int i = 0; i < n; i++)
             {
+                if ((i & 31) == 0) PrepLean.Sorting(src, i + 48);
                 var f = src[i]; double k = f.startTime - f.startEffectOffset;
                 if (double.IsNaN(k)) return null;
                 key[i] = k; seq[i] = f.floor.seqID;

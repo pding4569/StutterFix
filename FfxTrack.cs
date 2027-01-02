@@ -78,9 +78,14 @@ namespace StutterFix
                 {
                     if (appear) p.Appear = null; else p.Disappear = null;
                     pending.Remove(c);
-                    GetInfo(typeof(T)).reset(c);
-                    if (!c.enabled) c.enabled = true;
-                    c.Awake();
+                    if (trackPass != passCount) TrackScene(c);
+                    if (trackLean && c.cam == (object)tCam && c.ctrl == (object)tCtrl && c.cond == (object)tCond && c.vfx == (object)tVfx && (object)c.floor != null && EngineRead.BehaviourEnabled(c)) TrackAgain(c);
+                    else
+                    {
+                        TypeInfo<T>.Value.reset(c);
+                        if (!c.enabled) c.enabled = true;
+                        c.Awake();
+                    }
                     TrackReused++;
                     if (p.Appear is null && p.Disappear is null)
                     {
@@ -96,6 +101,34 @@ namespace StutterFix
             if (KeepTrack && Enabled && !ForceOff) trackOurs.Add(r);
             TrackFresh++;
             return r;
+        }
+        // 되돌리기 + Awake 를 한 것과 같은 상태로. Awake 가 찾는 다섯(카메라·컨트롤러·지휘자·효과 관리자·타일)은 지난번 것이 지금 것과 같을 때만 온다.
+        // 나머지 값은 모두 기본값을 적는다(시작 시각·길이·종류·칸 수는 바로 뒤에 게임이 다시 넣는다)
+        internal static bool TrackLean = true; internal static long TrackQuick; private static bool trackLean; private static int trackPass = -1;
+        private static scrCamera tCam; private static scrController tCtrl; private static scrConductor tCond; private static scrVfxPlus tVfx;
+        private static void TrackScene(ffxPlusBase one)
+        {
+            trackPass = passCount; trackLean = false; if (!TrackLean || !EngineRead.BehaviourOk(one)) return;
+            if (typeof(ffxPlusBase).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly).Length != 20 || Own(typeof(ffxFloorAppearPlus)) != 3 || Own(typeof(ffxFloorDisappearPlus)) != 2) return;
+            foreach (var t in new[] { typeof(ffxPlusBase), typeof(ffxFloorAppearPlus), typeof(ffxFloorDisappearPlus) })
+            {
+                var m = AccessTools.DeclaredMethod(t, "Awake"); var p = m == null ? null : Harmony.GetPatchInfo(m);
+                if (p != null) foreach (var o in p.Owners) if (!Foreign.Ours(o) && Foreign.Yield("타일 등장 효과", m, o)) return;
+            }
+            tCam = scrCamera.instance; tCtrl = scrController.instance; tCond = scrConductor.instance; tVfx = scrVfxPlus.instance; trackLean = true;
+        }
+        private static int Own(Type t) { return t.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly).Length; }
+        private static void TrackAgain(ffxPlusBase c)
+        {
+            c.hifiEffect = c.disableIfMinFx = c.disableIfMaxFx = c.triggered = c.runManually = false; c.startTime = c.startEffectOffset = 0.0; c.duration = c.degreeOffset = c.crotchet = 0f;
+            c.ease = DG.Tweening.Ease.Linear; c.sourceLevelEvent = null; c.floors = null; c.floorID = 0;
+            var i = c.conditionalInfo; if (i == null || i.Length != 8) c.conditionalInfo = new bool[8]; else for (int k = 0; k < 8; k++) if (i[k]) { c.conditionalInfo = new bool[8]; break; }
+            if (c is ffxFloorAppearPlus a) { a.prevFloor = null; a.tilesAhead = 3f; a.animType = default(TrackAnimationType); }
+            else { var d = (ffxFloorDisappearPlus)c; d.tilesBehind = 4f; d.animType = default(TrackAnimationType2); }
+            TrackQuick++;
+#if AUTOTEST
+            if (PrepLean.Bend && TrackQuick % 50 == 0) c.startEffectOffset = 0.01;
+#endif
         }
         private static void DropTrack(GameObject go, TrackPair p)
         {

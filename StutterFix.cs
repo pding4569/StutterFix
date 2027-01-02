@@ -559,7 +559,7 @@ AllocProbe.Install(new HarmonyLib.Harmony("StutterFix.allocprobe"));
                 ParallelDecode.Install(harmony);
 
                 DecoBatch.Install(harmony);
-                Try(() => UndoCopySkip.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => { SetupCfpFix.PathMemo = Config.LoadBSetupPathMemo; SetupCfpFix.Install(harmony); });
+                Try(() => UndoCopySkip.Install(harmony)); Try(() => UndoShare.Install(harmony)); Try(() => HelpMenuFix.Install(harmony)); Try(() => { SetupCfpFix.PathMemo = Config.LoadBSetupPathMemo; SetupCfpFix.Install(harmony); });
                 Try(ConfigureLoadW);
                 Try(() => DecoLoadBlend.Install(harmony));
 #if AUTOTEST
@@ -687,6 +687,7 @@ UiProf.Install(harmony);
 
                 Try(() => FilterIdentity.Install(harmony));
 
+                Try(() => PrepLean.Install(harmony));   // 재생 준비에서 쓰이지 않는 목록·표를 만들지 않음 (PrepLean.cs)
                 Try(() => FfxSort.Install(harmony));   // 재생 준비 끝의 효과 정렬을 빠르게 (FfxSort)
                 Try(() => ControllerLookup.Install(harmony));   // 장면 전환 때 지워진 컨트롤러를 타일마다 장면 전체에서 찾지 않게 (ControllerLookup)
                 Try(() => FloorEvents.Install(harmony));   // 편집기에서 타일을 고를 때 이벤트를 종류마다 다시 훑지 않기 (FloorEvents.cs)
@@ -1533,7 +1534,7 @@ Try(RenderCallbackScan.Shutdown);
 
             PatchBatch.UnpatchAll(HarmonyIds); Lg.I("[패치 묶기] " + PatchBatch.Status);
             // 패치를 풀었으니 "이미 설치함" 표시도 지운다. 남겨 두면 다시 켤 때 설치를 건너뛴다(2026-12-20: 255개가 안 돌아왔다).
-            LowEnd.ForgetInstall(); UndoCopySkip.ForgetInstall(); ImagePrefetch.ForgetInstall();
+            LowEnd.ForgetInstall(); UndoCopySkip.ForgetInstall(); UndoShare.ForgetInstall(); ImagePrefetch.ForgetInstall();
 
 
 

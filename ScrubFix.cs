@@ -127,12 +127,14 @@ namespace StutterFix
         private static int Compact(List<ffxPlusBase> list)
         {
             if (ranges.Count == 0) return 0;
-            int count = list.Count, write = ranges[0].Start;
+            int count = list.Count, write = ranges[0].Start; var items = PrepLean.Items(list);
             // 지울 구간은 읽지도 않고 건너뛰고, 남는 구간만 앞으로 복사한다. 뒤는 한 번만 비운다.
             for (int r = 0; r < ranges.Count; r++)
             {
                 int end = r + 1 < ranges.Count ? ranges[r + 1].Start : count;
-                for (int read = ranges[r].End; read < end; read++) list[write++] = list[read];
+                int from = ranges[r].End, many = end - from; if (many <= 0) continue;
+                if (items != null) { System.Array.Copy(items, from, items, write, many); write += many; }
+                else for (int read = from; read < end; read++) list[write++] = list[read];
             }
             list.RemoveRange(write, count - write);
             return count - write;

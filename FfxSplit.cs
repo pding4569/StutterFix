@@ -140,6 +140,7 @@ namespace StutterFix
 
         public static ffxPlusBase[] ComponentEffectsForCleanup(Component x)
         {
+            if (x is scrFloor f) TileAhead.Near(TileAhead.Clean, f);
             var go = x.gameObject; if (splitFloors.Count != 0) RemoveSplitFloor(go);
             return CleanupList(go);
         }
@@ -172,6 +173,7 @@ namespace StutterFix
             Type last = null; EffectQueue q = null;
             foreach (var e in floor.Kept)
             {
+                if (e is ffxSetFilterAdvancedPlus) AdvLeave(e);   // 지워질 때 하던 일
                 var t = e.GetType();
                 if (t != last) { last = t; if (!p.ByType.TryGetValue(t, out q)) p.ByType[t] = q = new EffectQueue(); }
                 q.Effects.Add(e);
@@ -257,7 +259,7 @@ namespace StutterFix
             var floor = slot.split ?? OpenSplit(go, slot);
             if (floor == null) return go;
             var info = TypeInfo<T>.Value;
-            bool keep = KeepSplit && info.ok && !info.Leave;
+            bool keep = KeepSplit && info.ok && (!info.Leave || AdvSplit);
             splitAdded++;
             if (floor.Queue != null && floor.Queue.ByType.TryGetValue(typeof(T), out var q))
             {

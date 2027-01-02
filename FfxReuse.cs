@@ -594,6 +594,7 @@ namespace StutterFix
             if (pending.Count > 0) pending.RemoveWhere(c => c == null);
             if (ours.Count > 0) ours.RemoveWhere(c => c == null);
             if (clean.Count > 0) clean.RemoveWhere(g => g == null);
+            if (lists.Count > 0) { List<GameObject> gone = null; foreach (var g in lists.Keys) if (g == null) (gone ?? (gone = new List<GameObject>())).Add(g); if (gone != null) foreach (var g in gone) lists.Remove(g); }
             if (swapped.Count > 0) swapped.RemoveWhere(c => c == null);
             if (touched.Count > 0) touched.RemoveWhere(g => g == null);
             if (age.Count > 0)

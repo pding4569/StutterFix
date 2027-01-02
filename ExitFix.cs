@@ -70,6 +70,7 @@ namespace StutterFix
                 h.Hook(setup, prefix: touch);
                 InstallCollider(h, setup);
                 InstallObject(h, touch);
+                InstallStay(h);
                 foreach (var m in typeof(scrVisualDecoration).GetMethods(AccessTools.all))
                     if (m.DeclaringType == typeof(scrVisualDecoration) && (m.Name == "SetDepth" || m.Name == "SetMaskingDepth" || m.Name == "UpdateHitbox"))
                         h.Hook(m, prefix: touch);
@@ -88,6 +89,7 @@ namespace StutterFix
         }
 
         internal static bool Exiting, PlayStarting;
+        private static bool dataSame;   // 이번 되돌리기에서 장식 데이터가 지난번 그대로였다(적어 둔 것을 다시 쓸 필요가 없다)
         public static void SwitchPrefix() { Exiting = true; if (Enabled) BoxLater.StopBegin(); }
         public static Exception SwitchFinalizer(Exception __exception) { Exiting = false; BoxLater.StopEnd(); return __exception; }
         // 에디터 재생 시작(scnEditor.Play): 재생 준비 끝의 다시 설정(FinishCustomLevelLoading)도 같은 방식. 편집 화면에서 손대지 않은 장식은
@@ -104,7 +106,7 @@ namespace StutterFix
         // 게임 화면에서 죽고 다시 하기: 장식 다시 설정은 ResetScene 안의 한 번뿐이다(Arche 1.2초). 첫 다시 하기는 원래대로 하고 끝에서 값을 찍어,
         // 두 번째부터 가볍게 한다(나가기와 같은 자리, 같은 판단). 재생 시작에는 다시 설정이 없어서 맵을 연 직후 값은 쓰지 않는다.
         internal static bool GameRestartReset { get { return TransitionFix.InRestartGame && SceneReset.Resetting && !ADOBase.isLevelEditor; } }
-        private static string Label { get { return Exiting ? "[나가기]" : TransitionFix.InRestart || TransitionFix.InRestartGame ? "[다시 하기]" : "[재생 시작]"; } }
+        private static string Label { get { return stayRun ? "[장식 남기기]" : Exiting ? "[나가기]" : TransitionFix.InRestart || TransitionFix.InRestartGame ? "[다시 하기]" : "[재생 시작]"; } }
 
         // ── 재생 시작 때 찍어 두는 값 ──
         private struct Base
@@ -136,7 +138,7 @@ namespace StutterFix
         {
             if (filled > 0) Array.Clear(bases, 0, filled);
             filled = 0; baseList = null; baseCount = 0; haveBase = baseFromOpen = false;
-            touched.Clear(); ForgetObjects(); KeepForget();
+            touched.Clear(); ForgetObjects(); KeepForget(); StayForget();
         }
 #if AUTOTEST
         internal static bool FlushOnLoad = true;
@@ -150,7 +152,7 @@ namespace StutterFix
         // 지난 맵의 장식·타일·효과를 들고 있는 기록을 모두 놓는다. 맵 파일을 열 때와, 그 맵의 장면이 지워진 직후(left, LeakGuard.LeaveLevel)에 부른다
         internal static void ForgetLevelRecords(bool left)
         {
-            try { LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); FfxReuse.ForgetKept(); } catch { }
+            try { UndoShare.Forget(); LoadAAPlay.NewLevel(); Forget(); LoadFix.ForgetFingerprints(); TilePrep.Forget(); FfxReuse.ForgetKept(); } catch { }
             try { FfxReuse.Prune(); } catch { } try { EffectBudget.ForgetDecos(); } catch { } try { ShapeReuse.ForgetLevel(); } catch { } try { Dormancy.ForgetLevel(); } catch { } try { LoadFix.ForgetLevel(); } catch { } try { BeatFix.ForgetLevel(); } catch { } try { MeshWarm.ForgetLevel(); } catch { } try { RunLod.ForgetLevel(); } catch { } try { FastMove.ForgetLevel(); } catch { } try { TrackFloorBatch.ForgetLevel(); } catch { } try { ObjFloorBatch.ForgetLevel(); } catch { } try { FfxSort.ForgetLevel(); } catch { }
 #if DEV || AUTOTEST || GPUDECO
             if (left) try { DecoBake.DropLeftLevel(); } catch { }
@@ -256,6 +258,8 @@ namespace StutterFix
             baseList = all; baseCount = all.Count;
             touched.Clear();
             haveBase = true;
+            if (!(dataSame && markCount == all.Count && markFloors == ADOBase.lm.listFloors.Count)) StayMark(all);
+            dataSame = false;
             if (Edition.Dev && whyCount.Count > 0) { Lg.I("[나가기] (개발자용) 값 찍기: 가볍게 못 하는 종류 " + StateDump.Top(whyCount, 12)); whyCount.Clear(); }
             if (Edition.Dev && DevRemoveMismatch > 0) { Lg.I("[나가기] (개발자용) 빼는 태그 계산이 원래 계산과 다른 장식 " + DevRemoveMismatch + "개 (원래 계산으로 씀)"); DevRemoveMismatch = 0; }
         }
@@ -479,12 +483,15 @@ namespace StutterFix
             var all = allRef(mgr);
             var cl = ADOBase.customLevel;
             Action<scrDecoration> invalidate = quartzInvalidate;
-            string why = null;
+            string why = null; bool byKind = false; dataSame = false;
             if (all == null || !cl) why = "맵 없음";
             else if (!ReferenceEquals(all, baseList) || all.Count != baseCount) why = "장식 목록이 바뀜";
             else if (first) why = FirstPlaySetupBlock(out invalidate);
             else if (Foreign()) why = "다른 모드";
-            else if (!LoadFix.SameDecorationData()) why = "장식 데이터가 바뀜";
+            else if (stayRun) byKind = kindMoved + kindChanged != 0;
+            else if (LoadFix.SameDecorationData()) dataSame = true;
+            else if (StayKinds(all, ADOBase.lm.listFloors)) { byKind = true; StayLightPlays++; }   // 바뀐 장식만 원래대로 다시 설정한다
+            else why = "장식 데이터가 바뀜";
             if (why != null)
             {
                 if (first) LoadAAPlay.ResetBlock = why.Contains(":") ? why : "decoration_list";
@@ -500,9 +507,10 @@ namespace StutterFix
             var sprites = mgr.imageHolder.customSprites;   // Setup 이 그림을 찾는 곳
             bool editor = ADOBase.isLevelEditor;
             var tagged = mgr.taggedDecorations;
-            List<int> lightIdx = Verify ? new List<int>() : null;
+            bool verify = Verify && !stayRun;
+            List<int> lightIdx = verify ? new List<int>() : null;
             HashSet<scrVisualDecoration> alphaBefore = null; HashSet<string> tileBefore = null; bool refreshBefore = SpriteAlphaMaskUtils.doRefreshMaskCache;
-            if (Verify) { alphaBefore = new HashSet<scrVisualDecoration>(alphaSetRef(mgr)); tileBefore = new HashSet<string>(tileKeysRef(mgr)); }
+            if (verify) { alphaBefore = new HashSet<scrVisualDecoration>(alphaSetRef(mgr)); tileBefore = new HashSet<string>(tileKeysRef(mgr)); }
 
             tagged.Clear(); ForgetPass();
             mgr.hitboxEventTags.Clear();
@@ -513,10 +521,12 @@ namespace StutterFix
 #endif
             for (int i = 0; i < all.Count; i++)
             {
-                if (keepNow && KeepOne(i, all, mgr, dir, sprites, tagged, editor)) { kept++; invalidate?.Invoke(all[i]); lightIdx?.Add(i); if (Sabotage && kept % BreakEvery(all) == 0) Sabotage1(mgr, (scrVisualDecoration)all[i], kept / BreakEvery(all)); continue; }
+                int kind = byKind ? kinds[i] : 0; if (kind != 0 && keepNow && i < keepCount) keepMark[i] = 0;
+                if (kind == 0 && keepNow && KeepOne(i, all, mgr, dir, sprites, tagged, editor)) { kept++; invalidate?.Invoke(all[i]); lightIdx?.Add(i); if (Sabotage && kept % BreakEvery(all) == 0) Sabotage1(mgr, (scrVisualDecoration)all[i], kept / BreakEvery(all)); continue; }
                 var d = all[i];
-                bool done = false;
-                if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
+                bool done = false; if (kind == 1 && d != null && !touched.Contains(d)) StayFloor(i, d, floors);
+                if (kind == 2) { }
+                else if (bases[i].Ok && ReferenceEquals(bases[i].D, d) && d != null && !touched.Contains(d) &&
                     (!first || ReferenceEquals(bases[i].Source, d.sourceLevelEvent)))
                     done = LightOne(mgr, bases[i].D, ref bases[i], floors, dir, sprites, tagged, editor);
                 else if ((!first || FirstObjects) && i < objs.Length && objs[i].Ok && ReferenceEquals(objs[i].D, d) && d != null && !touched.Contains(d))
@@ -527,7 +537,7 @@ namespace StutterFix
 #if AUTOTEST
                     if (WhyFull) CountFull(d, i);
 #endif
-                    d.Setup(d.sourceLevelEvent, out _); full++;
+                    if (stayRun) StaySetup(d); else d.Setup(d.sourceLevelEvent, out _); full++;
                     if (lightIdx != null && d is scrObjectDecoration) lightIdx.Add(i);   // 충돌체 한 번만 켜기·같은 점 건너뛰기도 비교한다
                 }
                 d.hitOnce = false;
@@ -542,7 +552,7 @@ namespace StutterFix
             LightTotal += light; FullTotal += full;
             LastLine = string.Format("장식 {0}개 중 판 중에 안 바뀐 {1}개는 가볍게, {2}개는 원래대로 다시 설정 {3:F0}ms", all.Count, light, full, ms) + (kept > 0 ? " (지난 그대로 " + kept + "개)" : "");
             Lg.I(Label + " " + LastLine);
-            if (Verify) RunVerify(mgr, all, lightIdx, alphaBefore, tileBefore, refreshBefore);
+            if (verify) RunVerify(mgr, all, lightIdx, alphaBefore, tileBefore, refreshBefore);
             if (first)
             {
                 LoadAAPlay.UsedThisReset = light;
@@ -677,7 +687,7 @@ namespace StutterFix
             // Setup 은 "예전 태그 중 새 태그에 없는 것" 목록에서 이 장식을 뺀다(RemoveAll(Equals)). 태그 없는 장식은 예전 태그가 "NO TAG" 이고
             // 새 태그가 비어 있어서, 방금 넣은 "NO TAG" 목록에서 바로 다시 빠진다(게임 동작 그대로 따라 함)
             var rm = b.RemoveTags;
-            for (int k = 0; k < rm.Length; k++) tagged[rm[k]].RemoveAll(v.Equals);
+            if (!stayRun) for (int k = 0; k < rm.Length; k++) tagged[rm[k]].RemoveAll(v.Equals);
             // SetSprite 끝: 그림이 있으면 점 샘플링 키워드, (1.5 기능이면) 텍스처 반복 끔 - 여러 장식이 같이 쓰는 텍스처라 원래처럼 다시 한다
             var spr = sr.sprite;
             if ((bool)spr)
@@ -692,7 +702,7 @@ namespace StutterFix
             // SetTile: 그림이 있으면 타일링 갱신 알림 / SetMaskingTarget: 같은 태그를 마스크 대상으로 하는 장식들의 마스크 캐시 갱신 알림
             if (spr != null && (ip == null || !ip.Told)) { mgr.UpdateDecorationTiling(img); if (ip != null) ip.Told = true; }
             List<scrDecoration> same;
-            if (b.MaskTarget != null && tagged.TryGetValue(b.MaskTarget, out same))
+            if (b.MaskTarget != null && !(stayRun && b.MaskTarget == "NO TAG") && tagged.TryGetValue(b.MaskTarget, out same))
                 for (int k = 0; k < same.Count; k++) { var sv = same[k] as scrVisualDecoration; if ((object)sv != null) mgr.ForceUpdateAlphaMaskCache(sv); }
             if (soft)
             {
