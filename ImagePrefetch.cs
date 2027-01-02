@@ -1731,6 +1731,8 @@ namespace StutterFix
         internal static bool IsGpuDecoMap(string level) { int v; return !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out v) && v >= 0; }
         internal static int? GpuMapState(string level) => !string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out int value) ? value : (int?)null;
         internal static void NoteGpuDecoMap(string level) { SetGpuMap(level, 1, "GPU 장식이 켜진 맵으로 기억: 다음부터 VRAM 압축 안 함"); }
+        // 이 맵에서는 GPU 장식이 이득이 없어 쓰지 않는다: 압축을 막던 기록(1·0)이 있으면 풀어 다음 열기부터 다른 맵처럼 VRAM 압축을 한다
+        internal static void NoteGpuDecoUseless(string level) { int v; if (!string.IsNullOrEmpty(level) && GpuMaps().TryGetValue(level, out v) && v >= 0) SetGpuMap(level, -1, "GPU 장식을 쓰지 않는 맵: 다음 열기부터 VRAM 압축"); }
         // GPU 장식이 실패했을 때(배열 문제면 coverage=true). 이번 열기에 압축을 썼는지에 따라 의심/무관으로
         internal static void NoteGpuDecoSkip(string level, bool coverage)
         {

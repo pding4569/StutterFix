@@ -163,6 +163,8 @@ namespace StutterFix
             if (Config.DefaultsGen < 14) { Config.ImageFitBc7 = Config.ImageBc7All = Config.ImageBc1Opaque = Config.ImageFitResolution = true; Config.ImageOffload = true; Config.DefaultsGen = 14; try { Config.Save(modEntry); } catch { } }
             // 15: 맵 파일 JSON 해석 문자열·숫자 재사용 켬(12-14 jsonbench 결과 같음, Arche 1318->1114ms·할당 312->122MB)
             if (Config.DefaultsGen < 15) { Config.JsonStringPool = true; Config.JsonNumberPool = true; Config.DefaultsGen = 15; try { Config.Save(modEntry); } catch { } }
+            // 16: GPU 장식은 장식이 아주 많이 보이는 맵에서만(2027-01-03, 아래 GpuDecoMinWorkPeak)
+            if (Config.DefaultsGen < 16) { if (Config.GpuDecoMinWorkPeak == 350) Config.GpuDecoMinWorkPeak = 1200; Config.DefaultsGen = 16; try { Config.Save(modEntry); } catch { } }
 
             Resilience.Init();   // 비정상 종료 감지 (안전 모드면 이번 실행 동안 일부 기능을 끔)
 
@@ -3099,7 +3101,10 @@ BlendProbe.Tick();
         public int GpuDeco = 1;             // GPU 장식 처리: 기본 켬(3.0.0, DefaultsGen 5). 장식이 아주 많은 맵에서만 실제로 켜진다
 
         public int GpuDecoMinDecorations = 0;     // (옛 기준) 장식 수. 2026-11-23 부터 맡는 비율(GpuDecoMinOwnedPercent)로 정한다
-        public int GpuDecoMinWorkPeak = 350;   // 매 프레임 훑는 장식(렌더러 켜짐·투명도 0 아님)이 가장 많은 10% 구간에서 이보다 적으면 GPU 장식을 쓰지 않는다. 2026-12-22 다섯 맵: 이득 없음 158·269개, 이득 490개 이상 (GpuDecoWorkload.cs)
+        public int GpuDecoMinWorkPeak = 1200;  // 매 프레임 훑는 장식(렌더러 켜짐·투명도 0 아님)이 가장 많은 10% 구간에서 이보다 적으면 GPU 장식을 쓰지 않는다 (GpuDecoWorkload.cs)
+                                               // 350 은 2026-12-22 값. 그 뒤 원래 경로가 빨라져 2027-01-03 편집기 재생 24개 구간을 다시 쟀다(켬 - 끔): Arche(1,531개) 262초 4,739 -> 2,872us, 나머지 -66~+157us.
+                                               // Exit(1,047개) 장식이 많은 두 구간 -320·-101us, 나머지 여섯 +42~+164us. Timeline(490개) 여덟 구간 모두 +54~+426us(그리기 명령 183 -> 311개).
+                                               // 적은 구간에서 약 100us 손해, 많은 구간에서 하나에 0.4~0.85us 이득 -> 무거운 10% 가 약 1,060~2,200개를 넘어야 곡 전체로 이득이다.
         public int GpuDecoMinOwnedPercent = 50;   // GPU 장식이 맡는 장식이 전체의 이 % 미만이면 원래 경로(11맵 켬/끔 비교, GpuDecoPreparation.cs)
         public int GpuDecoImages = 1;       // GPU 장식 처리 사용 시 이미지 소유: 기본 켬
         public bool GpuDecoFastPrepare = true;  // 준비 할당과 반복 등록 절감. 12-14 Arche 2판씩: PrepVfx 9.30·9.44 -> 8.15·8.25초, PREP_DIGEST table·layout 같음

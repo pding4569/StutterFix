@@ -1403,9 +1403,9 @@ namespace StutterFix
                 "The GPU computes decoration movement on maps with huge decoration counts."));
             BeginGroup();
             bool gpuDeco = c.GpuDeco == 1;
-            if (Option("gpudeco", ref gpuDeco, T("GPU 장식 처리 (실험)", "GPU decoration processing (experimental)"),
-                T("장식 이동을 GPU가 계산해 장식이 아주 많은 맵의 CPU 비용을 줄입니다. 켜면 재생 준비에 처음 한 번 약 5초, 같은 맵을 다시 하면 1초 안팎이 더 걸립니다. 다음 재생부터 적용되며, 지원하지 않는 맵이나 환경에서는 알아서 원본 처리를 씁니다.",
-                  "Computes decoration movement on the GPU to cut CPU cost on maps with huge decoration counts. Adds about 5 s of preparation the first time and around 1 s when replaying the same map. Applies from the next playback; unsupported maps or setups fall back to the original path."), null))
+            if (Option("gpudeco", ref gpuDeco, T("GPU 장식 처리", "GPU decoration processing"),
+                T("장식 이동을 GPU가 계산해 장식이 아주 많은 맵의 CPU 비용을 줄입니다. 한 화면에 장식이 1,000개 넘게 몰리는 구간이 있는 맵에서만 저절로 켜지고(예: Arche), 나머지 맵은 원래 방식이 더 빨라 쓰지 않습니다. 켜지는 맵은 처음 재생할 때 준비가 2초쯤 더 걸립니다. 다음 재생부터 적용됩니다.",
+                  "Computes decoration movement on the GPU to cut CPU cost on maps with huge decoration counts. Turns on by itself only on maps with sections showing more than about 1,000 decorations at once (e.g. Arche); on other maps the original path is faster and stays in use. Maps that use it need about 2 s more preparation on the first play. Applies from the next playback."), null))
             { c.GpuDeco = gpuDeco ? 1 : 0; ch = true; }
             bool gpuImages = c.GpuDecoImages == 1;
             if (Option("gpudecoimages", ref gpuImages, T("이미지 장식도 GPU로 처리", "Process image decorations on the GPU too"),
@@ -1632,8 +1632,8 @@ namespace StutterFix
                 { c.ImageFitBc7 = c.ImageBc7All = c.ImageBc1Opaque = c.ImageFitResolution = fit; ch = true; }
             }
             ch |= Option("imageoffload", ref c.ImageOffload, T("다 쓴 이미지를 윈도우에 맡기기", "Offer finished images to Windows"),
-                T("켜면 VRAM 이 모자라는 맵에서 다 쓴 그림을 윈도우에 맡깁니다. 다시 할 때 잠깐 기다릴 수 있습니다. 안전하게 복원할 수 있는 PNG 에만 적용됩니다. 편집기에서는 적용하지 않으며 GPU 장식 처리를 꺼야 합니다. 다음 재생 준비부터 적용됩니다.",
-                  "Offers finished images to Windows when VRAM is over budget. Restarting may take a moment. Applies only to PNG images with verified exact recovery. Requires GPU decoration processing off and applies outside the editor, from the next play preparation."), null);
+                T("켜면 VRAM 이 모자라는 맵에서 다 쓴 그림을 윈도우에 맡깁니다. 다시 할 때 잠깐 기다릴 수 있습니다. 안전하게 복원할 수 있는 PNG 에만 적용됩니다. 편집기에서는 적용하지 않으며, GPU 장식이 맡는 맵에서는 쉽니다. 다음 재생 준비부터 적용됩니다.",
+                  "Offers finished images to Windows when VRAM is over budget. Restarting may take a moment. Applies only to PNG images with verified exact recovery. Applies outside the editor from the next play preparation, and rests on levels handled by GPU decoration processing."), null);
             ch |= Option("unload", ref c.SkipAssetUnload, T("불필요한 정리 건너뛰기", "Skip asset unload"),
                 T("편집으로 돌아올 때 게임이 하는 짧은 정리 작업을 건너뛰어 멈춤을 줄입니다. 맵을 새로 열 때의 정리는 이전 맵 메모리를 풀기 위해 그대로 둡니다.",
                   "Skips a short cleanup the game runs when returning to the editor. The cleanup when opening a new level is kept so the previous level's memory is freed."), null);

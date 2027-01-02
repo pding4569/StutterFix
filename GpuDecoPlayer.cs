@@ -877,6 +877,7 @@ namespace StutterFix
 #if AUTOTEST
                 Lg.I("[GPU 장식] 훑는 장식 구간별(" + (songEnd / work.At.Length).ToString("F2", Inv) + "초씩): " + string.Join(",", work.At));
 #endif
+                if (work.Known && work.Peak < minPeak) ImagePrefetch.NoteGpuDecoUseless(ADOBase.customLevel ? ADOBase.customLevel.levelPath : null);
                 RequireLive(!work.Known || work.Peak >= minPeak, "매 프레임 훑는 장식이 적음: 가장 많은 구간 " + work.Peak.ToString("F0", Inv) + "개 < " + minPeak + "개: 원래 경로와 차이가 없음");
             }
             bool reuse = false;
@@ -1086,10 +1087,13 @@ namespace StutterFix
 #endif
         }
 
-        static int playerOwnedCursor;
+        static int playerOwnedCursor; static long playerCheckAt;
         static void CheckPlayerFrame()
         {
-            if (!GpuDecoPlayer.Product || (Time.frameCount & 3) != 0) return;
+            if (!GpuDecoPlayer.Product) return;
+            // 다른 곳에서 바꿨는지 살피는 일이라 4ms 에 한 번, 장식 하나씩이면 된다(전에는 네 프레임마다 네 개: 매 프레임 약 11us)
+            if (Own.Lean) { long now = System.Diagnostics.Stopwatch.GetTimestamp(); if (now - playerCheckAt < System.Diagnostics.Stopwatch.Frequency / 250) return; playerCheckAt = now; }
+            else if ((Time.frameCount & 3) != 0) return;
             RequireLive(manager && manager==scrDecorationManager.instance && gpuLiveCamera && gpuLiveCamera.orthographic
                 && gpuLiveCamera.rect==new Rect(0,0,1,1)
                 && Mathf.Abs(gpuLiveCamera.transform.forward.z)>.999999f
@@ -1097,7 +1101,7 @@ namespace StutterFix
             RequireLive(FastMove.Enabled && DecoAnim.Active, "장식 이동 처리 중단");
             RequireLive(GpuDecoCopy.ReadTotals().Errors==0, "GPU 버퍼 복사 오류");
             var slice=gpuLiveSlices[0];
-            for(int n=0;n<Math.Min(4,gpuLiveOwnedIndices.Length);n++)
+            for(int n=0;n<Math.Min(Own.Lean?1:4,gpuLiveOwnedIndices.Length);n++)
             {
                 int master=playerOwnedCursor++%gpuLiveOwnedIndices.Length;
                 if(GpuCpuFallback(master))continue;
