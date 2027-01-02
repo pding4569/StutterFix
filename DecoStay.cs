@@ -239,7 +239,7 @@ namespace StutterFix
             var v = d as scrVisualDecoration;
             if ((object)v == null || v.GetType() != typeof(scrVisualDecoration) || v.decType != DecorationType.Image || e.eventType != LevelEventType.AddDecoration || i >= filled || !ReferenceEquals(bases[i].D, v) || !bases[i].Ok
                 || bases[i].Blend != DecorationBlendMode.None || bases[i].Mask != MaskingType.None || blendRef(v) != DecorationBlendMode.None || maskRef(v) != MaskingType.None) return false;
-            return (DecorationBlendMode)e["blendMode"] == DecorationBlendMode.None && (MaskingType)e["maskingType"] == MaskingType.None && e["decorationImage"] is string s && !s.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase) && !HasComponents(e);
+            return (DecorationBlendMode)e["blendMode"] == DecorationBlendMode.None && (MaskingType)e["maskingType"] == MaskingType.None && e["decorationImage"] is string s && !Prefab(s) && !HasComponents(e);
         }
 
         // CreateDecoration 처럼: 처음 설정하는 장식은 예전 태그가 없고, 설정 뒤 충돌 상자를 한 번 더 맞춘다
@@ -267,6 +267,13 @@ namespace StutterFix
                 if (all[i].decType != DecorationType.Image || !(all[i].sourceLevelEvent["decorationImage"] is string s) || s.Length == 0) continue;
                 if (!same.TryGetValue(s, out var l)) same[s] = l = new List<scrVisualDecoration>(); l.Add(all[i] as scrVisualDecoration);
             }
+        }
+        // 이미지 이름이 "prefab:" 으로 시작하는지. 게임은 문화권 비교(하나 약 0.4us)를 쓴다: 첫 글자가 p 아닌 영문자·숫자·한글이면 어느 문화권에서도 아니므로 바로 답한다
+        internal static bool Prefab(string s)
+        {
+            if (s.Length == 0) return false; char c = s[0];
+            if (c >= 'a' && c <= 'z' && c != 'p' || c >= 'A' && c <= 'Z' && c != 'P' || c >= '0' && c <= '9' || c >= '\uAC00' && c <= '\uD7A3') return false;
+            return s.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase);
         }
         // 장식 이동 이벤트가 쓰는 이미지도 여기서 불러온다(이름마다 한 번이면 같다)
         private static readonly HashSet<string> moveImages = new HashSet<string>();

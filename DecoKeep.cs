@@ -167,7 +167,7 @@ namespace StutterFix
                 int no = !b.Ok ? 0 : b.Blend != DecorationBlendMode.None ? 1 : b.MaskTarget == null ? 2 : v.GetType() != typeof(scrVisualDecoration) ? 3 : b.Place == DecPlacementType.RedPlanet || b.Place == DecPlacementType.BluePlanet || b.Place == DecPlacementType.GreenPlanet || v.stickToFloor ? 4
                     : b.FloorNum < 0 || b.FloorNum >= floorCount || !ReferenceEquals(floors[b.FloorNum], b.Floor) ? 5 : -1;
                 if (no >= 0) { keepNo[no]++; continue; }
-                if (!(b.Source["decorationImage"] is string img) || img.Length == 0 || img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) continue;
+                if (!(b.Source["decorationImage"] is string img) || img.Length == 0 || Prefab(img)) continue;
                 if (!imageIds.TryGetValue(img, out int image)) { imageIds[img] = image = imageNames.Count; imageNames.Add(img); imageSprites.Add(b.Sprite); }
                 if (!ReferenceEquals(imageSprites[image], b.Sprite)) continue;
                 keepTag[i] = b.RemoveTags.Length != 0 ? -1 : KeepTags(b.Tags); keepAim[i] = b.MaskTarget == "NO TAG" ? -1 : KeepTag(b.MaskTarget); keepMask[i] = (byte)((int)b.Mask | (b.Place == DecPlacementType.Tile ? 0 : 128));   // 타일에 놓인 것만 타일 자리를 쓴다

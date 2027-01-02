@@ -112,7 +112,7 @@ namespace StutterFix
                     {
                         string text = ev["decorationImage"] as string;
                         if (ADOBase.IsNotAMikoSkipMandatorySprite(text)) continue;
-                        bool prefab = text != null && text.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase) && prefabAllowed;
+                        bool prefab = text != null && ExitFix.Prefab(text) && prefabAllowed;
                         kind[i] = prefab ? (byte)2 : (byte)1;
                     }
                     else if (ev.eventType == LevelEventType.AddText || ev.eventType == LevelEventType.AddParticle || ev.eventType == LevelEventType.AddObject)

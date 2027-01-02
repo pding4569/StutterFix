@@ -642,7 +642,7 @@ namespace StutterFix
             string img = ev["decorationImage"] as string;
             if (string.IsNullOrEmpty(img)) return false;
             ImgPass ip = FindImagePass(img);
-            if (ip == null && img.StartsWith("prefab:", StringComparison.CurrentCultureIgnoreCase)) return false;
+            if (ip == null && Prefab(img)) return false;
             // SetBlendMode(None) 가 두는 상태 그대로인가(블렌드 효과 꺼짐, 그림 재질 셰이더, 메시 재질). 누가 바꿨으면 원래 Setup
             var sr = v.spriteRenderer;
             var sm = sr.sharedMaterial;
